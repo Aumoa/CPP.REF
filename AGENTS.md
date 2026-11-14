@@ -17,7 +17,8 @@
 - `Source/Tools/<Tool>/` contains development tools, including BuildTool and the future HeaderTool. Tools may use C# or C++. Put C# tool test projects in sibling `Source/Tools/<Tool>.Tests/` directories.
 - `Source/Editor/` is reserved for editor source. Do not create placeholder projects or empty directories before they are needed.
 - `ThirdParty/` holds external dependency definitions, patches, licenses, and deliberately vendored source. Download caches and compiled dependencies belong under `Artifacts/`.
-- `Build/` holds authored build definitions, configuration, and bootstrap scripts; it is not an output directory.
+- `Build/` holds authored build definitions and configuration; it is not an output directory.
+- `Scripts/` holds user-facing convenience scripts, including tool bootstrap, build, run, and validation entry points.
 - `Targets/` holds authored `*.Target.json` product definitions discovered by BuildTool.
 - `Assets/` holds engine-owned shaders and resources; `Samples/` holds games using the same project format and build path as external games.
 - `Tests/` holds integration tests spanning modules. `Docs/` holds architecture and workflow documentation.
@@ -92,7 +93,7 @@
 - Launch is a reusable Runtime module that owns OS/console entry points, the common engine loop, and the exception boundary. Its rules select entry sources using `BuildContext.Platform` and `BuildContext.OutputKind`. A product provides exactly one `GetApplicationWindowDesc()` implementation declared by Launch; keep Launch free of dependencies on product/Editor modules and avoid runtime registration or virtual dispatch for this configuration hook.
 - Keep target `entryModule` ownership on the product module even when its native main/wWinMain lives in Launch. Opt Launch into `LinkWholeArchive` so static linking retains entry functions; apply full inclusion only to flagged archives, preserve CRT startup, and reject the flag on header-only/executable-entry modules. Linux uses scoped --whole-archive/--no-whole-archive linker options.
 - EditorEngine owns editor configuration and is the WindowedExecutable target. Engine remains a library. Linux currently uses X11 (including WSLg); native Wayland, rendering, editor widgets, DPI policy, and mobile lifecycle support remain future work.
-- Use `Build/BuildEditor.ps1 -Platform Windows|Linux [-Configuration Debug|Release] [-SmokeTest|-Run]` for bootstrap builds. The script bootstraps BuildTool and delegates native work to its direct executor; it is not a replacement build-definition model. Preserve the root solution when generating Linux files.
+- Use `Scripts/BuildEditor.ps1 -Platform Windows|Linux [-Configuration Debug|Release] [-SmokeTest|-Run]` for bootstrap builds. The script bootstraps BuildTool and delegates native work to its direct executor; it is not a replacement build-definition model. Preserve the root solution when generating Linux files.
 - Keep GUI validation explicit and in C#: EditorSmokeTest checks a visible window, resize, idle wait, and protocol-driven close/exit. Publish its Linux runtime privately under Artifacts when needed. Never count a headless build as a GUI pass. See `Docs/PlatformBootstrap.md` for reproducible commands and limits.
 
 ## Tool Tests

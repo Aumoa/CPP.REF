@@ -9,8 +9,8 @@ The bootstrap opens one resizable, empty editor window. Windows uses Win32; Linu
 From Windows PowerShell at the repository root:
 
 ```powershell
-./Build/BuildEditor.ps1 -Platform Windows -Run
-./Build/BuildEditor.ps1 -Platform Linux -Run
+./Scripts/BuildEditor.ps1 -Platform Windows -Run
+./Scripts/BuildEditor.ps1 -Platform Linux -Run
 ```
 
 Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check window creation, resize, idle waiting, and close/exit automatically. Without either switch, the script only generates and builds.
@@ -67,7 +67,8 @@ Visual Studio native Build/Rebuild/Clean delegate to BuildTool. The default solu
 | `Source/Runtime/Launch/` | Shared native entry points, startup/engine loop, and exception boundary |
 | `Source/Editor/EditorEngine/` | Editor product configuration |
 | `Source/Tools/` | Authored C# tools and test projects |
-| `Build/` | Authored bootstrap scripts and build configuration |
+| `Build/` | Authored build definitions and configuration |
+| `Scripts/` | User-facing bootstrap, build, run, and validation scripts |
 | `Targets/` | Authored product definitions |
 | `ThirdParty/` | Dependency definitions, patches, licenses, and vendored source, when needed |
 | `Artifacts/` | Generated code/projects, intermediates, binaries, and packages |
@@ -88,6 +89,6 @@ C# xUnit tests run without a generated solution:
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
 
-Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `BuildEditor.ps1 -SmokeTest`.
+Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `Scripts/BuildEditor.ps1 -SmokeTest`.
 
 BuildTool directly schedules native compilation, archiving, and linking, with compiler-reported header dependencies and content-based incremental builds. Shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).

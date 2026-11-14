@@ -42,10 +42,10 @@ The Windows solution contains Core, Platform, WindowsPlatform, Engine, and Launc
 ## Reproduce from Windows/WSL
 
 ```powershell
-./Build/BuildEditor.ps1 -Platform Windows -Configuration Debug -SmokeTest
-./Build/BuildEditor.ps1 -Platform Linux -Configuration Debug -SmokeTest
-./Build/BuildEditor.ps1 -Platform Windows -Configuration Release -SmokeTest
-./Build/BuildEditor.ps1 -Platform Linux -Configuration Release -SmokeTest
+./Scripts/BuildEditor.ps1 -Platform Windows -Configuration Debug -SmokeTest
+./Scripts/BuildEditor.ps1 -Platform Linux -Configuration Debug -SmokeTest
+./Scripts/BuildEditor.ps1 -Platform Windows -Configuration Release -SmokeTest
+./Scripts/BuildEditor.ps1 -Platform Linux -Configuration Release -SmokeTest
 ```
 
 Use `-Run` instead to keep the editor open until you close it. The script bootstraps .NET 11 BuildTool on Windows. BuildTool directly invokes MSVC on Windows; the script publishes a self-contained Linux BuildTool and runs it inside the default WSL distribution to invoke Clang/GCC directly. PowerShell and WSL receive argument arrays, so repository paths with spaces do not require shell command construction. Set the intended default distribution before using the Linux script path.
