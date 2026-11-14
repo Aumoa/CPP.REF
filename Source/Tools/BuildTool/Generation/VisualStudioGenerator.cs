@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 using BuildTool.ProjectModel;
+using BuildTool.Execution;
 using BuildTool.Rules;
 
 namespace BuildTool.Generation;
@@ -60,30 +61,6 @@ internal static class VisualStudioGenerator
         return solution;
     }
 
-    private static IEnumerable<EvaluatedModule> PublicClosure(EvaluatedConfiguration configuration, string id)
-    {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var result = new List<EvaluatedModule>();
-
-        void Visit(string next)
-        {
-            if (!seen.Add(next))
-            {
-                return;
-            }
-
-            var module = configuration.Modules[next];
-            result.Add(module);
-            foreach (var dependency in module.Definition.PublicDependencies)
-            {
-                Visit(dependency);
-            }
-        }
-
-        Visit(id);
-        return result;
-    }
-
     private sealed record NativeItem(string Kind, string Path, string Filter);
 
     private static NativeItem[] NativeItems(EvaluatedProject project, string id)
@@ -129,8 +106,7 @@ internal static class VisualStudioGenerator
         foreach (var configuration in project.Configurations)
         {
             xml.Add(E("PropertyGroup", A("Label", "Configuration"), A("Condition", Condition(configuration.Name)),
-                E("ConfigurationType", IsExecutable(project, id) ? "Application"
-                    : configuration.Modules[id].Sources.IsEmpty ? "Utility" : "StaticLibrary"),
+                E("ConfigurationType", "Makefile"),
                 E("PlatformToolset", "v145"),
                 E("UseDebugLibraries", configuration.Name == BuildConfiguration.Debug ? "true" : "false"),
                 E("CharacterSet", "Unicode")));
@@ -142,19 +118,9 @@ internal static class VisualStudioGenerator
         {
             var module = configuration.Modules[id];
             var debug = configuration.Name == BuildConfiguration.Debug;
-            var exports = module.Dependencies
-                .SelectMany(dependency => PublicClosure(configuration, dependency))
-                .DistinctBy(dependency => dependency.Id)
-                .ToArray();
-            var includes = module.PublicIncludes
-                .Concat(module.PrivateIncludes)
-                .Concat(exports.SelectMany(dependency => dependency.PublicIncludes))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(path => "$(MSBuildThisFileDirectory)" + Relative(directory, path));
-            var defines = module.Definition.PublicDefinitions
-                .Concat(module.Definition.PrivateDefinitions)
-                .Concat(exports.SelectMany(dependency => dependency.Definition.PublicDefinitions))
-                .Distinct(StringComparer.Ordinal);
+            var compile = ModuleSettings.For(configuration, module);
+            var includes = compile.Includes.Select(path => "$(MSBuildThisFileDirectory)" + Relative(directory, path));
+            var defines = compile.Definitions;
 
             string Output(string kind) => "$(MSBuildThisFileDirectory)" + Relative(directory,
                 Path.Combine(project.Root, "Artifacts", kind, project.Target.Name, project.Platform, project.Architecture,
@@ -164,6 +130,22 @@ internal static class VisualStudioGenerator
                 E("OutDir", Output("Bin")),
                 E("IntDir", Output("Obj")),
                 E("TargetName", id)));
+            var toolProject = Path.Combine(project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
+            var tool = File.Exists(toolProject)
+                ? $"dotnet run --project \"{toolProject}\" --configuration $(Configuration) --no-launch-profile --"
+                : $"dotnet \"{typeof(VisualStudioGenerator).Assembly.Location}\"";
+            string Command(string operation) => tool + $" {operation} --project \"{project.Root}\" --target {project.Target.Name}" +
+                $" --platform Windows --architecture x64 --configuration $(Configuration) --module {id}";
+            var binary = Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, "Windows", "x64",
+                configuration.Name.ToString(), id, id + (IsExecutable(project, id) ? ".exe" : ".lib"));
+            xml.Add(E("PropertyGroup", A("Condition", Condition(configuration.Name)),
+                E("NMakeBuildCommandLine", Command("build")),
+                E("NMakeReBuildCommandLine", Command("rebuild")),
+                E("NMakeCleanCommandLine", Command("clean")),
+                E("NMakeOutput", module.Sources.IsEmpty ? "" : binary),
+                E("NMakeIncludeSearchPath", string.Join(';', includes)),
+                E("NMakePreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";UNICODE;_UNICODE"),
+                E("NMakeIntelliSenseOptions", "/std:c++23 /permissive- /Zc:__cplusplus /utf-8")));
             var settings = E("ItemDefinitionGroup", A("Condition", Condition(configuration.Name)),
                 E("ClCompile",
                     E("AdditionalIncludeDirectories", string.Join(';', includes) + ";%(AdditionalIncludeDirectories)"),
@@ -177,30 +159,6 @@ internal static class VisualStudioGenerator
                     E("RuntimeLibrary", debug ? "MultiThreadedDebugDLL" : "MultiThreadedDLL"),
                     E("DebugInformationFormat", debug ? "ProgramDatabase" : "None"),
                     E("AdditionalOptions", "/utf-8 /Zc:__cplusplus %(AdditionalOptions)")));
-            if (IsExecutable(project, id))
-            {
-                // Explicitly link the selected closure once; ProjectReferences provide build ordering only.
-                string LibraryPath(EvaluatedModule dependency) => "$(MSBuildThisFileDirectory)" + Relative(directory,
-                    Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name,
-                        project.Platform, project.Architecture, configuration.Name.ToString(),
-                        dependency.Id, dependency.Id + ".lib"));
-
-                var archives = configuration.Modules.Values
-                    .Where(dependency => dependency.Id != id && !dependency.Sources.IsEmpty)
-                    .OrderBy(dependency => dependency.Id, StringComparer.Ordinal)
-                    .ToArray();
-                var wholeArchives = archives.Where(dependency => dependency.Definition.LinkWholeArchive)
-                    .Select(dependency => "/WHOLEARCHIVE:\"" + LibraryPath(dependency) + "\"");
-                var libraries = archives.Select(LibraryPath)
-                    .Concat(configuration.Modules.Values.SelectMany(dependency => dependency.Definition.SystemLibraries))
-                    .Distinct(StringComparer.OrdinalIgnoreCase);
-                settings.Add(E("Link",
-                    E("SubSystem", project.Target.OutputKind == TargetOutputKind.WindowedExecutable ? "Windows" : "Console"),
-                    E("GenerateDebugInformation", debug ? "true" : "false"),
-                    E("AdditionalDependencies", string.Join(';', libraries) + ";%(AdditionalDependencies)"),
-                    E("AdditionalOptions", string.Join(' ', wholeArchives) + " %(AdditionalOptions)")));
-            }
-
             xml.Add(settings);
         }
 
@@ -235,15 +193,8 @@ internal static class VisualStudioGenerator
         {
             var reference = E("ProjectReference", A("Include", Relative(directory, ProjectPath(project, dependency))),
                 E("Project", ModuleGuid(dependency)),
-                E("LinkLibraryDependencies", "false"));
-
-            foreach (var configuration in project.Configurations)
-            {
-                if (!configuration.Modules[id].Dependencies.Contains(dependency, StringComparer.OrdinalIgnoreCase))
-                {
-                    reference.Add(E("BuildReference", A("Condition", Condition(configuration.Name)), "false"));
-                }
-            }
+                E("LinkLibraryDependencies", "false"),
+                E("BuildReference", "false"));
 
             references.Add(reference);
         }
@@ -344,6 +295,18 @@ internal static class VisualStudioGenerator
                 text.AppendLine("    EndProjectSection");
             }
 
+            if (guid == ModuleGuid(project.Target.EntryModule))
+            {
+                var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
+                if (buildTool is not null)
+                {
+                    var toolGuid = Id("tool:" + Path.GetRelativePath(project.Root, buildTool).Replace('\\', '/'));
+                    text.AppendLine("    ProjectSection(ProjectDependencies) = postProject");
+                    text.AppendLine($"        {toolGuid} = {toolGuid}");
+                    text.AppendLine("    EndProjectSection");
+                }
+            }
+
             text.AppendLine("EndProject");
         }
 
@@ -373,7 +336,10 @@ internal static class VisualStudioGenerator
             {
                 var configuration = $"{c.Name}|{(entry.Native ? "x64" : "Any CPU")}";
                 text.AppendLine($"        {entry.Guid}.{c.Name}|x64.ActiveCfg = {configuration}");
-                text.AppendLine($"        {entry.Guid}.{c.Name}|x64.Build.0 = {configuration}");
+                if (!entry.Native || entry.Guid == ModuleGuid(project.Target.EntryModule))
+                {
+                    text.AppendLine($"        {entry.Guid}.{c.Name}|x64.Build.0 = {configuration}");
+                }
             }
         }
 

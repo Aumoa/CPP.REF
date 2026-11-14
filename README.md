@@ -18,10 +18,10 @@ Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run
 Requirements:
 
 - Host: .NET 11 SDK for bootstrapping C# tools.
-- Windows: Visual Studio with MSVC v145, Windows SDK, and .NET 11 support. The script discovers MSBuild through vswhere, with Developer PowerShell as a fallback. Visual Studio 2026 Insiders was used for validation.
-- Linux through WSL: a default WSL 2 Linux distribution with WSLg, CMake 3.24+, Make, a C++23 compiler, and X11 development headers/libraries. Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `cmake`, `make`, and `libx11-dev`; confirm the chosen compiler supports C++23.
+- Windows: Visual Studio with MSVC v145, Windows SDK, and .NET 11 support. BuildTool discovers Visual Studio through vswhere and directly invokes cl.exe, lib.exe, and link.exe. Visual Studio 2026 Insiders was used for validation.
+- Linux through WSL: a default WSL 2 Linux distribution with WSLg, a C++23 Clang or GCC compiler, ar, and X11 development headers/libraries. Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `binutils`, and `libx11-dev`; confirm the chosen compiler supports C++23.
 
-The Windows host generates Linux build files, then WSL compiles and runs an actual Linux ELF executable. Linux does not need the .NET SDK for this workflow. The smoke-test tool is published self-contained for Linux beneath Artifacts; the first publish may download runtime packages. No machine-wide Linux .NET installation is required.
+The Windows host publishes BuildTool self-contained for Linux; that tool runs inside WSL and directly compiles and links an actual Linux ELF executable. Linux does not need the .NET SDK for this workflow. BuildTool and the smoke-test tool are published self-contained for Linux beneath Artifacts; the first publish may download runtime packages. No machine-wide Linux .NET installation is required.
 
 Launch owns the platform entry points and common engine loop. EditorEngine supplies its window configuration through the Launch contract; runtime products can supply the same contract without depending on Editor modules.
 
@@ -37,15 +37,24 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --proje
 
 `libeEngine.sln` remains in the repository root. Native IDE projects are generated under `Artifacts/Projects/EditorEngine/`. The solution groups modules under `Engine/Runtime` and `Engine/Editor`, with C# tools and tests under `Tools`. Select EditorEngine as the Visual Studio startup project to debug it.
 
-Generate Linux CMake files with the same evaluated module rules:
+Inspect the evaluated Linux build plan with the same module rules:
 
 ```powershell
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --platform Linux
 ```
 
-Linux generation preserves the Windows solution. The existing `Core` static-library target is also available. Generated solutions, native projects, CMake files, bindings, and build outputs are ignored by Git. Authored C# tool/test `.csproj` files remain tracked.
+Linux generation preserves the Windows solution. The existing `Core` static-library target is also available. Generated solutions, native projects, diagnostic plans, bindings, and build outputs are ignored by Git. Authored C# tool/test `.csproj` files remain tracked.
 
 BuildTool discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`. `libe.project.json` stores project identity and ownership, rather than file registration lists. Rules compile directly with Roslyn into isolated collectible contexts; source reading/parsing is asynchronous and bounded, and compilation supports cancellation. See [BuildTool definitions and generation](Docs/BuildTool.md).
+
+Build natively without generating IDE files (run the Linux command inside Linux/WSL):
+
+```sh
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project . --target EditorEngine --configuration Debug
+# Other operations: rebuild, clean. Options: --jobs 8, --module libe.Core; Linux: --compiler clang|gcc.
+```
+
+Visual Studio native Build/Rebuild/Clean delegate to BuildTool. The default solution build requests the target once. Clean/rebuild remove the selected target/configuration outputs, including when invoked from a module project. See [direct build execution](Docs/NativeBuild.md) for the installation model, incremental behavior, and limits.
 
 ## Repository Layout
 
@@ -67,7 +76,7 @@ Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<Modul
 
 ## Runtime Baseline
 
-Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. The installed MSVC maps `stdcpp23` to `/std:c++23preview`; compiler mode alone does not guarantee standard-library feature availability across platforms.
+Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations; compiler mode alone does not guarantee standard-library feature availability across platforms.
 
 Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. Reflection, factories, reference ownership, and C# GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 
@@ -79,6 +88,6 @@ C# xUnit tests run without a generated solution:
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
 
-The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `BuildEditor.ps1 -SmokeTest`.
+Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `BuildEditor.ps1 -SmokeTest`.
 
-BuildTool currently generates native build descriptions; MSBuild/CMake execute them. A direct native BuildTool executor, shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).
+BuildTool directly schedules native compilation, archiving, and linking, with compiler-reported header dependencies and content-based incremental builds. Shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).

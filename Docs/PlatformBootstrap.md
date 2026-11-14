@@ -48,17 +48,16 @@ The Windows solution contains Core, Platform, WindowsPlatform, Engine, and Launc
 ./Build/BuildEditor.ps1 -Platform Linux -Configuration Release -SmokeTest
 ```
 
-Use `-Run` instead to keep the editor open until you close it. The script runs the .NET 11 BuildTool on Windows, discovers Visual Studio MSBuild for Windows, and invokes CMake/Clang inside the default WSL distribution for Linux. PowerShell and WSL receive argument arrays, so repository paths with spaces do not require shell command construction. Set the intended default distribution before using the Linux script path.
+Use `-Run` instead to keep the editor open until you close it. The script bootstraps .NET 11 BuildTool on Windows. BuildTool directly invokes MSVC on Windows; the script publishes a self-contained Linux BuildTool and runs it inside the default WSL distribution to invoke Clang/GCC directly. PowerShell and WSL receive argument arrays, so repository paths with spaces do not require shell command construction. Set the intended default distribution before using the Linux script path.
 
-After generating Linux projects, they can also be built directly from a Linux terminal at the repository root (for example `/mnt/c/Workspace/libeEngine`):
+After publishing the Linux BuildTool with the script, build directly from a Linux terminal at the repository root (for example `/mnt/c/Workspace/libeEngine`):
 
 ```sh
-cmake -S Artifacts/Projects/EditorEngine/Linux/x64/Debug -B Artifacts/Obj/EditorEngine/Linux/x64/Debug/CMake -G 'Unix Makefiles' -DCMAKE_CXX_COMPILER=clang++
-cmake --build Artifacts/Obj/EditorEngine/Linux/x64/Debug/CMake --parallel
+./Artifacts/Bin/Tools/BuildTool/Linux/x64/Debug/BuildTool build --project . --target EditorEngine --platform Linux --configuration Debug --compiler clang
 ./Artifacts/Bin/EditorEngine/Linux/x64/Debug/libe.EditorEngine/libe.EditorEngine
 ```
 
-A native Linux .NET 11 SDK can also bootstrap BuildTool and generate with `--platform Linux`; generation is not tied to Windows. Keep host tool invocations and native target selection separate. Linux projects are generated per configuration; do not use a multi-configuration CMake generator or reuse another configuration's evaluated rules. CMake is generated under Artifacts, never an authored source list.
+A native Linux .NET 11 SDK can also bootstrap BuildTool and generate with `--platform Linux`; generation is not tied to Windows. Keep host tool invocations and native target selection separate. BuildTool reevaluates module rules and directly executes the selected configuration. Native builds do not consume generated CMake/IDE definitions. See [direct native execution](NativeBuild.md).
 
 ## Validation
 
@@ -66,8 +65,6 @@ A native Linux .NET 11 SDK can also bootstrap BuildTool and generate with `--pla
 
 The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/<Configuration>/`, so an older WSL .NET installation does not prevent GUI validation. It does not install a system-wide runtime. A visible Windows desktop or working DISPLAY/WSLg session is required; a headless invocation must not be reported as a passing GUI test.
 
-BuildTool's C# tests evaluate the real Launch rules in Runtime products for Windows GUI/console and Linux targets, preserve the Core static-library target, reject invalid whole-archive requests, and cover executable linking through transitive/diamond dependencies, header-only handling, platform-specific graph/source selection, portable CMake paths, configuration isolation, and stable generation. They do not substitute for native builds and GUI smoke tests. A WSLg pass validates this Linux/X11 path, not every Linux desktop or GPU driver.
+BuildTool's C# tests evaluate the real Launch rules in Runtime products for Windows GUI/console and Linux targets, preserve the Core static-library target, reject invalid whole-archive requests, and cover executable linking through transitive/diamond dependencies, header-only handling, platform-specific graph/source selection, portable diagnostic paths, configuration isolation, and stable generation. They do not substitute for native builds and GUI smoke tests. A WSLg pass validates this Linux/X11 path, not every Linux desktop or GPU driver.
 
-References: [WSL GUI support](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps), [Xlib reference](https://www.x.org/releases/current/doc/libX11/libX11/libX11.html), and [CMake target links](https://cmake.org/cmake/help/latest/command/target_link_libraries.html).
-
-On this WSL installation, GNU Make occasionally reports subsecond clock-skew warnings for files on the Windows-mounted drive. Native compilation and GUI checks completed successfully; a production build environment should keep host/guest clocks aligned and use a consistent filesystem for intermediates. This is an environment limitation, not a skipped build or GUI test.
+References: [WSL GUI support](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps), [Xlib reference](https://www.x.org/releases/current/doc/libX11/libX11/libX11.html).

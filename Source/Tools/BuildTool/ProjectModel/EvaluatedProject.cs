@@ -26,7 +26,7 @@ internal sealed record EvaluatedProject(
     {
         if (platform is not ("Windows" or "Linux") || architecture != "x64")
         {
-            throw new InvalidOperationException("Generation currently supports only Windows/Linux with --architecture x64.");
+            throw new InvalidOperationException("BuildTool currently supports only Windows/Linux with --architecture x64.");
         }
 
         var root = Path.GetDirectoryName(path)!;

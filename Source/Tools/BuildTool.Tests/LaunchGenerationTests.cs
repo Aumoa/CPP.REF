@@ -24,25 +24,27 @@ public sealed class LaunchGenerationTests
                 "libe.Launch", "libe.Launch.vcxproj"));
             var main = Assert.Single(Items(launch, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith("Main.cpp"));
             Assert.Contains($"Entry\\{entryDirectory}\\Main.cpp", (string)main.Attribute("Include")!);
-            Assert.All(launch.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("StaticLibrary", type.Value));
-            var options = fixture.Project("Entry").Descendants(Ns + "Link").First().Element(Ns + "AdditionalOptions")!.Value;
-            Assert.Contains("/WHOLEARCHIVE:", options);
-            Assert.Contains("libe.Launch.lib\"", options);
-            Assert.Equal(1, options.Split("/WHOLEARCHIVE:", StringSplitOptions.None).Length - 1);
+            Assert.All(launch.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Makefile", type.Value));
+            var plan = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(fixture.Root,
+                "Artifacts", "Projects", "Test", "Windows", "x64", "Debug", "build-plan.json")))!;
+            var modules = plan["Modules"]!.AsArray();
+            Assert.True(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!["LinkWholeArchive"]!.GetValue<bool>());
+            Assert.False(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Engine")!["LinkWholeArchive"]!.GetValue<bool>());
             Assert.DoesNotContain("Editor", File.ReadAllText(fixture.SolutionPath));
             Assert.DoesNotContain("Engine\\Include", fixture.Project("Entry").Descendants(Ns + "AdditionalIncludeDirectories").First().Value);
         }
         else
         {
-            var cmake = File.ReadAllText(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
-                "Linux", "x64", "Debug", "CMakeLists.txt"));
-            Assert.Contains("add_library(libe.Launch STATIC)", cmake);
-            Assert.Contains("add_executable(test.Entry)", cmake);
-            Assert.Contains("Launch/Entry/Console/Main.cpp", cmake);
-            Assert.DoesNotContain("Launch/Entry/Windows/Main.cpp", cmake);
-            Assert.Contains("\"$<LINK_LIBRARY:WHOLE_ARCHIVE,libe.Launch>\"", cmake);
-            Assert.DoesNotContain("WHOLE_ARCHIVE,libe.Engine", cmake);
-            Assert.DoesNotContain("EditorEngine", cmake);
+            var plan = File.ReadAllText(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
+                "Linux", "x64", "Debug", "build-plan.json"));
+            Assert.Contains("libe.Launch", plan);
+            Assert.Contains("test.Entry", plan);
+            Assert.Contains("Launch/Entry/Console/Main.cpp", plan);
+            Assert.DoesNotContain("Launch/Entry/Windows/Main.cpp", plan);
+            var modules = System.Text.Json.Nodes.JsonNode.Parse(plan)!["Modules"]!.AsArray();
+            Assert.True(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!["LinkWholeArchive"]!.GetValue<bool>());
+            Assert.False(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Engine")!["LinkWholeArchive"]!.GetValue<bool>());
+            Assert.DoesNotContain("EditorEngine", plan);
         }
     }
 

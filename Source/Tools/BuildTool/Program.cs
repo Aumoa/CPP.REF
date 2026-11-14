@@ -1,3 +1,5 @@
+using BuildTool.Execution;
+using BuildTool.Rules;
 using BuildTool.Generation;
 using BuildTool.ProjectModel;
 
@@ -9,7 +11,8 @@ internal static class Program
     {
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
-            Console.WriteLine("BuildTool generate --project <directory|libe.project.json> --target <name> [--platform Windows|Linux] [--architecture x64]");
+            Console.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux] [--architecture x64]");
+            Console.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -23,7 +26,7 @@ internal static class Program
 
         try
         {
-            if (args[0] != "generate")
+            if (args[0] is not ("generate" or "build" or "rebuild" or "clean"))
             {
                 throw new InvalidOperationException($"Unknown command '{args[0]}'. Use --help.");
             }
@@ -31,7 +34,7 @@ internal static class Program
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 1; i < args.Length; i += 2)
             {
-                if (args[i] is not ("--project" or "--target" or "--platform" or "--architecture") ||
+                if (args[i] is not ("--project" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module") ||
                     i + 1 == args.Length || args[i + 1].StartsWith("--") || !options.TryAdd(args[i], args[i + 1]))
                 {
                     throw new InvalidOperationException($"Unknown, duplicate, or incomplete option: {args[i]}");
@@ -40,6 +43,11 @@ internal static class Program
 
             string Required(string key) => options.TryGetValue(key, out var value) ? value
                 : throw new InvalidOperationException($"Required option: {key}");
+
+            if (args[0] == "generate" && options.Keys.Any(key => key is "--configuration" or "--compiler" or "--jobs" or "--module"))
+            {
+                throw new InvalidOperationException("Build options are not accepted by generate.");
+            }
 
             var path = Path.GetFullPath(Required("--project"));
             if (Directory.Exists(path))
@@ -53,11 +61,30 @@ internal static class Program
             }
 
             var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
-                options.GetValueOrDefault("--platform", "Windows"), options.GetValueOrDefault("--architecture", "x64"),
+                options.GetValueOrDefault("--platform", OperatingSystem.IsWindows() ? "Windows" : "Linux"), options.GetValueOrDefault("--architecture", "x64"),
                 cancellation.Token);
+            if (args[0] != "generate")
+            {
+                var name = options.GetValueOrDefault("--configuration", "Debug");
+                if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
+                {
+                    throw new InvalidOperationException("--configuration must be Debug or Release.");
+                }
+
+                if (!int.TryParse(options.GetValueOrDefault("--jobs", Environment.ProcessorCount.ToString()), out var jobs) || jobs < 1)
+                {
+                    throw new InvalidOperationException("--jobs must be a positive integer.");
+                }
+
+                await NativeBuilder.ExecuteAsync(project, configuration, args[0], options.GetValueOrDefault("--compiler", "default"),
+                    options.GetValueOrDefault("--module"), jobs, cancellation.Token);
+                return 0;
+            }
+
+            var description = BuildDescriptionGenerator.Generate(project);
             var solution = project.Platform == "Windows"
                 ? VisualStudioGenerator.Generate(project)
-                : CMakeGenerator.Generate(project);
+                : description;
             Console.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
             return 0;
         }

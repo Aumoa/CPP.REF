@@ -7,9 +7,9 @@ namespace BuildTool.Tests;
 public sealed class PlatformGenerationTests
 {
     [Theory]
-    [InlineData("Executable", "Console")]
-    [InlineData("WindowedExecutable", "Windows")]
-    public async Task WindowsExecutableLinksTheFullClosureOnceAndOnlyCompilesItsEntryAsApplication(string kind, string subsystem)
+    [InlineData("Executable")]
+    [InlineData("WindowedExecutable")]
+    public async Task WindowsExecutableDelegatesTheSelectedClosureOnceToBuildTool(string kind)
     {
         using var fixture = new GenerationFixture();
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = kind;
@@ -21,25 +21,29 @@ public sealed class PlatformGenerationTests
         (await fixture.GenerateAsync()).AssertSuccess();
 
         var entry = fixture.Project("Entry");
-        Assert.All(entry.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Application", type.Value));
-        Assert.All(fixture.Project("Leaf").Descendants(Ns + "ConfigurationType"), type => Assert.Equal("StaticLibrary", type.Value));
-        var links = entry.Descendants(Ns + "Link").ToArray();
-        Assert.Equal(2, links.Length);
-        foreach (var link in links)
-        {
-            var libraries = link.Element(Ns + "AdditionalDependencies")!.Value.Split(';');
-            Assert.Single(libraries, path => path.EndsWith("test.Leaf.lib"));
-            Assert.Single(libraries, path => path.EndsWith("test.Left.lib"));
-            Assert.Single(libraries, path => path.EndsWith("test.Right.lib"));
-            Assert.Contains("user32.lib", libraries);
-            Assert.DoesNotContain("unused.lib", libraries);
-            Assert.Equal(subsystem, link.Element(Ns + "SubSystem")!.Value);
-        }
+        Assert.All(entry.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Makefile", type.Value));
+        Assert.All(fixture.Project("Leaf").Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Makefile", type.Value));
+        var plan = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(PlanPath(fixture, platform: "Windows")))!;
+        Assert.Equal(kind, plan["OutputKind"]!.GetValue<string>());
+        var plannedModules = plan["Modules"]!.AsArray();
+        Assert.Contains(plannedModules, module => module!["Id"]!.GetValue<string>() == "test.Leaf");
+        Assert.DoesNotContain(plannedModules, module => module!["Id"]!.GetValue<string>() == "test.Unused");
+        Assert.Contains("user32.lib", plannedModules.Single(module => module!["Id"]!.GetValue<string>() == "test.Leaf")!["SystemLibraries"]!.ToJsonString());
+        Assert.All(entry.Descendants(Ns + "NMakeOutput"), output => Assert.EndsWith("test.Entry.exe", output.Value));
+        Assert.Empty(entry.Descendants(Ns + "Link"));
 
         var nativeEntries = File.ReadAllText(fixture.SolutionPath).Split('\n')
             .Where(line => line.StartsWith("Project(\"{8BC9CEB8", StringComparison.Ordinal)).ToArray();
         Assert.Contains("test.Entry.vcxproj", nativeEntries[0]);
         Assert.Contains("= \"Editor\"", File.ReadAllText(fixture.SolutionPath));
+        Assert.All(entry.Descendants(Ns + "NMakeBuildCommandLine"), command =>
+        {
+            Assert.Contains(" build ", command.Value);
+            Assert.Contains("--module test.Entry", command.Value);
+        });
+        Assert.All(Items(entry, "ProjectReference"), reference => Assert.Equal("false", reference.Element(Ns + "BuildReference")!.Value));
+        var defaultBuilds = File.ReadAllLines(fixture.SolutionPath).Where(line => line.Contains(".Build.0")).ToArray();
+        Assert.Equal(2, defaultBuilds.Length); // Debug and Release: entry only, not once per dependency.
     }
 
     [Fact]
@@ -51,37 +55,37 @@ public sealed class PlatformGenerationTests
         fixture.Module("Entry", "PrivateDependencies = [\"test.Contracts\"],");
         (await fixture.GenerateAsync()).AssertSuccess();
         var contracts = fixture.Project("Contracts");
-        Assert.All(contracts.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Utility", type.Value));
+        Assert.All(contracts.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Makefile", type.Value));
         Assert.Single(Items(contracts, "ClInclude"));
         Assert.DoesNotContain("test.Contracts.lib", fixture.Project("Entry").ToString());
         Assert.Contains("Contracts\\Include", fixture.Project("Entry").ToString());
 
         (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertSuccess();
-        var cmake = File.ReadAllText(CMakePath(fixture));
-        Assert.Contains("add_library(test.Contracts INTERFACE)", cmake);
-        Assert.DoesNotContain("set_target_properties(test.Contracts", cmake);
+        var plan = File.ReadAllText(PlanPath(fixture));
+        Assert.Contains("test.Contracts", plan);
+        Assert.DoesNotContain("test.Contracts.a", plan);
     }
 
     [Fact]
-    public async Task LinuxGenerationIsPortableDeterministicAndPreservesTheWindowsSolution()
+    public async Task LinuxDescriptionIsPortableDeterministicAndPreservesTheWindowsSolution()
     {
         using var fixture = new GenerationFixture();
         fixture.Module("Entry", "PrivateDefinitions = context.Configuration == BuildConfiguration.Debug ? [\"DEBUG_RULE\"] : [\"RELEASE_RULE\"],");
         File.WriteAllText(fixture.SolutionPath, "Windows solution");
         (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertSuccess();
-        var path = CMakePath(fixture);
+        var path = PlanPath(fixture);
         var before = (File.ReadAllText(path), File.GetLastWriteTimeUtc(path));
         (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertSuccess();
         Assert.Equal(before, (File.ReadAllText(path), File.GetLastWriteTimeUtc(path)));
         Assert.Equal("Windows solution", File.ReadAllText(fixture.SolutionPath));
         Assert.DoesNotContain(fixture.Root, before.Item1);
-        Assert.Contains("${LIBE_PROJECT_ROOT}/Source/Runtime/Entry/Private/Entry.cpp", before.Item1);
-        Assert.Contains("set(CMAKE_CXX_STANDARD 23)", before.Item1);
-        Assert.Contains("set(CMAKE_CXX_EXTENSIONS OFF)", before.Item1);
+        Assert.Contains("Source/Runtime/Entry/Private/Entry.cpp", before.Item1);
+        Assert.Equal("c++23", System.Text.Json.Nodes.JsonNode.Parse(before.Item1)!["Standard"]!.GetValue<string>());
+        Assert.DoesNotContain("gnu++23", before.Item1);
         Assert.Contains("DEBUG_RULE", before.Item1);
         Assert.DoesNotContain("RELEASE_RULE", before.Item1);
-        Assert.Contains("RELEASE_RULE", File.ReadAllText(CMakePath(fixture, "Release")));
-        Assert.Contains("add_library(test.Entry STATIC)", before.Item1);
+        Assert.Contains("RELEASE_RULE", File.ReadAllText(PlanPath(fixture, "Release")));
+        Assert.Contains("StaticLibrary", before.Item1);
     }
 
     [Fact]
@@ -116,13 +120,13 @@ public sealed class PlatformGenerationTests
         Assert.Contains("Windows\\Main.cpp", fixture.Project("Entry").ToString());
         Assert.DoesNotContain("Linux\\Main.cpp", fixture.Project("Entry").ToString());
         (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertSuccess();
-        var cmake = File.ReadAllText(CMakePath(fixture));
-        Assert.Contains("add_executable(test.Entry)", cmake);
-        Assert.Contains("find_package(X11 REQUIRED)", cmake);
-        Assert.Contains("X11::X11", cmake);
-        Assert.Contains("Entry/Linux/Main.cpp", cmake);
-        Assert.DoesNotContain("test.Windows", cmake);
-        Assert.DoesNotContain("Windows/Main.cpp", cmake);
+        var plan = File.ReadAllText(PlanPath(fixture));
+        Assert.Contains("Executable", plan);
+        Assert.Contains("X11", plan);
+        Assert.Contains("SystemLibraries", plan);
+        Assert.Contains("Entry/Linux/Main.cpp", plan);
+        Assert.DoesNotContain("test.Windows", plan);
+        Assert.DoesNotContain("Windows/Main.cpp", plan);
     }
 
     [Fact]
@@ -154,6 +158,6 @@ public sealed class PlatformGenerationTests
         return rule;
     }
 
-    private static string CMakePath(GenerationFixture fixture, string configuration = "Debug") =>
-        Path.Combine(fixture.Root, "Artifacts", "Projects", "Test", "Linux", "x64", configuration, "CMakeLists.txt");
+    private static string PlanPath(GenerationFixture fixture, string configuration = "Debug", string platform = "Linux") =>
+        Path.Combine(fixture.Root, "Artifacts", "Projects", "Test", platform, "x64", configuration, "build-plan.json");
 }

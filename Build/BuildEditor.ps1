@@ -40,20 +40,9 @@ try
     $binary = "Artifacts/Bin/EditorEngine/$Platform/x64/$Configuration/libe.EditorEngine/libe.EditorEngine"
     if ($Platform -eq 'Windows')
     {
-        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-        $msbuild = $null
-        if (Test-Path -LiteralPath $vswhere)
-        {
-            $msbuild = & $vswhere -latest -prerelease -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild/Current/Bin/MSBuild.exe' | Select-Object -First 1
-        }
-
-        if (-not $msbuild)
-        {
-            $msbuild = (Get-Command 'MSBuild.exe' -ErrorAction Stop).Source
-        }
-
-        Invoke-Checked -Command $msbuild -Arguments @(
-            'libeEngine.sln', '-restore', '-m', "-p:Configuration=$Configuration", '-p:Platform=x64', '-verbosity:minimal'
+        Invoke-Checked -Command 'dotnet' -Arguments @(
+            'run', '--project', 'Source/Tools/BuildTool/BuildTool.csproj', '--',
+            'build', '--project', '.', '--target', 'EditorEngine', '--platform', 'Windows', '--configuration', $Configuration
         )
         $binary = Join-Path $engineRoot ($binary + '.exe')
         if ($SmokeTest)
@@ -77,14 +66,15 @@ try
         }
 
         $linuxRoot = $linuxRoot.Trim()
-        $cmakeSource = "Artifacts/Projects/EditorEngine/Linux/x64/$Configuration"
-        $cmakeBuild = "Artifacts/Obj/EditorEngine/Linux/x64/$Configuration/CMake"
-        Invoke-Checked -Command 'wsl' -Arguments @(
-            '--cd', $linuxRoot, '--exec', 'cmake', '-S', $cmakeSource, '-B', $cmakeBuild,
-            '-G', 'Unix Makefiles', "-DCMAKE_CXX_COMPILER=$LinuxCompiler"
+        $builder = "Artifacts/Bin/Tools/BuildTool/Linux/x64/$Configuration"
+        Invoke-Checked -Command 'dotnet' -Arguments @(
+            'publish', 'Source/Tools/BuildTool/BuildTool.csproj', '-r', 'linux-x64',
+            '--self-contained', '-c', $Configuration, '-o', $builder, '--nologo', '--verbosity', 'minimal'
         )
+        Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', 'chmod', '+x', "$builder/BuildTool")
         Invoke-Checked -Command 'wsl' -Arguments @(
-            '--cd', $linuxRoot, '--exec', 'cmake', '--build', $cmakeBuild, '--parallel', [string][Environment]::ProcessorCount
+            '--cd', $linuxRoot, '--exec', "$builder/BuildTool", 'build', '--project', '.',
+            '--target', 'EditorEngine', '--platform', 'Linux', '--configuration', $Configuration, '--compiler', $LinuxCompiler
         )
         if ($SmokeTest)
         {

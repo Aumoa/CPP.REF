@@ -70,7 +70,7 @@ internal sealed class GenerationFixture : IDisposable
         repositoryRoot = directory?.FullName
             ?? throw new InvalidOperationException("Cannot locate the repository from the test output directory.");
         testRoot = Path.Combine(repositoryRoot, "Artifacts", "Tests", "BuildTool");
-        Root = Path.Combine(testRoot, "project with spaces " + Guid.NewGuid().ToString("N"));
+        Root = Path.Combine(testRoot, "project with spaces 한글 " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
     }
 
@@ -171,7 +171,7 @@ internal sealed class GenerationFixture : IDisposable
             "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"),
             typeof(ModuleRules).Assembly.Location,
             "generate", "--project", manifestPath, "--target", target,
-        }.Concat(arguments))
+        }.Concat(arguments.Contains("--platform") ? Array.Empty<string>() : ["--platform", "Windows"]).Concat(arguments))
         {
             start.ArgumentList.Add(argument);
         }

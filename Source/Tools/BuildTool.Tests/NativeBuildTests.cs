@@ -1,0 +1,135 @@
+using BuildTool.Execution;
+using BuildTool.Installations;
+using BuildTool.ProjectModel;
+using BuildTool.Rules;
+using Xunit;
+
+namespace BuildTool.Tests;
+
+public sealed class NativeBuildTests
+{
+    [Fact]
+    public void ParsesEscapedMakeDependenciesAndMsvcJson()
+    {
+        Assert.Equal(new[]
+        {
+            "/tmp/a b.cpp",
+            "/tmp/c#d.h",
+            "/tmp/$value.h",
+            "/tmp/next.h"
+        },
+            DependencyFile.ReadMake("dependency_target: /tmp/a\\ b.cpp /tmp/c\\#d.h /tmp/$$value.h \\\n /tmp/next.h\n"));
+        Assert.Equal(new[]
+        {
+            "C:\\SDK\\a.h",
+            "C:\\Project with spaces\\b.h"
+        }, DependencyFile.ReadMsvc("""
+            {"Version":"1.2","Data":{"Includes":["C:\\SDK\\a.h","C:\\Project with spaces\\b.h"],"ImportedModules":[],"ImportedHeaderUnits":[]}}
+            """));
+        Assert.Throws<InvalidOperationException>(() => DependencyFile.ReadMake("broken"));
+        Assert.Throws<InvalidOperationException>(() => DependencyFile.ReadMsvc("""
+            {"Data":{"Includes":[],"ImportedModules":[{"Name":"std"}]}}
+            """));
+    }
+
+    [Fact]
+    public async Task CancellationTerminatesTheRunningNativeProcess()
+    {
+        var executable = OperatingSystem.IsWindows()
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe") : "/bin/sleep";
+        string[] arguments = OperatingSystem.IsWindows() ? ["/d", "/c", "ping -n 30 127.0.0.1 > nul"] : ["30"];
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        var command = new NativeCommand(executable, arguments, Path.GetTempPath(), new Dictionary<string, string>());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => command.RunAsync(cancellation.Token));
+    }
+
+    [Theory]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    public async Task DirectBuildTracksHeadersCommandsOutputsRemovalAndFailures(BuildConfiguration configuration)
+    {
+        using var fixture = new GenerationFixture();
+        var leafRule = fixture.Module("Leaf");
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Leaf\"],");
+        fixture.Module("Unused");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        var leaf = Path.GetDirectoryName(leafRule)!;
+        var header = Path.Combine(leaf, "Include", "Leaf.h");
+        var source = Path.Combine(leaf, "Private", "Leaf.cpp");
+        var extra = Path.Combine(leaf, "Private", "Nested", "Leaf.cpp");
+        Directory.CreateDirectory(Path.GetDirectoryName(extra)!);
+        File.WriteAllText(header, "#pragma once\nconstexpr int kValue = 1;\nint GetValue();\n");
+        File.WriteAllText(source, "#include <Leaf.h>\nint GetValue()\n{\n    return kValue;\n}\n");
+        File.WriteAllText(extra, "int OtherValue()\n{\n    return 7;\n}\n");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"),
+            "#include <Leaf.h>\nint main()\n{\n    return GetValue() == kValue ? 0 : 1;\n}\n");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var manifest = Path.Combine(fixture.Root, "libe.project.json");
+        async Task<BuildResult> Build(string operation = "build", string? module = null)
+        {
+            var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, "x64");
+            return await NativeBuilder.ExecuteAsync(project, configuration, operation, "default", module, 2, CancellationToken.None);
+        }
+
+        var concurrent = await Task.WhenAll(Build(), Build());
+        Assert.Equal(3, concurrent.Sum(result => result.Compiled));
+        Assert.Equal(1, concurrent.Sum(result => result.Archived));
+        Assert.Equal(1, concurrent.Sum(result => result.Linked));
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+        var partition = Path.Combine("Test", platform, "x64", configuration.ToString());
+        var binaries = Path.Combine(fixture.Root, "Artifacts", "Bin", partition);
+        Assert.False(Directory.Exists(Path.Combine(binaries, "test.Unused")));
+        var executable = Path.Combine(binaries, "test.Entry", "test.Entry" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        await new NativeCommand(executable, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+
+        Assert.Equal(new BuildResult(0, 0, 0), await Build(module: "test.Leaf"));
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+        var timestamp = File.GetLastWriteTimeUtc(header);
+        File.WriteAllText(header, File.ReadAllText(header).Replace("kValue = 1", "kValue = 2"));
+        File.SetLastWriteTimeUtc(header, timestamp);
+        Assert.Equal(new BuildResult(2, 1, 1), await Build());
+        File.AppendAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Unused", "Include", "Unused.h"), "// unrelated content\n");
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+
+        File.WriteAllText(leafRule, File.ReadAllText(leafRule).Replace("Role = ModuleRole.Runtime,", "Role = ModuleRole.Runtime,\n        PrivateDefinitions = [\"CHANGED_FLAG\"],"));
+        Assert.Equal(2, (await Build()).Compiled);
+
+        var objectRoot = Path.Combine(fixture.Root, "Artifacts", "Obj", partition);
+        var objectExtension = OperatingSystem.IsWindows() ? "*.obj" : "*.o";
+        var objects = Directory.GetFiles(Path.Combine(objectRoot, "test.Leaf"), objectExtension, SearchOption.AllDirectories);
+        Assert.Equal(2, objects.Length);
+        Assert.NotEqual(Path.GetFileName(objects[0]), Path.GetFileName(objects[1]));
+        File.WriteAllText(objects[0], "corrupt object");
+        Assert.Equal(1, (await Build()).Compiled);
+
+        var original = File.ReadAllText(source);
+        File.WriteAllText(source, "invalid C++ !!!");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Build());
+        File.WriteAllText(source, original);
+        Assert.Equal(1, (await Build()).Compiled);
+
+        File.Delete(extra);
+        await Build();
+        var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
+        var archive = Path.Combine(binaries, "test.Leaf", installation.BinaryName("test.Leaf", false));
+        var list = new NativeCommand(installation.Tools[1], OperatingSystem.IsWindows() ? ["/NOLOGO", "/LIST", archive] : ["t", archive],
+            fixture.Root, installation.Environment);
+        var members = (await list.RunAsync(CancellationToken.None)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Single(members);
+
+        File.Delete(executable);
+        Assert.Equal(new BuildResult(0, 0, 1), await Build());
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+        var state = Directory.GetFiles(Path.Combine(objectRoot, "test.Entry"), "*.state.json", SearchOption.AllDirectories).Single();
+        File.WriteAllText(state, "{}");
+        Assert.Equal(1, (await Build()).Compiled);
+
+        Assert.Equal(new BuildResult(0, 0, 0), await Build("clean"));
+        Assert.False(Directory.Exists(binaries));
+        Assert.False(Directory.Exists(objectRoot));
+        Assert.Equal(new BuildResult(1, 1, 0), await Build(module: "test.Leaf"));
+        Assert.False(File.Exists(executable));
+        Assert.Equal(new BuildResult(2, 1, 1), await Build("rebuild"));
+    }
+}

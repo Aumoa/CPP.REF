@@ -1,0 +1,64 @@
+# Direct native builds
+
+BuildTool evaluates authored module/target rules and directly executes C++ compilers, archivers, and linkers. IDE files and diagnostic plans are outputs, never inputs to native execution.
+
+```text
+Rules -> immutable evaluated project
+          |-> Visual Studio Makefile projects / diagnostic plans
+          +-> NativeBuilder -> Installation -> compiler / archiver / linker
+                    |
+                    +-> ActionCache + compiler-reported dependencies
+```
+
+## Commands and host selection
+
+```sh
+# From the owning project root; Linux commands run inside Linux/WSL.
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project . --target EditorEngine --configuration Debug
+# For a published tool:
+BuildTool build --project /path/to/libe.project.json --target EditorEngine --platform Linux --compiler clang --jobs 8
+BuildTool build --project . --target EditorEngine --module libe.Core
+BuildTool rebuild --project . --target EditorEngine --configuration Release
+BuildTool clean --project . --target EditorEngine --configuration Debug
+```
+
+Platform defaults to the host OS. Only matching Windows/Linux x64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
+
+`--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry closure. A clean removes the entire target/platform/architecture/configuration output partition; module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Debug and Release outputs and state are independent. Compiler selection within a configuration uses the same output paths; changing installation invalidates actions instead of creating separate compiler-specific products.
+
+## Installations
+
+Installation owns discovery, compiler identity, environment, command construction, output naming, system link inputs, and compiler dependency parsing. NativeBuilder owns scheduling, outputs and cache decisions. Extending a platform should not put compiler switches into rule evaluation or the process scheduler.
+
+- VisualStudioInstallation uses vswhere (including prerelease installations) and the selected installation's default MSVC toolset. It requires MSVC 14.50+ and discovers the newest complete x64 Windows SDK through the registered SDK root. It directly invokes cl.exe, lib.exe and link.exe, with toolset/SDK include and library directories. It uses fixed C++23 mode: /std:c++23 on 14.52+, /std:c++23preview on older supported toolsets. Windows definitions include UNICODE/_UNICODE; Debug uses /MDd /Od, Release /MD /O2. /Z7 embeds object debug data without a shared compiler PDB, and the final linker writes a PDB.
+- UnixInstallation shares Linux driver, depfile and ar conventions. GccInstallation and LinuxClangInstallation identify concrete compiler families. Discovery verifies the target triple and asks the driver for system includes and subordinate tools. The compiler driver performs final linking so its runtime/startup objects are selected correctly. Debug uses -O0, Release -O2, with -std=c++23 and debug information. X11 is a normal -lX11 dependency.
+
+Commands use argument lists and response files, without shell concatenation. A controlled inherited environment supplies process essentials, locale/time and PATH; Installation adds its explicit toolchain environment. Ambient CL/INCLUDE/LIB/CPATH-style overrides are not inherited. The effective environment participates in the action signature. Errors include tool diagnostics and a nonzero CLI result. Ctrl+C cancels rules and execution, terminates running compiler process trees, and returns 130.
+
+## Execution and outputs
+
+All selected translation units compile with bounded parallelism (`--jobs`, default host processor count). Independent archives are then created in parallel, followed by one product link. This first executor uses these three phases; it does not overlap archive/link work with unfinished compilation phases. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
+
+Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each actual build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. A module-only build writes the selected subset. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
+
+BuildTool serializes build/rebuild/clean requests sharing an output partition through a cancellable cross-process file lock. Other configurations and targets use distinct outputs. Windows solution builds enable only the selected entry native project by default; other native projects remain individually buildable. Native ProjectReferences are for browsing and do not trigger duplicate builds. MSBuild may build authored C# tools and dispatch NMake actions; it never schedules native source compilation. No CMake/Make/Ninja executor is involved.
+
+Executable products link all selected archives and system libraries. Linux groups archives to resolve static dependency ordering. LinkWholeArchive applies full inclusion only to flagged libraries: /WHOLEARCHIVE on Windows, scoped --whole-archive/--no-whole-archive on Linux. Launch retains its native entry functions while standard CRT startup remains intact.
+
+## Incremental state
+
+MSVC /sourceDependencies JSON and GCC/Clang -MD depfiles report the files used by preprocessing, including system headers. BuildTool does not attempt to parse C++ include syntax or infer conditional compilation independently.
+
+An action is current only when its command/environment/toolchain signature matches, required input membership remains valid, and SHA-256 hashes of its recorded inputs and outputs match. This detects changed content even when size and modification time are preserved, as well as deleted headers, missing/corrupt objects, changed flags, tool replacements and missing binaries. Compiler binaries and discovered supporting tools are hashed. Link inputs include explicit archives and discovered CRT/system libraries; arbitrary linker scripts and transitive loader dependencies are not a fully hermetic toolchain snapshot yet.
+
+Include-search file membership is fingerprinted conservatively across selected include directories, source directories, the Source tree and system includes. Adding/removing files can invalidate more compilations than strictly needed, avoiding stale results when a newly added header shadows a previously resolved one. Known dependency content changes only invalidate consumers. This favors correctness over minimum invalidation; directory scanning and repeated content hashing can be optimized later. Symlinked include trees and toolchain updates should be followed by rebuild until their complete search/loader state is modeled.
+
+Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
+
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, generated-header task graph, shared-library pipeline, remote cache/execution, packaging or cross-project engine resolution. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple toolchain installation classes will be added with macOS/iOS execution support.
+
+## Validation
+
+C# NativeBuildTests use the installed host toolchain to build and run a small real executable in a path containing spaces and Korean characters for Debug and Release. They check no-op builds, same-timestamp header changes, private flags, object collisions/corruption, failure recovery, removed archive members, missing outputs, corrupt state, module builds, concurrent requests, process cancellation and clean/rebuild. Generation/Roslyn tests remain separate from GUI checks. BuildEditor.ps1 -SmokeTest validates the actual Windows/Linux editor window through EditorSmokeTest.
+
+Dependency format references: [MSVC /sourceDependencies](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies), [GCC preprocessor dependency options](https://gcc.gnu.org/onlinedocs/gcc/Preprocessor-Options.html).
