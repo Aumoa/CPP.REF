@@ -8,7 +8,7 @@
 ## Repository Structure and Build Policy
 
 - The repository root is the engine root. Use `Source/` directly; do not add an `Engine/Source/` wrapper.
-- `Source/Runtime/<Module>/` contains C++ runtime modules. Put public headers in `Include/libe/<Module>/`, implementation files and internal headers in `Private/`, and focused module tests in `Tests/`.
+- `Source/Runtime/<Module>/` contains C++ runtime modules. Put public headers in `Include/`, implementation files and internal headers in `Private/`, and focused module tests in `Tests/`. Do not add a `libe/<Module>/` wrapper beneath `Include/`; include headers relative to the module include root, such as `<Object.h>`. Organize subsystem subdirectories only as needed.
 - `Source/Tools/<Tool>/` contains development tools, including BuildTool and the future HeaderTool. Tools may use C# or C++.
 - `Source/Editor/` is reserved for editor source. Do not create placeholder projects or empty directories before they are needed.
 - `ThirdParty/` holds external dependency definitions, patches, licenses, and deliberately vendored source. Download caches and compiled dependencies belong under `Artifacts/`.
@@ -60,6 +60,16 @@
 - Record engine version requirements in the game definition. Resolve machine-specific engine paths through command-line options or untracked local configuration, rather than committed absolute paths.
 - Interpret relative paths in a definition relative to the file containing that definition, not the process working directory.
 - Support the same project model for sample games and external games. The detailed manifest schema and source-engine versus packaged-engine resolution remain to be designed.
+
+## C++ Baseline and Managed Object Root
+
+- Use ISO C++23 for project-owned native code targeting Windows, Android, macOS, Linux, and iOS. Select the corresponding compiler mode explicitly; do not use a moving latest-standard mode.
+- Keep shared runtime code portable. Check C++23 library feature availability against each target toolchain before use; selecting C++23 does not by itself establish platform support.
+- `libe::Object` in `Source/Runtime/Core/Include/Object.h` is the native root of every engine-managed class. Managed here refers to the engine object/bindings model, not C++/CLI.
+- Object is a hand-maintained bootstrap exception: it must compile without `Object.generated.h` or any generated header/body. Future HeaderTool and binding registration must recognize this root explicitly rather than requiring generated declarations in it.
+- Preserve Object identity by deleting copy and move construction and assignment. Keep its constructor protected and its destructor virtual and noexcept.
+- The current Object only establishes the root type. Reflection, factories, native reference ownership, and C# GC-handle integration require their own implementations; do not expose placeholder APIs that pretend those systems exist.
+- Until native BuildTool execution exists, the local Core IDE project may build a static library directly through MSBuild. Its authored source membership and compiler settings are in `Build/Bootstrap/Core.props`; the untracked `.vcxproj` imports them. This temporary bootstrap does not establish final binary layout or replace the planned module rules.
 
 ## C++ Naming Conventions
 
