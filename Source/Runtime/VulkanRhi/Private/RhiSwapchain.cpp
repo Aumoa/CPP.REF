@@ -22,49 +22,49 @@ namespace libe
 
     struct RhiSwapchain::State
     {
-        RhiDevice::State* m_device = nullptr;
-        VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
-        VkCommandPool m_pool = VK_NULL_HANDLE;
-        VkCommandBuffer m_commands = VK_NULL_HANDLE;
-        VkSemaphore m_acquired = VK_NULL_HANDLE;
-        VkFence m_fence = VK_NULL_HANDLE;
-        std::vector<VkImage> m_images;
-        std::vector<VkSemaphore> m_finished;
-        std::vector<bool> m_initialized;
-        uint32_t m_width = 0;
-        uint32_t m_height = 0;
-        bool m_needsRecreate = false;
+        RhiDevice::State* Device = nullptr;
+        VkSwapchainKHR Swapchain = VK_NULL_HANDLE;
+        VkCommandPool Pool = VK_NULL_HANDLE;
+        VkCommandBuffer Commands = VK_NULL_HANDLE;
+        VkSemaphore Acquired = VK_NULL_HANDLE;
+        VkFence Fence = VK_NULL_HANDLE;
+        std::vector<VkImage> Images;
+        std::vector<VkSemaphore> Finished;
+        std::vector<bool> Initialized;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool NeedsRecreate = false;
 
         void DestroySwapchain() noexcept
         {
-            for (auto semaphore : m_finished)
+            for (auto semaphore : Finished)
             {
-                vkDestroySemaphore(m_device->m_device, semaphore, nullptr);
+                vkDestroySemaphore(Device->Device, semaphore, nullptr);
             }
 
-            m_finished.clear();
-            m_images.clear();
-            m_initialized.clear();
-            if (m_swapchain != VK_NULL_HANDLE)
+            Finished.clear();
+            Images.clear();
+            Initialized.clear();
+            if (Swapchain != VK_NULL_HANDLE)
             {
-                vkDestroySwapchainKHR(m_device->m_device, m_swapchain, nullptr);
-                m_swapchain = VK_NULL_HANDLE;
+                vkDestroySwapchainKHR(Device->Device, Swapchain, nullptr);
+                Swapchain = VK_NULL_HANDLE;
             }
         }
 
         ~State() noexcept
         {
-            vkDeviceWaitIdle(m_device->m_device);
+            vkDeviceWaitIdle(Device->Device);
             DestroySwapchain();
-            vkDestroyFence(m_device->m_device, m_fence, nullptr);
-            vkDestroySemaphore(m_device->m_device, m_acquired, nullptr);
-            vkDestroyCommandPool(m_device->m_device, m_pool, nullptr);
+            vkDestroyFence(Device->Device, Fence, nullptr);
+            vkDestroySemaphore(Device->Device, Acquired, nullptr);
+            vkDestroyCommandPool(Device->Device, Pool, nullptr);
         }
 
         bool Recreate(uint32_t width, uint32_t height)
         {
             VkSurfaceCapabilitiesKHR capabilities;
-            Check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(m_device->m_physicalDevice, m_device->m_surface,
+            Check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(Device->PhysicalDevice, Device->Surface,
                 &capabilities), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
             if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0)
             {
@@ -88,10 +88,10 @@ namespace libe
             VkResult result;
             do
             {
-                Check(vkGetPhysicalDeviceSurfaceFormatsKHR(m_device->m_physicalDevice, m_device->m_surface,
+                Check(vkGetPhysicalDeviceSurfaceFormatsKHR(Device->PhysicalDevice, Device->Surface,
                     &count, nullptr), "Get surface format count");
                 formats.resize(count);
-                result = vkGetPhysicalDeviceSurfaceFormatsKHR(m_device->m_physicalDevice, m_device->m_surface,
+                result = vkGetPhysicalDeviceSurfaceFormatsKHR(Device->PhysicalDevice, Device->Surface,
                     &count, formats.data());
             }
             while (result == VK_INCOMPLETE);
@@ -141,13 +141,13 @@ namespace libe
                 }
             }
 
-            Check(vkDeviceWaitIdle(m_device->m_device), "Wait before swapchain recreation");
+            Check(vkDeviceWaitIdle(Device->Device), "Wait before swapchain recreation");
             DestroySwapchain();
             VkSwapchainCreateInfoKHR desc
             {
             };
             desc.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-            desc.surface = m_device->m_surface;
+            desc.surface = Device->Surface;
             desc.minImageCount = images;
             desc.imageFormat = format.format;
             desc.imageColorSpace = format.colorSpace;
@@ -159,30 +159,30 @@ namespace libe
             desc.compositeAlpha = alpha;
             desc.presentMode = VK_PRESENT_MODE_FIFO_KHR;
             desc.clipped = VK_TRUE;
-            Check(vkCreateSwapchainKHR(m_device->m_device, &desc, nullptr, &m_swapchain), "vkCreateSwapchainKHR");
+            Check(vkCreateSwapchainKHR(Device->Device, &desc, nullptr, &Swapchain), "vkCreateSwapchainKHR");
             do
             {
-                Check(vkGetSwapchainImagesKHR(m_device->m_device, m_swapchain, &count, nullptr), "Get swapchain image count");
-                m_images.resize(count);
-                result = vkGetSwapchainImagesKHR(m_device->m_device, m_swapchain, &count, m_images.data());
+                Check(vkGetSwapchainImagesKHR(Device->Device, Swapchain, &count, nullptr), "Get swapchain image count");
+                Images.resize(count);
+                result = vkGetSwapchainImagesKHR(Device->Device, Swapchain, &count, Images.data());
             }
             while (result == VK_INCOMPLETE);
             Check(result, "vkGetSwapchainImagesKHR");
-            m_images.resize(count);
-            m_initialized.assign(count, false);
-            m_finished.assign(count, VK_NULL_HANDLE);
+            Images.resize(count);
+            Initialized.assign(count, false);
+            Finished.assign(count, VK_NULL_HANDLE);
             VkSemaphoreCreateInfo semaphore
             {
             };
             semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            for (auto& finished : m_finished)
+            for (auto& finished : Finished)
             {
-                Check(vkCreateSemaphore(m_device->m_device, &semaphore, nullptr, &finished), "Create per-image present semaphore");
+                Check(vkCreateSemaphore(Device->Device, &semaphore, nullptr, &finished), "Create per-image present semaphore");
             }
 
-            m_width = width;
-            m_height = height;
-            m_needsRecreate = false;
+            Width = width;
+            Height = height;
+            NeedsRecreate = false;
             return true;
         }
     };
@@ -192,39 +192,39 @@ namespace libe
 
     void RhiSwapchain::Initialize(RhiDevice& device)
     {
-        if (m_state || !device.IsInitialized() || device.m_state->m_surface == VK_NULL_HANDLE)
+        if (m_state || !device.IsInitialized() || device.m_state->Surface == VK_NULL_HANDLE)
         {
             throw std::logic_error("A fresh swapchain and a window-backed device are required.");
         }
 
         auto state = std::make_unique<State>();
-        state->m_device = device.m_state.get();
+        state->Device = device.m_state.get();
         VkCommandPoolCreateInfo pool
         {
         };
         pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        pool.queueFamilyIndex = state->m_device->m_graphicsFamily;
-        Check(vkCreateCommandPool(state->m_device->m_device, &pool, nullptr, &state->m_pool), "vkCreateCommandPool");
+        pool.queueFamilyIndex = state->Device->GraphicsFamily;
+        Check(vkCreateCommandPool(state->Device->Device, &pool, nullptr, &state->Pool), "vkCreateCommandPool");
         VkCommandBufferAllocateInfo commands
         {
         };
         commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        commands.commandPool = state->m_pool;
+        commands.commandPool = state->Pool;
         commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         commands.commandBufferCount = 1;
-        Check(vkAllocateCommandBuffers(state->m_device->m_device, &commands, &state->m_commands), "vkAllocateCommandBuffers");
+        Check(vkAllocateCommandBuffers(state->Device->Device, &commands, &state->Commands), "vkAllocateCommandBuffers");
         VkSemaphoreCreateInfo semaphore
         {
         };
         semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        Check(vkCreateSemaphore(state->m_device->m_device, &semaphore, nullptr, &state->m_acquired), "Create acquire semaphore");
+        Check(vkCreateSemaphore(state->Device->Device, &semaphore, nullptr, &state->Acquired), "Create acquire semaphore");
         VkFenceCreateInfo fence
         {
         };
         fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        Check(vkCreateFence(state->m_device->m_device, &fence, nullptr, &state->m_fence), "vkCreateFence");
+        Check(vkCreateFence(state->Device->Device, &fence, nullptr, &state->Fence), "vkCreateFence");
         m_state = std::move(state);
     }
 
@@ -241,10 +241,10 @@ namespace libe
         }
 
         auto& state = *m_state;
-        const auto device = state.m_device->m_device;
+        const auto device = state.Device->Device;
         for (int attempt = 0; attempt < 3; ++attempt)
         {
-            if (state.m_swapchain == VK_NULL_HANDLE || state.m_needsRecreate || state.m_width != width || state.m_height != height)
+            if (state.Swapchain == VK_NULL_HANDLE || state.NeedsRecreate || state.Width != width || state.Height != height)
             {
                 if (!state.Recreate(width, height))
                 {
@@ -252,13 +252,13 @@ namespace libe
                 }
             }
 
-            Check(vkWaitForFences(device, 1, &state.m_fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
+            Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
             uint32_t index = 0;
-            const auto acquired = vkAcquireNextImageKHR(device, state.m_swapchain, std::numeric_limits<uint64_t>::max(),
-                state.m_acquired, VK_NULL_HANDLE, &index);
+            const auto acquired = vkAcquireNextImageKHR(device, state.Swapchain, std::numeric_limits<uint64_t>::max(),
+                state.Acquired, VK_NULL_HANDLE, &index);
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
             {
-                state.m_needsRecreate = true;
+                state.NeedsRecreate = true;
                 continue;
             }
 
@@ -267,28 +267,28 @@ namespace libe
                 Check(acquired, "vkAcquireNextImageKHR");
             }
 
-            Check(vkResetCommandBuffer(state.m_commands, 0), "vkResetCommandBuffer");
+            Check(vkResetCommandBuffer(state.Commands, 0), "vkResetCommandBuffer");
             VkCommandBufferBeginInfo begin
             {
             };
             begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            Check(vkBeginCommandBuffer(state.m_commands, &begin), "vkBeginCommandBuffer");
+            Check(vkBeginCommandBuffer(state.Commands, &begin), "vkBeginCommandBuffer");
             VkImageMemoryBarrier barrier
             {
             };
             barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.oldLayout = state.m_initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
+            barrier.oldLayout = state.Initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
             barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            barrier.image = state.m_images[index];
+            barrier.image = state.Images[index];
             barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             barrier.subresourceRange.levelCount = 1;
             barrier.subresourceRange.layerCount = 1;
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
-            vkCmdPipelineBarrier(state.m_commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             const VkClearColorValue color
             {
@@ -297,41 +297,41 @@ namespace libe
                     clearColor[0], clearColor[1], clearColor[2], clearColor[3],
                 },
             };
-            vkCmdClearColorImage(state.m_commands, state.m_images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            vkCmdClearColorImage(state.Commands, state.Images[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 &color, 1, &barrier.subresourceRange);
             barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             barrier.dstAccessMask = 0;
-            vkCmdPipelineBarrier(state.m_commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+            vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            Check(vkEndCommandBuffer(state.m_commands), "vkEndCommandBuffer");
-            Check(vkResetFences(device, 1, &state.m_fence), "vkResetFences");
+            Check(vkEndCommandBuffer(state.Commands), "vkEndCommandBuffer");
+            Check(vkResetFences(device, 1, &state.Fence), "vkResetFences");
             const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
             VkSubmitInfo submit
             {
             };
             submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
             submit.waitSemaphoreCount = 1;
-            submit.pWaitSemaphores = &state.m_acquired;
+            submit.pWaitSemaphores = &state.Acquired;
             submit.pWaitDstStageMask = &waitStage;
             submit.commandBufferCount = 1;
-            submit.pCommandBuffers = &state.m_commands;
+            submit.pCommandBuffers = &state.Commands;
             submit.signalSemaphoreCount = 1;
-            submit.pSignalSemaphores = &state.m_finished[index];
-            Check(vkQueueSubmit(state.m_device->m_graphicsQueue, 1, &submit, state.m_fence), "vkQueueSubmit");
-            state.m_initialized[index] = true;
+            submit.pSignalSemaphores = &state.Finished[index];
+            Check(vkQueueSubmit(state.Device->GraphicsQueue, 1, &submit, state.Fence), "vkQueueSubmit");
+            state.Initialized[index] = true;
             VkPresentInfoKHR present
             {
             };
             present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
             present.waitSemaphoreCount = 1;
-            present.pWaitSemaphores = &state.m_finished[index];
+            present.pWaitSemaphores = &state.Finished[index];
             present.swapchainCount = 1;
-            present.pSwapchains = &state.m_swapchain;
+            present.pSwapchains = &state.Swapchain;
             present.pImageIndices = &index;
-            const auto result = vkQueuePresentKHR(state.m_device->m_graphicsQueue, &present);
-            state.m_needsRecreate = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
+            const auto result = vkQueuePresentKHR(state.Device->GraphicsQueue, &present);
+            state.NeedsRecreate = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
             if (result == VK_ERROR_OUT_OF_DATE_KHR)
             {
                 continue;

@@ -92,7 +92,7 @@ public sealed class RhiTests(ITestOutputHelper output)
                         device.Initialize();
                         Require(device.IsInitialized());
                         const auto& info = device.GetInfo();
-                        Require(!info.m_adapterName.empty());
+                        Require(!info.AdapterName.empty());
                         rejectedSwapchain = false;
                         try
                         {
@@ -105,11 +105,11 @@ public sealed class RhiTests(ITestOutputHelper output)
 
                         Require(rejectedSwapchain); // A headless device has no presentation surface.
             #if defined(_WIN32)
-                        Require(info.m_api == libe::GraphicsApi::Direct3D12);
+                        Require(info.Api == libe::GraphicsApi::Direct3D12);
             #else
-                        Require(info.m_api == libe::GraphicsApi::Vulkan);
+                        Require(info.Api == libe::GraphicsApi::Vulkan);
             #endif
-                        std::cout << info.m_adapterName << "; software=" << info.m_isSoftwareAdapter << '\n';
+                        std::cout << info.AdapterName << "; software=" << info.IsSoftwareAdapter << '\n';
                         bool rejected = false;
                         try
                         {

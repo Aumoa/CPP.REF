@@ -14,9 +14,9 @@ namespace libe
 
     struct RhiDeviceInfo
     {
-        GraphicsApi m_api = GraphicsApi::Direct3D12;
-        std::string m_adapterName;
-        bool m_isSoftwareAdapter = false;
+        GraphicsApi Api = GraphicsApi::Direct3D12;
+        std::string AdapterName;
+        bool IsSoftwareAdapter = false;
     };
 
     // One backend supplies device construction through link-time selection.

@@ -5,7 +5,7 @@ namespace libe
     WindowDesc GetApplicationWindowDesc()
     {
         WindowDesc desc;
-        desc.m_title = "libeEngine Editor";
+        desc.Title = "libeEngine Editor";
         return desc;
     }
 }

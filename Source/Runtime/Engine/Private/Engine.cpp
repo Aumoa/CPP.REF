@@ -34,9 +34,9 @@ namespace libe
         // A size-dependent diagnostic color distinguishes fresh output from compositor scaling.
         const std::array<float, 4> color
         {
-            0.0f, surface.m_width < 1000 ? 1.0f : 0.0f, 1.0f, 1.0f,
+            0.0f, surface.Width < 1000 ? 1.0f : 0.0f, 1.0f, 1.0f,
         };
-        m_swapchain.ClearAndPresent(surface.m_width, surface.m_height, color);
+        m_swapchain.ClearAndPresent(surface.Width, surface.Height, color);
         return true;
     }
 

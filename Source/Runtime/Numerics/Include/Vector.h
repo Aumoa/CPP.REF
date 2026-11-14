@@ -12,19 +12,19 @@ namespace libe
         requires (N > 0)
     struct Vector
     {
-        std::array<T, N> m_values = std::array<T, N>();
+        std::array<T, N> Values = std::array<T, N>();
 
         constexpr Vector() noexcept = default;
 
         explicit constexpr Vector(T scalar) noexcept
         {
-            m_values.fill(scalar);
+            Values.fill(scalar);
         }
 
         template<class... Elements>
             requires (sizeof...(Elements) == N && N > 1 && (std::convertible_to<Elements, T> && ...))
         constexpr Vector(Elements... elements) noexcept
-            : m_values
+            : Values
             {
                 static_cast<T>(elements)...
             }
@@ -33,12 +33,12 @@ namespace libe
 
         constexpr T& operator[](std::size_t index) noexcept
         {
-            return m_values[index];
+            return Values[index];
         }
 
         constexpr const T& operator[](std::size_t index) const noexcept
         {
-            return m_values[index];
+            return Values[index];
         }
 
         constexpr bool operator==(const Vector&) const noexcept = default;
@@ -52,7 +52,7 @@ namespace libe
         {
             for (std::size_t index = 0; index < N; ++index)
             {
-                m_values[index] += other[index];
+                Values[index] += other[index];
             }
 
             return *this;
@@ -62,7 +62,7 @@ namespace libe
         {
             for (std::size_t index = 0; index < N; ++index)
             {
-                m_values[index] -= other[index];
+                Values[index] -= other[index];
             }
 
             return *this;
@@ -70,7 +70,7 @@ namespace libe
 
         constexpr Vector& operator*=(T scalar) noexcept
         {
-            for (T& value : m_values)
+            for (T& value : Values)
             {
                 value *= scalar;
             }
@@ -85,7 +85,7 @@ namespace libe
                 throw std::domain_error("Cannot divide a vector by zero.");
             }
 
-            for (T& value : m_values)
+            for (T& value : Values)
             {
                 value /= scalar;
             }
@@ -157,7 +157,7 @@ namespace libe
         {
             // hypot avoids overflow/underflow while accumulating the norm.
             T length = 0;
-            for (T value : m_values)
+            for (T value : Values)
             {
                 length = std::hypot(length, value);
             }
@@ -180,7 +180,7 @@ namespace libe
         {
             for (std::size_t index = 0; index < N; ++index)
             {
-                if (!(std::abs(m_values[index] - other[index]) <= epsilon))
+                if (!(std::abs(Values[index] - other[index]) <= epsilon))
                 {
                     return false;
                 }

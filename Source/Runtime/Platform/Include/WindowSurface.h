@@ -15,10 +15,10 @@ namespace libe
     // Zero extent means that presentation must be suspended (for example while minimized).
     struct WindowSurface
     {
-        WindowSystem m_system = WindowSystem::Unknown;
-        void* m_display = nullptr;
-        uintptr_t m_window = 0;
-        uint32_t m_width = 0;
-        uint32_t m_height = 0;
+        WindowSystem System = WindowSystem::Unknown;
+        void* DisplayHandle = nullptr;
+        uintptr_t WindowHandle = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
     };
 }

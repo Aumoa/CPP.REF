@@ -42,14 +42,14 @@ namespace libe
 
     struct PlatformApplication::State
     {
-        HWND m_window = nullptr;
-        bool m_isClosing = false;
+        HWND WindowHandle = nullptr;
+        bool IsClosing = false;
 
         ~State() noexcept
         {
-            if (m_window != nullptr)
+            if (WindowHandle != nullptr)
             {
-                ::DestroyWindow(m_window);
+                ::DestroyWindow(WindowHandle);
             }
         }
 
@@ -71,14 +71,14 @@ namespace libe
 
                 if (message == WM_CLOSE)
                 {
-                    state->m_isClosing = true;
+                    state->IsClosing = true;
                     return 0;
                 }
 
                 if (message == WM_NCDESTROY)
                 {
-                    state->m_window = nullptr;
-                    state->m_isClosing = true;
+                    state->WindowHandle = nullptr;
+                    state->IsClosing = true;
                     SetWindowLongPtrW(window, GWLP_USERDATA, 0);
                 }
             }
@@ -97,13 +97,13 @@ namespace libe
             throw std::logic_error("A window already exists.");
         }
 
-        if (desc.m_width == 0 || desc.m_height == 0 || desc.m_width > 16384 || desc.m_height > 16384 ||
-            desc.m_title.find('\0') != std::string::npos)
+        if (desc.Width == 0 || desc.Height == 0 || desc.Width > 16384 || desc.Height > 16384 ||
+            desc.Title.find('\0') != std::string::npos)
         {
             throw std::invalid_argument("Invalid window description.");
         }
 
-        const auto title = ToWide(desc.m_title);
+        const auto title = ToWide(desc.Title);
         const auto instance = GetModuleHandleW(nullptr);
         WNDCLASSEXW windowClass =
         {
@@ -123,8 +123,8 @@ namespace libe
         {
             0,
             0,
-            static_cast<LONG>(desc.m_width),
-            static_cast<LONG>(desc.m_height),
+            static_cast<LONG>(desc.Width),
+            static_cast<LONG>(desc.Height),
         };
         if (!AdjustWindowRectEx(&rectangle, WS_OVERLAPPEDWINDOW, FALSE, 0))
         {
@@ -132,15 +132,15 @@ namespace libe
         }
 
         auto state = std::make_unique<State>();
-        state->m_window = CreateWindowExW(0, kWindowClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
+        state->WindowHandle = CreateWindowExW(0, kWindowClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT, CW_USEDEFAULT, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
             nullptr, nullptr, instance, state.get());
-        if (state->m_window == nullptr)
+        if (state->WindowHandle == nullptr)
         {
             ThrowWindowsError("CreateWindowExW");
         }
 
-        ShowWindow(state->m_window, SW_SHOW);
+        ShowWindow(state->WindowHandle, SW_SHOW);
         m_state = std::move(state);
     }
 
@@ -151,30 +151,30 @@ namespace libe
 
     WindowSurface PlatformApplication::GetWindowSurface() const
     {
-        if (!m_state || m_state->m_window == nullptr)
+        if (!m_state || m_state->WindowHandle == nullptr)
         {
             throw std::logic_error("No window exists.");
         }
 
         RECT rectangle;
-        if (!GetClientRect(m_state->m_window, &rectangle))
+        if (!GetClientRect(m_state->WindowHandle, &rectangle))
         {
             ThrowWindowsError("GetClientRect");
         }
 
-        const bool visible = !IsIconic(m_state->m_window);
+        const bool visible = !IsIconic(m_state->WindowHandle);
         return WindowSurface
         {
-            .m_system = WindowSystem::Win32,
-            .m_window = reinterpret_cast<uintptr_t>(m_state->m_window),
-            .m_width = visible ? static_cast<uint32_t>(rectangle.right - rectangle.left) : 0,
-            .m_height = visible ? static_cast<uint32_t>(rectangle.bottom - rectangle.top) : 0,
+            .System = WindowSystem::Win32,
+            .WindowHandle = reinterpret_cast<uintptr_t>(m_state->WindowHandle),
+            .Width = visible ? static_cast<uint32_t>(rectangle.right - rectangle.left) : 0,
+            .Height = visible ? static_cast<uint32_t>(rectangle.bottom - rectangle.top) : 0,
         };
     }
 
     bool PlatformApplication::PollEvents()
     {
-        if (!m_state || m_state->m_isClosing)
+        if (!m_state || m_state->IsClosing)
         {
             return false;
         }
@@ -186,7 +186,7 @@ namespace libe
         {
             if (message.message == WM_QUIT)
             {
-                m_state->m_isClosing = true;
+                m_state->IsClosing = true;
                 break;
             }
 
@@ -194,12 +194,12 @@ namespace libe
             DispatchMessageW(&message);
         }
 
-        return !m_state->m_isClosing;
+        return !m_state->IsClosing;
     }
 
     bool PlatformApplication::WaitForEvents()
     {
-        if (!m_state || m_state->m_isClosing)
+        if (!m_state || m_state->IsClosing)
         {
             return false;
         }

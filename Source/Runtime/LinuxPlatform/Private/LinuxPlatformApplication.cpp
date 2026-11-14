@@ -13,22 +13,22 @@ namespace libe
 {
     struct PlatformApplication::State
     {
-        Display* m_display = nullptr;
-        Window m_window = 0;
-        Atom m_protocols = 0;
-        Atom m_deleteWindow = 0;
-        bool m_isClosing = false;
+        Display* DisplayHandle = nullptr;
+        Window WindowHandle = 0;
+        Atom Protocols = 0;
+        Atom DeleteWindow = 0;
+        bool IsClosing = false;
 
         ~State() noexcept
         {
-            if (m_display != nullptr)
+            if (DisplayHandle != nullptr)
             {
-                if (m_window != 0)
+                if (WindowHandle != 0)
                 {
-                    XDestroyWindow(m_display, m_window);
+                    XDestroyWindow(DisplayHandle, WindowHandle);
                 }
 
-                XCloseDisplay(m_display);
+                XCloseDisplay(DisplayHandle);
             }
         }
     };
@@ -43,47 +43,47 @@ namespace libe
             throw std::logic_error("A window already exists.");
         }
 
-        if (desc.m_width == 0 || desc.m_height == 0 || desc.m_width > 16384 || desc.m_height > 16384 ||
-            desc.m_title.empty() || desc.m_title.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
-            desc.m_title.find('\0') != std::string::npos)
+        if (desc.Width == 0 || desc.Height == 0 || desc.Width > 16384 || desc.Height > 16384 ||
+            desc.Title.empty() || desc.Title.size() > static_cast<size_t>(std::numeric_limits<int>::max()) ||
+            desc.Title.find('\0') != std::string::npos)
         {
             throw std::invalid_argument("Invalid window description.");
         }
 
         auto state = std::make_unique<State>();
-        state->m_display = XOpenDisplay(nullptr);
-        if (state->m_display == nullptr)
+        state->DisplayHandle = XOpenDisplay(nullptr);
+        if (state->DisplayHandle == nullptr)
         {
             throw std::runtime_error("Cannot open X11 display. Check DISPLAY and WSLg/X11 availability.");
         }
 
-        const int screen = DefaultScreen(state->m_display);
-        state->m_window = XCreateSimpleWindow(state->m_display, RootWindow(state->m_display, screen),
-            100, 100, desc.m_width, desc.m_height, 0, 0, WhitePixel(state->m_display, screen));
-        if (state->m_window == 0)
+        const int screen = DefaultScreen(state->DisplayHandle);
+        state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, RootWindow(state->DisplayHandle, screen),
+            100, 100, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+        if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
         }
 
-        state->m_protocols = XInternAtom(state->m_display, "WM_PROTOCOLS", False);
-        state->m_deleteWindow = XInternAtom(state->m_display, "WM_DELETE_WINDOW", False);
-        if (XSetWMProtocols(state->m_display, state->m_window, &state->m_deleteWindow, 1) == 0)
+        state->Protocols = XInternAtom(state->DisplayHandle, "WM_PROTOCOLS", False);
+        state->DeleteWindow = XInternAtom(state->DisplayHandle, "WM_DELETE_WINDOW", False);
+        if (XSetWMProtocols(state->DisplayHandle, state->WindowHandle, &state->DeleteWindow, 1) == 0)
         {
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
-        XSelectInput(state->m_display, state->m_window, StructureNotifyMask | ExposureMask);
-        XStoreName(state->m_display, state->m_window, desc.m_title.c_str());
-        const Atom utf8 = XInternAtom(state->m_display, "UTF8_STRING", False);
-        const Atom name = XInternAtom(state->m_display, "_NET_WM_NAME", False);
-        XChangeProperty(state->m_display, state->m_window, name, utf8, 8, PropModeReplace,
-            reinterpret_cast<const unsigned char*>(desc.m_title.data()), static_cast<int>(desc.m_title.size()));
+        XSelectInput(state->DisplayHandle, state->WindowHandle, StructureNotifyMask | ExposureMask);
+        XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
+        const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
+        const Atom name = XInternAtom(state->DisplayHandle, "_NET_WM_NAME", False);
+        XChangeProperty(state->DisplayHandle, state->WindowHandle, name, utf8, 8, PropModeReplace,
+            reinterpret_cast<const unsigned char*>(desc.Title.data()), static_cast<int>(desc.Title.size()));
         const auto processId = static_cast<unsigned long>(getpid());
-        const Atom pid = XInternAtom(state->m_display, "_NET_WM_PID", False);
-        XChangeProperty(state->m_display, state->m_window, pid, XA_CARDINAL, 32, PropModeReplace,
+        const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
+        XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
-        XMapWindow(state->m_display, state->m_window);
-        XFlush(state->m_display);
+        XMapWindow(state->DisplayHandle, state->WindowHandle);
+        XFlush(state->DisplayHandle);
         m_state = std::move(state);
     }
 
@@ -94,13 +94,13 @@ namespace libe
 
     WindowSurface PlatformApplication::GetWindowSurface() const
     {
-        if (!m_state || m_state->m_window == 0)
+        if (!m_state || m_state->WindowHandle == 0)
         {
             throw std::logic_error("No window exists.");
         }
 
         XWindowAttributes attributes;
-        if (XGetWindowAttributes(m_state->m_display, m_state->m_window, &attributes) == 0)
+        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes) == 0)
         {
             throw std::runtime_error("XGetWindowAttributes failed.");
         }
@@ -108,53 +108,53 @@ namespace libe
         const bool visible = attributes.map_state == IsViewable;
         return WindowSurface
         {
-            .m_system = WindowSystem::Xlib,
-            .m_display = m_state->m_display,
-            .m_window = static_cast<uintptr_t>(m_state->m_window),
-            .m_width = visible ? static_cast<uint32_t>(attributes.width) : 0,
-            .m_height = visible ? static_cast<uint32_t>(attributes.height) : 0,
+            .System = WindowSystem::Xlib,
+            .DisplayHandle = m_state->DisplayHandle,
+            .WindowHandle = static_cast<uintptr_t>(m_state->WindowHandle),
+            .Width = visible ? static_cast<uint32_t>(attributes.width) : 0,
+            .Height = visible ? static_cast<uint32_t>(attributes.height) : 0,
         };
     }
 
     bool PlatformApplication::PollEvents()
     {
-        if (!m_state || m_state->m_isClosing)
+        if (!m_state || m_state->IsClosing)
         {
             return false;
         }
 
-        while (XPending(m_state->m_display) > 0)
+        while (XPending(m_state->DisplayHandle) > 0)
         {
             XEvent event;
-            XNextEvent(m_state->m_display, &event);
-            if (event.xany.window != m_state->m_window)
+            XNextEvent(m_state->DisplayHandle, &event);
+            if (event.xany.window != m_state->WindowHandle)
             {
                 continue;
             }
 
-            if (event.type == ClientMessage && event.xclient.message_type == m_state->m_protocols &&
-                event.xclient.format == 32 && static_cast<Atom>(event.xclient.data.l[0]) == m_state->m_deleteWindow)
+            if (event.type == ClientMessage && event.xclient.message_type == m_state->Protocols &&
+                event.xclient.format == 32 && static_cast<Atom>(event.xclient.data.l[0]) == m_state->DeleteWindow)
             {
-                m_state->m_isClosing = true;
+                m_state->IsClosing = true;
             }
             else if (event.type == DestroyNotify)
             {
-                m_state->m_window = 0;
-                m_state->m_isClosing = true;
+                m_state->WindowHandle = 0;
+                m_state->IsClosing = true;
             }
         }
 
-        return !m_state->m_isClosing;
+        return !m_state->IsClosing;
     }
 
     bool PlatformApplication::WaitForEvents()
     {
-        if (!m_state || m_state->m_isClosing)
+        if (!m_state || m_state->IsClosing)
         {
             return false;
         }
 
-        if (XPending(m_state->m_display) > 0)
+        if (XPending(m_state->DisplayHandle) > 0)
         {
             return PollEvents();
         }
@@ -162,7 +162,7 @@ namespace libe
         pollfd descriptor =
         {
         };
-        descriptor.fd = ConnectionNumber(m_state->m_display);
+        descriptor.fd = ConnectionNumber(m_state->DisplayHandle);
         descriptor.events = POLLIN;
         int result;
         do

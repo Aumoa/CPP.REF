@@ -7,8 +7,8 @@ namespace libe
 {
     struct WindowDesc
     {
-        std::string m_title = "libeEngine";
-        uint32_t m_width = 1280;
-        uint32_t m_height = 720;
+        std::string Title = "libeEngine";
+        uint32_t Width = 1280;
+        uint32_t Height = 720;
     };
 }

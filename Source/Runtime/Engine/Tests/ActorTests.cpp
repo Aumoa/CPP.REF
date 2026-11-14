@@ -55,17 +55,17 @@ namespace
         Require(aroundZ.RotateVector(x).NearlyEquals(y), "Axis angle rotation.");
         Require((aroundZ * aroundX).RotateVector(y).NearlyEquals(z), "Quaternion product order.");
         Require((aroundX * aroundZ).RotateVector(y).NearlyEquals(-x), "Noncommuting rotations.");
-        const Q scaled(aroundZ.m_vector * T(3), aroundZ.m_w * T(3));
+        const Q scaled(aroundZ.Imaginary * T(3), aroundZ.W * T(3));
         Require(scaled.RotateVector(x).NearlyEquals(y), "Nonunit quaternion rotation.");
         const Q identity = scaled * scaled.Inverse();
-        Require(identity.m_vector.NearlyEquals(V()) && std::abs(identity.m_w - T(1)) < T(1e-5),
+        Require(identity.Imaginary.NearlyEquals(V()) && std::abs(identity.W - T(1)) < T(1e-5),
             "Quaternion inverse.");
 
         Tr transform;
         Require(transform.TransformPoint(x).NearlyEquals(x), "Identity transform.");
-        transform.m_position = V(10, 20, 30);
-        transform.m_rotation = aroundZ;
-        transform.m_scale = V(2, 3, -4);
+        transform.Position = V(10, 20, 30);
+        transform.Rotation = aroundZ;
+        transform.Scale = V(2, 3, -4);
         Require(transform.TransformPoint(x).NearlyEquals(V(10, 22, 30)), "Scale rotate translate order.");
         Require(transform.TransformVector(x).NearlyEquals(V(0, 2, 0)), "Vectors omit translation.");
         const V point(2, -3, 4);
@@ -94,7 +94,7 @@ namespace
         {
             (void)Q::FromAxisAngle(x, std::numeric_limits<T>::infinity());
         });
-        transform.m_scale[0] = T(0);
+        transform.Scale[0] = T(0);
         RequireDomainError([&]
         {
             (void)transform.InverseTransformPoint(x);
@@ -116,14 +116,14 @@ int main()
         CheckMath<float>();
         CheckMath<double>();
         libe::Actor actor;
-        Require(actor.GetTransform().m_position == libe::Vector3F(), "Default actor position.");
-        Require(actor.GetTransform().m_rotation == libe::QuaternionF::Identity(), "Default actor rotation.");
-        Require(actor.GetTransform().m_scale == libe::Vector3F(1), "Default actor scale.");
-        actor.GetTransform().m_position = libe::Vector3F(1, 2, 3);
+        Require(actor.GetTransform().Position == libe::Vector3F(), "Default actor position.");
+        Require(actor.GetTransform().Rotation == libe::QuaternionF::Identity(), "Default actor rotation.");
+        Require(actor.GetTransform().Scale == libe::Vector3F(1), "Default actor scale.");
+        actor.GetTransform().Position = libe::Vector3F(1, 2, 3);
         const libe::Actor& constActor = actor;
-        Require(constActor.GetTransform().m_position == libe::Vector3F(1, 2, 3), "Mutable transform access.");
+        Require(constActor.GetTransform().Position == libe::Vector3F(1, 2, 3), "Mutable transform access.");
         actor.SetTransform(libe::TransformF::Identity());
-        Require(constActor.GetTransform().m_position == libe::Vector3F(), "Transform assignment.");
+        Require(constActor.GetTransform().Position == libe::Vector3F(), "Transform assignment.");
         libe::Object* root = new libe::Actor();
         delete root;
         std::cout << "Actor and Numerics checks passed.\n";

@@ -10,10 +10,10 @@ namespace libe
 {
     struct RhiDevice::State
     {
-        WindowSurface m_surface;
-        Microsoft::WRL::ComPtr<IDXGIFactory6> m_factory;
-        Microsoft::WRL::ComPtr<IDXGIAdapter1> m_adapter;
-        Microsoft::WRL::ComPtr<ID3D12Device> m_device;
-        Microsoft::WRL::ComPtr<ID3D12CommandQueue> m_graphicsQueue;
+        WindowSurface Surface;
+        Microsoft::WRL::ComPtr<IDXGIFactory6> Factory;
+        Microsoft::WRL::ComPtr<IDXGIAdapter1> Adapter;
+        Microsoft::WRL::ComPtr<ID3D12Device> Device;
+        Microsoft::WRL::ComPtr<ID3D12CommandQueue> GraphicsQueue;
     };
 }

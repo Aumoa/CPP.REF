@@ -7,29 +7,29 @@ namespace libe
 {
     struct RhiDevice::State
     {
-        VkInstance m_instance = VK_NULL_HANDLE;
-        VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
-        VkSurfaceKHR m_surface = VK_NULL_HANDLE;
-        VkDevice m_device = VK_NULL_HANDLE;
-        VkQueue m_graphicsQueue = VK_NULL_HANDLE;
-        uint32_t m_graphicsFamily = 0;
+        VkInstance Instance = VK_NULL_HANDLE;
+        VkPhysicalDevice PhysicalDevice = VK_NULL_HANDLE;
+        VkSurfaceKHR Surface = VK_NULL_HANDLE;
+        VkDevice Device = VK_NULL_HANDLE;
+        VkQueue GraphicsQueue = VK_NULL_HANDLE;
+        uint32_t GraphicsFamily = 0;
 
         ~State() noexcept
         {
-            if (m_device != VK_NULL_HANDLE)
+            if (Device != VK_NULL_HANDLE)
             {
-                vkDeviceWaitIdle(m_device);
-                vkDestroyDevice(m_device, nullptr);
+                vkDeviceWaitIdle(Device);
+                vkDestroyDevice(Device, nullptr);
             }
 
-            if (m_surface != VK_NULL_HANDLE)
+            if (Surface != VK_NULL_HANDLE)
             {
-                vkDestroySurfaceKHR(m_instance, m_surface, nullptr);
+                vkDestroySurfaceKHR(Instance, Surface, nullptr);
             }
 
-            if (m_instance != VK_NULL_HANDLE)
+            if (Instance != VK_NULL_HANDLE)
             {
-                vkDestroyInstance(m_instance, nullptr);
+                vkDestroyInstance(Instance, nullptr);
             }
         }
     };

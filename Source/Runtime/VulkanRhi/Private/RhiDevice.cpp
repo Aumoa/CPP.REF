@@ -82,10 +82,10 @@ namespace libe
             flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         }
 
-        if (surface.m_system != WindowSystem::Unknown)
+        if (surface.System != WindowSystem::Unknown)
         {
 #if defined(VK_USE_PLATFORM_XLIB_KHR)
-            if (surface.m_system != WindowSystem::Xlib || surface.m_display == nullptr || surface.m_window == 0)
+            if (surface.System != WindowSystem::Xlib || surface.DisplayHandle == nullptr || surface.WindowHandle == 0)
             {
                 throw std::invalid_argument("Vulkan requires an Xlib window surface on this platform.");
             }
@@ -125,23 +125,23 @@ namespace libe
         instanceDesc.enabledExtensionCount = static_cast<uint32_t>(instanceExtensions.size());
         instanceDesc.ppEnabledExtensionNames = instanceExtensions.data();
         auto state = std::make_unique<State>();
-        Check(vkCreateInstance(&instanceDesc, nullptr, &state->m_instance), "vkCreateInstance");
+        Check(vkCreateInstance(&instanceDesc, nullptr, &state->Instance), "vkCreateInstance");
 #if defined(VK_USE_PLATFORM_XLIB_KHR)
-        if (surface.m_system == WindowSystem::Xlib)
+        if (surface.System == WindowSystem::Xlib)
         {
             VkXlibSurfaceCreateInfoKHR desc
             {
             };
             desc.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
-            desc.dpy = static_cast<Display*>(surface.m_display);
-            desc.window = static_cast<Window>(surface.m_window);
-            Check(vkCreateXlibSurfaceKHR(state->m_instance, &desc, nullptr, &state->m_surface), "vkCreateXlibSurfaceKHR");
+            desc.dpy = static_cast<Display*>(surface.DisplayHandle);
+            desc.window = static_cast<Window>(surface.WindowHandle);
+            Check(vkCreateXlibSurfaceKHR(state->Instance, &desc, nullptr, &state->Surface), "vkCreateXlibSurfaceKHR");
         }
 #endif
 
         const auto devices = EnumerateValues<VkPhysicalDevice>([&state](auto count, auto data)
         {
-            return vkEnumeratePhysicalDevices(state->m_instance, count, data);
+            return vkEnumeratePhysicalDevices(state->Instance, count, data);
         }, "vkEnumeratePhysicalDevices");
         int bestScore = -1;
         VkPhysicalDeviceProperties selectedProperties
@@ -156,7 +156,7 @@ namespace libe
                 continue;
             }
 
-            if (state->m_surface != VK_NULL_HANDLE)
+            if (state->Surface != VK_NULL_HANDLE)
             {
                 const auto supported = EnumerateValues<VkExtensionProperties>([device](auto count, auto data)
                 {
@@ -180,10 +180,10 @@ namespace libe
                     continue;
                 }
 
-                if (state->m_surface != VK_NULL_HANDLE)
+                if (state->Surface != VK_NULL_HANDLE)
                 {
                     VkBool32 supported = VK_FALSE;
-                    Check(vkGetPhysicalDeviceSurfaceSupportKHR(device, index, state->m_surface, &supported), "vkGetPhysicalDeviceSurfaceSupportKHR");
+                    Check(vkGetPhysicalDeviceSurfaceSupportKHR(device, index, state->Surface, &supported), "vkGetPhysicalDeviceSurfaceSupportKHR");
                     if (!supported)
                     {
                         continue;
@@ -196,8 +196,8 @@ namespace libe
                 if (score > bestScore)
                 {
                     bestScore = score;
-                    state->m_physicalDevice = device;
-                    state->m_graphicsFamily = index;
+                    state->PhysicalDevice = device;
+                    state->GraphicsFamily = index;
                     selectedProperties = properties;
                 }
 
@@ -205,14 +205,14 @@ namespace libe
             }
         }
 
-        if (state->m_physicalDevice == VK_NULL_HANDLE)
+        if (state->PhysicalDevice == VK_NULL_HANDLE)
         {
             throw std::runtime_error("No Vulkan 1.1 device with a compatible graphics/presentation queue is available.");
         }
 
         const auto deviceExtensions = EnumerateValues<VkExtensionProperties>([&state](auto count, auto data)
         {
-            return vkEnumerateDeviceExtensionProperties(state->m_physicalDevice, nullptr, count, data);
+            return vkEnumerateDeviceExtensionProperties(state->PhysicalDevice, nullptr, count, data);
         }, "vkEnumerateDeviceExtensionProperties");
         std::vector<const char*> enabledExtensions;
         if (HasExtension(deviceExtensions, "VK_KHR_portability_subset"))
@@ -220,7 +220,7 @@ namespace libe
             enabledExtensions.push_back("VK_KHR_portability_subset");
         }
 
-        if (state->m_surface != VK_NULL_HANDLE)
+        if (state->Surface != VK_NULL_HANDLE)
         {
             enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         }
@@ -230,7 +230,7 @@ namespace libe
         {
         };
         queueDesc.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queueDesc.queueFamilyIndex = state->m_graphicsFamily;
+        queueDesc.queueFamilyIndex = state->GraphicsFamily;
         queueDesc.queueCount = 1;
         queueDesc.pQueuePriorities = &priority;
         VkDeviceCreateInfo deviceDesc
@@ -241,13 +241,13 @@ namespace libe
         deviceDesc.pQueueCreateInfos = &queueDesc;
         deviceDesc.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
         deviceDesc.ppEnabledExtensionNames = enabledExtensions.data();
-        Check(vkCreateDevice(state->m_physicalDevice, &deviceDesc, nullptr, &state->m_device), "vkCreateDevice");
-        vkGetDeviceQueue(state->m_device, state->m_graphicsFamily, 0, &state->m_graphicsQueue);
+        Check(vkCreateDevice(state->PhysicalDevice, &deviceDesc, nullptr, &state->Device), "vkCreateDevice");
+        vkGetDeviceQueue(state->Device, state->GraphicsFamily, 0, &state->GraphicsQueue);
         m_info = RhiDeviceInfo
         {
-            .m_api = GraphicsApi::Vulkan,
-            .m_adapterName = selectedProperties.deviceName,
-            .m_isSoftwareAdapter = selectedProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
+            .Api = GraphicsApi::Vulkan,
+            .AdapterName = selectedProperties.deviceName,
+            .IsSoftwareAdapter = selectedProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
         };
         m_state = std::move(state);
     }

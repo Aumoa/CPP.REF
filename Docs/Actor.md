@@ -16,16 +16,16 @@ libeEngine naming and standard C++ implementations. It does not import the
 reference's CoreMinimal, reflection, strings, DirectXMath or matrix dependencies.
 This initial subset does not promise SIMD optimization.
 
-- `Vector<T, N>` stores floating-point components in `m_values`, accessed with
+- `Vector<T, N>` stores floating-point components in `Values`, accessed with
   `operator[]`. `Vector2<T>`, `Vector3<T>`, `Vector4<T>` default to float;
   `Vector2F`, `Vector3F`, `Vector4F` are explicit float aliases.
-- `Quaternion<T>` stores xyz in `m_vector` and w in `m_w`. `QuaternionF` is float.
+- `Quaternion<T>` stores xyz in `Imaginary` and w in `W`. `QuaternionF` is float.
   The default is identity. `FromAxisAngle(axis, angleRadians)` normalizes the axis.
   Positive angles follow the right-hand rule (positive Z rotates +X toward +Y).
   `(left * right).RotateVector(v)` applies right then left. Rotation accepts
   nonunit quaternions by normalizing them. This does not select a renderer's
   camera/projection convention.
-- `Transform<T>` / `TransformF` store `m_position`, `m_rotation`, `m_scale`.
+- `Transform<T>` / `TransformF` store `Position`, `Rotation`, `Scale`.
   Defaults are zero, identity, one. Points use rotation(scale * point) + position;
   vectors omit translation. Inverse operations undo translation, rotation, scale
   in reverse order, including nonuniform/negative scale. Zero scale is allowed

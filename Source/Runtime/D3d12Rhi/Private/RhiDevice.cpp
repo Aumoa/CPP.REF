@@ -61,19 +61,19 @@ namespace libe
         }
 #endif
 
-        if (surface.m_system != WindowSystem::Unknown &&
-            (surface.m_system != WindowSystem::Win32 || surface.m_window == 0))
+        if (surface.System != WindowSystem::Unknown &&
+            (surface.System != WindowSystem::Win32 || surface.WindowHandle == 0))
         {
             throw std::invalid_argument("Direct3D 12 requires a Win32 window surface.");
         }
 
         auto state = std::make_unique<State>();
-        state->m_surface = surface;
-        Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&state->m_factory)), "CreateDXGIFactory2");
+        state->Surface = surface;
+        Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&state->Factory)), "CreateDXGIFactory2");
         for (UINT index = 0; ; ++index)
         {
             ComPtr<IDXGIAdapter1> adapter;
-            const auto result = state->m_factory->EnumAdapterByGpuPreference(index,
+            const auto result = state->Factory->EnumAdapterByGpuPreference(index,
                 DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter));
             if (result == DXGI_ERROR_NOT_FOUND)
             {
@@ -88,33 +88,33 @@ namespace libe
                 continue;
             }
 
-            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&state->m_device))))
+            if (SUCCEEDED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&state->Device))))
             {
-                state->m_adapter = std::move(adapter);
+                state->Adapter = std::move(adapter);
                 break;
             }
         }
 
         // Keep a software fallback explicit in the reported device information.
-        if (!state->m_device)
+        if (!state->Device)
         {
-            Check(state->m_factory->EnumWarpAdapter(IID_PPV_ARGS(&state->m_adapter)), "EnumWarpAdapter");
-            Check(D3D12CreateDevice(state->m_adapter.Get(), D3D_FEATURE_LEVEL_11_0,
-                IID_PPV_ARGS(&state->m_device)), "D3D12CreateDevice (WARP)");
+            Check(state->Factory->EnumWarpAdapter(IID_PPV_ARGS(&state->Adapter)), "EnumWarpAdapter");
+            Check(D3D12CreateDevice(state->Adapter.Get(), D3D_FEATURE_LEVEL_11_0,
+                IID_PPV_ARGS(&state->Device)), "D3D12CreateDevice (WARP)");
         }
 
         D3D12_COMMAND_QUEUE_DESC queueDesc
         {
         };
         queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        Check(state->m_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&state->m_graphicsQueue)), "CreateCommandQueue");
+        Check(state->Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&state->GraphicsQueue)), "CreateCommandQueue");
         DXGI_ADAPTER_DESC1 desc;
-        Check(state->m_adapter->GetDesc1(&desc), "GetDesc1");
+        Check(state->Adapter->GetDesc1(&desc), "GetDesc1");
         m_info = RhiDeviceInfo
         {
-            .m_api = GraphicsApi::Direct3D12,
-            .m_adapterName = AdapterName(desc.Description),
-            .m_isSoftwareAdapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
+            .Api = GraphicsApi::Direct3D12,
+            .AdapterName = AdapterName(desc.Description),
+            .IsSoftwareAdapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
         };
         m_state = std::move(state);
     }

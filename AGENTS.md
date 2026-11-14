@@ -142,8 +142,9 @@ Use the following conventions consistently in project-owned C++ code. Preserve e
 | Type aliases and concepts | PascalCase | `EntityId`, `Serializable` |
 | Functions and methods | PascalCase | `CreateTexture()`, `GetPosition()` |
 | Local variables and parameters | camelCase | `frameIndex`, `deltaTime` |
-| Non-static data members | `m_` followed by camelCase, including public struct fields | `m_frameIndex`, `m_width` |
-| Static data members | `s_` followed by camelCase, except named constants | `s_instanceCount` |
+| Public data members and properties | PascalCase; no member prefix | `Position`, `Imaginary`, `W`, `Width` |
+| Non-public non-static data members | `m_` followed by camelCase | `m_frameIndex`, `m_width` |
+| Non-public static data members | `s_` followed by camelCase, except named constants | `s_instanceCount` |
 | Named constants | `k` followed by PascalCase | `kMaxFramesInFlight` |
 | Macros | `LIBE_` followed by UPPER_SNAKE_CASE | `LIBE_ASSERT`, `LIBE_CORE_API` |
 | Template type parameters | Meaningful PascalCase names; `T` for simple cases | `Element`, `Allocator`, `T` |
@@ -159,7 +160,8 @@ Use the following conventions consistently in project-owned C++ code. Preserve e
 - Keep conventional names required for standard-library interoperability, such as `begin()`, `end()`, and `value_type`.
 - Do not introduce identifiers with a leading underscore or a double underscore.
 - Prefer typed constants over macros for constant values. Constant naming takes precedence over member prefixes: use `kMaxFramesInFlight` for a static constexpr constant.
-- Unlike CPP.REF's `m_Compiler` spelling, use `m_compiler` here. The variable name following a member prefix is always camelCase.
+- Public fields use the same PascalCase convention as properties, including fields in structs and internal state structs. Use meaningful alternative names when a field would conflict with a type or another member; for example, `Imaginary` for a quaternion vector part and `DisplayHandle` for a native display handle. Named constants keep the `kPascalCase` rule regardless of accessibility.
+- Unlike CPP.REF's `m_Compiler` spelling, use `m_compiler` for non-public fields here. The variable name following a member prefix is always camelCase.
 
 ### Example
 
@@ -174,9 +176,9 @@ namespace libe::render
 
     struct TextureDesc
     {
-        uint32_t m_width = 1;
-        uint32_t m_height = 1;
-        TextureFormat m_format = TextureFormat::Rgba8Unorm;
+        uint32_t Width = 1;
+        uint32_t Height = 1;
+        TextureFormat Format = TextureFormat::Rgba8Unorm;
     };
 
     class RenderDevice
