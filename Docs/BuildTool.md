@@ -8,7 +8,7 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --proje
 
 `--project` accepts a directory or `libe.project.json`. It is resolved relative to the command's working directory; paths inside the manifest are relative to the manifest, and rule directories are relative to the rule file. `--target` is required. Optional `--platform Windows|Linux` (default Windows) and `--architecture x64` select the backend. Windows emits Visual Studio files; Linux emits per-configuration CMake files. Unsupported values fail explicitly. `--help` describes the command.
 
-Generation does not require Visual Studio to be installed. Windows builds require MSVC v145 and a Windows SDK. Linux builds require CMake 3.22+, a C++23 compiler, and the system libraries requested by the selected modules. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
+Generation does not require Visual Studio to be installed. Windows builds require MSVC v145 and a Windows SDK. Linux builds require CMake 3.24+, a C++23 compiler, and the system libraries requested by the selected modules. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
 
 ## Manifest version 3
 
@@ -100,7 +100,7 @@ public sealed class Core : ModuleRules
 }
 ```
 
-`BuildContext` carries the project directory, module directory, target name, platform, architecture, and configuration. Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
+`BuildContext` carries the project directory, module directory, target name, platform, architecture, configuration, and the selected target output kind (`OutputKind`). Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
 
 | Property | Default | Purpose |
 | --- | --- | --- |
@@ -114,11 +114,14 @@ public sealed class Core : ModuleRules
 | `PublicDefinitions` | `[]` | Preprocessor definitions exported to consumers |
 | `PrivateDefinitions` | `[]` | Preprocessor definitions for this module only |
 | `SystemLibraries` | `[]` | Platform system library names (e.g. `user32.lib`, `X11`); no paths or build expressions |
+| `LinkWholeArchive` | `false` | Opt a compiled dependency archive into full inclusion when linking an executable; used by Launch for native entry points |
 | `GenerateBindings` | `false` | Explicitly rejected when true until binding generation exists |
 
-Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files. Modules with headers and no sources are header-only: Visual Studio represents them as Utility projects, and CMake uses INTERFACE libraries. They may export public dependencies and definitions, but cannot declare private dependencies, private definitions, or system libraries. Empty modules are rejected. Header-only status must remain stable across configurations. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
+Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files. Modules with headers and no sources are header-only: Visual Studio represents them as Utility projects, and CMake uses INTERFACE libraries. They may export public dependencies and definitions, but cannot declare private dependencies, private definitions, system libraries, or whole-archive linking. Empty modules are rejected. Header-only status must remain stable across configurations. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
 
 The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for build ordering. Windows executables explicitly link each selected compiled dependency and its system libraries once; header-only modules do not invent library inputs. CMake expresses public/private dependencies with native target links, preserving compile-setting visibility and transitive static-library linking. The X11 system library resolves through `find_package(X11)` and `X11::X11`. Choose backend dependencies and platform entry source directories through `BuildContext.Platform`, independently of the generator host OS. The model is finalized before generation and can later be reused by a native executor.
+
+Native entry functions can live in a separate module while the executable entry module remains the product's configuration owner. `LinkWholeArchive` opts that static archive into full inclusion: Windows emits a scoped `/WHOLEARCHIVE:<path>` option, and Linux uses the CMake `LINK_LIBRARY:WHOLE_ARCHIVE` dependency feature (requiring CMake 3.24+). Other archives retain normal linking. Header-only modules and executable entry modules cannot request this flag for themselves. CRT startup is retained; the generator does not bypass it with a custom `/ENTRY` address. See [MSVC whole-archive](https://learn.microsoft.com/en-us/cpp/build/reference/wholearchive-include-all-library-object-files) and [CMake 3.24 link-library features](https://cmake.org/cmake/help/v3.24/release/3.24.html).
 
 ## Generated files
 

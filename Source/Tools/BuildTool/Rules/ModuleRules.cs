@@ -34,7 +34,8 @@ public sealed record BuildContext(
     string Target,
     string Platform,
     string Architecture,
-    BuildConfiguration Configuration);
+    BuildConfiguration Configuration,
+    TargetOutputKind OutputKind = TargetOutputKind.StaticLibrary);
 
 // Rules return data only. No compilation or generation during evaluation.
 public abstract class ModuleRules
@@ -103,6 +104,12 @@ public sealed record ModuleDefinition
         get;
         init;
     } = [];
+
+    public bool LinkWholeArchive
+    {
+        get;
+        init;
+    }
 
     public bool GenerateBindings
     {

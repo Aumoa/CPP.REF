@@ -2,66 +2,83 @@
 
 A C++23 engine project using CPP.REF as a reference.
 
-## Generate and Build
+## Build and Run the Editor
 
-Requires the .NET 11 SDK. Run from the repository root:
+The bootstrap opens one resizable, empty editor window. Windows uses Win32; Linux uses X11, including WSLg. Rendering and editor widgets are not implemented yet.
 
-```powershell
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target Core
-```
-
-BuildTool discovers and compiles C# module rules directly with Roslyn, evaluates Debug/Release settings, and generates:
-
-- `libeEngine.sln` in the project root, with `Engine/Runtime/Core`, `Tools/BuildTool`, and `Tools/BuildTool.Tests`.
-- `Artifacts/Projects/Core/libe.Core/libe.Core.vcxproj` and its filters.
-
-Rules use C# 13 and the .NET 11 host framework. Source reading/parsing runs asynchronously with bounded parallelism, and Roslyn concurrent compilation is enabled. Each compilation has an isolated collectible load context. After bootstrapping BuildTool, project generation needs the .NET 11 runtime and the tool's packaged Roslyn dependencies, rather than an SDK compiler command. Ctrl+C cancels rules compilation.
-
-The solution and native projects are ignored by Git and can be regenerated. Tool `.csproj` files remain authored inputs. Repeating generation preserves unchanged IDE files and their timestamps.
-
-To build the mixed native/C# solution, run in a Visual Studio Developer PowerShell with the v145 C++ tools, Windows SDK, and .NET 11 support:
+From Windows PowerShell at the repository root:
 
 ```powershell
-msbuild libeEngine.sln -restore -m -p:Configuration=Debug -p:Platform=x64
-msbuild libeEngine.sln -restore -m -p:Configuration=Release -p:Platform=x64
+./Build/BuildEditor.ps1 -Platform Windows -Run
+./Build/BuildEditor.ps1 -Platform Linux -Run
 ```
 
-Visual Studio 2026 Insiders MSBuild was used for validation. `dotnet build Source/Tools/BuildTool/BuildTool.csproj` can bootstrap the tool without a solution. Native projects currently build static libraries directly through MSBuild; BuildTool native execution and final product assembly are future work.
+Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check window creation, resize, idle waiting, and close/exit automatically. Without either switch, the script only generates and builds.
 
-## Definitions and Layout
+Requirements:
 
-`libe.project.json` version 3 contains project name and Engine/Game ownership. BuildTool automatically discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`; adding files no longer requires updating registration lists. Discovery skips generated directories and nested projects. `Source/Runtime/Core/Core.Module.cs` defines `libe.Core`; `Targets/Core.Target.json` selects it as the entry module of the bootstrap `Core` target. The Core IDE project displays those two definition files at its root, while the manifest appears once under the Engine solution folder. See [BuildTool definitions and generation](Docs/BuildTool.md) for the schema, rule API, and current limitations.
+- Host: .NET 11 SDK for bootstrapping C# tools.
+- Windows: Visual Studio with MSVC v145, Windows SDK, and .NET 11 support. The script discovers MSBuild through vswhere, with Developer PowerShell as a fallback. Visual Studio 2026 Insiders was used for validation.
+- Linux through WSL: a default WSL 2 Linux distribution with WSLg, CMake 3.24+, Make, a C++23 compiler, and X11 development headers/libraries. Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `cmake`, `make`, and `libx11-dev`; confirm the chosen compiler supports C++23.
+
+The Windows host generates Linux build files, then WSL compiles and runs an actual Linux ELF executable. Linux does not need the .NET SDK for this workflow. The smoke-test tool is published self-contained for Linux beneath Artifacts; the first publish may download runtime packages. No machine-wide Linux .NET installation is required.
+
+Launch owns the platform entry points and common engine loop. EditorEngine supplies its window configuration through the Launch contract; runtime products can supply the same contract without depending on Editor modules.
+
+See [platform architecture and manual commands](Docs/PlatformBootstrap.md) for direct execution from Linux and the current limits.
+
+## Project Generation
+
+Generate the Windows editor solution independently of building it:
+
+```powershell
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine
+```
+
+`libeEngine.sln` remains in the repository root. Native IDE projects are generated under `Artifacts/Projects/EditorEngine/`. The solution groups modules under `Engine/Runtime` and `Engine/Editor`, with C# tools and tests under `Tools`. Select EditorEngine as the Visual Studio startup project to debug it.
+
+Generate Linux CMake files with the same evaluated module rules:
+
+```powershell
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --platform Linux
+```
+
+Linux generation preserves the Windows solution. The existing `Core` static-library target is also available. Generated solutions, native projects, CMake files, bindings, and build outputs are ignored by Git. Authored C# tool/test `.csproj` files remain tracked.
+
+BuildTool discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`. `libe.project.json` stores project identity and ownership, rather than file registration lists. Rules compile directly with Roslyn into isolated collectible contexts; source reading/parsing is asynchronous and bounded, and compilation supports cancellation. See [BuildTool definitions and generation](Docs/BuildTool.md).
+
+## Repository Layout
 
 | Path | Purpose |
 | --- | --- |
-| `Source/Runtime/<Module>/Include/` | Public C++ headers, included relative to this directory |
-| `Source/Runtime/<Module>/Private/` | C++ implementation and internal headers |
-| `Source/Tools/` | Authored development tools |
-| `Source/Editor/` | Future editor modules |
-| `ThirdParty/` | External dependency definitions, patches, licenses, vendored source |
-| `Build/` | Authored build configuration and scripts, when needed |
-| `Targets/` | Authored product definitions in `*.Target.json` files |
-| `Assets/`, `Samples/`, `Tests/`, `Docs/` | Engine resources, independent sample games, integration tests, documentation |
-| `Artifacts/` | Ignored generated files, intermediates, binaries, packages |
+| `Source/Runtime/Core/` | Common foundation and the native managed-object root |
+| `Source/Runtime/Platform/` | OS-neutral platform contracts |
+| `Source/Runtime/WindowsPlatform/`, `Source/Runtime/LinuxPlatform/` | Selected OS implementation |
+| `Source/Runtime/Engine/` | Runtime initialization, tick, and shutdown |
+| `Source/Runtime/Launch/` | Shared native entry points, startup/engine loop, and exception boundary |
+| `Source/Editor/EditorEngine/` | Editor product configuration |
+| `Source/Tools/` | Authored C# tools and test projects |
+| `Build/` | Authored bootstrap scripts and build configuration |
+| `Targets/` | Authored product definitions |
+| `ThirdParty/` | Dependency definitions, patches, licenses, and vendored source, when needed |
+| `Artifacts/` | Generated code/projects, intermediates, binaries, and packages |
 
-Directories are introduced as needed. Native outputs currently use `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/`, with matching `Artifacts/Obj/` paths. Tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`; rule DLL and portable PDB images are compiled and loaded in memory, with no temporary rules project or compiler subprocess.
+Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<ModuleId>/`. Tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`. Rule assemblies are emitted and loaded in memory. Bindings will be generated under `Artifacts/Generated/Bindings/`; they are not tracked. Module boundaries do not dictate the eventual DLL layout.
 
-Solution folders use `Engine/Runtime`, `Engine/Editor`, `Game/Runtime`, `Game/Editor`, and shared `Tools`; empty categories are omitted. Each C++ module has its own generated IDE project. Module boundaries do not dictate the eventual DLL layout.
+## Runtime Baseline
 
-Bindings and their project files will be generated under the owning project's `Artifacts/Generated/Bindings/` and remain untracked. External engine/game composition and other target platforms are not implemented yet. Repository policies and naming conventions are in [AGENTS.md](AGENTS.md).
+Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. The installed MSVC maps `stdcpp23` to `/std:c++23preview`; compiler mode alone does not guarantee standard-library feature availability across platforms.
 
-## Core Runtime
-
-The native baseline is C++23 for Windows, Android, macOS, Linux, and iOS. The current generator supports Windows x64 only. The installed MSVC maps `stdcpp23` to `/std:c++23preview`; check target toolchain support before adopting library features.
-
-Include the public root type with `<Object.h>`. `libe::Object` is the native base of all engine-managed classes, maintained without `Object.generated.h`. It has a protected constructor, virtual noexcept destructor, and deleted copy/move operations. Reflection, factories, reference ownership, and C# GC integration are future work.
+Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. Reflection, factories, reference ownership, and C# GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 
 ## Verification
 
-The C# xUnit tests require .NET 11. Run them directly without a generated solution:
+C# xUnit tests run without a generated solution:
 
 ```powershell
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
 
-`BuildTool.Tests` is also included under `Tools` in the generated solution and can be run through Visual Studio Test Explorer. It references BuildTool and exercises the generation CLI against isolated temporary projects under `Artifacts/Tests/BuildTool/`. Test packages belong only to the test project; BuildTool itself remains independently bootstrappable. Test results use `Artifacts/TestResults/BuildTool.Tests/`.
+The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `BuildEditor.ps1 -SmokeTest`.
+
+BuildTool currently generates native build descriptions; MSBuild/CMake execute them. A direct native BuildTool executor, shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).

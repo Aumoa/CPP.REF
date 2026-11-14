@@ -180,19 +180,25 @@ internal static class VisualStudioGenerator
             if (IsExecutable(project, id))
             {
                 // Explicitly link the selected closure once; ProjectReferences provide build ordering only.
-                var libraries = configuration.Modules.Values
+                string LibraryPath(EvaluatedModule dependency) => "$(MSBuildThisFileDirectory)" + Relative(directory,
+                    Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name,
+                        project.Platform, project.Architecture, configuration.Name.ToString(),
+                        dependency.Id, dependency.Id + ".lib"));
+
+                var archives = configuration.Modules.Values
                     .Where(dependency => dependency.Id != id && !dependency.Sources.IsEmpty)
                     .OrderBy(dependency => dependency.Id, StringComparer.Ordinal)
-                    .Select(dependency => "$(MSBuildThisFileDirectory)" + Relative(directory,
-                        Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name,
-                            project.Platform, project.Architecture, configuration.Name.ToString(),
-                            dependency.Id, dependency.Id + ".lib")))
+                    .ToArray();
+                var wholeArchives = archives.Where(dependency => dependency.Definition.LinkWholeArchive)
+                    .Select(dependency => "/WHOLEARCHIVE:\"" + LibraryPath(dependency) + "\"");
+                var libraries = archives.Select(LibraryPath)
                     .Concat(configuration.Modules.Values.SelectMany(dependency => dependency.Definition.SystemLibraries))
                     .Distinct(StringComparer.OrdinalIgnoreCase);
                 settings.Add(E("Link",
                     E("SubSystem", project.Target.OutputKind == TargetOutputKind.WindowedExecutable ? "Windows" : "Console"),
                     E("GenerateDebugInformation", debug ? "true" : "false"),
-                    E("AdditionalDependencies", string.Join(';', libraries) + ";%(AdditionalDependencies)")));
+                    E("AdditionalDependencies", string.Join(';', libraries) + ";%(AdditionalDependencies)"),
+                    E("AdditionalOptions", string.Join(' ', wholeArchives) + " %(AdditionalOptions)")));
             }
 
             xml.Add(settings);

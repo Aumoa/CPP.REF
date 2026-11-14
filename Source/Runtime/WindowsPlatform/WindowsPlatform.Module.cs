@@ -1,0 +1,15 @@
+using BuildTool.Rules;
+
+namespace LibeModules;
+
+public sealed class WindowsPlatform : ModuleRules
+{
+    public override ModuleDefinition Evaluate(BuildContext context) => new()
+    {
+        Id = "libe.WindowsPlatform",
+        Role = ModuleRole.Runtime,
+        PublicDependencies = ["libe.Platform"],
+        PrivateDefinitions = ["WIN32_LEAN_AND_MEAN", "NOMINMAX"],
+        SystemLibraries = ["user32.lib", "gdi32.lib"],
+    };
+}

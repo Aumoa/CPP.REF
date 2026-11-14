@@ -109,6 +109,18 @@ internal sealed class GenerationFixture : IDisposable
         return rule;
     }
 
+    public void CopyEngineRuntime()
+    {
+        var source = Path.Combine(repositoryRoot, "Source", "Runtime");
+        var destination = Path.Combine(Root, "Source", "Runtime");
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var path = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(file, path);
+        }
+    }
+
     public string ProjectPath(string module, string target = "Test") =>
         Path.Combine(Root, "Artifacts", "Projects", target, "test." + module, "test." + module + ".vcxproj");
 

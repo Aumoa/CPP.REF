@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "name": "EditorEngine",
+  "outputKind": "WindowedExecutable",
+  "entryModule": "libe.EditorEngine"
+}

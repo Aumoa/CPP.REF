@@ -47,7 +47,7 @@ internal sealed record EvaluatedProject(
                 var directory = Path.GetDirectoryName(compiled.FilePath)!;
                 var type = compiled.Type;
                 var rule = (ModuleRules)Activator.CreateInstance(type)!;
-                var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration))
+                var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration, target.OutputKind))
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 Manifest.ValidateName(definition.Id);
                 if (!Enum.IsDefined(definition.Role))
@@ -99,9 +99,9 @@ internal sealed record EvaluatedProject(
                 }
 
                 if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.PrivateDefinitions.IsEmpty ||
-                    !definition.SystemLibraries.IsEmpty))
+                    !definition.SystemLibraries.IsEmpty || definition.LinkWholeArchive))
                 {
-                    throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, or system libraries.");
+                    throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, system libraries, or whole-archive linking.");
                 }
 
                 if (!all.TryAdd(
@@ -219,6 +219,11 @@ internal sealed record EvaluatedProject(
             if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Sources.IsEmpty)
             {
                 throw new InvalidOperationException("An executable entry module must contain C++ sources.");
+            }
+
+            if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Definition.LinkWholeArchive)
+            {
+                throw new InvalidOperationException("An executable entry module cannot request whole-archive linking for itself.");
             }
 
             configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)));
