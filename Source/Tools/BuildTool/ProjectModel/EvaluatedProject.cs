@@ -19,7 +19,9 @@ internal sealed record EvaluatedProject(
     ImmutableArray<EvaluatedConfiguration> Configurations, ImmutableArray<string> Tools,
     ImmutableArray<TargetDefinition> Targets)
 {
-    public static EvaluatedProject Load(string path, string targetName, string platform, string architecture)
+    public static async Task<EvaluatedProject> LoadAsync(
+        string path, string targetName, string platform, string architecture,
+        CancellationToken cancellationToken = default)
     {
         if (platform != "Windows" || architecture != "x64")
         {
@@ -33,13 +35,14 @@ internal sealed record EvaluatedProject(
         var target = targets.SingleOrDefault(t => t.Name == targetName)
             ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", targets.Select(t => t.Name))}");
         var tools = discovery.Tools;
-        var rules = RuleCompiler.Load(root, discovery.ModuleFiles);
+        using var rules = await RuleCompiler.LoadAsync(discovery.ModuleFiles, cancellationToken);
         var configurations = ImmutableArray.CreateBuilder<EvaluatedConfiguration>();
         foreach (var configuration in Enum.GetValues<BuildConfiguration>())
         {
             var all = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
-            foreach (var compiled in rules)
+            foreach (var compiled in rules.Rules)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var directory = Path.GetDirectoryName(compiled.FilePath)!;
                 var type = compiled.Type;
                 var rule = (ModuleRules)Activator.CreateInstance(type)!;

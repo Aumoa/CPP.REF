@@ -10,10 +10,12 @@ Requires the .NET 11 SDK. Run from the repository root:
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target Core
 ```
 
-BuildTool discovers and compiles the C# module rules, evaluates Debug/Release settings, and generates:
+BuildTool discovers and compiles C# module rules directly with Roslyn, evaluates Debug/Release settings, and generates:
 
 - `libeEngine.sln` in the project root, with `Engine/Runtime/Core`, `Tools/BuildTool`, and `Tools/BuildTool.Tests`.
 - `Artifacts/Projects/Core/libe.Core/libe.Core.vcxproj` and its filters.
+
+Rules use C# 13 and the .NET 11 host framework. Source reading/parsing runs asynchronously with bounded parallelism, and Roslyn concurrent compilation is enabled. Each compilation has an isolated collectible load context. After bootstrapping BuildTool, project generation needs the .NET 11 runtime and the tool's packaged Roslyn dependencies, rather than an SDK compiler command. Ctrl+C cancels rules compilation.
 
 The solution and native projects are ignored by Git and can be regenerated. Tool `.csproj` files remain authored inputs. Repeating generation preserves unchanged IDE files and their timestamps.
 
@@ -42,7 +44,7 @@ Visual Studio 2026 Insiders MSBuild was used for validation. `dotnet build Sourc
 | `Assets/`, `Samples/`, `Tests/`, `Docs/` | Engine resources, independent sample games, integration tests, documentation |
 | `Artifacts/` | Ignored generated files, intermediates, binaries, packages |
 
-Directories are introduced as needed. Native outputs currently use `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/`, with matching `Artifacts/Obj/` paths. Tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`; rule compilation uses `Artifacts/Obj/Rules/<host runtime>/`.
+Directories are introduced as needed. Native outputs currently use `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/`, with matching `Artifacts/Obj/` paths. Tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`; rule DLL and portable PDB images are compiled and loaded in memory, with no temporary rules project or compiler subprocess.
 
 Solution folders use `Engine/Runtime`, `Engine/Editor`, `Game/Runtime`, `Game/Editor`, and shared `Tools`; empty categories are omitted. Each C++ module has its own generated IDE project. Module boundaries do not dictate the eventual DLL layout.
 

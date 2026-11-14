@@ -1,10 +1,13 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.Loader;
 using System.Runtime.InteropServices;
-using System.Xml.Linq;
+using System.Runtime.Loader;
+using System.Text;
 using BuildTool.Rules;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+using Microsoft.CodeAnalysis.Text;
 
 namespace BuildTool.ProjectModel;
 
@@ -12,9 +15,29 @@ internal sealed record CompiledModuleRule(string FilePath, Type Type);
 
 internal static class RuleCompiler
 {
-    public static ImmutableArray<CompiledModuleRule> Load(string root, ImmutableArray<string> sources)
+    public static async Task<CompiledRuleAssembly> LoadAsync(
+        ImmutableArray<string> sources, CancellationToken cancellationToken = default)
     {
-        var assembly = Compile(root, sources);
+        var images = await CompileAsync(sources, cancellationToken);
+        var context = new RuleLoadContext();
+        try
+        {
+            using var assemblyStream = new MemoryStream(images.Assembly, writable: false);
+            using var pdbStream = new MemoryStream(images.Pdb, writable: false);
+            var assembly = context.LoadFromStream(assemblyStream, pdbStream);
+            var rules = BindRules(assembly, sources, cancellationToken);
+            return new(context, rules);
+        }
+        catch
+        {
+            context.Unload();
+            throw;
+        }
+    }
+
+    private static ImmutableArray<CompiledModuleRule> BindRules(
+        Assembly assembly, ImmutableArray<string> sources, CancellationToken cancellationToken)
+    {
         var types = assembly.GetTypes()
             .Where(type => !type.IsAbstract && typeof(ModuleRules).IsAssignableFrom(type))
             .OrderBy(type => type.FullName, StringComparer.Ordinal)
@@ -22,6 +45,7 @@ internal static class RuleCompiler
         var rules = ImmutableArray.CreateBuilder<CompiledModuleRule>();
         foreach (var source in sources)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var name = Path.GetFileName(source)[..^".Module.cs".Length];
             var candidates = types.Where(type => type.Name == name).ToArray();
             if (candidates.Length != 1)
@@ -47,62 +71,111 @@ internal static class RuleCompiler
         return rules.ToImmutable();
     }
 
-    private static Assembly Compile(string root, ImmutableArray<string> sources)
+    private static async Task<(byte[] Assembly, byte[] Pdb)> CompileAsync(
+        ImmutableArray<string> sources, CancellationToken cancellationToken)
     {
-        var directory = Path.Combine(root, "Artifacts", "Obj", "Rules", RuntimeInformation.RuntimeIdentifier);
-        Directory.CreateDirectory(directory);
-        foreach (var source in sources)
+        cancellationToken.ThrowIfCancellationRequested();
+        var symbols = new[]
         {
-            if (!File.Exists(source))
-            {
-                throw new InvalidOperationException($"Missing rules file: {source}");
-            }
-        }
-
-        var project = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
-            new XElement("PropertyGroup",
-                new XElement("TargetFramework", "net11.0"),
-                new XElement("AssemblyName", "LibeProjectRules"),
-                new XElement("EnableDefaultCompileItems", false),
-                new XElement("ImplicitUsings", "enable"),
-                new XElement("Nullable", "enable"),
-                new XElement("OutputPath", "bin/")),
-            new XElement("ItemGroup", sources.Select(s => new XElement("Compile", new XAttribute("Include", s)))),
-            new XElement("ItemGroup", new XElement("Reference", new XAttribute("Include", "BuildTool"),
-                new XElement("HintPath", typeof(Rules.ModuleRules).Assembly.Location),
-                new XElement("Private", false))));
-        var projectPath = Path.Combine(directory, "Rules.csproj");
-        var content = project.ToString();
-        if (!File.Exists(projectPath) || File.ReadAllText(projectPath) != content)
+            "TRACE", "NET", "NET11_0", "NETCOREAPP",
+            "NETCOREAPP1_0_OR_GREATER", "NETCOREAPP1_1_OR_GREATER",
+            "NETCOREAPP2_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER", "NETCOREAPP2_2_OR_GREATER",
+            "NETCOREAPP3_0_OR_GREATER", "NETCOREAPP3_1_OR_GREATER",
+        }.Concat(Enumerable.Range(5, 7).Select(version => $"NET{version}_0_OR_GREATER"));
+        var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp13, preprocessorSymbols: symbols);
+        var trees = new SyntaxTree[sources.Length + 1];
+        var parallelOptions = new ParallelOptions
         {
-            File.WriteAllText(projectPath, content);
-        }
-
-        var start = new ProcessStartInfo("dotnet")
-        {
-            UseShellExecute = false,
-            WorkingDirectory = directory,
+            MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount),
+            CancellationToken = cancellationToken,
         };
-        foreach (var arg in new[]
-        {
-            "build", projectPath,
-            "--nologo",
-            "--verbosity", "quiet",
-            "--configuration", "Release",
-            "-p:ImportDirectoryBuildProps=false",
-            "-p:ImportDirectoryBuildTargets=false",
-        })
-        {
-            start.ArgumentList.Add(arg);
-        }
 
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet for module rules.");
-        process.WaitForExit();
-        if (process.ExitCode != 0)
+        await Parallel.ForEachAsync(Enumerable.Range(0, sources.Length), parallelOptions, async (index, token) =>
         {
-            throw new InvalidOperationException("Module rule compilation failed. See compiler diagnostics above.");
-        }
+            var path = sources[index];
+            if (!File.Exists(path))
+            {
+                throw new InvalidOperationException($"Missing rules file: {path}");
+            }
 
-        return AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(directory, "bin", "net11.0", "LibeProjectRules.dll"));
+            var content = await File.ReadAllTextAsync(path, Encoding.UTF8, token);
+            trees[index] = CSharpSyntaxTree.ParseText(
+                SourceText.From(content, Encoding.UTF8, SourceHashAlgorithm.Sha256),
+                parseOptions, path, token);
+        });
+
+        // Preserve the framework imports previously supplied by Microsoft.NET.Sdk.
+        trees[^1] = CSharpSyntaxTree.ParseText("""
+            global using global::System;
+            global using global::System.Collections.Generic;
+            global using global::System.IO;
+            global using global::System.Linq;
+            global using global::System.Net.Http;
+            global using global::System.Threading;
+            global using global::System.Threading.Tasks;
+            """, parseOptions, "BuildTool.GlobalUsings.g.cs", Encoding.UTF8, cancellationToken);
+
+        // Emit is CPU-bound. Roslyn can process method bodies concurrently inside this work item.
+        return await Task.Run(() =>
+        {
+            var options = new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                optimizationLevel: OptimizationLevel.Release,
+                nullableContextOptions: NullableContextOptions.Enable,
+                concurrentBuild: true,
+                deterministic: true);
+            var compilation = CSharpCompilation.Create("LibeProjectRules", trees, References.Value, options);
+            using var assemblyStream = new MemoryStream();
+            using var pdbStream = new MemoryStream();
+            var result = compilation.Emit(assemblyStream, pdbStream,
+                options: new EmitOptions(debugInformationFormat: DebugInformationFormat.PortablePdb),
+                cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var diagnostics = result.Diagnostics
+                .Where(diagnostic => diagnostic.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning)
+                .OrderBy(diagnostic => diagnostic.Location.GetLineSpan().Path, StringComparer.Ordinal)
+                .ThenBy(diagnostic => diagnostic.Location.SourceSpan.Start)
+                .ThenBy(diagnostic => diagnostic.Id, StringComparer.Ordinal)
+                .Select(diagnostic => diagnostic.ToString())
+                .ToArray();
+            if (!result.Success)
+            {
+                throw new InvalidOperationException("Module rule compilation failed:" + Environment.NewLine +
+                    string.Join(Environment.NewLine, diagnostics));
+            }
+
+            foreach (var diagnostic in diagnostics)
+            {
+                Console.Error.WriteLine(diagnostic);
+            }
+
+            return (assemblyStream.ToArray(), pdbStream.ToArray());
+        }, cancellationToken);
+    }
+
+    private static readonly Lazy<ImmutableArray<MetadataReference>> References = new(() =>
+    {
+        // Rules execute on this host. Reference its trusted framework assemblies, not arbitrary loaded dependencies.
+        var trustedPaths = (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string)
+            ?? throw new InvalidOperationException("Rules compilation requires a framework-dependent .NET host.");
+        var runtimeDirectory = Path.TrimEndingDirectorySeparator(RuntimeEnvironment.GetRuntimeDirectory());
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return trustedPaths.Split(Path.PathSeparator)
+            .Where(path => string.Equals(Path.GetDirectoryName(path), runtimeDirectory, comparison))
+            .Append(typeof(ModuleRules).Assembly.Location)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
+            .ToImmutableArray();
+    });
+
+    private sealed class RuleLoadContext() : AssemblyLoadContext(isCollectible: true)
+    {
+        protected override Assembly? Load(AssemblyName assemblyName)
+        {
+            var api = typeof(ModuleRules).Assembly;
+            return assemblyName.Name == api.GetName().Name ? api : null;
+        }
     }
 }

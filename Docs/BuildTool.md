@@ -8,7 +8,7 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --proje
 
 `--project` accepts a directory or `libe.project.json`. It is resolved relative to the command's working directory; paths inside the manifest are relative to the manifest, and rule directories are relative to the rule file. `--target` is required. Optional `--platform Windows` and `--architecture x64` select the only currently supported backend. Unsupported values fail explicitly. `--help` describes the command.
 
-Generation does not require Visual Studio to be installed. Building the generated C++ projects requires MSVC v145 and a Windows SDK. The .NET 11 SDK compiles both BuildTool and its rule assembly; no NuGet packages are required by BuildTool.
+Generation does not require Visual Studio to be installed. Building the generated C++ projects requires MSVC v145 and a Windows SDK. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
 
 ## Manifest version 3
 
@@ -39,6 +39,18 @@ Discovered files are sorted by ordinal path for deterministic processing. Search
 For each `<RuleName>.Module.cs`, the compiled assembly must contain exactly one public, concrete, non-generic `ModuleRules` class named `<RuleName>` with a public parameterless constructor. Namespaces are allowed, but the simple rule class names must be unique within the project so file/type matching is unambiguous. The returned module `Id` is the logical identity, independent of the rule file and class name. Each concrete rule class must have its own matching file.
 
 Discovery identifies available definitions, rather than selecting all discovered modules for compilation. The selected target's `entryModule` and module dependency graph continue to determine which native projects are generated. C# tools and tests retain source membership and references in their authored `.csproj` files and appear under Tools automatically. No load-phase metadata or plugin system is introduced by discovery.
+
+## Rules compilation and lifetime
+
+BuildTool follows CPP.REF's Roslyn-based compiler approach: create syntax trees, resolve metadata references, build a CSharpCompilation, then emit an assembly and portable PDB. It uses Microsoft.CodeAnalysis.CSharp 4.13 with the explicit C# 13 language baseline. Framework imports, .NET 11 framework symbols, nullable checking, and Release optimization preserve the previous rules project's supported defaults. The generated import source exists only in memory.
+
+Source files are read asynchronously and parsed through Parallel.ForEachAsync, bounded by the host processor count. Syntax trees retain source order despite parallel work. The CPU-bound emit runs on the thread pool with Roslyn's concurrentBuild and deterministic options enabled. Compiler warnings and errors are sorted by source location and diagnostic ID; errors include the source file, line/column, and compiler code. Cancellation flows from Ctrl+C through reading, parsing, emit, and rule binding. Rule evaluation and IDE file generation remain sequential; this is not a fully asynchronous build executor.
+
+Metadata references are cached immutable references to the host's trusted framework assemblies and the BuildTool API. Rules cannot implicitly reference arbitrary NuGet dependencies merely because they are loaded by the host. Compilation produces DLL/PDB byte images in memory, without a compiler subprocess, temporary rules project, output-directory contention, or persistent assembly cache.
+
+Each result loads into a separate collectible AssemblyLoadContext that shares the host's ModuleRules and ModuleDefinition types. Evaluation returns only the immutable host model, after which the context is marked for unloading. Independent and repeated compilations can therefore coexist with the same assembly/type names. Unloading is cooperative and completes once reflection metadata and rule instances are no longer referenced; rules must still obey the no-side-effects contract.
+
+A framework-dependent .NET 11 host and the packaged Roslyn assemblies are required at generation time. The .NET SDK is needed to build BuildTool, tools/tests, and other C# projects; it is not needed for the rules compiler itself. Old ignored Rules.csproj outputs from earlier versions are no longer used.
 
 ## Target files, version 1
 
@@ -113,7 +125,7 @@ The evaluator validates all discovered modules for unique IDs, unknown dependenc
 | --- | --- |
 | `<ProjectRoot>/<name>.sln` | Editing solution, ignored by Git |
 | `Artifacts/Projects/<Target>/<ModuleId>/` | Native `.vcxproj` and `.filters` |
-| `Artifacts/Obj/Rules/<host runtime>/` | Temporary rules `.csproj`, assembly, and intermediates |
+| Memory only | Rule DLL and portable PDB images; no temporary `.csproj` or rule output files |
 | `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Temporary native static libraries |
 | `Artifacts/Obj/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Native intermediates |
 
@@ -133,6 +145,6 @@ The implementation is kept in one tool project, separated into `Rules` (public A
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
 
-The generation tests exercise the actual CLI, including rule compilation, dependency exports and validation, file/filter consistency, target ownership, and repeatable generation. They launch the referenced BuildTool assembly using the test output's runtime configuration, without assuming Debug or Release output paths. Every fixture owns a unique directory with spaces under `Artifacts/Tests/BuildTool/` and deletes it after execution. Test results are written under `Artifacts/TestResults/BuildTool.Tests/`. Tests require the .NET SDK and their NuGet packages, and do not require a Python runtime or native compiler.
+The generation tests exercise the actual CLI, including rule compilation without dotnet on PATH, dependency exports and validation, file/filter consistency, target ownership, and repeatable generation. Direct compiler tests also cover concurrent/repeated isolated loads, host references and imports, diagnostics, and cancellation. They launch the referenced BuildTool assembly using the test output's runtime configuration, without assuming Debug or Release output paths. Every fixture owns a unique directory with spaces under `Artifacts/Tests/BuildTool/` and deletes it after execution. Test results are written under `Artifacts/TestResults/BuildTool.Tests/`. Tests require the .NET SDK and their NuGet packages, and do not require a Python runtime or native compiler.
 
 Building the solution compiles the test project; running tests is a separate action. BuildTool has no dependency on xUnit or the test project.

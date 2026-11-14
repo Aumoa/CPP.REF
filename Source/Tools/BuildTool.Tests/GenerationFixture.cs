@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using BuildTool.Rules;
@@ -30,6 +31,12 @@ internal sealed class GenerationFixture : IDisposable
     public string Root
     {
         get;
+    }
+
+    public bool HideDotnetFromPath
+    {
+        get;
+        init;
     }
 
     public string SolutionPath => Path.Combine(Root, "TestEngine.sln");
@@ -136,6 +143,14 @@ internal sealed class GenerationFixture : IDisposable
             // Definitions must resolve their paths independently of the process working directory.
             WorkingDirectory = Path.GetDirectoryName(repositoryRoot)!,
         };
+
+        if (HideDotnetFromPath)
+        {
+            // Launch the host by absolute path, but leave no dotnet/SDK command for BuildTool to execute.
+            start.FileName = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(),
+                "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+            start.Environment["PATH"] = string.Empty;
+        }
 
         foreach (var argument in new[]
         {

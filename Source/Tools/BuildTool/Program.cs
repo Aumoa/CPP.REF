@@ -5,13 +5,21 @@ namespace BuildTool;
 
 internal static class Program
 {
-    private static int Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
             Console.WriteLine("BuildTool generate --project <directory|libe.project.json> --target <name> [--platform Windows] [--architecture x64]");
             return args.Length == 0 ? 1 : 0;
         }
+
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
+        {
+            eventArgs.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += cancelHandler;
 
         try
         {
@@ -44,16 +52,26 @@ internal static class Program
                 throw new InvalidOperationException("Project manifest must be named libe.project.json.");
             }
 
-            var project = EvaluatedProject.Load(path, Required("--target"),
-                options.GetValueOrDefault("--platform", "Windows"), options.GetValueOrDefault("--architecture", "x64"));
+            var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
+                options.GetValueOrDefault("--platform", "Windows"), options.GetValueOrDefault("--architecture", "x64"),
+                cancellation.Token);
             var solution = VisualStudioGenerator.Generate(project);
             Console.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
             return 0;
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Console.Error.WriteLine("BuildTool: cancelled.");
+            return 130;
         }
         catch (Exception exception)
         {
             Console.Error.WriteLine($"BuildTool: {exception.GetBaseException().Message}");
             return 1;
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
         }
     }
 }

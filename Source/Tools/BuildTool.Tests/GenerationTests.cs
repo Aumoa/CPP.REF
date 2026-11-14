@@ -320,6 +320,20 @@ public sealed class GenerationTests
         (await fixture.GenerateAsync()).AssertFailure("found 2");
     }
 
+    [Fact]
+    public async Task GenerationCompilesRulesWithoutDotnetOnPathOrTemporaryProjects()
+    {
+        using var fixture = new GenerationFixture
+        {
+            HideDotnetFromPath = true,
+        };
+        fixture.Module("Entry");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        Assert.True(File.Exists(fixture.ProjectPath("Entry")));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.csproj", SearchOption.AllDirectories));
+        Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Artifacts", "Obj", "Rules")));
+    }
+
     private static int Count(string text, string value) => text.Split(value, StringSplitOptions.None).Length - 1;
 
     private static string OwnerSection(string solution, string owner) =>
