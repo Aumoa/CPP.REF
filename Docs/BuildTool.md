@@ -10,38 +10,65 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --proje
 
 Generation does not require Visual Studio to be installed. Building the generated C++ projects requires MSVC v145 and a Windows SDK. The .NET 11 SDK compiles both BuildTool and its rule assembly; no NuGet packages are required by BuildTool.
 
-## Manifest version 1
+## Manifest version 3
 
-The engine's authored manifest is:
+The engine's authored manifest contains only project-level metadata:
+
+```json
+{
+  "schemaVersion": 3,
+  "name": "libeEngine",
+  "owner": "Engine"
+}
+```
+
+All fields are required; unknown properties and unsupported schema versions are rejected. `owner` is `Engine` or `Game`. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. A standalone Game project is supported, but engine/game composition is future work. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
+
+Version 3 replaces version 2's `modules`, `targets`, and `tools` registration arrays with convention-based discovery. Remove those arrays when migrating; do not keep duplicate lists of definitions in the manifest.
+
+## Definition discovery
+
+| Item | Search location |
+| --- | --- |
+| C++ module rules | `Source/**/*.Module.cs` |
+| Product targets | `Targets/**/*.Target.json` |
+| Authored C# tools and test projects | `Source/Tools/**/*.csproj` |
+
+Discovered files are sorted by ordinal path for deterministic processing. Search excludes directories named `Artifacts`, `bin`, `obj`, `.git`, or `.vs` (case-insensitively), reparse points, and subtrees containing another `libe.project.json`. Searches do not extend into ThirdParty, Samples, or arbitrary directories outside the owning project. At least one module and target must be found; projects with no C# tools are allowed.
+
+For each `<RuleName>.Module.cs`, the compiled assembly must contain exactly one public, concrete, non-generic `ModuleRules` class named `<RuleName>` with a public parameterless constructor. Namespaces are allowed, but the simple rule class names must be unique within the project so file/type matching is unambiguous. The returned module `Id` is the logical identity, independent of the rule file and class name. Each concrete rule class must have its own matching file.
+
+Discovery identifies available definitions, rather than selecting all discovered modules for compilation. The selected target's `entryModule` and module dependency graph continue to determine which native projects are generated. C# tools and tests retain source membership and references in their authored `.csproj` files and appear under Tools automatically. No load-phase metadata or plugin system is introduced by discovery.
+
+## Target files, version 1
+
+Target definitions are discovered recursively under `Targets/`. For example, `Targets/Core.Target.json` contains:
 
 ```json
 {
   "schemaVersion": 1,
-  "name": "libeEngine",
-  "owner": "Engine",
-  "modules": [
-    { "rules": "Source/Runtime/Core/Core.Module.cs", "type": "LibeModules.Core" }
-  ],
-  "tools": ["Source/Tools/BuildTool/BuildTool.csproj"],
-  "targets": [
-    { "name": "Core", "outputKind": "StaticLibrary", "modules": ["libe.Core"] }
-  ]
+  "name": "Core",
+  "outputKind": "StaticLibrary",
+  "entryModule": "libe.Core"
 }
 ```
 
-All fields are required. Unknown properties and unsupported schema versions are rejected. Names are portable identifiers with optional dotted segments. `owner` is `Engine` or `Game` and applies to modules registered by this project. A standalone Game manifest can generate Game folders, but linking it to an engine manifest is future work.
+All fields are required. Target names must be unique within the project; unknown properties, unsupported versions/output kinds, and unknown entry modules are rejected. Target schema version 1 is unchanged by the move to manifest schema version 3.
 
-Each module registration identifies a `*.Module.cs` file and its public, concrete, parameterless `ModuleRules` type. The type name is solely an evaluator entry point; the returned `Id` defines module identity. Tool paths explicitly register existing authored `Source/Tools/**/*.csproj` files. Tool compile items and references remain in those projects.
+Each target identifies a product through its name, output kind, and entry module. Currently only `StaticLibrary` is implemented. The entry module and its dependency closure are selected for generation; unrelated modules are omitted. Platform, architecture, and configuration remain request context. Each generated solution still contains one selected target with Debug and Release configurations; discovering multiple targets does not enable simultaneous multi-target solution builds.
 
-A target selects entry modules and an output kind. Initially only `StaticLibrary` with exactly one entry module is supported. All dependencies of that entry module are included; unrelated registered modules are omitted from the solution. Platform, architecture, and configuration are request context, rather than target identity. Each generated solution contains one selected target with Debug and Release configurations.
+## Target ownership and IDE placement
 
-## Why targets belong to the project
+Module rules describe a reusable source/dependency unit; targets describe products assembled from an entry module and its dependencies. Targets belong to the engine or game project and are discovered beneath its Targets directory, with separate definition files so each file can appear beside its product's entry module in the IDE.
 
-Module rules describe a reusable source/dependency unit. Targets describe products assembled from entry modules and their dependency closures. A target belongs to the owning engine or game project, independently of the modules it selects. Keeping targets in the root manifest makes the available products visible in one place and avoids assigning product composition to an individual reusable module.
+- A native project displays its own `*.Module.cs` and every discovered target whose `entryModule` matches that module, directly at the project root with no filter folder.
+- Dependency modules do not inherit their consumer's target file. Multiple targets sharing one entry module appear together in that entry module's project.
+- Target files for modules outside the selected graph are omitted from the solution.
+- `libe.project.json` appears once as a Solution Item in the existing `Engine` or `Game` solution folder, even when the entry module is a Tool. It is never copied into native module projects.
 
-The current `Core` target is a bootstrap product selecting `libe.Core`; the matching names do not establish a one-to-one module/target relationship. As more product types are implemented, multiple targets can reuse modules with different entry points and composition. The current single-entry StaticLibrary restriction is an implementation limit. External games will own their target definitions while referring to reusable engine modules once cross-project resolution exists.
+These are virtual IDE placements. Physical files remain in their authored source directories and `Targets/`; file locations do not dictate module ownership.
 
-Targets are declarative JSON initially because their current settings are simple data. Complex conditional target rules or a large manifest may justify separate target definition files later; product ownership can remain at project scope regardless of file location.
+The current `Core` target is a bootstrap library target, not a requirement that every module has a matching target. Future editor/game products can select their own entry modules and reuse shared dependencies once the corresponding product types and cross-project resolution are implemented. Targets remain declarative JSON while their settings are simple data; C# target rules are not needed yet.
 
 ## Module API
 
@@ -78,7 +105,7 @@ public sealed class Core : ModuleRules
 
 Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files; header-only modules are not supported yet. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
 
-The evaluator validates all registered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for build ordering. The model is finalized before generation and can later be reused by a native executor.
+The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for build ordering. The model is finalized before generation and can later be reused by a native executor.
 
 ## Generated files
 
@@ -90,10 +117,22 @@ The evaluator validates all registered modules for unique IDs, unknown dependenc
 | `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Temporary native static libraries |
 | `Artifacts/Obj/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Native intermediates |
 
-Native file items and project references are registered once without configuration conditions, as required by Visual Studio's C++ project system. Files from all supported configurations remain visible; source files outside the active configuration use `ExcludedFromBuild` metadata. The `.filters` file uses the same file list. The native project root displays `*.Module.cs` and `libe.project.json`, where targets are declared, without a filter folder. This is a virtual IDE placement; authored files retain their physical locations.
+Native file items and project references are registered once without configuration conditions, as required by Visual Studio's C++ project system. Files from all supported configurations remain visible; source files outside the active configuration use `ExcludedFromBuild` metadata. The `.filters` file uses the same file list. Module and target definition files are visible according to the ownership and entry-module rules above, without extra filter folders.
 
 GUIDs depend on logical identities and project-relative tool paths, so moving the repository does not change them. Files and entries are ordered deterministically. Unchanged generated files are left untouched. Regeneration replaces the current root solution with the selected target; projects from previous targets may remain unused under Artifacts. The generator does not recursively clean output directories or remove user files.
 
 Native projects currently build each selected module as a static library with MSBuild. Dependency libraries remain separate; they are not merged into the entry archive. This is a temporary bootstrap representation, not a commitment that modules map to final product binaries. BuildTool native build orchestration, executable/shared-library targets, product assembly, tool orchestration, bindings, cross-project engine/game resolution, and non-Windows backends are not implemented yet.
 
 The implementation is kept in one tool project, separated into `Rules` (public API), `ProjectModel` (compilation, validation, evaluated data), and `Generation` (Visual Studio output). A separate library can be extracted when another tool needs this API.
+
+## Tests
+
+`Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj` is an authored C# xUnit test project, automatically discovered alongside BuildTool and generated under the `Tools` solution folder. Its project reference ensures the tool is built in the selected configuration. Test Explorer and `dotnet test` discover the tests through the Visual Studio adapter:
+
+```powershell
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
+```
+
+The generation tests exercise the actual CLI, including rule compilation, dependency exports and validation, file/filter consistency, target ownership, and repeatable generation. They launch the referenced BuildTool assembly using the test output's runtime configuration, without assuming Debug or Release output paths. Every fixture owns a unique directory with spaces under `Artifacts/Tests/BuildTool/` and deletes it after execution. Test results are written under `Artifacts/TestResults/BuildTool.Tests/`. Tests require the .NET SDK and their NuGet packages, and do not require a Python runtime or native compiler.
+
+Building the solution compiles the test project; running tests is a separate action. BuildTool has no dependency on xUnit or the test project.

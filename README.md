@@ -10,9 +10,9 @@ Requires the .NET 11 SDK. Run from the repository root:
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target Core
 ```
 
-BuildTool compiles the registered C# module rules, evaluates Debug/Release settings, and generates:
+BuildTool discovers and compiles the C# module rules, evaluates Debug/Release settings, and generates:
 
-- `libeEngine.sln` in the project root, with `Engine/Runtime/Core` and `Tools/BuildTool`.
+- `libeEngine.sln` in the project root, with `Engine/Runtime/Core`, `Tools/BuildTool`, and `Tools/BuildTool.Tests`.
 - `Artifacts/Projects/Core/libe.Core/libe.Core.vcxproj` and its filters.
 
 The solution and native projects are ignored by Git and can be regenerated. Tool `.csproj` files remain authored inputs. Repeating generation preserves unchanged IDE files and their timestamps.
@@ -28,7 +28,7 @@ Visual Studio 2026 Insiders MSBuild was used for validation. `dotnet build Sourc
 
 ## Definitions and Layout
 
-`libe.project.json` registers modules, authored tool projects, and targets. `Source/Runtime/Core/Core.Module.cs` defines `libe.Core`; the `Core` target selects it as its entry module. See [BuildTool definitions and generation](Docs/BuildTool.md) for the schema, rule API, and current limitations.
+`libe.project.json` version 3 contains project name and Engine/Game ownership. BuildTool automatically discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`; adding files no longer requires updating registration lists. Discovery skips generated directories and nested projects. `Source/Runtime/Core/Core.Module.cs` defines `libe.Core`; `Targets/Core.Target.json` selects it as the entry module of the bootstrap `Core` target. The Core IDE project displays those two definition files at its root, while the manifest appears once under the Engine solution folder. See [BuildTool definitions and generation](Docs/BuildTool.md) for the schema, rule API, and current limitations.
 
 | Path | Purpose |
 | --- | --- |
@@ -38,6 +38,7 @@ Visual Studio 2026 Insiders MSBuild was used for validation. `dotnet build Sourc
 | `Source/Editor/` | Future editor modules |
 | `ThirdParty/` | External dependency definitions, patches, licenses, vendored source |
 | `Build/` | Authored build configuration and scripts, when needed |
+| `Targets/` | Authored product definitions in `*.Target.json` files |
 | `Assets/`, `Samples/`, `Tests/`, `Docs/` | Engine resources, independent sample games, integration tests, documentation |
 | `Artifacts/` | Ignored generated files, intermediates, binaries, packages |
 
@@ -55,8 +56,10 @@ Include the public root type with `<Object.h>`. `libe::Object` is the native bas
 
 ## Verification
 
-The CLI integration tests require Python 3 and .NET 11:
+The C# xUnit tests require .NET 11. Run them directly without a generated solution:
 
 ```powershell
-python Tests/BuildTool/test_generation.py
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
+
+`BuildTool.Tests` is also included under `Tools` in the generated solution and can be run through Visual Studio Test Explorer. It references BuildTool and exercises the generation CLI against isolated temporary projects under `Artifacts/Tests/BuildTool/`. Test packages belong only to the test project; BuildTool itself remains independently bootstrappable. Test results use `Artifacts/TestResults/BuildTool.Tests/`.

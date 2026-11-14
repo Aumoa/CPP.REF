@@ -1,18 +1,56 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
+using BuildTool.Rules;
 
 namespace BuildTool.ProjectModel;
 
+internal sealed record CompiledModuleRule(string FilePath, Type Type);
+
 internal static class RuleCompiler
 {
-    public static Assembly Compile(string root, Manifest manifest)
+    public static ImmutableArray<CompiledModuleRule> Load(string root, ImmutableArray<string> sources)
+    {
+        var assembly = Compile(root, sources);
+        var types = assembly.GetTypes()
+            .Where(type => !type.IsAbstract && typeof(ModuleRules).IsAssignableFrom(type))
+            .OrderBy(type => type.FullName, StringComparer.Ordinal)
+            .ToArray();
+        var rules = ImmutableArray.CreateBuilder<CompiledModuleRule>();
+        foreach (var source in sources)
+        {
+            var name = Path.GetFileName(source)[..^".Module.cs".Length];
+            var candidates = types.Where(type => type.Name == name).ToArray();
+            if (candidates.Length != 1)
+            {
+                throw new InvalidOperationException($"Rule file {source} requires exactly one concrete ModuleRules type named '{name}'; found {candidates.Length}.");
+            }
+
+            var type = candidates[0];
+            if (!type.IsVisible || type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) is null)
+            {
+                throw new InvalidOperationException($"Rule type '{type.FullName}' must be public, non-generic, and have a public parameterless constructor.");
+            }
+
+            rules.Add(new(source, type));
+        }
+
+        if (rules.Select(rule => rule.Type).Distinct().Count() != types.Length ||
+            rules.Select(rule => rule.Type).Distinct().Count() != rules.Count)
+        {
+            throw new InvalidOperationException("Each concrete ModuleRules type must correspond to exactly one matching *.Module.cs file; use unique rule class names within the project.");
+        }
+
+        return rules.ToImmutable();
+    }
+
+    private static Assembly Compile(string root, ImmutableArray<string> sources)
     {
         var directory = Path.Combine(root, "Artifacts", "Obj", "Rules", RuntimeInformation.RuntimeIdentifier);
         Directory.CreateDirectory(directory);
-        var sources = manifest.Modules.Select(m => Manifest.InputPath(root, m.Rules)).Distinct().ToArray();
         foreach (var source in sources)
         {
             if (!File.Exists(source))

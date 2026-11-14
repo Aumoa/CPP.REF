@@ -97,7 +97,9 @@ internal static class VisualStudioGenerator
         });
 
         return items
-            .Append(new("None", Path.Combine(project.Root, "libe.project.json"), ""))
+            .Concat(project.Targets
+                .Where(target => string.Equals(target.EntryModule, id, StringComparison.OrdinalIgnoreCase))
+                .Select(target => new NativeItem("None", target.FilePath, "")))
             .DistinctBy(item => (item.Kind, item.Path))
             .OrderBy(item => item.Kind, StringComparer.Ordinal)
             .ThenBy(item => item.Path, StringComparer.Ordinal)
@@ -262,7 +264,11 @@ internal static class VisualStudioGenerator
         const string folderType = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}";
         const string cppType = "{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}";
         const string csType = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}";
-        var folders = new SortedSet<string>(StringComparer.Ordinal);
+        var owner = project.Manifest.Owner.ToString();
+        var folders = new SortedSet<string>(StringComparer.Ordinal)
+        {
+            owner,
+        };
         var entries = new List<(string Name, string Path, string Guid, string Type, string Folder, bool Native)>();
         foreach (var module in project.Configurations[0].Modules.Values.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
@@ -298,15 +304,23 @@ internal static class VisualStudioGenerator
         text.AppendLine("VisualStudioVersion = 18.0.0.0");
         text.AppendLine("MinimumVisualStudioVersion = 10.0.40219.1");
 
-        void Entry(string type, string name, string path, string guid)
+        void Entry(string type, string name, string path, string guid, string? solutionItem = null)
         {
             text.AppendLine($"Project(\"{type}\") = \"{name}\", \"{path}\", \"{guid}\"");
+            if (solutionItem is not null)
+            {
+                text.AppendLine("    ProjectSection(SolutionItems) = preProject");
+                text.AppendLine($"        {solutionItem} = {solutionItem}");
+                text.AppendLine("    EndProjectSection");
+            }
+
             text.AppendLine("EndProject");
         }
 
         foreach (var folder in folders)
         {
-            Entry(folderType, folder.Split('/')[^1], folder.Split('/')[^1], Id("folder:" + folder));
+            Entry(folderType, folder.Split('/')[^1], folder.Split('/')[^1], Id("folder:" + folder),
+                folder == owner ? "libe.project.json" : null);
         }
 
         foreach (var entry in entries)

@@ -16,7 +16,8 @@ internal sealed record EvaluatedConfiguration(BuildConfiguration Name, Immutable
 
 internal sealed record EvaluatedProject(
     string Root, Manifest Manifest, TargetDefinition Target, string Platform, string Architecture,
-    ImmutableArray<EvaluatedConfiguration> Configurations, ImmutableArray<string> Tools)
+    ImmutableArray<EvaluatedConfiguration> Configurations, ImmutableArray<string> Tools,
+    ImmutableArray<TargetDefinition> Targets)
 {
     public static EvaluatedProject Load(string path, string targetName, string platform, string architecture)
     {
@@ -27,40 +28,23 @@ internal sealed record EvaluatedProject(
 
         var root = Path.GetDirectoryName(path)!;
         var manifest = Manifest.Load(path);
-        var target = manifest.Targets.SingleOrDefault(t => t.Name == targetName)
-            ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", manifest.Targets.Select(t => t.Name))}");
-        var tools = manifest.Tools.Select(p => Manifest.InputPath(root, p)).ToImmutableArray();
-        foreach (var tool in tools)
-        {
-            var relative = Path.GetRelativePath(root, tool).Replace('\\', '/');
-            if (!relative.StartsWith("Source/Tools/", StringComparison.Ordinal) || !tool.EndsWith(".csproj") || !File.Exists(tool))
-            {
-                throw new InvalidOperationException($"Tool must be an existing authored Source/Tools/**/*.csproj: {tool}");
-            }
-        }
-
-        if (tools.Distinct(StringComparer.OrdinalIgnoreCase).Count() != tools.Length)
-        {
-            throw new InvalidOperationException("Duplicate tool project paths.");
-        }
-
-        var assembly = RuleCompiler.Compile(root, manifest);
+        var discovery = ProjectDiscovery.Scan(root);
+        var targets = discovery.Targets;
+        var target = targets.SingleOrDefault(t => t.Name == targetName)
+            ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", targets.Select(t => t.Name))}");
+        var tools = discovery.Tools;
+        var rules = RuleCompiler.Load(root, discovery.ModuleFiles);
         var configurations = ImmutableArray.CreateBuilder<EvaluatedConfiguration>();
         foreach (var configuration in Enum.GetValues<BuildConfiguration>())
         {
             var all = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
-            foreach (var registration in manifest.Modules)
+            foreach (var compiled in rules)
             {
-                var directory = Path.GetDirectoryName(Manifest.InputPath(root, registration.Rules))!;
-                var type = assembly.GetType(registration.Type, throwOnError: true)!;
-                if (type.IsAbstract || !typeof(ModuleRules).IsAssignableFrom(type))
-                {
-                    throw new InvalidOperationException($"Rule type '{registration.Type}' must be a concrete ModuleRules class.");
-                }
-
+                var directory = Path.GetDirectoryName(compiled.FilePath)!;
+                var type = compiled.Type;
                 var rule = (ModuleRules)Activator.CreateInstance(type)!;
                 var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration))
-                    ?? throw new InvalidOperationException($"Rule '{registration.Type}' returned null.");
+                    ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 Manifest.ValidateName(definition.Id);
                 if (!Enum.IsDefined(definition.Role))
                 {
@@ -103,14 +87,14 @@ internal sealed record EvaluatedProject(
 
                 if (!all.TryAdd(
                     definition.Id,
-                    new(definition, directory, Manifest.InputPath(root, registration.Rules),
+                    new(definition, directory, compiled.FilePath,
                         sources, headers, publicIncludes, privateIncludes)))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
                 }
             }
 
-            // Validate the entire registered graph, including unused modules.
+            // Validate the entire discovered graph, including unused modules.
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -204,10 +188,15 @@ internal sealed record EvaluatedProject(
                 }
             }
 
-            foreach (var id in target.Modules)
+            foreach (var registered in targets)
             {
-                Select(id);
+                if (!all.ContainsKey(registered.EntryModule))
+                {
+                    throw new InvalidOperationException($"Unknown target entry: {registered.EntryModule} in {registered.FilePath}");
+                }
             }
+
+            Select(target.EntryModule);
 
             configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)));
         }
@@ -222,7 +211,7 @@ internal sealed record EvaluatedProject(
             }
         }
 
-        return new(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools);
+        return new(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets);
     }
 
     private static ImmutableArray<string> ResolveDirectories(string root, string moduleDirectory, ImmutableArray<string> paths)

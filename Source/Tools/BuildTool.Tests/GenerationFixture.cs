@@ -1,0 +1,182 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using BuildTool.Rules;
+using Xunit;
+
+namespace BuildTool.Tests;
+
+internal sealed record CommandResult(int ExitCode, string Output)
+{
+    public void AssertSuccess()
+    {
+        Assert.True(ExitCode == 0, Output);
+    }
+
+    public void AssertFailure(string message)
+    {
+        Assert.True(ExitCode != 0, Output);
+        Assert.Contains(message, Output, StringComparison.OrdinalIgnoreCase);
+    }
+}
+
+internal sealed class GenerationFixture : IDisposable
+{
+    public static readonly XNamespace Ns = "http://schemas.microsoft.com/developer/msbuild/2003";
+
+    private readonly string testRoot;
+    private readonly string repositoryRoot;
+
+    public string Root
+    {
+        get;
+    }
+
+    public string SolutionPath => Path.Combine(Root, "TestEngine.sln");
+
+    public JsonObject Manifest
+    {
+        get;
+    } = new()
+    {
+        ["schemaVersion"] = 3,
+        ["name"] = "TestEngine",
+        ["owner"] = "Engine",
+    };
+
+    public Dictionary<string, JsonObject> Targets
+    {
+        get;
+    } = new(StringComparer.Ordinal)
+    {
+        ["Targets/Test.Target.json"] = Target("Test", "test.Entry"),
+    };
+
+    public GenerationFixture()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Source", "Tools", "BuildTool", "BuildTool.csproj")))
+        {
+            directory = directory.Parent;
+        }
+
+        repositoryRoot = directory?.FullName
+            ?? throw new InvalidOperationException("Cannot locate the repository from the test output directory.");
+        testRoot = Path.Combine(repositoryRoot, "Artifacts", "Tests", "BuildTool");
+        Root = Path.Combine(testRoot, "project with spaces " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Root);
+    }
+
+    public static JsonObject Target(string name, string entryModule) => new()
+    {
+        ["schemaVersion"] = 1,
+        ["name"] = name,
+        ["outputKind"] = "StaticLibrary",
+        ["entryModule"] = entryModule,
+    };
+
+    public string Module(string name, string settings = "", string role = "Runtime")
+    {
+        var directory = Path.Combine(Root, "Source", "Runtime", name);
+        Directory.CreateDirectory(Path.Combine(directory, "Include"));
+        Directory.CreateDirectory(Path.Combine(directory, "Private"));
+        File.WriteAllText(Path.Combine(directory, "Include", name + ".h"), "#pragma once\n");
+        File.WriteAllText(Path.Combine(directory, "Private", name + ".cpp"), $"#include <{name}.h>\n");
+        var rule = Path.Combine(directory, name + ".Module.cs");
+        File.WriteAllText(rule, $$"""
+            using BuildTool.Rules;
+
+            namespace TestRules;
+
+            public sealed class {{name}} : ModuleRules
+            {
+                public override ModuleDefinition Evaluate(BuildContext context) => new()
+                {
+                    Id = "test.{{name}}",
+                    Role = ModuleRole.{{role}},
+                    {{settings}}
+                };
+            }
+            """);
+
+        return rule;
+    }
+
+    public string ProjectPath(string module, string target = "Test") =>
+        Path.Combine(Root, "Artifacts", "Projects", target, "test." + module, "test." + module + ".vcxproj");
+
+    public XDocument Project(string module, string target = "Test") => XDocument.Load(ProjectPath(module, target));
+
+    public XDocument Filters(string module) => XDocument.Load(ProjectPath(module) + ".filters");
+
+    public static IEnumerable<XElement> Items(XDocument project, string kind) =>
+        project.Root!.Elements(Ns + "ItemGroup").Elements(Ns + kind);
+
+    public static string[] DefinitionPaths(XDocument project) => Items(project, "None")
+        .Select(item => (string)item.Attribute("Include")!)
+        .ToArray();
+
+    public async Task<CommandResult> GenerateAsync(string target = "Test", params string[] arguments)
+    {
+        foreach (var (relative, definition) in Targets)
+        {
+            var path = Path.Combine(Root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, definition.ToJsonString());
+        }
+
+        var manifestPath = Path.Combine(Root, "libe.project.json");
+        File.WriteAllText(manifestPath, Manifest.ToJsonString());
+        var testAssembly = typeof(GenerationFixture).Assembly.Location;
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            // Definitions must resolve their paths independently of the process working directory.
+            WorkingDirectory = Path.GetDirectoryName(repositoryRoot)!,
+        };
+
+        foreach (var argument in new[]
+        {
+            "exec",
+            "--runtimeconfig", Path.ChangeExtension(testAssembly, ".runtimeconfig.json"),
+            "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"),
+            typeof(ModuleRules).Assembly.Location,
+            "generate", "--project", manifestPath, "--target", target,
+        }.Concat(arguments))
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Cannot start BuildTool.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+            throw new TimeoutException($"BuildTool exceeded 30 seconds.\n{await output}\n{await error}");
+        }
+
+        return new(process.ExitCode, await output + await error);
+    }
+
+    public void Dispose()
+    {
+        var relative = Path.GetRelativePath(testRoot, Root);
+        if (Path.IsPathRooted(relative) || relative == "." || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar))
+        {
+            throw new InvalidOperationException("Fixture escaped the test directory.");
+        }
+
+        Directory.Delete(Root, recursive: true);
+    }
+}

@@ -1,0 +1,331 @@
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
+using Xunit;
+using static BuildTool.Tests.GenerationFixture;
+
+namespace BuildTool.Tests;
+
+public sealed class GenerationTests
+{
+    [Fact]
+    public async Task GenerationIsStableAndUsesConfigurationContext()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry", "PrivateDefinitions = context.Configuration == BuildConfiguration.Debug ? [\"ENTRY_DEBUG\"] : [\"ENTRY_RELEASE\"],");
+        fixture.Module("Unused");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        Assert.False(File.Exists(fixture.ProjectPath("Unused")));
+
+        var files = Directory.GetFiles(Path.Combine(fixture.Root, "Artifacts", "Projects"), "*", SearchOption.AllDirectories)
+            .Append(fixture.SolutionPath)
+            .ToArray();
+        var before = files.ToDictionary(path => path, path => (File.ReadAllText(path), File.GetLastWriteTimeUtc(path)));
+        (await fixture.GenerateAsync()).AssertSuccess();
+        foreach (var path in files)
+        {
+            Assert.Equal(before[path], (File.ReadAllText(path), File.GetLastWriteTimeUtc(path)));
+        }
+
+        var groups = fixture.Project("Entry").Root!.Elements(Ns + "ItemDefinitionGroup").ToArray();
+        Assert.Contains("ENTRY_DEBUG", groups[0].Element(Ns + "ClCompile")!.Element(Ns + "PreprocessorDefinitions")!.Value);
+        Assert.Contains("ENTRY_RELEASE", groups[1].Element(Ns + "ClCompile")!.Element(Ns + "PreprocessorDefinitions")!.Value);
+        Assert.Equal("stdcpp23", groups[0].Element(Ns + "ClCompile")!.Element(Ns + "LanguageStandard")!.Value);
+        var solution = File.ReadAllText(fixture.SolutionPath);
+        Assert.Contains("= \"Runtime\"", solution);
+        Assert.DoesNotContain("= \"Editor\"", solution);
+    }
+
+    [Fact]
+    public async Task IdeItemsAreUnconditionalUniqueAndMatchFilters()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Leaf");
+        fixture.Module("Entry", """
+            PrivateDependencies = ["test.Leaf"],
+            SourceDirectories = context.Configuration == BuildConfiguration.Debug ? ["Private", "DebugOnly"] : ["Private"],
+            """);
+        var debugDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "DebugOnly");
+        Directory.CreateDirectory(debugDirectory);
+        File.WriteAllText(Path.Combine(debugDirectory, "Debug.cpp"), "int debugOnly = 0;\n");
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var project = fixture.Project("Entry");
+        var filters = fixture.Filters("Entry");
+        var kinds = new[]
+        {
+            "ClCompile", "ClInclude", "None", "ProjectReference",
+        };
+        var projectItems = new List<(string Kind, string Path)>();
+        foreach (var group in project.Root!.Elements(Ns + "ItemGroup"))
+        {
+            foreach (var item in group.Elements().Where(item => kinds.Contains(item.Name.LocalName)))
+            {
+                Assert.Null(group.Attribute("Condition"));
+                Assert.Null(item.Attribute("Condition"));
+                projectItems.Add((item.Name.LocalName, (string)item.Attribute("Include")!));
+            }
+        }
+
+        Assert.Equal(projectItems.Count, projectItems.Distinct().Count());
+        var filteredItems = filters.Root!.Elements(Ns + "ItemGroup").Elements()
+            .Where(item => item.Name.LocalName != "Filter")
+            .Select(item => (Kind: item.Name.LocalName, Path: (string)item.Attribute("Include")!));
+        Assert.Equal(
+            projectItems.Where(item => item.Kind != "ProjectReference").OrderBy(item => item).ToArray(),
+            filteredItems.OrderBy(item => item).ToArray());
+        Assert.Contains(projectItems, item => item.Path.EndsWith("Entry.Module.cs"));
+        Assert.Contains(projectItems, item => item.Path.EndsWith("Test.Target.json"));
+        Assert.DoesNotContain(projectItems, item => item.Path.EndsWith("libe.project.json"));
+        var definitions = Items(filters, "None").ToArray();
+        Assert.Equal(2, definitions.Length);
+        Assert.All(definitions, item => Assert.Null(item.Element(Ns + "Filter")));
+        Assert.DoesNotContain(Items(filters, "Filter"), item => (string?)item.Attribute("Include") == "Build");
+
+        var debugSource = Items(project, "ClCompile").Single(item => ((string)item.Attribute("Include")!).EndsWith("Debug.cpp"));
+        var exclusion = Assert.Single(debugSource.Elements(Ns + "ExcludedFromBuild"));
+        Assert.Contains("Release|x64", (string)exclusion.Attribute("Condition")!);
+        Assert.Equal("true", exclusion.Value);
+    }
+
+    [Fact]
+    public async Task TargetsAttachOnlyToTheirEntryModules()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Shared");
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Shared\"],");
+        fixture.Module("Editor", "PrivateDependencies = [\"test.Shared\"],", "Editor");
+        fixture.Targets["Targets/Alternate.Target.json"] = Target("Alternate", "test.Entry");
+        fixture.Targets["Targets/Editor.Target.json"] = Target("Editor", "test.Editor");
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var entryPaths = DefinitionPaths(fixture.Project("Entry"));
+        Assert.Equal(3, entryPaths.Length);
+        Assert.Contains(entryPaths, path => path.EndsWith("Test.Target.json"));
+        Assert.Contains(entryPaths, path => path.EndsWith("Alternate.Target.json"));
+        Assert.EndsWith("Shared.Module.cs", Assert.Single(DefinitionPaths(fixture.Project("Shared"))));
+        var solution = File.ReadAllText(fixture.SolutionPath);
+        Assert.Equal(1, Count(solution, "ProjectSection(SolutionItems)"));
+        Assert.Equal(1, Count(solution, "libe.project.json = libe.project.json"));
+        Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
+        Assert.DoesNotContain("= \"Editor\", \"Artifacts", solution);
+
+        (await fixture.GenerateAsync("Editor")).AssertSuccess();
+        var editorPaths = DefinitionPaths(fixture.Project("Editor", "Editor"));
+        Assert.Equal(2, editorPaths.Length);
+        Assert.Contains(editorPaths, path => path.EndsWith("Editor.Target.json"));
+        Assert.DoesNotContain("= \"Entry\", \"Artifacts", File.ReadAllText(fixture.SolutionPath));
+    }
+
+    [Fact]
+    public async Task InvalidTargetFilesPreservePreviousSolution()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        File.WriteAllText(fixture.SolutionPath, "previous solution");
+        var definition = fixture.Targets["Targets/Test.Target.json"];
+        definition["typo"] = true;
+        (await fixture.GenerateAsync()).AssertFailure("typo");
+        definition.Remove("typo");
+        definition["schemaVersion"] = 99;
+        (await fixture.GenerateAsync()).AssertFailure("Unsupported target schemaVersion");
+        definition["schemaVersion"] = 1;
+
+        definition["entryModule"] = "test.Unknown";
+        (await fixture.GenerateAsync()).AssertFailure("Unknown target entry");
+        definition["entryModule"] = "test.Entry";
+        fixture.Targets["Targets/Other.Target.json"] = (JsonObject)definition.DeepClone();
+        (await fixture.GenerateAsync()).AssertFailure("Duplicate target names");
+        Assert.Equal("previous solution", File.ReadAllText(fixture.SolutionPath));
+        Assert.False(File.Exists(fixture.ProjectPath("Entry")));
+    }
+
+    [Fact]
+    public async Task GameManifestAppearsUnderGameFolder()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        fixture.Manifest["owner"] = "Game";
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var solution = File.ReadAllText(fixture.SolutionPath);
+        Assert.Contains("libe.project.json", OwnerSection(solution, "Game"));
+        Assert.DoesNotContain("= \"Engine\", \"Engine\",", solution);
+    }
+
+    [Fact]
+    public async Task PublicDependenciesExportSettingsAndPrivateDependenciesStopPropagation()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Leaf", """
+            PublicDefinitions = ["LEAF_PUBLIC"],
+            PrivateDefinitions = ["LEAF_PRIVATE"],
+            """);
+        var middle = fixture.Module("Middle", """
+            PublicDependencies = ["test.Leaf"],
+            PublicDefinitions = ["MIDDLE_PUBLIC"],
+            """);
+        fixture.Module("Hidden", "PublicDefinitions = [\"HIDDEN_PUBLIC\"],");
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Middle\", \"test.Hidden\"],");
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var defines = CompileSetting(fixture.Project("Entry"), "PreprocessorDefinitions");
+        Assert.Contains("LEAF_PUBLIC", defines);
+        Assert.Contains("MIDDLE_PUBLIC", defines);
+        Assert.Contains("HIDDEN_PUBLIC", defines);
+        Assert.DoesNotContain("LEAF_PRIVATE", defines);
+
+        File.WriteAllText(middle, File.ReadAllText(middle).Replace("PublicDependencies", "PrivateDependencies"));
+        (await fixture.GenerateAsync()).AssertSuccess();
+        var project = fixture.Project("Entry");
+        Assert.DoesNotContain("LEAF_PUBLIC", CompileSetting(project, "PreprocessorDefinitions"));
+        Assert.DoesNotContain("Leaf\\Include", CompileSetting(project, "AdditionalIncludeDirectories"));
+        Assert.True(File.Exists(fixture.ProjectPath("Leaf")));
+    }
+
+    [Fact]
+    public async Task CyclesPreservePreviousSolution()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Other\"],");
+        fixture.Module("Other", "PrivateDependencies = [\"test.Entry\"],");
+        File.WriteAllText(fixture.SolutionPath, "previous solution");
+        (await fixture.GenerateAsync()).AssertFailure("cycle");
+        Assert.Equal("previous solution", File.ReadAllText(fixture.SolutionPath));
+        Assert.False(File.Exists(fixture.ProjectPath("Entry")));
+    }
+
+    [Fact]
+    public async Task UnknownDependenciesAndRuntimeEditorDependenciesAreRejected()
+    {
+        using var fixture = new GenerationFixture();
+        var entry = fixture.Module("Entry", "PrivateDependencies = [\"test.Missing\"],");
+        (await fixture.GenerateAsync()).AssertFailure("unknown dependency");
+        fixture.Module("Editor", role: "Editor");
+        File.WriteAllText(entry, File.ReadAllText(entry).Replace("test.Missing", "test.Editor"));
+        (await fixture.GenerateAsync()).AssertFailure("cannot depend on Editor");
+
+        fixture.Module("Bridge", "PrivateDependencies = [\"test.Editor\"],", "Tool");
+        File.WriteAllText(entry, File.ReadAllText(entry).Replace("test.Editor", "test.Bridge"));
+        (await fixture.GenerateAsync()).AssertFailure("transitively");
+    }
+
+    [Fact]
+    public async Task InvalidManifestAndUnsupportedPlatformAreRejected()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        fixture.Manifest["typo"] = true;
+        (await fixture.GenerateAsync()).AssertFailure("typo");
+        fixture.Manifest.Remove("typo");
+        (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertFailure("only");
+        fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "test.Unknown";
+        (await fixture.GenerateAsync()).AssertFailure("Unknown target entry");
+    }
+
+    [Fact]
+    public async Task DuplicateIdsAndConfigurationGraphChangesAreRejected()
+    {
+        using var fixture = new GenerationFixture();
+        var entry = fixture.Module("Entry");
+        var other = fixture.Module("Other");
+        var original = File.ReadAllText(other);
+        File.WriteAllText(other, original.Replace("test.Other", "test.Entry"));
+        (await fixture.GenerateAsync()).AssertFailure("Duplicate module ID");
+        File.WriteAllText(other, original);
+
+        File.WriteAllText(entry, File.ReadAllText(entry).Replace("Role = ModuleRole.Runtime,", """
+            Role = ModuleRole.Runtime,
+                    PrivateDependencies = context.Configuration == BuildConfiguration.Debug ? ["test.Other"] : [],
+            """));
+        (await fixture.GenerateAsync()).AssertFailure("must remain stable");
+    }
+
+    [Fact]
+    public async Task RuleCompilerDiagnosticsAndUnsupportedBindingsAreReported()
+    {
+        using var fixture = new GenerationFixture();
+        var rule = fixture.Module("Entry", "this is invalid C#,");
+        (await fixture.GenerateAsync()).AssertFailure("compilation failed");
+        File.WriteAllText(rule, File.ReadAllText(rule).Replace("this is invalid C#,", "GenerateBindings = true,"));
+        (await fixture.GenerateAsync()).AssertFailure("binding generation is not implemented");
+    }
+
+    [Fact]
+    public async Task DiscoveryFindsToolsAndSkipsOutputsAndNestedProjects()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+
+        void Write(string relative, string content)
+        {
+            var path = Path.Combine(fixture.Root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+
+        Write("Source/Tools/Extra/Extra.csproj", "<Project />");
+        Write("Source/Tools/Extra.Tests/Extra.Tests.csproj", "<Project />");
+        foreach (var directory in new[]
+        {
+            "Artifacts", "Source/bin", "Source/OBJ", "Source/Runtime/Artifacts",
+            "Source/.git", "Source/.vs", "Samples",
+        })
+        {
+            Write(directory + "/Invalid.Module.cs", "invalid C#");
+        }
+
+        Write("Source/Tools/Extra/obj/Hidden.csproj", "<Project />");
+        Write("Source/Tools/Extra/Artifacts/Hidden.csproj", "<Project />");
+        Write("Targets/obj/Invalid.Target.json", "invalid JSON");
+        Write("Source/Nested/libe.project.json", "{}");
+        Write("Source/Nested/Invalid.Module.cs", "invalid C#");
+        Write("Source/Tools/Nested/libe.project.json", "{}");
+        Write("Source/Tools/Nested/Hidden.csproj", "<Project />");
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var solution = File.ReadAllText(fixture.SolutionPath);
+        Assert.Contains("Source\\Tools\\Extra\\Extra.csproj", solution);
+        Assert.Contains("Source\\Tools\\Extra.Tests\\Extra.Tests.csproj", solution);
+        Assert.DoesNotContain("Hidden", solution);
+        Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
+        Assert.DoesNotContain("libe.project.json", string.Join(';', DefinitionPaths(fixture.Project("Entry"))));
+    }
+
+    [Fact]
+    public async Task RuleFileAndTypeConventionDoesNotDetermineModuleId()
+    {
+        using var fixture = new GenerationFixture();
+        var original = fixture.Module("Entry");
+        var renamed = Path.Combine(Path.GetDirectoryName(original)!, "DifferentRule.Module.cs");
+        File.WriteAllText(renamed, File.ReadAllText(original).Replace("class Entry", "class DifferentRule"));
+        File.Delete(original);
+        (await fixture.GenerateAsync()).AssertSuccess();
+        Assert.True(File.Exists(fixture.ProjectPath("Entry")));
+        Assert.Contains(DefinitionPaths(fixture.Project("Entry")), path => path.EndsWith("DifferentRule.Module.cs"));
+    }
+
+    [Fact]
+    public async Task InvalidRuleTypeDiscoveryIsRejected()
+    {
+        using var fixture = new GenerationFixture();
+        var rule = fixture.Module("Entry");
+        var original = File.ReadAllText(rule);
+        File.WriteAllText(rule, original.Replace("class Entry", "class Wrong"));
+        (await fixture.GenerateAsync()).AssertFailure("type named 'Entry'");
+
+        var otherDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Other");
+        Directory.CreateDirectory(otherDirectory);
+        File.WriteAllText(rule, original);
+        File.WriteAllText(Path.Combine(otherDirectory, "Entry.Module.cs"), original.Replace("namespace TestRules;", "namespace OtherRules;"));
+        (await fixture.GenerateAsync()).AssertFailure("found 2");
+    }
+
+    private static int Count(string text, string value) => text.Split(value, StringSplitOptions.None).Length - 1;
+
+    private static string OwnerSection(string solution, string owner) =>
+        solution.Split($"= \"{owner}\", \"{owner}\",", StringSplitOptions.None)[1]
+            .Split("EndProject", StringSplitOptions.None)[0];
+
+    private static string CompileSetting(XDocument project, string setting) =>
+        project.Root!.Element(Ns + "ItemDefinitionGroup")!.Element(Ns + "ClCompile")!.Element(Ns + setting)!.Value;
+}
