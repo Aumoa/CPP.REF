@@ -25,7 +25,7 @@ The current application owns one resizable top-level window and is confined to t
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine keeps Initialize, Tick, and Shutdown separate. Tick currently waits for events because there is no renderer or simulation; this is not a future frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device and graphics queue. It closes the window if graphics initialization fails, and shuts down graphics before closing the window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick currently waits for events because there is no renderer or simulation; this is not a future frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets and Linux select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -37,7 +37,7 @@ The Target's `entryModule` remains the product module (`libe.EditorEngine`), pre
 
 `Targets/EditorEngine.Target.json` selects `libe.EditorEngine` as a WindowedExecutable. Windows links that entry as a GUI executable; Linux links a normal ELF executable. Engine remains a reusable library and needs no separate executable target. Core's original static-library target remains available.
 
-The Windows solution contains Core, Platform, WindowsPlatform, Engine, and Launch under Engine/Runtime; EditorEngine under Engine/Editor; and authored C# tools/tests under Tools. LinuxPlatform replaces WindowsPlatform in the Linux target graph. Generating Linux does not rewrite the Windows solution. Each backend links only its own system libraries. Static archives are a bootstrap representation, not a final engine binary layout.
+The Windows solution contains Core, Platform, WindowsPlatform, Rhi, D3d12Rhi, Engine, and Launch under Engine/Runtime; EditorEngine under Engine/Editor; and authored C# tools/tests under Tools. LinuxPlatform and VulkanRhi replace WindowsPlatform and D3d12Rhi in the Linux target graph. Generating Linux does not rewrite the Windows solution. Each backend links only its own system libraries. Static archives are a bootstrap representation, not a final engine binary layout.
 
 ## Reproduce from Windows/WSL
 

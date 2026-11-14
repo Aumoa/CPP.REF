@@ -4,7 +4,7 @@ A C++23 engine project using CPP.REF as a reference.
 
 ## Build and Run the Editor
 
-The bootstrap opens one resizable, empty editor window. Windows uses Win32; Linux uses X11, including WSLg. Rendering and editor widgets are not implemented yet.
+The bootstrap opens one resizable, empty editor window and initializes a graphics device and queue. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Swapchains, rendering and editor widgets are not implemented yet.
 
 From Windows PowerShell at the repository root:
 
@@ -19,13 +19,13 @@ Requirements:
 
 - Host: .NET 11 SDK for bootstrapping C# tools.
 - Windows: Visual Studio with MSVC v145, Windows SDK, and .NET 11 support. BuildTool discovers Visual Studio through vswhere and directly invokes cl.exe, lib.exe, and link.exe. Visual Studio 2026 Insiders was used for validation.
-- Linux through WSL: a default WSL 2 Linux distribution with WSLg, a C++23 Clang or GCC compiler, ar, and X11 development headers/libraries. Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `binutils`, and `libx11-dev`; confirm the chosen compiler supports C++23.
+- Linux through WSL: a default WSL 2 Linux distribution with WSLg, a C++23 Clang or GCC compiler, ar, X11 and Vulkan development headers/libraries, and a Vulkan 1.1+ driver (hardware or software). Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `binutils`, `libx11-dev`, `libvulkan-dev`, and a driver such as `mesa-vulkan-drivers`; confirm the chosen compiler supports C++23.
 
 The Windows host publishes BuildTool self-contained for Linux; that tool runs inside WSL and directly compiles and links an actual Linux ELF executable. Linux does not need the .NET SDK for this workflow. BuildTool and the smoke-test tool are published self-contained for Linux beneath Artifacts; the first publish may download runtime packages. No machine-wide Linux .NET installation is required.
 
 Launch owns the platform entry points and common engine loop. EditorEngine supplies its window configuration through the Launch contract; runtime products can supply the same contract without depending on Editor modules.
 
-See [platform architecture and manual commands](Docs/PlatformBootstrap.md) for direct execution from Linux and the current limits.
+See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [RHI initialization](Docs/Graphics.md) for the current contracts and limits.
 
 ## Project Generation
 
@@ -63,6 +63,8 @@ Visual Studio native Build/Rebuild/Clean delegate to BuildTool. The default solu
 | `Source/Runtime/Core/` | Common foundation and the native managed-object root |
 | `Source/Runtime/Platform/` | OS-neutral platform contracts |
 | `Source/Runtime/WindowsPlatform/`, `Source/Runtime/LinuxPlatform/` | Selected OS implementation |
+| `Source/Runtime/Rhi/` | Graphics API-neutral device lifetime and adapter information |
+| `Source/Runtime/D3d12Rhi/`, `Source/Runtime/VulkanRhi/` | Selected graphics device implementation |
 | `Source/Runtime/Engine/` | Runtime initialization, tick, and shutdown |
 | `Source/Runtime/Launch/` | Shared native entry points, startup/engine loop, and exception boundary |
 | `Source/Editor/EditorEngine/` | Editor product configuration |

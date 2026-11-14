@@ -98,6 +98,12 @@
 - Use `Scripts/BuildEditor.ps1 -Platform Windows|Linux [-Configuration Debug|Release] [-SmokeTest|-Run]` for bootstrap builds. The script bootstraps BuildTool and delegates native work to its direct executor; it is not a replacement build-definition model. Preserve the root solution when generating Linux files.
 - Keep GUI validation explicit and in C#: EditorSmokeTest checks a visible window, resize, idle wait, and protocol-driven close/exit. Publish its Linux runtime privately under Artifacts when needed. Never count a headless build as a GUI pass. See `Docs/PlatformBootstrap.md` for reproducible commands and limits.
 
+## Graphics Bootstrap
+
+- Keep API-neutral device contracts under Source/Runtime/Rhi and native API headers/types private to D3d12Rhi/VulkanRhi. Engine module rules select D3d12Rhi on Windows and VulkanRhi on Linux; Vulkan is the intended default for future non-Windows platforms. Actual Apple/mobile platform integration remains future work; Vulkan on Apple will need MoltenVK/portability integration.
+- RhiDevice is a native RAII infrastructure object, independent of managed Object. Exactly one backend supplies its lifecycle implementation through link-time selection. Keep initialization transactional, reject duplicate initialization, permit reinitialization after idempotent Shutdown, and destroy graphics before window resources. Report API, adapter name and software status through API-neutral information.
+- The current RHI creates a device and one graphics queue only. Do not claim presentation support or hardware acceleration from successful initialization; surface/swapchain selection, submission synchronization and rendering need their own implementations. WSL llvmpipe validates a software Vulkan path. See Docs/Graphics.md for prerequisites, tests and limits.
+
 ## Tool Tests
 
 - Write C# tool tests in C# using xUnit and the Visual Studio test adapter. Use `ProjectReference` to the tool under test; do not add Python test runners for .NET tools.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <PlatformApplication.h>
+#include <RhiDevice.h>
 
 namespace libe
 {
@@ -13,5 +14,6 @@ namespace libe
 
     private:
         PlatformApplication m_application;
+        RhiDevice m_graphicsDevice;
     };
 }
