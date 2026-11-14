@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Quaternion.h>
+#include <Matrix.h>
 
 namespace libe
 {
@@ -15,6 +15,11 @@ namespace libe
         static constexpr Transform Identity() noexcept
         {
             return Transform();
+        }
+
+        Matrix4x4<T> GetMatrix() const
+        {
+            return Matrix4x4<T>::AffineTransformation(Position, Scale, Rotation);
         }
 
         Vector3<T> TransformPoint(const Vector3<T>& point) const

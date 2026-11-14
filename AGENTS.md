@@ -89,6 +89,7 @@
 ## Actor and Numerics
 
 - `Actor` in the Engine module derives from `Object` and directly owns a `TransformF` value. Keep it free of generated headers/serialization until HeaderTool support is implemented. Scene ownership, hierarchy and components are not implemented yet.
+- Matrices use row-major storage and row vectors; matrix products apply the left operand first. Keep this distinct from quaternion multiplication. `Transform.GetMatrix()` produces an affine matrix with translation in its last row.
 - Keep reusable spatial value types in the header-only `Numerics` module, independent of platform/rendering APIs and managed Object lifetime. Preserve scalar/dimension templates and explicit float aliases.
 - Transform points by scale, then rotation, then translation. Quaternion products apply the right operand first; axis-angle APIs explicitly use radians. Do not model arbitrary nonuniform TRS composition/inversion as another TRS without handling shear. See `Docs/Actor.md` for contracts and validation.
 

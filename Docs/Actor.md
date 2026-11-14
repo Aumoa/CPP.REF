@@ -10,10 +10,10 @@ ownership, components, parent/child relationships or lifecycle callbacks yet.
 
 The header-only `libe.Numerics` module adapts CPP.REF's
 `Numerics/VectorInterface/Vector.h`, `Numerics/TransformInterface/Quaternion.h`
-and `Numerics/TransformInterface/Transform.h`. It keeps dimension/scalar templates,
+`Numerics/TransformInterface/Transform.h` and `Numerics/MatrixInterface/`. It keeps dimension/scalar templates,
 Hamilton quaternion multiplication and scale/rotate/translate evaluation, with
 libeEngine naming and standard C++ implementations. It does not import the
-reference's CoreMinimal, reflection, strings, DirectXMath or matrix dependencies.
+reference's CoreMinimal, reflection, strings or DirectXMath dependencies.
 This initial subset does not promise SIMD optimization.
 
 - `Vector<T, N>` stores floating-point components in `Values`, accessed with
@@ -36,7 +36,21 @@ angles and zero scalar division throw `std::domain_error`. Ordinary arithmetic
 has normal floating-point behavior; callers supply finite spatial values.
 There is no general TRS composition/inverse-value API: rotated nonuniform scales
 can produce shear, which cannot always be represented by another TRS value.
-Matrices, Euler conversion and interpolation can be added when required.
+`Matrix<T, Rows, Columns>` stores row-major `Rows` and supports rectangular
+multiplication and transpose. Square matrices provide determinant and inverse
+with partial pivoting. Singular inverse and non-finite input/result are rejected;
+ill-conditioned matrices have ordinary floating-point accuracy limits. Aliases
+include Matrix2x2/3x2/3x3/4x4 and float aliases ending in F. Default matrices are
+zero; `Identity()` is explicit (rectangular identity sets the available diagonal).
+
+Matrices use row vectors: `v * (a * b)` applies a then b. Translation is in the
+last row. `Transform.GetMatrix()` converts scale/rotate/translate to an affine
+4x4 matrix; `TransformPoint()` uses w=1 without perspective divide,
+`TransformDirection()` uses w=0, and generic `TransformVector()` accepts the full
+row vector, including w. This matrix composition order differs from quaternion
+products, which apply the right operand first. Matrices preserve shear when
+composed. Perspective/view factories, decomposition, Euler conversion and
+interpolation remain future work.
 
 ## Validation
 
