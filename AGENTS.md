@@ -86,6 +86,12 @@
 - The current Object only establishes the root type. Reflection, factories, native reference ownership, and C# GC-handle integration require their own implementations; do not expose placeholder APIs that pretend those systems exist.
 - Core is defined by `Source/Runtime/Core/Core.Module.cs` and the bootstrap `Targets/Core.Target.json` discovered beneath the project root. BuildTool directly compiles and archives Core from evaluated rules with the C++23 baseline. There is no separate handwritten Core.props source list. This temporary per-module library layout does not establish final product binary layout.
 
+## Actor and Numerics
+
+- `Actor` in the Engine module derives from `Object` and directly owns a `TransformF` value. Keep it free of generated headers/serialization until HeaderTool support is implemented. Scene ownership, hierarchy and components are not implemented yet.
+- Keep reusable spatial value types in the header-only `Numerics` module, independent of platform/rendering APIs and managed Object lifetime. Preserve scalar/dimension templates and explicit float aliases.
+- Transform points by scale, then rotation, then translation. Quaternion products apply the right operand first; axis-angle APIs explicitly use radians. Do not model arbitrary nonuniform TRS composition/inversion as another TRS without handling shear. See `Docs/Actor.md` for contracts and validation.
+
 ## Platform and Editor Bootstrap
 
 - Keep OS-neutral contracts under `Source/Runtime/Platform/Include/`. The header-only Platform module depends on Core; concrete WindowsPlatform/LinuxPlatform modules depend on Platform and supply its API symbols. Engine selects exactly one backend through module rules using the target platform, independently of the host OS.

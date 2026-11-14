@@ -8,7 +8,7 @@ public sealed class Engine : ModuleRules
     {
         Id = "libe.Engine",
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.Platform", "libe.Rhi"],
+        PublicDependencies = ["libe.Core", "libe.Numerics", "libe.Platform", "libe.Rhi"],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.WindowsPlatform", "libe.D3d12Rhi"],
