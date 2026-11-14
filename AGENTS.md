@@ -5,6 +5,11 @@
 - libeEngine is a new C++ engine project that uses `C:\Workspace\CPP.REF` as a reference.
 - Reference code should be adapted to the conventions below when introduced into this project.
 
+## Commit Messages
+
+- Use `<type>[(scope)]: <summary>` with a concise English imperative summary and an optional scope when it adds clarity.
+- Choose the type by purpose: `feat` for new functionality, `fix` for bug fixes, `refactor` for restructuring without behavior changes, `docs` for documentation, `test` for tests, `build` for build configuration and dependencies, `ci` for CI, and `chore` for other maintenance.
+
 ## Repository Structure and Build Policy
 
 - The repository root is the engine root. Use `Source/` directly; do not add an `Engine/Source/` wrapper.
