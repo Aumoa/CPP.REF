@@ -15,7 +15,7 @@
 - `Build/` holds authored build definitions, configuration, and bootstrap scripts; it is not an output directory.
 - `Assets/` holds engine-owned shaders and resources; `Samples/` holds games using the same project format and build path as external games.
 - `Tests/` holds integration tests spanning modules. `Docs/` holds architecture and workflow documentation.
-- `Artifacts/` holds all generated code, IDE projects, intermediate files, binaries, and packages, and must be excluded from Git. Use `Generated/Bindings/`, `Projects/`, `Obj/`, `Bin/`, and `Packages/` beneath it as needed.
+- `Artifacts/` holds generated code, IDE project files, intermediate files, binaries, and packages, and must be excluded from Git. Generated solution files are the location exception: keep them in the owning project root for convenience, while still excluding them from Git. Use `Generated/Bindings/`, `Projects/`, `Obj/`, `Bin/`, and `Packages/` beneath it as needed.
 
 ### Authored Files and Generated Files
 
@@ -30,13 +30,36 @@
 - The intended flow is tool bootstrap, HeaderTool execution, bindings generation, native and managed compilation, then output assembly. This is a design contract, not functionality implemented by the current bootstrap.
 - Distinguish the host environment running tools from the target platform and architecture. As build support grows, partition outputs by target, platform, architecture, and configuration; host tool outputs must also be isolated appropriately.
 
+### Project, Module, and Target Definitions
+
+- Use `libe.project.json` as the authored project manifest for engines and games. It identifies the project, engine version requirements where applicable, registered module rule files, and targets. The manifest is not an IDE project file.
+- Use tracked `*.Module.cs` files to define modules. Give modules explicit qualified IDs such as `libe.Core` or `MyGame.Gameplay`, rather than deriving their identity from C# type names.
+- Modules own source membership, public and private dependencies, compile settings, and whether bindings are generated. Use the standard module directory layout as defaults.
+- Declare targets in the project manifest initially; do not introduce `*.Target.cs` files yet. Targets select entry modules, output kind, and product composition. Platform, architecture, and configuration are build request inputs.
+- Keep module identity, final binary layout, and IDE project layout separate. A module does not inherently require a DLL, and an IDE project does not own the build graph.
+- Pass build context explicitly to module rules. Rules describe configuration and register required tasks; do not compile sources or generate files as side effects of rule evaluation.
+- Finalize evaluated rules into a read-only model shared by the build executor and IDE generator.
+- Authored C# tool `.csproj` files remain the source of truth for those tools. Do not duplicate their source lists and references in module rules.
+- Compile rule sources using BuildTool. Any temporary rules project or assembly belongs under `Artifacts/` and is not tracked.
+- These definitions establish the design; their schema and evaluator are not implemented by the current bootstrap.
+
+### Visual Studio Solution Layout
+
+- Solution folders are a virtual editing layout, independent of physical source directories. Use only these categories: `Engine/Runtime`, `Engine/Editor`, `Game/Runtime`, `Game/Editor`, and a shared `Tools` folder containing both engine and game tools.
+- Omit categories with no projects. Do not add placeholder projects merely to populate the hierarchy.
+- Generate one `.vcxproj` per C++ module. Existing C# tools use their tracked `.csproj` files. If bindings are exposed as generated C# projects, place them under their owner's Runtime or Editor category; bindings projects need not map one-to-one to native modules.
+- Model module ownership (Engine or Game) and role (Runtime, Editor, or Tool) explicitly. Use them to determine solution placement and validate dependencies: Runtime must not depend on Editor, and engine modules must not depend on game modules.
+- Native IDE Build, Rebuild, and Clean actions delegate to BuildTool. Generate IntelliSense configuration from the same evaluated module settings used for compilation.
+- The default solution build should request the selected target once, rather than rebuilding the entire target once per module project. Individual module builds use the selected target context and include required dependencies.
+- Keep the generated solution in the owning project root: `libeEngine.sln` in the engine root, or the corresponding game solution in the game root. Generated `.vcxproj`, `.vcxproj.filters`, and other generated project files remain under `Artifacts/`. Authored tool `.csproj` files remain under `Source/Tools/`. Until generation is implemented, it may be assembled manually as an untracked editing convenience; this does not change the generated-file policy.
+
 ### External Game Projects
 
 - Games must be usable outside the engine repository, including on another drive. Do not require a fixed sibling layout or write game-specific generated files into the engine source tree.
 - Track game source, assets, configuration, and authored build definitions in the game repository. Keep generated bindings, IDE projects, and build outputs in the game's own `Artifacts/` directory.
 - Record engine version requirements in the game definition. Resolve machine-specific engine paths through command-line options or untracked local configuration, rather than committed absolute paths.
 - Interpret relative paths in a definition relative to the file containing that definition, not the process working directory.
-- Support the same project model for sample games and external games. Exact game manifest syntax and source-engine versus packaged-engine resolution remain to be designed.
+- Support the same project model for sample games and external games. The detailed manifest schema and source-engine versus packaged-engine resolution remain to be designed.
 
 ## C++ Naming Conventions
 
