@@ -1,0 +1,17 @@
+# Generated code, IDE projects, and build outputs
+Artifacts/
+[Bb]in/
+[Oo]bj/
+
+# Only authored tool C# projects are tracked
+*.*proj
+!Source/Tools/**/*.csproj
+*.sln
+*.slnx
+*.slnf
+*.vcxproj.*
+
+# Visual Studio user state
+.vs/
+*.suo
+*.user
