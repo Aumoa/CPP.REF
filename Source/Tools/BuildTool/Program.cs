@@ -9,7 +9,7 @@ internal static class Program
     {
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
-            Console.WriteLine("BuildTool generate --project <directory|libe.project.json> --target <name> [--platform Windows] [--architecture x64]");
+            Console.WriteLine("BuildTool generate --project <directory|libe.project.json> --target <name> [--platform Windows|Linux] [--architecture x64]");
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -55,7 +55,9 @@ internal static class Program
             var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
                 options.GetValueOrDefault("--platform", "Windows"), options.GetValueOrDefault("--architecture", "x64"),
                 cancellation.Token);
-            var solution = VisualStudioGenerator.Generate(project);
+            var solution = project.Platform == "Windows"
+                ? VisualStudioGenerator.Generate(project)
+                : CMakeGenerator.Generate(project);
             Console.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
             return 0;
         }

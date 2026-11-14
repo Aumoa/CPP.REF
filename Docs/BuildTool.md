@@ -6,9 +6,9 @@
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target Core
 ```
 
-`--project` accepts a directory or `libe.project.json`. It is resolved relative to the command's working directory; paths inside the manifest are relative to the manifest, and rule directories are relative to the rule file. `--target` is required. Optional `--platform Windows` and `--architecture x64` select the only currently supported backend. Unsupported values fail explicitly. `--help` describes the command.
+`--project` accepts a directory or `libe.project.json`. It is resolved relative to the command's working directory; paths inside the manifest are relative to the manifest, and rule directories are relative to the rule file. `--target` is required. Optional `--platform Windows|Linux` (default Windows) and `--architecture x64` select the backend. Windows emits Visual Studio files; Linux emits per-configuration CMake files. Unsupported values fail explicitly. `--help` describes the command.
 
-Generation does not require Visual Studio to be installed. Building the generated C++ projects requires MSVC v145 and a Windows SDK. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
+Generation does not require Visual Studio to be installed. Windows builds require MSVC v145 and a Windows SDK. Linux builds require CMake 3.22+, a C++23 compiler, and the system libraries requested by the selected modules. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
 
 ## Manifest version 3
 
@@ -67,7 +67,7 @@ Target definitions are discovered recursively under `Targets/`. For example, `Ta
 
 All fields are required. Target names must be unique within the project; unknown properties, unsupported versions/output kinds, and unknown entry modules are rejected. Target schema version 1 is unchanged by the move to manifest schema version 3.
 
-Each target identifies a product through its name, output kind, and entry module. Currently only `StaticLibrary` is implemented. The entry module and its dependency closure are selected for generation; unrelated modules are omitted. Platform, architecture, and configuration remain request context. Each generated solution still contains one selected target with Debug and Release configurations; discovering multiple targets does not enable simultaneous multi-target solution builds.
+Each target identifies a product through its name, output kind, and entry module. `outputKind` supports `StaticLibrary`, `Executable` (console), and `WindowedExecutable` (Windows GUI; a normal executable on Linux). For executable products, only the entry module becomes an executable; compiled dependencies remain separate static libraries, and header-only modules produce no binary. An executable entry must contain C++ sources. The entry module and its dependency closure are selected for generation; unrelated modules are omitted. Platform, architecture, and configuration remain request context. Each Windows solution still contains one selected target with Debug and Release configurations; discovering multiple targets does not enable simultaneous multi-target solution builds.
 
 ## Target ownership and IDE placement
 
@@ -113,11 +113,12 @@ public sealed class Core : ModuleRules
 | `PrivateDependencies` | `[]` | Dependencies whose public settings reach this module only |
 | `PublicDefinitions` | `[]` | Preprocessor definitions exported to consumers |
 | `PrivateDefinitions` | `[]` | Preprocessor definitions for this module only |
+| `SystemLibraries` | `[]` | Platform system library names (e.g. `user32.lib`, `X11`); no paths or build expressions |
 | `GenerateBindings` | `false` | Explicitly rejected when true until binding generation exists |
 
-Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files; header-only modules are not supported yet. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
+Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files. Modules with headers and no sources are header-only: Visual Studio represents them as Utility projects, and CMake uses INTERFACE libraries. They may export public dependencies and definitions, but cannot declare private dependencies, private definitions, or system libraries. Empty modules are rejected. Header-only status must remain stable across configurations. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
 
-The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for build ordering. The model is finalized before generation and can later be reused by a native executor.
+The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for build ordering. Windows executables explicitly link each selected compiled dependency and its system libraries once; header-only modules do not invent library inputs. CMake expresses public/private dependencies with native target links, preserving compile-setting visibility and transitive static-library linking. The X11 system library resolves through `find_package(X11)` and `X11::X11`. Choose backend dependencies and platform entry source directories through `BuildContext.Platform`, independently of the generator host OS. The model is finalized before generation and can later be reused by a native executor.
 
 ## Generated files
 
@@ -125,6 +126,7 @@ The evaluator validates all discovered modules for unique IDs, unknown dependenc
 | --- | --- |
 | `<ProjectRoot>/<name>.sln` | Editing solution, ignored by Git |
 | `Artifacts/Projects/<Target>/<ModuleId>/` | Native `.vcxproj` and `.filters` |
+| `Artifacts/Projects/<Target>/Linux/x64/<Configuration>/CMakeLists.txt` | Generated Linux build description |
 | Memory only | Rule DLL and portable PDB images; no temporary `.csproj` or rule output files |
 | `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Temporary native static libraries |
 | `Artifacts/Obj/<Target>/Windows/x64/<Configuration>/<ModuleId>/` | Native intermediates |
@@ -133,7 +135,16 @@ Native file items and project references are registered once without configurati
 
 GUIDs depend on logical identities and project-relative tool paths, so moving the repository does not change them. Files and entries are ordered deterministically. Unchanged generated files are left untouched. Regeneration replaces the current root solution with the selected target; projects from previous targets may remain unused under Artifacts. The generator does not recursively clean output directories or remove user files.
 
-Native projects currently build each selected module as a static library with MSBuild. Dependency libraries remain separate; they are not merged into the entry archive. This is a temporary bootstrap representation, not a commitment that modules map to final product binaries. BuildTool native build orchestration, executable/shared-library targets, product assembly, tool orchestration, bindings, cross-project engine/game resolution, and non-Windows backends are not implemented yet.
+Windows native projects build through MSBuild. The target entry project appears first among native solution projects, making it convenient to select for debugging; no per-user Visual Studio startup settings are written. Dependency libraries remain separate; they are not merged into static-library target archives. Linux uses generated, single-configuration CMake projects. Their paths are relative to the owning root, so Windows can generate them and WSL can build them without running a Windows binary as the editor. Linux generation leaves the Windows solution untouched.
+
+For a generic Linux target (after generation), configure and build inside Linux:
+
+```sh
+cmake -S Artifacts/Projects/<Target>/Linux/x64/Debug -B Artifacts/Obj/<Target>/Linux/x64/Debug/CMake -DCMAKE_CXX_COMPILER=clang++
+cmake --build Artifacts/Obj/<Target>/Linux/x64/Debug/CMake --parallel
+```
+
+This remains a bootstrap mapping of modules to static archives plus an optional entry executable. Native compiler scheduling is handled by MSBuild/CMake, not a new BuildTool native executor. DLL/shared-library targets, packaging, bindings, cross-project engine/game resolution, and Android/macOS/iOS backends remain future work.
 
 The implementation is kept in one tool project, separated into `Rules` (public API), `ProjectModel` (compilation, validation, evaluated data), and `Generation` (Visual Studio output). A separate library can be extracted when another tool needs this API.
 
@@ -148,3 +159,5 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 The generation tests exercise the actual CLI, including rule compilation without dotnet on PATH, dependency exports and validation, file/filter consistency, target ownership, and repeatable generation. Direct compiler tests also cover concurrent/repeated isolated loads, host references and imports, diagnostics, and cancellation. They launch the referenced BuildTool assembly using the test output's runtime configuration, without assuming Debug or Release output paths. Every fixture owns a unique directory with spaces under `Artifacts/Tests/BuildTool/` and deletes it after execution. Test results are written under `Artifacts/TestResults/BuildTool.Tests/`. Tests require the .NET SDK and their NuGet packages, and do not require a Python runtime or native compiler.
 
 Building the solution compiles the test project; running tests is a separate action. BuildTool has no dependency on xUnit or the test project.
+
+Linux generation tests also verify portable paths, stable output, per-configuration rules, backend/source selection, header-only modules, and executable links. These tests inspect generated files and do not need an X server.

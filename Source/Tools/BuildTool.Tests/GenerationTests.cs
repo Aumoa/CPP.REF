@@ -217,7 +217,7 @@ public sealed class GenerationTests
         fixture.Manifest["typo"] = true;
         (await fixture.GenerateAsync()).AssertFailure("typo");
         fixture.Manifest.Remove("typo");
-        (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertFailure("only");
+        (await fixture.GenerateAsync("Test", "--platform", "Android")).AssertFailure("only");
         fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "test.Unknown";
         (await fixture.GenerateAsync()).AssertFailure("Unknown target entry");
     }

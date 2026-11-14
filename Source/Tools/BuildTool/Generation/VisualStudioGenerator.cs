@@ -30,6 +30,10 @@ internal static class VisualStudioGenerator
 
     private static string ModuleGuid(string id) => Id("module:" + id);
 
+    private static bool IsExecutable(EvaluatedProject project, string id) =>
+        project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
+        string.Equals(project.Target.EntryModule, id, StringComparison.OrdinalIgnoreCase);
+
     public static string Generate(EvaluatedProject project)
     {
         // Prepare everything before replacing IDE files. Invalid graphs leave the previous solution intact.
@@ -125,7 +129,8 @@ internal static class VisualStudioGenerator
         foreach (var configuration in project.Configurations)
         {
             xml.Add(E("PropertyGroup", A("Label", "Configuration"), A("Condition", Condition(configuration.Name)),
-                E("ConfigurationType", "StaticLibrary"),
+                E("ConfigurationType", IsExecutable(project, id) ? "Application"
+                    : configuration.Modules[id].Sources.IsEmpty ? "Utility" : "StaticLibrary"),
                 E("PlatformToolset", "v145"),
                 E("UseDebugLibraries", configuration.Name == BuildConfiguration.Debug ? "true" : "false"),
                 E("CharacterSet", "Unicode")));
@@ -159,7 +164,7 @@ internal static class VisualStudioGenerator
                 E("OutDir", Output("Bin")),
                 E("IntDir", Output("Obj")),
                 E("TargetName", id)));
-            xml.Add(E("ItemDefinitionGroup", A("Condition", Condition(configuration.Name)),
+            var settings = E("ItemDefinitionGroup", A("Condition", Condition(configuration.Name)),
                 E("ClCompile",
                     E("AdditionalIncludeDirectories", string.Join(';', includes) + ";%(AdditionalIncludeDirectories)"),
                     E("PreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";%(PreprocessorDefinitions)"),
@@ -171,7 +176,26 @@ internal static class VisualStudioGenerator
                     E("Optimization", debug ? "Disabled" : "MaxSpeed"),
                     E("RuntimeLibrary", debug ? "MultiThreadedDebugDLL" : "MultiThreadedDLL"),
                     E("DebugInformationFormat", debug ? "ProgramDatabase" : "None"),
-                    E("AdditionalOptions", "/utf-8 /Zc:__cplusplus %(AdditionalOptions)"))));
+                    E("AdditionalOptions", "/utf-8 /Zc:__cplusplus %(AdditionalOptions)")));
+            if (IsExecutable(project, id))
+            {
+                // Explicitly link the selected closure once; ProjectReferences provide build ordering only.
+                var libraries = configuration.Modules.Values
+                    .Where(dependency => dependency.Id != id && !dependency.Sources.IsEmpty)
+                    .OrderBy(dependency => dependency.Id, StringComparer.Ordinal)
+                    .Select(dependency => "$(MSBuildThisFileDirectory)" + Relative(directory,
+                        Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name,
+                            project.Platform, project.Architecture, configuration.Name.ToString(),
+                            dependency.Id, dependency.Id + ".lib")))
+                    .Concat(configuration.Modules.Values.SelectMany(dependency => dependency.Definition.SystemLibraries))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                settings.Add(E("Link",
+                    E("SubSystem", project.Target.OutputKind == TargetOutputKind.WindowedExecutable ? "Windows" : "Console"),
+                    E("GenerateDebugInformation", debug ? "true" : "false"),
+                    E("AdditionalDependencies", string.Join(';', libraries) + ";%(AdditionalDependencies)")));
+            }
+
+            xml.Add(settings);
         }
 
         // VC++'s IDE requires unconditional, unique project items. Conditions belong on metadata.
@@ -323,7 +347,7 @@ internal static class VisualStudioGenerator
                 folder == owner ? "libe.project.json" : null);
         }
 
-        foreach (var entry in entries)
+        foreach (var entry in entries.OrderBy(entry => entry.Guid == ModuleGuid(project.Target.EntryModule) ? 0 : 1))
         {
             Entry(entry.Type, entry.Name, entry.Path, entry.Guid);
         }

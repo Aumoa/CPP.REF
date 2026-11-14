@@ -23,7 +23,9 @@ public enum BuildConfiguration
 
 public enum TargetOutputKind
 {
-    StaticLibrary
+    StaticLibrary,
+    Executable,
+    WindowedExecutable
 }
 
 public sealed record BuildContext(
@@ -91,6 +93,12 @@ public sealed record ModuleDefinition
     } = [];
 
     public ImmutableArray<string> PrivateDefinitions
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> SystemLibraries
     {
         get;
         init;

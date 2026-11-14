@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.RegularExpressions;
 using BuildTool.Rules;
 
 namespace BuildTool.ProjectModel;
@@ -23,9 +24,9 @@ internal sealed record EvaluatedProject(
         string path, string targetName, string platform, string architecture,
         CancellationToken cancellationToken = default)
     {
-        if (platform != "Windows" || architecture != "x64")
+        if (platform is not ("Windows" or "Linux") || architecture != "x64")
         {
-            throw new InvalidOperationException("Visual Studio generation currently supports only --platform Windows --architecture x64.");
+            throw new InvalidOperationException("Generation currently supports only Windows/Linux with --architecture x64.");
         }
 
         var root = Path.GetDirectoryName(path)!;
@@ -65,11 +66,20 @@ internal sealed record EvaluatedProject(
                     definition.PrivateDependencies,
                     definition.PublicDefinitions,
                     definition.PrivateDefinitions,
+                    definition.SystemLibraries,
                 })
                 {
                     if (values.IsDefault || values.Any(string.IsNullOrWhiteSpace))
                     {
                         throw new InvalidOperationException($"{definition.Id} contains an invalid rule collection.");
+                    }
+                }
+
+                foreach (var library in definition.SystemLibraries)
+                {
+                    if (!Regex.IsMatch(library, @"^[A-Za-z][A-Za-z0-9_.+\-]*$"))
+                    {
+                        throw new InvalidOperationException($"{definition.Id}: invalid system library name '{library}'.");
                     }
                 }
 
@@ -83,9 +93,15 @@ internal sealed record EvaluatedProject(
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
                 var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx"]);
                 var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl"]);
-                if (sources.Length == 0)
+                if (sources.Length == 0 && headers.Length == 0)
                 {
-                    throw new InvalidOperationException($"{definition.Id} has no C++ sources; header-only modules are not supported yet.");
+                    throw new InvalidOperationException($"{definition.Id} has no C++ sources or headers.");
+                }
+
+                if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.PrivateDefinitions.IsEmpty ||
+                    !definition.SystemLibraries.IsEmpty))
+                {
+                    throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, or system libraries.");
                 }
 
                 if (!all.TryAdd(
@@ -200,6 +216,10 @@ internal sealed record EvaluatedProject(
             }
 
             Select(target.EntryModule);
+            if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Sources.IsEmpty)
+            {
+                throw new InvalidOperationException("An executable entry module must contain C++ sources.");
+            }
 
             configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)));
         }
@@ -208,9 +228,10 @@ internal sealed record EvaluatedProject(
         foreach (var configuration in configurations.Skip(1))
         {
             if (!first.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(configuration.Modules.Keys) ||
-                first.Any(pair => configuration.Modules[pair.Key].Definition.Role != pair.Value.Definition.Role))
+                first.Any(pair => configuration.Modules[pair.Key].Definition.Role != pair.Value.Definition.Role ||
+                    configuration.Modules[pair.Key].Sources.IsEmpty != pair.Value.Sources.IsEmpty))
             {
-                throw new InvalidOperationException("Selected module IDs and roles must remain stable across Debug and Release.");
+                throw new InvalidOperationException("Selected module IDs, roles, and header-only status must remain stable across Debug and Release.");
             }
         }
 
