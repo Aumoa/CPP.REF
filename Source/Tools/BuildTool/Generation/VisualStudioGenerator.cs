@@ -100,6 +100,7 @@ internal static class VisualStudioGenerator
                 E("ProjectGuid", ModuleGuid(id)),
                 E("ProjectName", id),
                 E("RootNamespace", project.Manifest.Name),
+                E("BuildProjectReferences", "false"),
                 E("WindowsTargetPlatformVersion", "10.0")),
             E("Import", A("Project", @"$(VCTargetsPath)\Microsoft.Cpp.Default.props")));
 
@@ -128,14 +129,18 @@ internal static class VisualStudioGenerator
 
             xml.Add(E("PropertyGroup", A("Condition", Condition(configuration.Name)),
                 E("OutDir", Output("Bin")),
-                E("IntDir", Output("Obj")),
+                // Visual Studio holds logs/tracking files open while NMake invokes BuildTool clean/rebuild.
+                E("IntDir", "$(MSBuildThisFileDirectory)" + Relative(directory,
+                    Path.Combine(project.Root, "Artifacts", "Obj", "VisualStudio", project.Target.Name,
+                        project.Platform, project.Architecture, configuration.Name.ToString(), id)) + "\\"),
                 E("TargetName", id)));
             var toolProject = Path.Combine(project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
             var tool = File.Exists(toolProject)
                 ? $"dotnet run --project \"{toolProject}\" --configuration $(Configuration) --no-launch-profile --"
                 : $"dotnet \"{typeof(VisualStudioGenerator).Assembly.Location}\"";
             string Command(string operation) => tool + $" {operation} --project \"{project.Root}\" --target {project.Target.Name}" +
-                $" --platform Windows --architecture x64 --configuration $(Configuration) --module {id}";
+                " --platform Windows --architecture x64 --configuration $(Configuration)" +
+                (string.Equals(id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? "" : $" --module {id}");
             var binary = Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, "Windows", "x64",
                 configuration.Name.ToString(), id, id + (IsExecutable(project, id) ? ".exe" : ".lib"));
             xml.Add(E("PropertyGroup", A("Condition", Condition(configuration.Name)),
@@ -183,27 +188,9 @@ internal static class VisualStudioGenerator
 
         xml.Add(files);
 
-        var dependencies = project.Configurations
-            .SelectMany(configuration => configuration.Modules[id].Dependencies
-                .Select(dependency => configuration.Modules[dependency].Id))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.Ordinal);
-        var references = E("ItemGroup");
-        foreach (var dependency in dependencies)
-        {
-            var reference = E("ProjectReference", A("Include", Relative(directory, ProjectPath(project, dependency))),
-                E("Project", ModuleGuid(dependency)),
-                E("LinkLibraryDependencies", "false"),
-                E("BuildReference", "false"));
-
-            references.Add(reference);
-        }
-
-        if (references.HasElements)
-        {
-            xml.Add(references);
-        }
-
+        // Do not emit native ProjectReference items, even with BuildReference=false.
+        // Visual Studio uses them to schedule dependency projects before invoking NMake.
+        // BuildTool owns the dependency graph; IntelliSense already has its evaluated include paths.
         xml.Add(E("Import", A("Project", @"$(VCTargetsPath)\Microsoft.Cpp.targets")));
         return xml.ToString() + "\n";
     }

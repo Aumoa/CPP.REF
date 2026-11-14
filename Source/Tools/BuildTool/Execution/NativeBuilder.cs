@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using BuildTool.Installations;
@@ -11,8 +12,10 @@ internal sealed record BuildResult(int Compiled, int Archived, int Linked);
 internal static class NativeBuilder
 {
     public static async Task<BuildResult> ExecuteAsync(EvaluatedProject project, BuildConfiguration configurationName,
-        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken)
+        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken, TextWriter? output = null)
     {
+        var elapsed = Stopwatch.StartNew();
+        output ??= Console.Out;
         if (RuntimeInformation.OSArchitecture != Architecture.X64 ||
             (project.Platform == "Windows") != OperatingSystem.IsWindows() ||
             (project.Platform == "Linux") != OperatingSystem.IsLinux())
@@ -38,7 +41,7 @@ internal static class NativeBuilder
         {
             RemoveOutputTree(project.Root, objectRoot);
             RemoveOutputTree(project.Root, binaryRoot);
-            Console.WriteLine($"Cleaned {partition}.");
+            output.WriteLine(FormattableString.Invariant($"Cleaned {partition} in {elapsed.Elapsed.TotalSeconds:F2}s."));
             if (operation == "clean")
             {
                 return new(0, 0, 0);
@@ -46,7 +49,7 @@ internal static class NativeBuilder
         }
 
         var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
-        Console.WriteLine($"Toolchain: {installation.Name}");
+        output.WriteLine($"Toolchain: {installation.Name}");
         var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(installation.Tools, cancellationToken)));
         var selected = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
 
@@ -86,71 +89,53 @@ internal static class NativeBuilder
             MaxDegreeOfParallelism = jobs,
             CancellationToken = cancellationToken,
         };
-        var compiled = 0;
-        var archived = 0;
-        var linked = 0;
-        await Parallel.ForEachAsync(compilation, options, async (action, token) =>
+
+        // Plan the entire selected dependency closure before running any compiler or linker.
+        var candidates = compilation.Select(action => (Action: action,
+            Signature: ActionCache.Signature(action.Command, identity, searchIdentities[action.Module]))).ToArray();
+        var pending = new bool[candidates.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), options, async (index, token) =>
         {
-            var statePath = action.Output + ".state.json";
-            var signature = ActionCache.Signature(action.Command, identity, searchIdentities[action.Module]);
-            if (await ActionCache.IsCurrentAsync(statePath, signature, [action.Source], [action.Output], token))
-            {
-                return;
-            }
-
-            File.Delete(statePath);
-            File.Delete(action.Dependencies);
-            File.Delete(action.Output);
-            Console.WriteLine($"Compile {action.Module}: {Path.GetFileName(action.Source)}");
-            var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
-            PrintDiagnostics(diagnostics);
-            var dependencies = await installation.ReadDependenciesAsync(action.Dependencies, token);
-            var inputs = dependencies.Select(path => Path.GetFullPath(path, project.Root)).Append(action.Source);
-            await ActionCache.SaveAsync(statePath, signature, inputs, [action.Output], token);
-            Interlocked.Increment(ref compiled);
+            var (action, signature) = candidates[index];
+            pending[index] = !await ActionCache.IsCurrentAsync(action.Output + ".state.json", signature,
+                [action.Source], [action.Output], token);
         });
+        var pendingCompilation = candidates.Where((_, index) => pending[index]).ToArray();
 
+        var changedOutputs = pendingCompilation.Select(item => item.Action.Output).ToHashSet(StringComparer.Ordinal);
+        var archives = new List<OutputAction>();
         bool IsExecutable(EvaluatedModule module) => project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
             string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
         string Binary(EvaluatedModule module) => Path.Combine(binaryRoot, module.Id, installation.BinaryName(module.Id, IsExecutable(module)));
         string[] Objects(EvaluatedModule module) => compilation.Where(action => action.Module == module.Id).Select(action => action.Output).ToArray();
 
-        async Task<bool> RunOutputAsync(NativeCommand command, string output, string[] inputs, bool executable, CancellationToken token)
+        async Task<OutputAction?> PlanOutputAsync(NativeCommand command, string path, string[] inputs, bool executable)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            var statePath = Path.Combine(objectRoot, Path.GetFileName(output) + ".state.json");
+            var statePath = Path.Combine(objectRoot, Path.GetFileName(path) + ".state.json");
             var signature = ActionCache.Signature(command, identity, "");
-            var outputs = project.Platform == "Windows" && executable ? new[]
+            string[] outputs = project.Platform == "Windows" && executable ? [path, Path.ChangeExtension(path, ".pdb")] : [path];
+            if (!inputs.Any(changedOutputs.Contains) &&
+                await ActionCache.IsCurrentAsync(statePath, signature, inputs, outputs, cancellationToken))
             {
-                output,
-                Path.ChangeExtension(output, ".pdb")
-            } : new[]
-            {
-                output
-            };
-            if (await ActionCache.IsCurrentAsync(statePath, signature, inputs, outputs, token))
-            {
-                return false;
+                return null;
             }
 
-            File.Delete(statePath);
-            // Recreate archives instead of updating them: removed source objects must not survive in an archive.
-            File.Delete(output);
-            Console.WriteLine($"{(executable ? "Link" : "Archive")} {Path.GetFileName(output)}");
-            PrintDiagnostics(await RunWithResponseFileAsync(command, statePath + ".rsp", token));
-            await ActionCache.SaveAsync(statePath, signature, inputs, outputs, token);
-            return true;
+            // A planned producer makes its consumers pending even if it eventually emits identical bytes.
+            changedOutputs.UnionWith(outputs);
+            return new(command, path, statePath, signature, inputs, outputs);
         }
 
-        await Parallel.ForEachAsync(modules.Where(module => !module.Sources.IsEmpty && !IsExecutable(module)), options, async (module, token) =>
+        foreach (var module in modules.Where(module => !module.Sources.IsEmpty && !IsExecutable(module)))
         {
             var objects = Objects(module);
-            if (await RunOutputAsync(installation.Archive(project.Root, Binary(module), objects), Binary(module), objects, false, token))
+            var action = await PlanOutputAsync(installation.Archive(project.Root, Binary(module), objects), Binary(module), objects, false);
+            if (action is not null)
             {
-                Interlocked.Increment(ref archived);
+                archives.Add(action);
             }
-        });
+        }
 
+        OutputAction? link = null;
         var entry = modules.SingleOrDefault(IsExecutable);
         if (entry is not null)
         {
@@ -160,15 +145,72 @@ internal static class NativeBuilder
             var systemLibraries = modules.SelectMany(module => module.Definition.SystemLibraries).Distinct(StringComparer.Ordinal).ToArray();
             var linkInputs = await installation.LinkInputsAsync(systemLibraries, configurationName, cancellationToken);
             var command = installation.Link(project.Root, Binary(entry), objects, libraries, systemLibraries, project.Target.OutputKind, configurationName);
-            if (await RunOutputAsync(command, Binary(entry), objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true, cancellationToken))
+            link = await PlanOutputAsync(command, Binary(entry),
+                objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
+        }
+
+        var progress = new BuildProgress(pendingCompilation.Length + archives.Count + (link is null ? 0 : 1), output);
+        output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
+        var compiled = 0;
+        var archived = 0;
+        var linked = 0;
+
+        async Task RunOutputAsync(OutputAction action, CancellationToken token)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
+            File.Delete(action.StatePath);
+            // Recreate archives instead of updating them: removed source objects must not survive in an archive.
+            File.Delete(action.Output);
+            await progress.RunAsync("Link", Path.GetFileName(action.Output),
+                () => RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token));
+            await ActionCache.SaveAsync(action.StatePath, action.Signature, action.Inputs, action.Outputs, token);
+        }
+
+        try
+        {
+            await Parallel.ForEachAsync(pendingCompilation, options, async (item, token) =>
             {
+                var action = item.Action;
+                var statePath = action.Output + ".state.json";
+                File.Delete(statePath);
+                File.Delete(action.Dependencies);
+                File.Delete(action.Output);
+                await progress.RunAsync("Compile", Path.GetFileName(action.Source), async () =>
+                {
+                    var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
+                    // MSVC echoes the input basename even with /nologo. Keep actual diagnostics only.
+                    return string.Join(Environment.NewLine, diagnostics.Split('\n')
+                        .Where(line => line.TrimEnd('\r') != Path.GetFileName(action.Source)));
+                });
+                var dependencies = await installation.ReadDependenciesAsync(action.Dependencies, token);
+                var inputs = dependencies.Select(path => Path.GetFullPath(path, project.Root)).Append(action.Source);
+                await ActionCache.SaveAsync(statePath, item.Signature, inputs, [action.Output], token);
+                Interlocked.Increment(ref compiled);
+            });
+
+            await Parallel.ForEachAsync(archives, options, async (action, token) =>
+            {
+                await RunOutputAsync(action, token);
+                Interlocked.Increment(ref archived);
+            });
+
+            if (link is not null)
+            {
+                await RunOutputAsync(link, cancellationToken);
                 linked++;
             }
         }
+        catch
+        {
+            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            throw;
+        }
 
-        Console.WriteLine($"Build complete: {compiled} compiled, {archived} archived, {linked} linked.");
+        output.WriteLine(FormattableString.Invariant($"Build complete: {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
         return new(compiled, archived, linked);
     }
+
+    private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);
 
     private sealed record Compilation(string Module, string Source, string Output, string Dependencies, NativeCommand Command);
 
@@ -207,14 +249,6 @@ internal static class NativeBuilder
         {
             Arguments = ["@" + path]
         }).RunAsync(cancellationToken);
-    }
-
-    private static void PrintDiagnostics(string text)
-    {
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            Console.WriteLine(text.TrimEnd());
-        }
     }
 
     private static async Task<FileStream> AcquireLockAsync(string path, CancellationToken cancellationToken)

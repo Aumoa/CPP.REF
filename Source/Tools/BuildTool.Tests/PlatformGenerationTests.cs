@@ -39,9 +39,32 @@ public sealed class PlatformGenerationTests
         Assert.All(entry.Descendants(Ns + "NMakeBuildCommandLine"), command =>
         {
             Assert.Contains(" build ", command.Value);
-            Assert.Contains("--module test.Entry", command.Value);
+            Assert.Contains("--target Test", command.Value);
+            Assert.DoesNotContain("--module", command.Value);
         });
-        Assert.All(Items(entry, "ProjectReference"), reference => Assert.Equal("false", reference.Element(Ns + "BuildReference")!.Value));
+        foreach (var module in new[]
+        {
+            "Entry", "Leaf", "Left", "Right"
+        })
+        {
+            var nativeProject = fixture.Project(module);
+            // VS schedules native references independently of the BuildReference metadata.
+            Assert.Empty(nativeProject.Descendants(Ns + "ProjectReference"));
+            Assert.Equal("false", Assert.Single(nativeProject.Descendants(Ns + "BuildProjectReferences")).Value);
+            foreach (var command in nativeProject.Descendants().Where(element => element.Name.LocalName is
+                "NMakeBuildCommandLine" or "NMakeReBuildCommandLine" or "NMakeCleanCommandLine"))
+            {
+                if (module == "Entry")
+                {
+                    Assert.DoesNotContain("--module", command.Value);
+                }
+                else
+                {
+                    Assert.Contains("--module test." + module, command.Value);
+                }
+            }
+        }
+
         var defaultBuilds = File.ReadAllLines(fixture.SolutionPath).Where(line => line.Contains(".Build.0")).ToArray();
         Assert.Equal(2, defaultBuilds.Length); // Debug and Release: entry only, not once per dependency.
     }

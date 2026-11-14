@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using BuildTool.Execution;
 using BuildTool.Installations;
 using BuildTool.ProjectModel;
@@ -64,12 +66,42 @@ public sealed class NativeBuildTests
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"),
             "#include <Leaf.h>\nint main()\n{\n    return GetValue() == kValue ? 0 : 1;\n}\n");
         (await fixture.GenerateAsync()).AssertSuccess();
+        var intDir = fixture.Project("Entry").Descendants(GenerationFixture.Ns + "PropertyGroup")
+            .Single(group => group.Element(GenerationFixture.Ns + "IntDir") is not null &&
+                group.Attribute("Condition")!.Value.Contains($"{configuration}|x64", StringComparison.Ordinal))
+            .Element(GenerationFixture.Ns + "IntDir")!.Value;
+        var ideDirectory = Path.GetFullPath(intDir.Replace("$(MSBuildThisFileDirectory)",
+            Path.GetDirectoryName(fixture.ProjectPath("Entry"))! + Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(ideDirectory);
+        var ideLogPath = Path.Combine(ideDirectory, "test.Entry.log");
+        // Match Visual Studio's open log: native clean/rebuild must never delete IDE-owned state.
+        using var ideLog = new FileStream(ideLogPath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         var manifest = Path.Combine(fixture.Root, "libe.project.json");
         async Task<BuildResult> Build(string operation = "build", string? module = null)
         {
             var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, "x64");
-            return await NativeBuilder.ExecuteAsync(project, configuration, operation, "default", module, 2, CancellationToken.None);
+            using var output = new StringWriter(CultureInfo.InvariantCulture);
+            var result = await NativeBuilder.ExecuteAsync(project, configuration, operation, "default", module, 2, CancellationToken.None, output);
+            if (operation != "clean")
+            {
+                var log = output.ToString();
+                var tasks = Regex.Matches(log, @"^\[(\d+)/(\d+)\] (Compile|Link) ([^\\/\r\n]+) \(\d+\.\d{2}s\)\r?$", RegexOptions.Multiline);
+                var total = result.Compiled + result.Archived + result.Linked;
+                Assert.Equal(total, tasks.Count);
+                for (var i = 0; i < tasks.Count; i++)
+                {
+                    Assert.Equal((i + 1).ToString(CultureInfo.InvariantCulture), tasks[i].Groups[1].Value);
+                    Assert.Equal(total.ToString(CultureInfo.InvariantCulture), tasks[i].Groups[2].Value);
+                }
+
+                Assert.Equal(result.Compiled, tasks.Count(task => task.Groups[3].Value == "Compile"));
+                Assert.Equal(result.Archived + result.Linked, tasks.Count(task => task.Groups[3].Value == "Link"));
+                Assert.DoesNotContain("Unused", log);
+                Assert.Matches(@"Build complete: .* in \d+\.\d{2}s\.", log);
+            }
+
+            return result;
         }
 
         var concurrent = await Task.WhenAll(Build(), Build());
@@ -128,8 +160,10 @@ public sealed class NativeBuildTests
         Assert.Equal(new BuildResult(0, 0, 0), await Build("clean"));
         Assert.False(Directory.Exists(binaries));
         Assert.False(Directory.Exists(objectRoot));
+        Assert.True(File.Exists(ideLogPath));
         Assert.Equal(new BuildResult(1, 1, 0), await Build(module: "test.Leaf"));
         Assert.False(File.Exists(executable));
         Assert.Equal(new BuildResult(2, 1, 1), await Build("rebuild"));
+        Assert.True(File.Exists(ideLogPath));
     }
 }

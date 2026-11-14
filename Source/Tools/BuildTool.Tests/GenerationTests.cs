@@ -36,6 +36,38 @@ public sealed class GenerationTests
     }
 
     [Fact]
+    public async Task IdeIntermediateDirectoriesAreIsolatedFromNativeCleanPartitions()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Leaf");
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Leaf\"],");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var module in new[]
+        {
+            "Entry", "Leaf"
+        })
+        {
+            var directory = Path.GetDirectoryName(fixture.ProjectPath(module))! + Path.DirectorySeparatorChar;
+            var groups = fixture.Project(module).Descendants(Ns + "PropertyGroup")
+                .Where(group => group.Element(Ns + "IntDir") is not null).ToArray();
+            Assert.Equal(2, groups.Length);
+            foreach (var group in groups)
+            {
+                var configuration = group.Attribute("Condition")!.Value.Contains("Debug|x64", StringComparison.Ordinal) ? "Debug" : "Release";
+                string Resolve(string name) => Path.GetFullPath(group.Element(Ns + name)!.Value
+                    .Replace("$(MSBuildThisFileDirectory)", directory).Replace('\\', Path.DirectorySeparatorChar));
+                var intermediate = Resolve("IntDir");
+                var expected = Path.Combine(fixture.Root, "Artifacts", "Obj", "VisualStudio", "Test", "Windows", "x64", configuration, "test." + module);
+                Assert.Equal(Path.TrimEndingDirectorySeparator(expected), Path.TrimEndingDirectorySeparator(intermediate));
+                Assert.True(paths.Add(intermediate));
+                Assert.Equal(Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "Windows", "x64", configuration, "test." + module),
+                    Path.TrimEndingDirectorySeparator(Resolve("OutDir")));
+            }
+        }
+    }
+
+    [Fact]
     public async Task IdeItemsAreUnconditionalUniqueAndMatchFilters()
     {
         using var fixture = new GenerationFixture();

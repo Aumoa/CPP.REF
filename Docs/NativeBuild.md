@@ -37,11 +37,27 @@ Commands use argument lists and response files, without shell concatenation. A c
 
 ## Execution and outputs
 
+BuildTool plans all work across the selected target's dependency closure as one build, rather than building each module as a separate request. Incremental checks finish before execution, so the denominator counts only pending compiler, archiver and linker tasks. A pending producer also schedules its downstream archive/link tasks, even if the producer later emits identical bytes. Header-only and already-current actions do not consume task numbers.
+
+Tasks report in completion order with one shared counter; parallel diagnostics stay with their task. Static archive creation uses the same `Link` label as executable linking. Each duration measures the compiler/archiver/linker invocation, while the final one-line summary includes native planning, toolchain discovery and execution time. A no-op build reports zero tasks and the total elapsed time.
+
+```text
+Building libe.EditorEngine (Windows/x64/Debug): 12 tasks.
+[1/12] Compile Object.cpp (0.08s)
+...
+[8/12] Link libe.Core.lib (0.02s)
+...
+[12/12] Link libe.EditorEngine.exe (0.16s)
+Build complete: 7 compiled, 4 archived, 1 linked in 2.41s.
+```
+
 All selected translation units compile with bounded parallelism (`--jobs`, default host processor count). Independent archives are then created in parallel, followed by one product link. This first executor uses these three phases; it does not overlap archive/link work with unfinished compilation phases. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
 
 Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each actual build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. A module-only build writes the selected subset. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
 
-BuildTool serializes build/rebuild/clean requests sharing an output partition through a cancellable cross-process file lock. Other configurations and targets use distinct outputs. Windows solution builds enable only the selected entry native project by default; other native projects remain individually buildable. Native ProjectReferences are for browsing and do not trigger duplicate builds. MSBuild may build authored C# tools and dispatch NMake actions; it never schedules native source compilation. No CMake/Make/Ninja executor is involved.
+Visual Studio owns logs and tracking files beneath Artifacts/Obj/VisualStudio/<Target>/<Platform>/x64/<Configuration>/<Module>/. Its generated IntDir must remain outside the native clean partition: Visual Studio may keep its project log open while invoking BuildTool clean/rebuild. Native cleanup removes only the corresponding native Obj/Bin partition and preserves this IDE state.
+
+BuildTool serializes build/rebuild/clean requests sharing an output partition through a cancellable cross-process file lock. Other configurations and targets use distinct outputs. Windows solution builds enable only the selected entry native project by default; other native projects remain individually buildable. Native projects do not emit ProjectReference items: Visual Studio can schedule those dependencies despite BuildReference=false. IntelliSense consumes the already evaluated include/definition settings directly. The target entry project's commands request the whole target; explicitly building a different module project passes --module and builds that module's closure in one BuildTool invocation. MSBuild may build authored C# tools and dispatch NMake actions; it never schedules native source compilation. No CMake/Make/Ninja executor is involved.
 
 Executable products link all selected archives and system libraries. Linux groups archives to resolve static dependency ordering. LinkWholeArchive applies full inclusion only to flagged libraries: /WHOLEARCHIVE on Windows, scoped --whole-archive/--no-whole-archive on Linux. Launch retains its native entry functions while standard CRT startup remains intact.
 
