@@ -35,7 +35,7 @@ Generate the Windows editor solution independently of building it:
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine
 ```
 
-`libeEngine.sln` remains in the repository root. Native IDE projects are generated under `Artifacts/Projects/EditorEngine/`. The solution groups modules under `Engine/Runtime` and `Engine/Editor`, with C# tools and tests under `Tools`. Select EditorEngine as the Visual Studio startup project to debug it.
+`libeEngine.slnx` remains in the repository root. Native IDE projects are generated under `Artifacts/Projects/EditorEngine/`. The solution groups modules under `Engine/Runtime` and `Engine/Editor`, with C# tools and tests under `Tools`. Select EditorEngine as the Visual Studio startup project to debug it.
 
 Inspect the evaluated Linux build plan with the same module rules:
 

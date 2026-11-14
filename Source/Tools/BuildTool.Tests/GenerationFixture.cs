@@ -39,7 +39,7 @@ internal sealed class GenerationFixture : IDisposable
         init;
     }
 
-    public string SolutionPath => Path.Combine(Root, "TestEngine.sln");
+    public string SolutionPath => Path.Combine(Root, "TestEngine.slnx");
 
     public JsonObject Manifest
     {

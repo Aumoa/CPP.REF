@@ -46,7 +46,7 @@ internal static class VisualStudioGenerator
             outputs.Add(path + ".filters", Filters(project, module.Id));
         }
 
-        var solution = Path.Combine(project.Root, project.Manifest.Name + ".sln");
+        var solution = Path.Combine(project.Root, project.Manifest.Name + ".slnx");
         outputs.Add(solution, Solution(project));
         foreach (var (path, content) in outputs)
         {
@@ -229,121 +229,57 @@ internal static class VisualStudioGenerator
 
     private static string Solution(EvaluatedProject project)
     {
-        const string folderType = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}";
-        const string cppType = "{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}";
-        const string csType = "{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}";
+        string SolutionPath(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var owner = project.Manifest.Owner.ToString();
-        var folders = new SortedSet<string>(StringComparer.Ordinal)
+        var folders = new SortedDictionary<string, XElement>(StringComparer.Ordinal);
+        XElement Folder(string name)
         {
-            owner,
-        };
-        var entries = new List<(string Name, string Path, string Guid, string Type, string Folder, bool Native)>();
-        foreach (var module in project.Configurations[0].Modules.Values.OrderBy(m => m.Id, StringComparer.Ordinal))
+            var path = "/" + name + "/";
+            if (!folders.TryGetValue(path, out var folder))
+            {
+                folder = new XElement("Folder", new XAttribute("Name", path));
+                folders.Add(path, folder);
+            }
+
+            return folder;
+        }
+
+        Folder(owner).Add(new XElement("File", new XAttribute("Path", "libe.project.json")));
+        var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
+        foreach (var module in project.Configurations[0].Modules.Values
+            .OrderBy(module => string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(module => module.Id, StringComparer.Ordinal))
         {
-            var folder = module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{project.Manifest.Owner}/{module.Definition.Role}";
+            var folder = module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{module.Definition.Role}";
             var shortName = module.Id.Split('.')[^1];
-            var name = project.Configurations[0].Modules.Keys.Count(k => k.Split('.')[^1] == shortName) == 1 ? shortName : module.Id;
-            entries.Add((name, Relative(project.Root, ProjectPath(project, module.Id)), ModuleGuid(module.Id), cppType, folder, true));
+            var name = project.Configurations[0].Modules.Keys.Count(id => id.Split('.')[^1] == shortName) == 1 ? shortName : module.Id;
+            var entry = string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
+            var element = new XElement("Project",
+                new XAttribute("Path", SolutionPath(ProjectPath(project, module.Id))),
+                new XAttribute("DisplayName", name),
+                new XElement("Platform", new XAttribute("Project", "x64")));
+            if (!entry)
+            {
+                element.Add(new XElement("Build", new XAttribute("Project", "false")));
+            }
+            else if (buildTool is not null)
+            {
+                element.Add(new XElement("BuildDependency", new XAttribute("Project", SolutionPath(buildTool))));
+            }
+
+            Folder(folder).Add(element);
         }
 
         foreach (var tool in project.Tools.Order(StringComparer.Ordinal))
         {
-            entries.Add((
-                Path.GetFileNameWithoutExtension(tool),
-                Relative(project.Root, tool),
-                Id("tool:" + Path.GetRelativePath(project.Root, tool).Replace('\\', '/')),
-                csType,
-                "Tools",
-                false));
+            Folder("Tools").Add(new XElement("Project", new XAttribute("Path", SolutionPath(tool)),
+                new XElement("Platform", new XAttribute("Project", "Any CPU"))));
         }
 
-        foreach (var entry in entries)
-        {
-            folders.Add(entry.Folder);
-            if (entry.Folder.Contains('/'))
-            {
-                folders.Add(entry.Folder.Split('/')[0]);
-            }
-        }
-
-        var text = new StringBuilder();
-        text.AppendLine("Microsoft Visual Studio Solution File, Format Version 12.00");
-        text.AppendLine("# Visual Studio Version 18");
-        text.AppendLine("VisualStudioVersion = 18.0.0.0");
-        text.AppendLine("MinimumVisualStudioVersion = 10.0.40219.1");
-
-        void Entry(string type, string name, string path, string guid, string? solutionItem = null)
-        {
-            text.AppendLine($"Project(\"{type}\") = \"{name}\", \"{path}\", \"{guid}\"");
-            if (solutionItem is not null)
-            {
-                text.AppendLine("    ProjectSection(SolutionItems) = preProject");
-                text.AppendLine($"        {solutionItem} = {solutionItem}");
-                text.AppendLine("    EndProjectSection");
-            }
-
-            if (guid == ModuleGuid(project.Target.EntryModule))
-            {
-                var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
-                if (buildTool is not null)
-                {
-                    var toolGuid = Id("tool:" + Path.GetRelativePath(project.Root, buildTool).Replace('\\', '/'));
-                    text.AppendLine("    ProjectSection(ProjectDependencies) = postProject");
-                    text.AppendLine($"        {toolGuid} = {toolGuid}");
-                    text.AppendLine("    EndProjectSection");
-                }
-            }
-
-            text.AppendLine("EndProject");
-        }
-
-        foreach (var folder in folders)
-        {
-            Entry(folderType, folder.Split('/')[^1], folder.Split('/')[^1], Id("folder:" + folder),
-                folder == owner ? "libe.project.json" : null);
-        }
-
-        foreach (var entry in entries.OrderBy(entry => entry.Guid == ModuleGuid(project.Target.EntryModule) ? 0 : 1))
-        {
-            Entry(entry.Type, entry.Name, entry.Path, entry.Guid);
-        }
-
-        text.AppendLine("Global");
-        text.AppendLine("    GlobalSection(SolutionConfigurationPlatforms) = preSolution");
-        foreach (var c in project.Configurations)
-        {
-            text.AppendLine($"        {c.Name}|x64 = {c.Name}|x64");
-        }
-
-        text.AppendLine("    EndGlobalSection");
-        text.AppendLine("    GlobalSection(ProjectConfigurationPlatforms) = postSolution");
-        foreach (var entry in entries)
-        {
-            foreach (var c in project.Configurations)
-            {
-                var configuration = $"{c.Name}|{(entry.Native ? "x64" : "Any CPU")}";
-                text.AppendLine($"        {entry.Guid}.{c.Name}|x64.ActiveCfg = {configuration}");
-                if (!entry.Native || entry.Guid == ModuleGuid(project.Target.EntryModule))
-                {
-                    text.AppendLine($"        {entry.Guid}.{c.Name}|x64.Build.0 = {configuration}");
-                }
-            }
-        }
-
-        text.AppendLine("    EndGlobalSection");
-        text.AppendLine("    GlobalSection(NestedProjects) = preSolution");
-        foreach (var folder in folders.Where(f => f.Contains('/')))
-        {
-            text.AppendLine($"        {Id("folder:" + folder)} = {Id("folder:" + folder.Split('/')[0])}");
-        }
-
-        foreach (var entry in entries)
-        {
-            text.AppendLine($"        {entry.Guid} = {Id("folder:" + entry.Folder)}");
-        }
-
-        text.AppendLine("    EndGlobalSection");
-        text.AppendLine("EndGlobal");
-        return text.ToString();
+        return new XElement("Solution",
+            new XElement("Configurations",
+                project.Configurations.Select(configuration => new XElement("BuildType", new XAttribute("Name", configuration.Name))),
+                new XElement("Platform", new XAttribute("Name", "x64"))),
+            folders.Values).ToString() + "\n";
     }
 }

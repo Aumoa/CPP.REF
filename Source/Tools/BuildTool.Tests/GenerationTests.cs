@@ -15,6 +15,7 @@ public sealed class GenerationTests
         fixture.Module("Unused");
         (await fixture.GenerateAsync()).AssertSuccess();
         Assert.False(File.Exists(fixture.ProjectPath("Unused")));
+        Assert.False(File.Exists(Path.ChangeExtension(fixture.SolutionPath, ".sln")));
 
         var files = Directory.GetFiles(Path.Combine(fixture.Root, "Artifacts", "Projects"), "*", SearchOption.AllDirectories)
             .Append(fixture.SolutionPath)
@@ -31,8 +32,30 @@ public sealed class GenerationTests
         Assert.Contains("ENTRY_RELEASE", groups[1].Element(Ns + "ClCompile")!.Element(Ns + "PreprocessorDefinitions")!.Value);
         Assert.Equal("stdcpp23", groups[0].Element(Ns + "ClCompile")!.Element(Ns + "LanguageStandard")!.Value);
         var solution = File.ReadAllText(fixture.SolutionPath);
-        Assert.Contains("= \"Runtime\"", solution);
-        Assert.DoesNotContain("= \"Editor\"", solution);
+        Assert.Contains("Name=\"/Engine/Runtime/\"", solution);
+        Assert.DoesNotContain("Name=\"/Engine/Editor/\"", solution);
+    }
+
+    [Fact]
+    public async Task SolutionMapsToolsAndBootstrapsBuildToolBeforeTheNativeTarget()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        var tool = Path.Combine(fixture.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
+        Directory.CreateDirectory(Path.GetDirectoryName(tool)!);
+        File.WriteAllText(tool, "<Project />");
+        (await fixture.GenerateAsync()).AssertSuccess();
+
+        var solution = XDocument.Load(fixture.SolutionPath);
+        var entry = solution.Descendants("Project")
+            .Single(element => ((string?)element.Attribute("Path"))?.EndsWith("test.Entry.vcxproj", StringComparison.Ordinal) == true);
+        const string toolPath = "Source/Tools/BuildTool/BuildTool.csproj";
+        Assert.Equal(toolPath, (string?)Assert.Single(entry.Elements("BuildDependency")).Attribute("Project"));
+        var tools = solution.Root!.Elements("Folder").Single(folder => (string?)folder.Attribute("Name") == "/Tools/");
+        var toolProject = Assert.Single(tools.Elements("Project"));
+        Assert.Equal(toolPath, (string?)toolProject.Attribute("Path"));
+        Assert.Equal("Any CPU", (string?)toolProject.Element("Platform")?.Attribute("Project"));
+        Assert.Empty(entry.Elements("Build"));
     }
 
     [Fact]
@@ -136,16 +159,16 @@ public sealed class GenerationTests
         Assert.Contains(entryPaths, path => path.EndsWith("Alternate.Target.json"));
         Assert.EndsWith("Shared.Module.cs", Assert.Single(DefinitionPaths(fixture.Project("Shared"))));
         var solution = File.ReadAllText(fixture.SolutionPath);
-        Assert.Equal(1, Count(solution, "ProjectSection(SolutionItems)"));
-        Assert.Equal(1, Count(solution, "libe.project.json = libe.project.json"));
+        Assert.Single(XDocument.Parse(solution).Descendants("File"));
+        Assert.Equal("libe.project.json", (string?)XDocument.Parse(solution).Descendants("File").Single().Attribute("Path"));
         Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
-        Assert.DoesNotContain("= \"Editor\", \"Artifacts", solution);
+        Assert.DoesNotContain("test.Editor.vcxproj", solution);
 
         (await fixture.GenerateAsync("Editor")).AssertSuccess();
         var editorPaths = DefinitionPaths(fixture.Project("Editor", "Editor"));
         Assert.Equal(2, editorPaths.Length);
         Assert.Contains(editorPaths, path => path.EndsWith("Editor.Target.json"));
-        Assert.DoesNotContain("= \"Entry\", \"Artifacts", File.ReadAllText(fixture.SolutionPath));
+        Assert.DoesNotContain("test.Entry.vcxproj", File.ReadAllText(fixture.SolutionPath));
     }
 
     [Fact]
@@ -181,7 +204,7 @@ public sealed class GenerationTests
 
         var solution = File.ReadAllText(fixture.SolutionPath);
         Assert.Contains("libe.project.json", OwnerSection(solution, "Game"));
-        Assert.DoesNotContain("= \"Engine\", \"Engine\",", solution);
+        Assert.DoesNotContain("Name=\"/Engine/\"", solution);
     }
 
     [Fact]
@@ -316,8 +339,8 @@ public sealed class GenerationTests
         (await fixture.GenerateAsync()).AssertSuccess();
 
         var solution = File.ReadAllText(fixture.SolutionPath);
-        Assert.Contains("Source\\Tools\\Extra\\Extra.csproj", solution);
-        Assert.Contains("Source\\Tools\\Extra.Tests\\Extra.Tests.csproj", solution);
+        Assert.Contains("Source/Tools/Extra/Extra.csproj", solution);
+        Assert.Contains("Source/Tools/Extra.Tests/Extra.Tests.csproj", solution);
         Assert.DoesNotContain("Hidden", solution);
         Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
         Assert.DoesNotContain("libe.project.json", string.Join(';', DefinitionPaths(fixture.Project("Entry"))));
@@ -366,11 +389,9 @@ public sealed class GenerationTests
         Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Artifacts", "Obj", "Rules")));
     }
 
-    private static int Count(string text, string value) => text.Split(value, StringSplitOptions.None).Length - 1;
-
     private static string OwnerSection(string solution, string owner) =>
-        solution.Split($"= \"{owner}\", \"{owner}\",", StringSplitOptions.None)[1]
-            .Split("EndProject", StringSplitOptions.None)[0];
+        XDocument.Parse(solution).Root!.Elements("Folder")
+            .Single(folder => (string?)folder.Attribute("Name") == $"/{owner}/").ToString();
 
     private static string CompileSetting(XDocument project, string setting) =>
         project.Root!.Element(Ns + "ItemDefinitionGroup")!.Element(Ns + "ClCompile")!.Element(Ns + setting)!.Value;

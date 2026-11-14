@@ -127,7 +127,7 @@ Native entry functions can live in a separate module while the executable entry 
 
 | Location | Contents |
 | --- | --- |
-| `<ProjectRoot>/<name>.sln` | Editing solution, ignored by Git |
+| `<ProjectRoot>/<name>.slnx` | Editing solution, ignored by Git |
 | `Artifacts/Projects/<Target>/<ModuleId>/` | Native `.vcxproj` and `.filters` |
 | `Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/build-plan.json` | Diagnostic evaluated plan (project-relative paths) |
 | Memory only | Rule DLL and portable PDB images; no temporary `.csproj` or rule output files |
@@ -137,6 +137,8 @@ Native entry functions can live in a separate module while the executable entry 
 Native file items are registered once without configuration conditions, as required by Visual Studio's C++ project system. Native ProjectReference items are omitted because Visual Studio otherwise schedules module projects independently of BuildTool. Files from all supported configurations remain visible; source files outside the active configuration use `ExcludedFromBuild` metadata. The `.filters` file uses the same file list. Module and target definition files are visible according to the ownership and entry-module rules above, without extra filter folders.
 
 GUIDs depend on logical identities and project-relative tool paths, so moving the repository does not change them. Files and entries are ordered deterministically. Unchanged generated files are left untouched. Regeneration replaces the current root solution with the selected target; projects from previous targets may remain unused under Artifacts. The generator does not recursively clean output directories or remove user files.
+
+Generate the root `.slnx` directly as XML using the [official solution schema](https://github.com/microsoft/vs-solutionpersistence/blob/main/src/Microsoft.VisualStudio.SolutionPersistence/Serializer/Xml/Slnx.xsd). Folder paths preserve the virtual hierarchy; the manifest is a File under its owning folder. Explicit Debug/Release build types and x64 solution platform map native projects to x64 and C# tools to Any CPU. Non-entry native projects use Build Project="false". A BuildDependency from the entry project to BuildTool preserves bootstrap ordering without adding native dependency projects. No legacy `.sln` generation or conversion command is required.
 
 Windows projects use the Makefile configuration and NMake command properties to dispatch Build/Rebuild/Clean to BuildTool. The selected entry is the only native project enabled for the default solution build; individual module requests include their dependency closure. The entry project requests the whole target without --module. Other module projects pass --module only for explicit individual builds. No native project references are emitted; the dependency graph belongs to BuildTool. IntelliSense settings use the executor's ModuleSettings exports. The entry appears first among native projects for debugging convenience; no per-user startup settings are written. Linux generation leaves the Windows solution untouched.
 

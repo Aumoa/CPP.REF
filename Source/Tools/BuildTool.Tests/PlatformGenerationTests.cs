@@ -32,10 +32,17 @@ public sealed class PlatformGenerationTests
         Assert.All(entry.Descendants(Ns + "NMakeOutput"), output => Assert.EndsWith("test.Entry.exe", output.Value));
         Assert.Empty(entry.Descendants(Ns + "Link"));
 
-        var nativeEntries = File.ReadAllText(fixture.SolutionPath).Split('\n')
-            .Where(line => line.StartsWith("Project(\"{8BC9CEB8", StringComparison.Ordinal)).ToArray();
-        Assert.Contains("test.Entry.vcxproj", nativeEntries[0]);
-        Assert.Contains("= \"Editor\"", File.ReadAllText(fixture.SolutionPath));
+        var solution = XDocument.Load(fixture.SolutionPath);
+        Assert.Equal("Solution", solution.Root!.Name.LocalName);
+        Assert.Equal(new[]
+        {
+            "Debug", "Release"
+        }, solution.Root.Element("Configurations")!.Elements("BuildType").Select(element => (string)element.Attribute("Name")!));
+        Assert.Equal("x64", (string?)Assert.Single(solution.Root.Element("Configurations")!.Elements("Platform")).Attribute("Name"));
+        var nativeEntries = solution.Descendants("Project")
+            .Where(element => ((string?)element.Attribute("Path"))?.EndsWith(".vcxproj", StringComparison.Ordinal) == true).ToArray();
+        Assert.EndsWith("test.Entry.vcxproj", (string)nativeEntries[0].Attribute("Path")!);
+        Assert.Contains(solution.Descendants("Folder"), folder => (string?)folder.Attribute("Name") == "/Engine/Editor/");
         Assert.All(entry.Descendants(Ns + "NMakeBuildCommandLine"), command =>
         {
             Assert.Contains(" build ", command.Value);
@@ -65,8 +72,9 @@ public sealed class PlatformGenerationTests
             }
         }
 
-        var defaultBuilds = File.ReadAllLines(fixture.SolutionPath).Where(line => line.Contains(".Build.0")).ToArray();
-        Assert.Equal(2, defaultBuilds.Length); // Debug and Release: entry only, not once per dependency.
+        var defaultBuilds = nativeEntries.Where(element => (string?)element.Element("Build")?.Attribute("Project") != "false").ToArray();
+        Assert.EndsWith("test.Entry.vcxproj", (string)Assert.Single(defaultBuilds).Attribute("Path")!);
+        Assert.All(nativeEntries, element => Assert.Equal("x64", (string?)element.Element("Platform")?.Attribute("Project")));
     }
 
     [Fact]
