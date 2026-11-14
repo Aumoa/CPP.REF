@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "name": "libeEngine",
+  "owner": "Engine",
+  "modules": [
+    { "rules": "Source/Runtime/Core/Core.Module.cs", "type": "LibeModules.Core" }
+  ],
+  "tools": ["Source/Tools/BuildTool/BuildTool.csproj"],
+  "targets": [
+    { "name": "Core", "outputKind": "StaticLibrary", "modules": ["libe.Core"] }
+  ]
+}

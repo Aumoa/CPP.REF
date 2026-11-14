@@ -46,17 +46,19 @@
 - Finalize evaluated rules into a read-only model shared by the build executor and IDE generator.
 - Authored C# tool `.csproj` files remain the source of truth for those tools. Do not duplicate their source lists and references in module rules.
 - Compile rule sources using BuildTool. Any temporary rules project or assembly belongs under `Artifacts/` and is not tracked.
-- These definitions establish the design; their schema and evaluator are not implemented by the current bootstrap.
+- The version 1 manifest and module evaluator are implemented in BuildTool. Register each rule by its project-relative `rules` path and fully qualified C# `type`; the evaluated module `Id` remains independent of that type name. Rules compile beneath `Artifacts/Obj/Rules/<host runtime>/`.
+- Use `BuildTool generate --project <directory|libe.project.json> --target <name>` to regenerate the editing solution. The current backend supports Windows x64, Debug/Release, and StaticLibrary targets with one entry module plus its dependency closure. Bindings, native build orchestration, final product assembly, and cross-project engine resolution remain future work.
 
 ### Visual Studio Solution Layout
 
 - Solution folders are a virtual editing layout, independent of physical source directories. Use only these categories: `Engine/Runtime`, `Engine/Editor`, `Game/Runtime`, `Game/Editor`, and a shared `Tools` folder containing both engine and game tools.
 - Omit categories with no projects. Do not add placeholder projects merely to populate the hierarchy.
 - Generate one `.vcxproj` per C++ module. Existing C# tools use their tracked `.csproj` files. If bindings are exposed as generated C# projects, place them under their owner's Runtime or Editor category; bindings projects need not map one-to-one to native modules.
+- Keep native project file items and references unconditional and unique for Visual Studio compatibility. Represent configuration-specific source membership with `ExcludedFromBuild` metadata, and use the same file list for `.vcxproj` and `.filters`. Show module rules and the project/target manifest directly at the native project root in Solution Explorer, without a filter folder; this virtual placement does not move authored files.
 - Model module ownership (Engine or Game) and role (Runtime, Editor, or Tool) explicitly. Use them to determine solution placement and validate dependencies: Runtime must not depend on Editor, and engine modules must not depend on game modules.
-- Native IDE Build, Rebuild, and Clean actions delegate to BuildTool. Generate IntelliSense configuration from the same evaluated module settings used for compilation.
+- Native IDE Build, Rebuild, and Clean actions will delegate to BuildTool when native execution is implemented. During the current bootstrap, generated native projects build static libraries directly with MSBuild. Generate IntelliSense configuration from the same evaluated module settings used for compilation.
 - The default solution build should request the selected target once, rather than rebuilding the entire target once per module project. Individual module builds use the selected target context and include required dependencies.
-- Keep the generated solution in the owning project root: `libeEngine.sln` in the engine root, or the corresponding game solution in the game root. Generated `.vcxproj`, `.vcxproj.filters`, and other generated project files remain under `Artifacts/`. Authored tool `.csproj` files remain under `Source/Tools/`. Until generation is implemented, it may be assembled manually as an untracked editing convenience; this does not change the generated-file policy.
+- Keep the generated solution in the owning project root: `libeEngine.sln` in the engine root, or the corresponding game solution in the game root. Generated `.vcxproj`, `.vcxproj.filters`, and other generated project files remain under `Artifacts/`. Authored tool `.csproj` files remain under `Source/Tools/`. Regenerate these files through BuildTool; do not maintain them manually.
 
 ### External Game Projects
 
@@ -74,7 +76,16 @@
 - Object is a hand-maintained bootstrap exception: it must compile without `Object.generated.h` or any generated header/body. Future HeaderTool and binding registration must recognize this root explicitly rather than requiring generated declarations in it.
 - Preserve Object identity by deleting copy and move construction and assignment. Keep its constructor protected and its destructor virtual and noexcept.
 - The current Object only establishes the root type. Reflection, factories, native reference ownership, and C# GC-handle integration require their own implementations; do not expose placeholder APIs that pretend those systems exist.
-- Until native BuildTool execution exists, the local Core IDE project may build a static library directly through MSBuild. Its authored source membership and compiler settings are in `Build/Bootstrap/Core.props`; the untracked `.vcxproj` imports them. This temporary bootstrap does not establish final binary layout or replace the planned module rules.
+- Core is defined by `Source/Runtime/Core/Core.Module.cs` and the `Core` target in `libe.project.json`. Until native BuildTool execution exists, generated native projects build static libraries directly through MSBuild using evaluated rules and the C++23 baseline. There is no separate handwritten Core.props source list. This temporary per-module library layout does not establish final product binary layout.
+
+## Code Formatting and Readability
+
+- Apply these rules to project-owned C++ and C# code, including module rules, code templates, and documentation examples. Preserve third-party formatting; use the native block syntax in languages such as Python.
+- Always use braces for control-flow bodies, including `if`, `else`, `for`, `foreach`, `while`, and `do`, even when the body contains only one statement. Never omit an outer loop's braces around a nested loop.
+- Put opening and closing braces on separate lines (Allman style). Never place a braced body's contents on the same line as either brace, including short or empty bodies, type declarations, enums, lambdas, and object initializers.
+- Separate logical steps with blank lines: validation, data preparation, iteration, output, and return. Keep closely related statements together; do not insert blank lines mechanically between every statement.
+- Wrap long conditions, argument lists, and expression chains at meaningful boundaries with consistent indentation. Prefer one statement per line and readable intermediate values over densely packed code.
+- Keep the C# formatting settings in `.editorconfig` aligned with these rules. Format existing code when changing it and keep generated C# test fixtures consistent too.
 
 ## C++ Naming Conventions
 
