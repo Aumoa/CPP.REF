@@ -1,4 +1,4 @@
-#include <RhiDevice.h>
+#include "RhiDeviceState.h"
 
 #include <vulkan/vulkan.h>
 #include <algorithm>
@@ -48,33 +48,10 @@ namespace libe
         }
     }
 
-    struct RhiDevice::State
-    {
-        VkInstance m_instance = VK_NULL_HANDLE;
-        VkPhysicalDevice m_physicalDevice = VK_NULL_HANDLE;
-        VkDevice m_device = VK_NULL_HANDLE;
-        VkQueue m_graphicsQueue = VK_NULL_HANDLE;
-        uint32_t m_graphicsFamily = 0;
-
-        ~State() noexcept
-        {
-            if (m_device != VK_NULL_HANDLE)
-            {
-                // This bootstrap never submits commands. Add queue synchronization with submission support.
-                vkDestroyDevice(m_device, nullptr);
-            }
-
-            if (m_instance != VK_NULL_HANDLE)
-            {
-                vkDestroyInstance(m_instance, nullptr);
-            }
-        }
-    };
-
     RhiDevice::RhiDevice() noexcept = default;
     RhiDevice::~RhiDevice() noexcept = default;
 
-    void RhiDevice::Initialize()
+    void RhiDevice::Initialize(const WindowSurface& surface)
     {
         if (IsInitialized())
         {
@@ -105,6 +82,33 @@ namespace libe
             flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
         }
 
+        if (surface.m_system != WindowSystem::Unknown)
+        {
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
+            if (surface.m_system != WindowSystem::Xlib || surface.m_display == nullptr || surface.m_window == 0)
+            {
+                throw std::invalid_argument("Vulkan requires an Xlib window surface on this platform.");
+            }
+
+            constexpr const char* kSurfaceExtensions[]
+            {
+                VK_KHR_SURFACE_EXTENSION_NAME,
+                VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
+            };
+            for (const auto* extension : kSurfaceExtensions)
+            {
+                if (!HasExtension(extensions, extension))
+                {
+                    throw std::runtime_error(std::string("Missing Vulkan instance extension: ") + extension);
+                }
+
+                instanceExtensions.push_back(extension);
+            }
+#else
+            throw std::runtime_error("No Vulkan window-surface backend is implemented for this platform.");
+#endif
+        }
+
         VkApplicationInfo application
         {
         };
@@ -122,6 +126,19 @@ namespace libe
         instanceDesc.ppEnabledExtensionNames = instanceExtensions.data();
         auto state = std::make_unique<State>();
         Check(vkCreateInstance(&instanceDesc, nullptr, &state->m_instance), "vkCreateInstance");
+#if defined(VK_USE_PLATFORM_XLIB_KHR)
+        if (surface.m_system == WindowSystem::Xlib)
+        {
+            VkXlibSurfaceCreateInfoKHR desc
+            {
+            };
+            desc.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
+            desc.dpy = static_cast<Display*>(surface.m_display);
+            desc.window = static_cast<Window>(surface.m_window);
+            Check(vkCreateXlibSurfaceKHR(state->m_instance, &desc, nullptr, &state->m_surface), "vkCreateXlibSurfaceKHR");
+        }
+#endif
+
         const auto devices = EnumerateValues<VkPhysicalDevice>([&state](auto count, auto data)
         {
             return vkEnumeratePhysicalDevices(state->m_instance, count, data);
@@ -139,6 +156,18 @@ namespace libe
                 continue;
             }
 
+            if (state->m_surface != VK_NULL_HANDLE)
+            {
+                const auto supported = EnumerateValues<VkExtensionProperties>([device](auto count, auto data)
+                {
+                    return vkEnumerateDeviceExtensionProperties(device, nullptr, count, data);
+                }, "vkEnumerateDeviceExtensionProperties");
+                if (!HasExtension(supported, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+                {
+                    continue;
+                }
+            }
+
             uint32_t count = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(device, &count, nullptr);
             std::vector<VkQueueFamilyProperties> families(count);
@@ -149,6 +178,16 @@ namespace libe
                 if (families[index].queueCount == 0 || (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0)
                 {
                     continue;
+                }
+
+                if (state->m_surface != VK_NULL_HANDLE)
+                {
+                    VkBool32 supported = VK_FALSE;
+                    Check(vkGetPhysicalDeviceSurfaceSupportKHR(device, index, state->m_surface, &supported), "vkGetPhysicalDeviceSurfaceSupportKHR");
+                    if (!supported)
+                    {
+                        continue;
+                    }
                 }
 
                 const int score = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3
@@ -168,7 +207,7 @@ namespace libe
 
         if (state->m_physicalDevice == VK_NULL_HANDLE)
         {
-            throw std::runtime_error("No Vulkan 1.1 device with a graphics queue is available.");
+            throw std::runtime_error("No Vulkan 1.1 device with a compatible graphics/presentation queue is available.");
         }
 
         const auto deviceExtensions = EnumerateValues<VkExtensionProperties>([&state](auto count, auto data)
@@ -179,6 +218,11 @@ namespace libe
         if (HasExtension(deviceExtensions, "VK_KHR_portability_subset"))
         {
             enabledExtensions.push_back("VK_KHR_portability_subset");
+        }
+
+        if (state->m_surface != VK_NULL_HANDLE)
+        {
+            enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         }
 
         const float priority = 1.0f;

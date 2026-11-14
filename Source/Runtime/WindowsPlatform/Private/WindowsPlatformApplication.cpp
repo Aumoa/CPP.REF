@@ -64,6 +64,11 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_ERASEBKGND)
+                {
+                    return 1;
+                }
+
                 if (message == WM_CLOSE)
                 {
                     state->m_isClosing = true;
@@ -107,7 +112,7 @@ namespace libe
         windowClass.lpfnWndProc = State::WindowProcedure;
         windowClass.hInstance = instance;
         windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        windowClass.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+        windowClass.hbrBackground = nullptr;
         windowClass.lpszClassName = kWindowClassName;
         if (RegisterClassExW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         {
@@ -144,6 +149,29 @@ namespace libe
         m_state.reset();
     }
 
+    WindowSurface PlatformApplication::GetWindowSurface() const
+    {
+        if (!m_state || m_state->m_window == nullptr)
+        {
+            throw std::logic_error("No window exists.");
+        }
+
+        RECT rectangle;
+        if (!GetClientRect(m_state->m_window, &rectangle))
+        {
+            ThrowWindowsError("GetClientRect");
+        }
+
+        const bool visible = !IsIconic(m_state->m_window);
+        return WindowSurface
+        {
+            .m_system = WindowSystem::Win32,
+            .m_window = reinterpret_cast<uintptr_t>(m_state->m_window),
+            .m_width = visible ? static_cast<uint32_t>(rectangle.right - rectangle.left) : 0,
+            .m_height = visible ? static_cast<uint32_t>(rectangle.bottom - rectangle.top) : 0,
+        };
+    }
+
     bool PlatformApplication::PollEvents()
     {
         if (!m_state || m_state->m_isClosing)
@@ -171,9 +199,15 @@ namespace libe
 
     bool PlatformApplication::WaitForEvents()
     {
-        if (!PollEvents())
+        if (!m_state || m_state->m_isClosing)
         {
             return false;
+        }
+
+        MSG pending;
+        if (PeekMessageW(&pending, nullptr, 0, 0, PM_NOREMOVE))
+        {
+            return PollEvents();
         }
 
         if (MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED)

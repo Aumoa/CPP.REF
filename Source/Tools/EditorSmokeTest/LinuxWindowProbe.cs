@@ -77,10 +77,73 @@ internal sealed class LinuxWindowProbe : WindowProbe
         return (attributes.Width, attributes.Height);
     }
 
-    public override void Resize()
+    public override void Resize(int width = 960, int height = 600)
     {
-        XResizeWindow(display, window, 960, 600);
+        XResizeWindow(display, window, (uint)width, (uint)height);
         XSync(display, false);
+    }
+
+    public override bool IsSuspended()
+    {
+        return XGetWindowAttributes(display, window, out var attributes) != 0 && attributes.MapState != 2;
+    }
+
+    public override void SetSuspended(bool suspended)
+    {
+        if (suspended)
+        {
+            XUnmapWindow(display, window);
+        }
+        else
+        {
+            XMapRaised(display, window);
+        }
+
+        XSync(display, false);
+    }
+
+    public override WindowCapture Capture()
+    {
+        var size = GetSize();
+        var image = XGetImage(display, window, 0, 0, (uint)size.Width, (uint)size.Height, nuint.MaxValue, 2);
+        if (image == 0)
+        {
+            throw new InvalidOperationException("XGetImage failed.");
+        }
+
+        try
+        {
+            var header = Marshal.PtrToStructure<ImageHeader>(image);
+            if (header.RedMask == 0 || header.GreenMask == 0 || header.BlueMask == 0)
+            {
+                throw new NotSupportedException("The pixel probe requires an RGB X11 visual.");
+            }
+
+            static byte Channel(nuint pixel, nuint mask)
+            {
+                var shift = System.Numerics.BitOperations.TrailingZeroCount((ulong)mask);
+                return (byte)(((pixel & mask) >> shift) * 255 / (mask >> shift));
+            }
+
+            var pixels = new byte[checked(size.Width * size.Height * 3)];
+            for (var y = 0; y < size.Height; y++)
+            {
+                for (var x = 0; x < size.Width; x++)
+                {
+                    var value = XGetPixel(image, x, y);
+                    var index = (y * size.Width + x) * 3;
+                    pixels[index] = Channel(value, header.RedMask);
+                    pixels[index + 1] = Channel(value, header.GreenMask);
+                    pixels[index + 2] = Channel(value, header.BlueMask);
+                }
+            }
+
+            return new(size.Width, size.Height, pixels);
+        }
+        finally
+        {
+            XDestroyImage(image);
+        }
     }
 
     public override void Close()
@@ -134,6 +197,26 @@ internal sealed class LinuxWindowProbe : WindowProbe
         public int OverrideRedirect;
         public nint Screen;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ImageHeader
+    {
+        public int Width, Height, XOffset, Format;
+        public nint Data;
+        public int ByteOrder, BitmapUnit, BitmapBitOrder, BitmapPad, Depth, BytesPerLine, BitsPerPixel;
+        public nuint RedMask, GreenMask, BlueMask;
+    }
+
+    [DllImport(X11)]
+    private static extern nint XGetImage(nint display, nuint window, int x, int y, uint width, uint height, nuint planes, int format);
+    [DllImport(X11)]
+    private static extern nuint XGetPixel(nint image, int x, int y);
+    [DllImport(X11)]
+    private static extern int XDestroyImage(nint image);
+    [DllImport(X11)]
+    private static extern int XUnmapWindow(nint display, nuint window);
+    [DllImport(X11)]
+    private static extern int XMapRaised(nint display, nuint window);
 
     [DllImport(X11)]
     private static extern nint XOpenDisplay(nint name);

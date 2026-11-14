@@ -40,6 +40,7 @@ public sealed class RhiTests(ITestOutputHelper output)
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
             #include <RhiDevice.h>
+            #include <RhiSwapchain.h>
             #include <iostream>
             #include <stdexcept>
 
@@ -72,6 +73,19 @@ public sealed class RhiTests(ITestOutputHelper output)
                     libe::RhiDevice device;
                     Require(!device.IsInitialized());
                     RequireNoInfo(device);
+                    libe::RhiSwapchain swapchain;
+                    swapchain.Shutdown();
+                    bool rejectedSwapchain = false;
+                    try
+                    {
+                        swapchain.Initialize(device);
+                    }
+                    catch (const std::logic_error&)
+                    {
+                        rejectedSwapchain = true;
+                    }
+
+                    Require(rejectedSwapchain);
                     device.Shutdown();
                     for (int iteration = 0; iteration < 2; ++iteration)
                     {
@@ -79,6 +93,17 @@ public sealed class RhiTests(ITestOutputHelper output)
                         Require(device.IsInitialized());
                         const auto& info = device.GetInfo();
                         Require(!info.m_adapterName.empty());
+                        rejectedSwapchain = false;
+                        try
+                        {
+                            swapchain.Initialize(device);
+                        }
+                        catch (const std::logic_error&)
+                        {
+                            rejectedSwapchain = true;
+                        }
+
+                        Require(rejectedSwapchain); // A headless device has no presentation surface.
             #if defined(_WIN32)
                         Require(info.m_api == libe::GraphicsApi::Direct3D12);
             #else

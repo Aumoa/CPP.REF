@@ -1,5 +1,6 @@
 #pragma once
 
+#include <WindowSurface.h>
 #include <memory>
 #include <string>
 
@@ -32,11 +33,13 @@ namespace libe
         RhiDevice& operator=(RhiDevice&&) = delete;
 
         void Initialize();
+        void Initialize(const WindowSurface& surface);
         void Shutdown() noexcept;
         bool IsInitialized() const noexcept;
         const RhiDeviceInfo& GetInfo() const;
 
     private:
+        friend class RhiSwapchain;
         struct State;
         std::unique_ptr<State> m_state;
         RhiDeviceInfo m_info;

@@ -37,6 +37,7 @@ try
         'generate', '--project', '.', '--target', 'EditorEngine', '--platform', $Platform
     )
 
+    $captures = "Artifacts/Tests/EditorSmokeTest/$Platform/$Configuration"
     $binary = "Artifacts/Bin/EditorEngine/$Platform/x64/$Configuration/libe.EditorEngine/libe.EditorEngine"
     if ($Platform -eq 'Windows')
     {
@@ -49,7 +50,7 @@ try
         {
             Invoke-Checked -Command 'dotnet' -Arguments @(
                 'run', '--project', 'Source/Tools/EditorSmokeTest/EditorSmokeTest.csproj', '--configuration', $Configuration,
-                '--', $binary
+                '--', $binary, (Join-Path $engineRoot $captures)
             )
         }
         elseif ($Run)
@@ -84,7 +85,7 @@ try
                 '--self-contained', '-c', $Configuration, '-o', $probe, '--nologo', '--verbosity', 'minimal'
             )
             Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', 'chmod', '+x', "$probe/EditorSmokeTest")
-            Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', "$probe/EditorSmokeTest", $binary)
+            Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', "$probe/EditorSmokeTest", $binary, "$linuxRoot/$captures")
         }
         elseif ($Run)
         {

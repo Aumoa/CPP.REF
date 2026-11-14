@@ -1,6 +1,7 @@
 #pragma once
 
 #include <WindowDesc.h>
+#include <WindowSurface.h>
 #include <memory>
 
 namespace libe
@@ -20,6 +21,7 @@ namespace libe
 
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
+        WindowSurface GetWindowSurface() const;
         bool PollEvents();
         bool WaitForEvents();
 

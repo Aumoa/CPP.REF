@@ -2,6 +2,7 @@
 
 #include <PlatformApplication.h>
 #include <RhiDevice.h>
+#include <RhiSwapchain.h>
 
 namespace libe
 {
@@ -15,5 +16,7 @@ namespace libe
     private:
         PlatformApplication m_application;
         RhiDevice m_graphicsDevice;
+        RhiSwapchain m_swapchain;
+        bool m_waitForEvents = false;
     };
 }

@@ -1,4 +1,4 @@
-#include <RhiDevice.h>
+#include "RhiDeviceState.h"
 
 #include <Windows.h>
 #include <d3d12.h>
@@ -43,18 +43,10 @@ namespace libe
         }
     }
 
-    struct RhiDevice::State
-    {
-        ComPtr<IDXGIFactory6> m_factory;
-        ComPtr<IDXGIAdapter1> m_adapter;
-        ComPtr<ID3D12Device> m_device;
-        ComPtr<ID3D12CommandQueue> m_graphicsQueue;
-    };
-
     RhiDevice::RhiDevice() noexcept = default;
     RhiDevice::~RhiDevice() noexcept = default;
 
-    void RhiDevice::Initialize()
+    void RhiDevice::Initialize(const WindowSurface& surface)
     {
         if (IsInitialized())
         {
@@ -69,7 +61,14 @@ namespace libe
         }
 #endif
 
+        if (surface.m_system != WindowSystem::Unknown &&
+            (surface.m_system != WindowSystem::Win32 || surface.m_window == 0))
+        {
+            throw std::invalid_argument("Direct3D 12 requires a Win32 window surface.");
+        }
+
         auto state = std::make_unique<State>();
+        state->m_surface = surface;
         Check(CreateDXGIFactory2(0, IID_PPV_ARGS(&state->m_factory)), "CreateDXGIFactory2");
         for (UINT index = 0; ; ++index)
         {
@@ -122,7 +121,7 @@ namespace libe
 
     void RhiDevice::Shutdown() noexcept
     {
-        // No commands are submitted by this bootstrap, so there is no in-flight work to wait for.
+        // All swapchains must be shut down before their device.
         m_state.reset();
     }
 }

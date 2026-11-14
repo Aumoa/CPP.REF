@@ -8,6 +8,6 @@ public sealed class Rhi : ModuleRules
     {
         Id = "libe.Rhi",
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.Core"],
+        PublicDependencies = ["libe.Platform"],
     };
 }

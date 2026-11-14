@@ -92,6 +92,30 @@ namespace libe
         m_state.reset();
     }
 
+    WindowSurface PlatformApplication::GetWindowSurface() const
+    {
+        if (!m_state || m_state->m_window == 0)
+        {
+            throw std::logic_error("No window exists.");
+        }
+
+        XWindowAttributes attributes;
+        if (XGetWindowAttributes(m_state->m_display, m_state->m_window, &attributes) == 0)
+        {
+            throw std::runtime_error("XGetWindowAttributes failed.");
+        }
+
+        const bool visible = attributes.map_state == IsViewable;
+        return WindowSurface
+        {
+            .m_system = WindowSystem::Xlib,
+            .m_display = m_state->m_display,
+            .m_window = static_cast<uintptr_t>(m_state->m_window),
+            .m_width = visible ? static_cast<uint32_t>(attributes.width) : 0,
+            .m_height = visible ? static_cast<uint32_t>(attributes.height) : 0,
+        };
+    }
+
     bool PlatformApplication::PollEvents()
     {
         if (!m_state || m_state->m_isClosing)
@@ -125,9 +149,14 @@ namespace libe
 
     bool PlatformApplication::WaitForEvents()
     {
-        if (!PollEvents())
+        if (!m_state || m_state->m_isClosing)
         {
             return false;
+        }
+
+        if (XPending(m_state->m_display) > 0)
+        {
+            return PollEvents();
         }
 
         pollfd descriptor =

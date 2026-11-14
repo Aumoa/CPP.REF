@@ -9,6 +9,7 @@ public sealed class VulkanRhi : ModuleRules
         Id = "libe.VulkanRhi",
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Rhi"],
+        PrivateDefinitions = context.Platform == "Linux" ? ["VK_USE_PLATFORM_XLIB_KHR"] : [],
         SystemLibraries = ["vulkan"],
     };
 }

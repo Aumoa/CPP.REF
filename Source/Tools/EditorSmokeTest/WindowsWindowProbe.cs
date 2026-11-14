@@ -32,11 +32,78 @@ internal sealed class WindowsWindowProbe : WindowProbe
         return (rectangle.Right - rectangle.Left, rectangle.Bottom - rectangle.Top);
     }
 
-    public override void Resize()
+    public override void Resize(int width = 960, int height = 600)
     {
-        if (!SetWindowPos(window, 0, 0, 0, 960, 600, 0x0002 | 0x0004 | 0x0010))
+        if (!SetWindowPos(window, 0, 0, 0, width, height, 0x0002 | 0x0004 | 0x0010))
         {
             throw new InvalidOperationException("SetWindowPos failed.");
+        }
+    }
+
+    public override bool IsSuspended() => IsIconic(window);
+
+    public override void SetSuspended(bool suspended)
+    {
+        ShowWindow(window, suspended ? 6 : 9);
+        if (!suspended)
+        {
+            SetWindowPos(window, -1, 0, 0, 0, 0, 0x0001 | 0x0002);
+        }
+    }
+
+    public override WindowCapture Capture()
+    {
+        // Read the composited desktop, including flip-model swapchains, rather than a GDI backing bitmap.
+        SetWindowPos(window, -1, 0, 0, 0, 0, 0x0001 | 0x0002);
+        var size = GetSize();
+        var origin = new Point();
+        if (!ClientToScreen(window, ref origin))
+        {
+            throw new InvalidOperationException("ClientToScreen failed.");
+        }
+
+        var screen = GetDC(0);
+        var memory = CreateCompatibleDC(screen);
+        var bitmap = CreateCompatibleBitmap(screen, size.Width, size.Height);
+        var previous = SelectObject(memory, bitmap);
+        try
+        {
+            if (!BitBlt(memory, 0, 0, size.Width, size.Height, screen, origin.X, origin.Y, 0x40cc0020))
+            {
+                throw new InvalidOperationException("Capturing the presented window failed.");
+            }
+
+            SelectObject(memory, previous);
+            var info = new BitmapInfo
+            {
+                Size = 40,
+                Width = size.Width,
+                Height = -size.Height,
+                Planes = 1,
+                Bits = 32,
+            };
+            var bgra = new byte[checked(size.Width * size.Height * 4)];
+            if (GetDIBits(memory, bitmap, 0, (uint)size.Height, bgra, ref info, 0) != size.Height)
+            {
+                throw new InvalidOperationException("Reading captured pixels failed.");
+            }
+
+            var rgb = new byte[checked(size.Width * size.Height * 3)];
+            for (var pixel = 0; pixel < size.Width * size.Height; pixel++)
+            {
+                rgb[pixel * 3] = bgra[pixel * 4 + 2];
+                rgb[pixel * 3 + 1] = bgra[pixel * 4 + 1];
+                rgb[pixel * 3 + 2] = bgra[pixel * 4];
+            }
+
+            return new(size.Width, size.Height, rgb);
+        }
+        finally
+        {
+            SelectObject(memory, previous);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(0, screen);
         }
     }
 
@@ -56,6 +123,48 @@ internal sealed class WindowsWindowProbe : WindowProbe
         public int Right;
         public int Bottom;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point
+    {
+        public int X, Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapInfo
+    {
+        public uint Size;
+        public int Width, Height;
+        public ushort Planes, Bits;
+        public uint Compression, ImageSize;
+        public int PixelsPerMeterX, PixelsPerMeterY;
+        public uint ColorsUsed, ColorsImportant;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(nint window, int command);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint window, ref Point point);
+    [DllImport("user32.dll")]
+    private static extern nint GetDC(nint window);
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(nint window, nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern nint CreateCompatibleBitmap(nint dc, int width, int height);
+    [DllImport("gdi32.dll")]
+    private static extern nint SelectObject(nint dc, nint value);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(nint value);
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")]
+    private static extern bool BitBlt(nint target, int x, int y, int width, int height, nint source, int sourceX, int sourceY, uint operation);
+    [DllImport("gdi32.dll")]
+    private static extern int GetDIBits(nint dc, nint bitmap, uint start, uint lines, [Out] byte[] data, ref BitmapInfo info, uint usage);
 
     private delegate bool EnumWindowsCallback(nint window, nint parameter);
 

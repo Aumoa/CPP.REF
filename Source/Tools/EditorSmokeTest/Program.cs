@@ -6,9 +6,9 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length != 1)
+        if (args.Length is < 1 or > 2)
         {
-            Console.Error.WriteLine("EditorSmokeTest <editor-executable>");
+            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory]");
             return 1;
         }
 
@@ -18,6 +18,7 @@ internal static class Program
             {
                 UseShellExecute = false,
                 RedirectStandardError = true,
+                RedirectStandardOutput = true,
                 WorkingDirectory = Path.GetTempPath(),
             },
         };
@@ -25,14 +26,16 @@ internal static class Program
         try
         {
             started = process.Start();
-            var error = process.StandardError.ReadToEndAsync();
+            var standardError = process.StandardError.ReadToEndAsync();
+            var standardOutput = process.StandardOutput.ReadToEndAsync();
+            async Task<string> ReadDiagnostics() => (await standardError) + (await standardOutput);
             using WindowProbe probe = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe();
             var timeout = Stopwatch.StartNew();
             while (!probe.Find(process.Id))
             {
                 if (process.HasExited)
                 {
-                    throw new InvalidOperationException($"Editor exited before opening a window: {process.ExitCode} {await error}");
+                    throw new InvalidOperationException($"Editor exited before opening a window: {process.ExitCode} {await ReadDiagnostics()}");
                 }
 
                 if (timeout.Elapsed > TimeSpan.FromSeconds(15))
@@ -49,17 +52,94 @@ internal static class Program
                 throw new InvalidOperationException("The window has no visible client area.");
             }
 
-            probe.Resize();
+            var root = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(args[0]))!);
+            while (root.Parent is not null && !File.Exists(Path.Combine(root.FullName, "libe.project.json")))
+            {
+                root = root.Parent;
+            }
+
+            if (args.Length == 1 && !File.Exists(Path.Combine(root.FullName, "libe.project.json")))
+            {
+                throw new InvalidOperationException("Specify a capture directory when the editor is outside a libe project.");
+            }
+
+            var captures = args.Length == 2 ? Path.GetFullPath(args[1])
+                : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
+            async Task CaptureFrame(string name)
+            {
+                timeout.Restart();
+                while (true)
+                {
+                    if (process.HasExited)
+                    {
+                        throw new InvalidOperationException($"Editor exited during {name}: {process.ExitCode} {await ReadDiagnostics()}");
+                    }
+
+                    var capture = probe.Capture();
+                    if (capture.HasExpectedColor())
+                    {
+                        capture.Save(Path.Combine(captures, name + ".png"));
+                        return;
+                    }
+
+                    if (timeout.Elapsed > TimeSpan.FromSeconds(10))
+                    {
+                        capture.Save(Path.Combine(captures, name + "-failed.png"));
+                        throw new TimeoutException($"Expected swapchain output was not visible during {name}.");
+                    }
+
+                    await Task.Delay(100);
+                }
+            }
+
+            await CaptureFrame("initial");
+            foreach (var size in new[]
+            {
+                (960, 600), (640, 480), (1100, 700)
+            })
+            {
+                var previous = probe.GetSize();
+                probe.Resize(size.Item1, size.Item2);
+                timeout.Restart();
+                while (probe.GetSize() == previous)
+                {
+                    if (timeout.Elapsed > TimeSpan.FromSeconds(5))
+                    {
+                        throw new TimeoutException("The window did not resize.");
+                    }
+
+                    await Task.Delay(50);
+                }
+
+                await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
+            }
+
+            probe.SetSuspended(true);
             timeout.Restart();
-            while (probe.GetSize() == original)
+            while (!probe.IsSuspended())
             {
                 if (timeout.Elapsed > TimeSpan.FromSeconds(5))
                 {
-                    throw new TimeoutException("The window did not resize.");
+                    throw new TimeoutException("The window did not suspend.");
                 }
 
                 await Task.Delay(50);
             }
+
+            await Task.Delay(300);
+            probe.SetSuspended(false);
+            timeout.Restart();
+            while (probe.IsSuspended())
+            {
+                if (timeout.Elapsed > TimeSpan.FromSeconds(5))
+                {
+                    throw new TimeoutException("The window did not restore.");
+                }
+
+                await Task.Delay(50);
+            }
+
+            await CaptureFrame("restored");
 
             // An empty editor should block on events rather than occupy a CPU core.
             await Task.Delay(200);
@@ -77,10 +157,23 @@ internal static class Program
             await process.WaitForExitAsync(exitTimeout.Token);
             if (process.ExitCode != 0)
             {
-                throw new InvalidOperationException($"Editor failed on close: {process.ExitCode} {await error}");
+                throw new InvalidOperationException($"Editor failed on close: {process.ExitCode} {await ReadDiagnostics()}");
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} window, resize, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            var diagnostics = await ReadDiagnostics();
+            if (diagnostics.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) ||
+                diagnostics.Contains("VUID-", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Graphics validation reported an error: {diagnostics}");
+            }
+
+            if (!string.IsNullOrWhiteSpace(diagnostics))
+            {
+                Console.Error.WriteLine(diagnostics.TrimEnd());
+            }
+
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} swapchain pixels, resize x3, suspend/restore, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"Captures: {captures}");
             return 0;
         }
         catch (Exception exception)
@@ -103,7 +196,10 @@ internal abstract class WindowProbe : IDisposable
 {
     public abstract bool Find(int processId);
     public abstract (int Width, int Height) GetSize();
-    public abstract void Resize();
+    public abstract void Resize(int width = 960, int height = 600);
+    public abstract WindowCapture Capture();
+    public abstract bool IsSuspended();
+    public abstract void SetSuspended(bool suspended);
     public abstract void Close();
     public virtual void Dispose()
     {

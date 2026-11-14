@@ -4,6 +4,14 @@
 
 namespace libe
 {
+    void RhiDevice::Initialize()
+    {
+        const WindowSurface headless
+        {
+        };
+        Initialize(headless);
+    }
+
     bool RhiDevice::IsInitialized() const noexcept
     {
         return m_state != nullptr;

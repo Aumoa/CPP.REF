@@ -4,7 +4,7 @@ A C++23 engine project using CPP.REF as a reference.
 
 ## Build and Run the Editor
 
-The bootstrap opens one resizable, empty editor window and initializes a graphics device and queue. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Swapchains, rendering and editor widgets are not implemented yet.
+The bootstrap opens one resizable editor window and presents a diagnostic clear color through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more display blue, and smaller widths display cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
 
 From Windows PowerShell at the repository root:
 
@@ -13,7 +13,7 @@ From Windows PowerShell at the repository root:
 ./Scripts/BuildEditor.ps1 -Platform Linux -Run
 ```
 
-Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check window creation, resize, idle waiting, and close/exit automatically. Without either switch, the script only generates and builds.
+Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check visible swapchain pixels, repeated resize/redraw, minimize or unmap/restore, idle waiting, and close/exit automatically. PNG captures are saved under `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. Without either switch, the script only generates and builds.
 
 Requirements:
 
