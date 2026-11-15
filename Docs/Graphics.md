@@ -42,7 +42,8 @@ The buffer is in D3D12 upload memory or coherent host-visible Vulkan memory.
 The 64-byte row-major LocalToClip value is passed through D3D12 root constants
 or Vulkan vertex-stage push constants. Engine combines its model transform with
 Camera's View/Projection through a RenderView snapshot. The model Transform now
-comes from the diagnostic Actor owned by Engine's Scene, resolved by ActorHandle. Its viewport supplies
+comes from the diagnostic Actor owned by Engine's Scene, resolved by ActorHandle.
+The view comes from a separately selected Actor and CameraComponent handle. Its viewport supplies
 both dynamic viewport and scissor; the whole target is cleared. See
 [Camera.md](Camera.md) for coordinates, projection and snapshot contracts.
 There is no continuously animated scene or depth buffer yet.

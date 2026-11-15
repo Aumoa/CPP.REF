@@ -96,7 +96,8 @@ Direct native integration tests require the host C++ toolchain. The project is a
 
 Actor and spatial-value contracts are in [Docs/Actor.md](Docs/Actor.md).
 Scene ownership, ActorHandle and mutation-safe iteration are described in
-[Docs/Scene.md](Docs/Scene.md).
+[Docs/Scene.md](Docs/Scene.md). Actor-owned Components, component handles and
+CameraComponent are described in [Docs/Components.md](Docs/Components.md).
 Scene-independent Camera and RenderView snapshots are described in
 [Docs/Camera.md](Docs/Camera.md).
 For a reproducible Windows Release CPU comparison against SDK DirectXMath, run

@@ -6,7 +6,8 @@
 nonmovable. Scene can own actors, exposing borrowed GetScene() and value GetHandle()
 metadata; detached actors remain supported. See [Scene.md](Scene.md) for ownership,
 stale-handle detection and iteration rules. There are no serialized properties,
-generated headers, components, parent/child relationships or lifecycle callbacks yet.
+generated headers, parent/child relationships or lifecycle callbacks yet.
+Actor now owns Components through handles; see [Components.md](Components.md).
 
 ## Numerics
 
@@ -65,5 +66,5 @@ remain future work.
 `dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj` includes a C#
 xUnit integration test that builds and runs `Engine/Tests/ActorTests.cpp` using
 BuildTool. It checks float/double math, noncommuting rotations, inverse transforms,
-invalid input and Actor identity/defaults. The native probe can also be compiled
-with Core/Object.cpp and Engine/Actor.cpp on another supported C++23 toolchain.
+invalid input and Actor identity/defaults. Standalone Actor probes now also link Engine/Scene.cpp and Engine/Component.cpp
+alongside Core/Object.cpp and Engine/Actor.cpp for native lifetime helpers.

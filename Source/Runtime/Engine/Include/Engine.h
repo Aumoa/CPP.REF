@@ -20,6 +20,8 @@ namespace libe
         RhiSwapchain m_swapchain;
         Scene m_scene;
         ActorHandle m_triangleActor;
+        ActorHandle m_cameraActor;
+        ComponentHandle m_cameraComponent;
         bool m_waitForEvents = false;
     };
 }

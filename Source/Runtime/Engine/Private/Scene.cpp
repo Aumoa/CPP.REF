@@ -112,19 +112,14 @@ namespace libe
         return handle;
     }
 
-    Actor* Scene::FindActor(ActorHandle handle) noexcept
+    Actor* Scene::FindActorInState(const State* state, ActorHandle handle) noexcept
     {
-        return const_cast<Actor*>(std::as_const(*this).FindActor(handle));
-    }
-
-    const Actor* Scene::FindActor(ActorHandle handle) const noexcept
-    {
-        if (handle.m_sceneId != m_state->Id || handle.m_index >= m_state->Slots.size())
+        if (handle.m_sceneId != state->Id || handle.m_index >= state->Slots.size())
         {
             return nullptr;
         }
 
-        const auto& slot = m_state->Slots[handle.m_index];
+        const auto& slot = state->Slots[handle.m_index];
         return slot.Generation == handle.m_generation && !slot.IsPendingDestroy ? slot.Value.get() : nullptr;
     }
 
@@ -195,6 +190,7 @@ namespace libe
                 m_state->FirstFree = index;
             }
 
+            actor->PrepareForDestroy();
             actor->m_scene = nullptr;
             actor->m_handle = ActorHandle();
             actor.reset();
@@ -216,9 +212,25 @@ namespace libe
 
     Scene::IterationScope::~IterationScope() noexcept
     {
-        if (--m_scene.m_state->IterationDepth == 0)
+        m_scene.EndActorBorrow();
+    }
+
+    bool Scene::TryBeginActorBorrow(ActorHandle handle) const noexcept
+    {
+        if (m_state->IsFlushing || m_state->IsClosing || !IsAlive(handle))
         {
-            m_scene.FlushPending();
+            return false;
+        }
+
+        ++m_state->IterationDepth;
+        return true;
+    }
+
+    void Scene::EndActorBorrow() const noexcept
+    {
+        if (--m_state->IterationDepth == 0)
+        {
+            FlushPending();
         }
     }
 

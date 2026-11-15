@@ -1,8 +1,9 @@
 # Scene ownership and Actor handles
 
 Scene derives from Object and owns Actors through native RAII. It is noncopyable
-and nonmovable. It has no serialization/generated headers, components, parent-child
-hierarchy, update callbacks, reflection factory or GC integration. Detached Actors
+and nonmovable. It has no serialization/generated headers, parent-child
+hierarchy, update callbacks, reflection factory or GC integration. Actors now own
+[Components](Components.md); Scene retains ownership of the Actors. Detached Actors
 remain constructible for existing native code/tests. The editor's diagnostic
 triangle now gets its model transform from a Scene-owned Actor; this is not a
 general scene renderer or mesh registration system.
@@ -83,7 +84,9 @@ actors, excluding pending destruction.
 
 Actors created **after** Clear returns inside a visitor survive that Clear.
 Visitor exceptions propagate, unwind iteration guards and flush pending deletion
-at the outermost boundary. Successful creations/deletions remain in effect; this
+at the outermost boundary. Actor component operations also borrow through this
+boundary so deleting an Actor from its Component callback cannot free it early.
+Successful creations/deletions remain in effect; this
 is not a transaction. The same rules apply when const iteration observes a Scene
 that is mutated through a separate mutable owner reference.
 
@@ -105,8 +108,8 @@ slot lists allow destruction/guard unwinding without allocating memory.
 
 Engine clears its Scene before graphics/window shutdown. Member order also keeps
 Scene destruction ahead of GPU/window teardown if normal C++ destruction performs
-cleanup. Components, CameraComponent, scene camera selection, hierarchy, tick
-scheduling and cross-scene transfer remain future work. Camera/RenderView stay
+cleanup. Component ownership and CameraComponent are implemented; gameplay camera
+selection policy, hierarchy, tick scheduling and cross-scene transfer remain future work. Camera/RenderView stay
 scene-independent; see [Camera.md](Camera.md).
 
 ## Validation
@@ -122,7 +125,8 @@ and Release through BuildTool:
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~SceneTests
 ```
 
-Native probes can link only Core/Object.cpp, Engine/Actor.cpp and Engine/Scene.cpp;
+Native probes link Core/Object.cpp, Engine/Actor.cpp, Engine/Scene.cpp and
+Engine/Component.cpp;
 no window or GPU initialization is required. Runtime captures and sanitizer
 binaries stay under ignored Artifacts/Tests/.
 

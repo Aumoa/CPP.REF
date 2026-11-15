@@ -1,5 +1,5 @@
 #include <Engine.h>
-#include <Camera.h>
+#include <CameraComponent.h>
 #include <TriangleVertex.h>
 #include <TrianglePixel.h>
 
@@ -56,12 +56,26 @@ namespace libe
                 .Rotation = QuaternionF::Identity(),
                 .Scale = Vector3F(0.8f, 0.8f, 1.0f),
             });
+            m_cameraActor = m_scene.CreateActor();
+            auto* cameraActor = m_scene.FindActor(m_cameraActor);
+            cameraActor->SetTransform(TransformF
+            {
+                .Position = Vector3F(0.2f, 0.1f, 1.0f),
+                .Rotation = QuaternionF::Identity(),
+            });
+            m_cameraComponent = cameraActor->AddComponent<CameraComponent>(Camera
+            {
+                .Projection = CameraProjection::Perspective,
+                .VerticalFovRadians = std::numbers::pi_v<float> / 2.0f,
+            });
             m_waitForEvents = false;
         }
         catch (...)
         {
             m_scene.Clear();
             m_triangleActor = ActorHandle();
+            m_cameraActor = ActorHandle();
+            m_cameraComponent = ComponentHandle();
             m_swapchain.Shutdown();
             m_graphicsDevice.Shutdown();
             m_application.CloseWindow();
@@ -98,22 +112,21 @@ namespace libe
             return true;
         }
 
-        const Camera camera
+        const auto* cameraActor = m_scene.FindActor(m_cameraActor);
+        const auto* camera = cameraActor == nullptr ? nullptr
+            : cameraActor->FindComponent<CameraComponent>(m_cameraComponent);
+        if (camera == nullptr)
         {
-            .Projection = CameraProjection::Perspective,
-            .VerticalFovRadians = std::numbers::pi_v<float> / 2.0f,
-        };
-        const TransformF cameraPose
-        {
-            .Position = Vector3F(0.2f, 0.1f, 1.0f),
-            .Rotation = QuaternionF::Identity(),
-        };
+            m_swapchain.ClearAndPresent(surface.Width, surface.Height, color);
+            return true;
+        }
+
         const RhiViewport viewport
         {
             .Width = surface.Width,
             .Height = surface.Height,
         };
-        const auto view = camera.CreateRenderView(cameraPose, viewport);
+        const auto view = camera->CreateRenderView(viewport);
         const auto matrix = view.GetLocalToClip(triangle->GetTransform().GetMatrix());
         RhiDrawCommand draw
         {
@@ -139,6 +152,8 @@ namespace libe
     {
         m_scene.Clear();
         m_triangleActor = ActorHandle();
+        m_cameraActor = ActorHandle();
+        m_cameraComponent = ComponentHandle();
         m_swapchain.Shutdown();
         m_graphicsDevice.Shutdown();
         m_application.CloseWindow();

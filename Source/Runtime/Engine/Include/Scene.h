@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,8 @@ namespace libe
     // Single-threaded native owner. No serialization, hierarchy or lifecycle callbacks yet.
     class Scene final : public Object
     {
+        struct State;
+
     public:
         Scene();
         ~Scene() noexcept override;
@@ -29,8 +32,20 @@ namespace libe
             return AddActor(std::make_unique<ActorType>(std::forward<Arguments>(arguments)...));
         }
 
-        Actor* FindActor(ActorHandle handle) noexcept;
-        const Actor* FindActor(ActorHandle handle) const noexcept;
+        template<class Self>
+        auto FindActor(this Self& self, ActorHandle handle) noexcept
+        {
+            Actor* actor = FindActorInState(self.m_state.get(), handle);
+
+            if constexpr (std::is_const_v<Self>)
+            {
+                return static_cast<const Actor*>(actor);
+            }
+            else
+            {
+                return actor;
+            }
+        }
         bool IsAlive(ActorHandle handle) const noexcept;
         std::size_t GetActorCount() const noexcept;
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
@@ -68,6 +83,11 @@ namespace libe
         }
 
     private:
+        static Actor* FindActorInState(const State* state, ActorHandle handle) noexcept;
+        friend class Actor;
+        bool TryBeginActorBorrow(ActorHandle handle) const noexcept;
+        void EndActorBorrow() const noexcept;
+
         class IterationScope final
         {
         public:
@@ -85,7 +105,6 @@ namespace libe
         std::vector<ActorHandle> SnapshotActors() const;
         void FlushPending() const noexcept;
 
-        struct State;
         std::unique_ptr<State> m_state;
     };
 }

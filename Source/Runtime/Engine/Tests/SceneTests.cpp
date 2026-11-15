@@ -331,6 +331,7 @@ int main()
     static_assert(!std::is_copy_constructible_v<libe::Scene> && !std::is_move_constructible_v<libe::Scene>);
     static_assert(sizeof(libe::ActorHandle) == 16);
     static_assert(libe::ActorHandle().IsNull());
+    static_assert(std::is_same_v<decltype(std::declval<libe::Scene&>().FindActor(libe::ActorHandle())), libe::Actor*>);
     static_assert(std::is_same_v<decltype(std::declval<const libe::Scene&>().FindActor(libe::ActorHandle())), const libe::Actor*>);
     try
     {

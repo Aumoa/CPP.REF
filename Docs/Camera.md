@@ -3,11 +3,11 @@
 Camera is a scene-independent Engine value type containing optics, not a managed
 Object or an Actor. It stores projection mode, vertical FOV in radians,
 orthographic height in world units, and near/far distances. Pose belongs to the
-caller. A future scene CameraActor can own Camera settings and supply its Actor
+caller. CameraComponent now owns Camera settings and supplies its Actor's
 Transform; an editor viewport can keep its own pose/settings outside the scene.
 [Scene](Scene.md) now owns Actors, while Camera/RenderView remain independent of
-that ownership. CameraActor, components, an active-camera global and controllers
-are not implemented.
+that ownership. [CameraComponent](Components.md) connects them without a global
+active camera. CameraActor convenience classes and controllers are not implemented.
 
 ## Constructing a view
 
@@ -90,7 +90,8 @@ These references describe conventions, not runtime library dependencies.
 
 ## Bootstrap and validation
 
-The static triangle now uses a perspective Camera at (0.2,0.1,1), identity rotation
+The static triangle uses an explicitly selected perspective CameraComponent on
+an Actor at (0.2,0.1,1), identity rotation
 and 90-degree vertical FOV. The model retains scale (0.8,0.8,1) and position
 (0.1,0.05,0). Resize updates viewport aspect; world dimensions retain their pixel
 proportions. The loop is still event-driven. Camera controls, depth testing,
