@@ -22,8 +22,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        // Barycentric interior samples verify orientation, interpolation and the CPU TRS matrix.
-        // Transformed NDC vertices are (0.1,0.57), (0.62,-0.47), (-0.42,-0.47).
+        // Camera at (0.2,0.1,1), vertical FOV 90 degrees, looking down -Z.
+        // Independent analytic projection checks model * view * projection and resize aspect.
+        var aspect = (double)Width / Height;
+        var topX = 0.5 - 0.05 / aspect;
+        var rightX = 0.5 + 0.21 / aspect;
+        var leftX = 0.5 - 0.31 / aspect;
         for (var dominant = 0; dominant < 3; ++dominant)
         {
             var weights = new[]
@@ -31,8 +35,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 0.1, 0.1, 0.1,
             };
             weights[dominant] = 0.8;
-            var x = 0.55 * weights[0] + 0.81 * weights[1] + 0.29 * weights[2];
-            var y = 0.215 * weights[0] + 0.735 * weights[1] + 0.735 * weights[2];
+            var x = topX * weights[0] + rightX * weights[1] + leftX * weights[2];
+            var y = 0.265 * weights[0] + 0.785 * weights[1] + 0.785 * weights[2];
             var index = PixelIndex(x, y);
             for (var channel = 0; channel < 3; ++channel)
             {
@@ -43,7 +47,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        var center = PixelIndex(0.55, (0.215 + 0.735 + 0.735) / 3);
+        var center = PixelIndex((topX + rightX + leftX) / 3, (0.265 + 0.785 + 0.785) / 3);
         return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - 85) <= 20);
     }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <RhiViewport.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,7 @@ namespace libe
         std::array<float, 16> LocalToClip;
         uint32_t FirstVertex = 0;
         uint32_t VertexCount = 0;
+        RhiViewport Viewport;
     };
 
     // Main-thread presentation bootstrap. The device and its window must outlive this object.

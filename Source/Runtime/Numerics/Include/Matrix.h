@@ -2,6 +2,7 @@
 
 #include <Quaternion.h>
 #include <algorithm>
+#include <numbers>
 #include <utility>
 
 namespace libe
@@ -86,30 +87,26 @@ namespace libe
         template<std::size_t OtherColumns>
         constexpr Matrix<T, RowCount, OtherColumns> operator*(const Matrix<T, ColumnCount, OtherColumns>& right) const noexcept
         {
-            Matrix<T, RowCount, OtherColumns> result;
 #if LIBE_NUMERICS_SSE2
             if constexpr (std::same_as<T, float> && RowCount == ColumnCount && ColumnCount == OtherColumns &&
                 (RowCount == 3 || RowCount == 4))
             {
                 if !consteval
                 {
+                    Matrix<T, RowCount, OtherColumns> result;
                     detail::Multiply<RowCount>(Rows, right.Rows, result.Rows);
                     return result;
                 }
-            }
-#endif
-            for (std::size_t row = 0; row < RowCount; ++row)
-            {
-                for (std::size_t column = 0; column < OtherColumns; ++column)
+                else
                 {
-                    for (std::size_t inner = 0; inner < ColumnCount; ++inner)
-                    {
-                        result[row][column] += Rows[row][inner] * right[inner][column];
-                    }
+                    return MultiplyScalar(right);
                 }
             }
-
-            return result;
+            else
+#endif
+            {
+                return MultiplyScalar(right);
+            }
         }
 
         constexpr Vector<T, ColumnCount> TransformVector(const Vector<T, RowCount>& vector) const noexcept
@@ -211,6 +208,75 @@ namespace libe
             return result;
         }
 
+        // Right-handed camera pose: +X right, +Y up, -Z forward. No scale.
+        static Matrix ViewFromPose(const Vector3<T>& position, const Quaternion<T>& rotation)
+            requires (RowCount == 4 && ColumnCount == 4)
+        {
+            const auto basis = AffineTransformation(Vector3<T>(), Vector3<T>(T(1)), rotation);
+            const Matrix result(
+                basis[0][0], basis[1][0], basis[2][0], T(0),
+                basis[0][1], basis[1][1], basis[2][1], T(0),
+                basis[0][2], basis[1][2], basis[2][2], T(0),
+                -Vector3<T>::Dot(position, Vector3<T>(basis[0][0], basis[0][1], basis[0][2])),
+                -Vector3<T>::Dot(position, Vector3<T>(basis[1][0], basis[1][1], basis[1][2])),
+                -Vector3<T>::Dot(position, Vector3<T>(basis[2][0], basis[2][1], basis[2][2])), T(1));
+            result.ValidateFinite();
+            return result;
+        }
+
+        // Finite forward depth: near -> 0, far -> 1; vertical field of view in radians.
+        static Matrix PerspectiveRightHanded(T verticalFovRadians, T aspectRatio, T nearPlane, T farPlane)
+            requires (RowCount == 4 && ColumnCount == 4)
+        {
+            if (!std::isfinite(verticalFovRadians) || !(verticalFovRadians > T(0)) ||
+                !(verticalFovRadians < std::numbers::pi_v<T>) ||
+                !std::isfinite(aspectRatio) || !(aspectRatio > T(0)) ||
+                !std::isfinite(nearPlane) || !(nearPlane > T(0)) ||
+                !std::isfinite(farPlane) || !(farPlane > nearPlane))
+            {
+                throw std::domain_error("Invalid perspective projection parameters.");
+            }
+
+            const T verticalScale = T(1) / std::tan(verticalFovRadians / T(2));
+            const T horizontalScale = verticalScale / aspectRatio;
+            const T depthScale = farPlane / (nearPlane - farPlane);
+            const Matrix result(
+                horizontalScale, T(0), T(0), T(0),
+                T(0), verticalScale, T(0), T(0),
+                T(0), T(0), depthScale, T(-1),
+                T(0), T(0), nearPlane * depthScale, T(0));
+            result.ValidateFinite();
+            if (!(horizontalScale > T(0)) || !(verticalScale > T(0)))
+            {
+                throw std::domain_error("Perspective projection exceeds the scalar range.");
+            }
+
+            return result;
+        }
+
+        static Matrix OrthographicRightHanded(T width, T height, T nearPlane, T farPlane)
+            requires (RowCount == 4 && ColumnCount == 4)
+        {
+            if (!std::isfinite(width) || !(width > T(0)) ||
+                !std::isfinite(height) || !(height > T(0)) ||
+                !std::isfinite(nearPlane) || !(nearPlane >= T(0)) ||
+                !std::isfinite(farPlane) || !(farPlane > nearPlane))
+            {
+                throw std::domain_error("Invalid orthographic projection parameters.");
+            }
+
+            const T horizontalScale = T(2) / width;
+            const T verticalScale = T(2) / height;
+            const T depthScale = T(1) / (nearPlane - farPlane);
+            const Matrix result(
+                horizontalScale, T(0), T(0), T(0),
+                T(0), verticalScale, T(0), T(0),
+                T(0), T(0), depthScale, T(0),
+                T(0), T(0), nearPlane * depthScale, T(1));
+            result.ValidateFinite();
+            return result;
+        }
+
         // Affine point transform (w = 1). No perspective divide.
         Vector3<T> TransformPoint(const Vector3<T>& point) const noexcept requires (RowCount == 4 && ColumnCount == 4)
         {
@@ -225,6 +291,24 @@ namespace libe
         }
 
     private:
+        template<std::size_t OtherColumns>
+        constexpr Matrix<T, RowCount, OtherColumns> MultiplyScalar(const Matrix<T, ColumnCount, OtherColumns>& right) const noexcept
+        {
+            Matrix<T, RowCount, OtherColumns> result;
+            for (std::size_t row = 0; row < RowCount; ++row)
+            {
+                for (std::size_t column = 0; column < OtherColumns; ++column)
+                {
+                    for (std::size_t inner = 0; inner < ColumnCount; ++inner)
+                    {
+                        result[row][column] += Rows[row][inner] * right[inner][column];
+                    }
+                }
+            }
+
+            return result;
+        }
+
         Matrix InversePivoted() const requires (RowCount == ColumnCount)
         {
             ValidateFinite();

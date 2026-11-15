@@ -40,9 +40,11 @@ triangle-list topology, no culling/depth/blending, one pipeline and one draw per
 frame. It does not establish a final mesh, material or render-command abstraction.
 The buffer is in D3D12 upload memory or coherent host-visible Vulkan memory.
 The 64-byte row-major LocalToClip value is passed through D3D12 root constants
-or Vulkan vertex-stage push constants. Engine applies scale (0.8,0.8,1) and
-translation (0.1,0.05,0) so pixel validation exercises a non-identity transform.
-There is no camera/projection or continuously animated scene yet.
+or Vulkan vertex-stage push constants. Engine combines its model transform with
+Camera's View/Projection through a RenderView snapshot. Its viewport supplies
+both dynamic viewport and scissor; the whole target is cleared. See
+[Camera.md](Camera.md) for coordinates, projection and snapshot contracts.
+There is no continuously animated scene or depth buffer yet.
 
 ## Shader build
 
@@ -96,7 +98,7 @@ The static editor is event-driven: it draws initially and after exposure, resize
 
 ## Validation and current limits
 
-Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks five background locations, three barycentric RGB samples and the interpolated triangle center, resizes three times across the diagnostic-color threshold, checks output after every resize, minimizes/restores on Windows or unmaps/remaps on X11, checks idle CPU and protocol-driven close/exit, and saves actual RGB PNG captures. This requires a visible desktop/WSLg session. Captures go to Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/. The optional second EditorSmokeTest argument overrides that capture directory.
+Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks five background locations, three barycentric RGB samples and the interpolated triangle center using an independent camera-projection reference, resizes three times across the diagnostic-color threshold, checks output after every resize, minimizes/restores on Windows or unmaps/remaps on X11, checks idle CPU and protocol-driven close/exit, and saves actual RGB PNG captures. This requires a visible desktop/WSLg session. Captures go to Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/. The optional second EditorSmokeTest argument overrides that capture directory.
 
 C# ShaderBuildTests verify no-op builds, HLSL include content changes even with preserved timestamps, deleted generated headers, invalid output names and compiler failure/recovery. C# RhiTests verify platform graphs and compile/run a native host lifecycle probe, including rejection of swapchains on headless/uninitialized devices. The host graphics test has Category=Graphics and requires a compatible device/software driver. Use dotnet test with --filter Category=Graphics to run it alone, or --filter Category!=Graphics when explicitly validating only non-graphics tests. A skipped category is not a graphics pass.
 

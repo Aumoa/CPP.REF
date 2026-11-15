@@ -1,5 +1,5 @@
 #include <Engine.h>
-#include <Transform.h>
+#include <Camera.h>
 #include <TriangleVertex.h>
 #include <TrianglePixel.h>
 
@@ -71,6 +71,11 @@ namespace libe
         m_waitForEvents = true;
         const auto surface = m_application.GetWindowSurface();
 
+        if (surface.Width == 0 || surface.Height == 0)
+        {
+            return true;
+        }
+
         // A size-dependent diagnostic color distinguishes fresh output from compositor scaling.
         const std::array<float, 4> color
         {
@@ -84,13 +89,30 @@ namespace libe
             .Rotation = QuaternionF::Identity(),
             .Scale = Vector3F(0.8f, 0.8f, 1.0f),
         };
-        const auto matrix = transform.GetMatrix();
+        const Camera camera
+        {
+            .Projection = CameraProjection::Perspective,
+            .VerticalFovRadians = std::numbers::pi_v<float> / 2.0f,
+        };
+        const TransformF cameraPose
+        {
+            .Position = Vector3F(0.2f, 0.1f, 1.0f),
+            .Rotation = QuaternionF::Identity(),
+        };
+        const RhiViewport viewport
+        {
+            .Width = surface.Width,
+            .Height = surface.Height,
+        };
+        const auto view = camera.CreateRenderView(cameraPose, viewport);
+        const auto matrix = view.GetLocalToClip(transform.GetMatrix());
         RhiDrawCommand draw
         {
             .LocalToClip =
             {
             },
             .VertexCount = 3,
+            .Viewport = view.GetViewport(),
         };
         for (std::size_t row = 0; row < 4; ++row)
         {

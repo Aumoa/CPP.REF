@@ -661,6 +661,11 @@ namespace libe
                 }
             }
 
+            if (draw != nullptr && !draw->Viewport.Fits(state.Extent.width, state.Extent.height))
+            {
+                throw std::invalid_argument("Draw viewport is outside the Vulkan surface extent.");
+            }
+
             Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
             uint32_t index = 0;
             const auto acquired = vkAcquireNextImageKHR(device, state.Swapchain, std::numeric_limits<uint64_t>::max(),
@@ -739,14 +744,17 @@ namespace libe
             {
                 const VkViewport viewport
                 {
-                    0.0f, 0.0f, static_cast<float>(state.Extent.width), static_cast<float>(state.Extent.height), 0.0f, 1.0f,
+                    static_cast<float>(draw->Viewport.X), static_cast<float>(draw->Viewport.Y),
+                    static_cast<float>(draw->Viewport.Width), static_cast<float>(draw->Viewport.Height), 0.0f, 1.0f,
                 };
                 const VkRect2D scissor
                 {
                     {
-                        0, 0,
+                        static_cast<int32_t>(draw->Viewport.X), static_cast<int32_t>(draw->Viewport.Y),
                     },
-                    state.Extent,
+                    {
+                        draw->Viewport.Width, draw->Viewport.Height,
+                    },
                 };
                 const VkDeviceSize offset = 0;
                 vkCmdBindPipeline(state.Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, state.Pipeline);

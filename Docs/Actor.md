@@ -53,8 +53,10 @@ last row. `Transform.GetMatrix()` converts scale/rotate/translate to an affine
 `TransformDirection()` uses w=0, and generic `TransformVector()` accepts the full
 row vector, including w. This matrix composition order differs from quaternion
 products, which apply the right operand first. Matrices preserve shear when
-composed. Perspective/view factories, decomposition, Euler conversion and
-interpolation remain future work.
+composed. ViewFromPose and finite PerspectiveRightHanded/OrthographicRightHanded
+factories use the row-vector, -Z-forward, zero-to-one depth convention described
+in [Camera.md](Camera.md). Decomposition, Euler conversion and interpolation
+remain future work.
 
 ## Validation
 

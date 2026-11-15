@@ -376,11 +376,14 @@ namespace libe
         {
             const D3D12_VIEWPORT viewport
             {
-                0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f,
+                static_cast<float>(draw->Viewport.X), static_cast<float>(draw->Viewport.Y),
+                static_cast<float>(draw->Viewport.Width), static_cast<float>(draw->Viewport.Height), 0.0f, 1.0f,
             };
             const D3D12_RECT scissor
             {
-                0, 0, static_cast<LONG>(width), static_cast<LONG>(height),
+                static_cast<LONG>(draw->Viewport.X), static_cast<LONG>(draw->Viewport.Y),
+                static_cast<LONG>(draw->Viewport.X + draw->Viewport.Width),
+                static_cast<LONG>(draw->Viewport.Y + draw->Viewport.Height),
             };
             state.Commands->SetPipelineState(state.Pipeline.Get());
             state.Commands->SetGraphicsRootSignature(state.RootSignature.Get());

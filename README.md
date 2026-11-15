@@ -4,7 +4,7 @@ A C++23 engine project using CPP.REF as a reference.
 
 ## Build and Run the Editor
 
-The bootstrap opens one resizable editor window and draws a transformed RGB triangle through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more use a blue background, and smaller widths use cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
+The bootstrap opens one resizable editor window and draws a camera-projected RGB triangle through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more use a blue background, and smaller widths use cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
 
 From Windows PowerShell at the repository root:
 
@@ -95,6 +95,8 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `Scripts/BuildEditor.ps1 -SmokeTest`.
 
 Actor and spatial-value contracts are in [Docs/Actor.md](Docs/Actor.md).
+Scene-independent Camera and RenderView snapshots are described in
+[Docs/Camera.md](Docs/Camera.md).
 For a reproducible Windows Release CPU comparison against SDK DirectXMath, run
 `./Scripts/BenchmarkNumerics.ps1 -Samples 11`. Add `-Specializations` for packed
 3D-math comparisons, or `-Extended` for inverse/determinant and other APIs.

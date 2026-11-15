@@ -95,6 +95,13 @@
 - Keep reusable spatial value types in the header-only `Numerics` module, independent of platform/rendering APIs and managed Object lifetime. Preserve scalar/dimension templates and explicit float aliases.
 - Transform points by scale, then rotation, then translation. Quaternion products apply the right operand first; axis-angle APIs explicitly use radians. Do not model arbitrary nonuniform TRS composition/inversion as another TRS without handling shear. See `Docs/Actor.md` for contracts and validation.
 
+## Camera and Render Views
+
+- Keep Camera as scene-independent optics and RenderView as a copyable snapshot in Engine. Neither inherits Object. Caller-owned Transform supplies position/rotation; camera Scale is ignored. Future CameraActor/scene ownership and editor viewport controls are separate work; do not introduce a global active camera.
+- RenderView owns position, View, Projection, cached ViewProjection and viewport values with const accessors, no scene/camera pointers, no mutable derived caches and no default invalid view. Construct snapshots through Camera after viewport validation. Aspect comes from the viewport, not a permanently stored camera ratio.
+- Use right-handed +X right/+Y up/-Z forward, row vectors and finite forward depth [0,1]. LocalToClip = Model * View * Projection. Preserve generic Numerics scalar/dimension support; view/projection factories are restricted to 4x4 matrices. Keep affine TransformPoint distinct from homogeneous projection/division. See `Docs/Camera.md` for parameter/error contracts.
+- RhiViewport is a top-left pixel rectangle. Skip view creation for zero extents, validate bounds without unsigned overflow, and use the selected viewport for both viewport/scissor. RHI receives matrix/viewport values, without depending on Camera or RenderView. Keep Vulkan Y correction in its shader compilation path.
+
 ## Platform and Editor Bootstrap
 
 - Keep OS-neutral contracts under `Source/Runtime/Platform/Include/`. The header-only Platform module depends on Core; concrete WindowsPlatform/LinuxPlatform modules depend on Platform and supply its API symbols. Engine selects exactly one backend through module rules using the target platform, independently of the host OS.

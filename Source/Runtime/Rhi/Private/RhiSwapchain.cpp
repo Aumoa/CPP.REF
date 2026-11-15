@@ -49,6 +49,16 @@ namespace libe
             }
         }
 
+        if (width == 0 || height == 0)
+        {
+            return;
+        }
+
+        if (!draw.Viewport.Fits(width, height))
+        {
+            throw std::invalid_argument("Draw viewport is empty or outside the render target.");
+        }
+
         Present(width, height, color, &draw);
     }
 
