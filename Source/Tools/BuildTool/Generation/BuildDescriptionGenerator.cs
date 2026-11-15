@@ -25,6 +25,13 @@ internal static class BuildDescriptionGenerator
                 module.Definition.PrivateDependencies,
                 module.Definition.SystemLibraries,
                 module.Definition.LinkWholeArchive,
+                Shaders = module.Definition.Shaders.Select(shader => new
+                {
+                    Source = Relative(Path.GetFullPath(shader.Source, module.Directory)),
+                    shader.EntryPoint,
+                    shader.Profile,
+                    shader.Name,
+                }),
             });
             var content = JsonSerializer.Serialize(new
             {

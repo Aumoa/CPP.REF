@@ -9,6 +9,11 @@ public sealed class Engine : ModuleRules
         Id = "libe.Engine",
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Core", "libe.Numerics", "libe.Platform", "libe.Rhi"],
+        Shaders =
+        [
+            new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),
+            new("../../../Assets/Shaders/Triangle.hlsl", "PixelMain", "ps_6_0", "TrianglePixel"),
+        ],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.WindowsPlatform", "libe.D3d12Rhi"],

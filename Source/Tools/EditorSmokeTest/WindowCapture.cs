@@ -6,23 +6,49 @@ namespace EditorSmokeTest;
 
 internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 {
-    public bool HasExpectedColor()
+    public bool HasExpectedFrame()
     {
-        for (var y = 1; y <= 3; y++)
+        // Background samples stay outside the transformed triangle at every tested extent.
+        foreach (var point in new[]
         {
-            for (var x = 1; x <= 3; x++)
+            (0.1, 0.1), (0.9, 0.1), (0.1, 0.9), (0.9, 0.9), (0.5, 0.85),
+        })
+        {
+            var index = PixelIndex(point.Item1, point.Item2);
+            var green = Width < 1000 ? Pixels[index + 1] >= 220 : Pixels[index + 1] <= 32;
+            if (Pixels[index] > 32 || !green || Pixels[index + 2] < 220)
             {
-                var index = ((Height * y / 4) * Width + Width * x / 4) * 3;
-                var green = Width < 1000 ? Pixels[index + 1] >= 220 : Pixels[index + 1] <= 32;
-                if (Pixels[index] > 32 || !green || Pixels[index + 2] < 220)
+                return false;
+            }
+        }
+
+        // Barycentric interior samples verify orientation, interpolation and the CPU TRS matrix.
+        // Transformed NDC vertices are (0.1,0.57), (0.62,-0.47), (-0.42,-0.47).
+        for (var dominant = 0; dominant < 3; ++dominant)
+        {
+            var weights = new[]
+            {
+                0.1, 0.1, 0.1,
+            };
+            weights[dominant] = 0.8;
+            var x = 0.55 * weights[0] + 0.81 * weights[1] + 0.29 * weights[2];
+            var y = 0.215 * weights[0] + 0.735 * weights[1] + 0.735 * weights[2];
+            var index = PixelIndex(x, y);
+            for (var channel = 0; channel < 3; ++channel)
+            {
+                if (Math.Abs(Pixels[index + channel] - 255 * weights[channel]) > 20)
                 {
                     return false;
                 }
             }
         }
 
-        return true;
+        var center = PixelIndex(0.55, (0.215 + 0.735 + 0.735) / 3);
+        return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - 85) <= 20);
     }
+
+    private int PixelIndex(double x, double y) =>
+        (Math.Clamp((int)(Height * y), 0, Height - 1) * Width + Math.Clamp((int)(Width * x), 0, Width - 1)) * 3;
 
     public void Save(string path)
     {

@@ -1,4 +1,7 @@
 #include <Engine.h>
+#include <Transform.h>
+#include <TriangleVertex.h>
+#include <TrianglePixel.h>
 
 namespace libe
 {
@@ -9,6 +12,43 @@ namespace libe
         {
             m_graphicsDevice.Initialize(m_application.GetWindowSurface());
             m_swapchain.Initialize(m_graphicsDevice);
+
+            const std::array<RhiVertex, 3> vertices
+            {
+                RhiVertex
+                {
+                    {
+                        0.0f, 0.65f, 0.0f,
+                    },
+                    {
+                        1.0f, 0.0f, 0.0f,
+                    },
+                },
+                RhiVertex
+                {
+                    {
+                        0.65f, -0.65f, 0.0f,
+                    },
+                    {
+                        0.0f, 1.0f, 0.0f,
+                    },
+                },
+                RhiVertex
+                {
+                    {
+                        -0.65f, -0.65f, 0.0f,
+                    },
+                    {
+                        0.0f, 0.0f, 1.0f,
+                    },
+                },
+            };
+            const RhiGraphicsDesc graphics
+            {
+                vertices, std::as_bytes(std::span(shaders::kTriangleVertex)),
+                std::as_bytes(std::span(shaders::kTrianglePixel)),
+            };
+            m_swapchain.InitializeGraphics(graphics);
             m_waitForEvents = false;
         }
         catch (...)
@@ -36,7 +76,25 @@ namespace libe
         {
             0.0f, surface.Width < 1000 ? 1.0f : 0.0f, 1.0f, 1.0f,
         };
-        m_swapchain.ClearAndPresent(surface.Width, surface.Height, color);
+
+        // A non-identity transform exercises row-major scale and translation on the GPU.
+        TransformF transform;
+        transform.Scale = Vector3F(0.8f, 0.8f, 1.0f);
+        transform.Position = Vector3F(0.1f, 0.05f, 0.0f);
+        const auto matrix = transform.GetMatrix();
+        RhiDrawCommand draw
+        {
+        };
+        for (std::size_t row = 0; row < 4; ++row)
+        {
+            for (std::size_t column = 0; column < 4; ++column)
+            {
+                draw.LocalToClip[row * 4 + column] = matrix[row][column];
+            }
+        }
+
+        draw.VertexCount = 3;
+        m_swapchain.DrawAndPresent(surface.Width, surface.Height, color, draw);
         return true;
     }
 

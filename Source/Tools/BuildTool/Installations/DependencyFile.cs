@@ -25,6 +25,20 @@ internal static class DependencyFile
         return data.GetProperty("Includes").EnumerateArray().Select(value => value.GetString()!).ToArray();
     }
 
+    public static string[] ReadDxc(string text)
+    {
+        // DXC writes one prerequisite per continued line without Make-escaping spaces.
+        // Shader output paths are project-relative, so the first ": " is the target separator.
+        var separator = text.IndexOf(": ", StringComparison.Ordinal);
+        if (separator < 0)
+        {
+            throw new InvalidOperationException("Invalid DXC dependency file.");
+        }
+
+        return text[(separator + 2)..].Replace("\\\r\n", "\n").Replace("\\\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
     public static string[] ReadMake(string text)
     {
         // Commands use a fixed -MT dependency_target, so only the prerequisites need Make unescaping.

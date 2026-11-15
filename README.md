@@ -4,7 +4,7 @@ A C++23 engine project using CPP.REF as a reference.
 
 ## Build and Run the Editor
 
-The bootstrap opens one resizable editor window and presents a diagnostic clear color through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more display blue, and smaller widths display cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
+The bootstrap opens one resizable editor window and draws a transformed RGB triangle through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more use a blue background, and smaller widths use cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
 
 From Windows PowerShell at the repository root:
 
@@ -13,11 +13,11 @@ From Windows PowerShell at the repository root:
 ./Scripts/BuildEditor.ps1 -Platform Linux -Run
 ```
 
-Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check visible swapchain pixels, repeated resize/redraw, minimize or unmap/restore, idle waiting, and close/exit automatically. PNG captures are saved under `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. Without either switch, the script only generates and builds.
+Use `-Configuration Release` to build Release. Use `-SmokeTest` instead of `-Run` to check visible triangle and swapchain pixels, repeated resize/redraw, minimize or unmap/restore, idle waiting, and close/exit automatically. PNG captures are saved under `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. Without either switch, the script only generates and builds.
 
 Requirements:
 
-- Host: .NET 11 SDK for bootstrapping C# tools.
+- Host: .NET 11 SDK for bootstrapping C# tools. Shader builds also require host DXC (with SPIR-V support on Linux); install DXC or set `LIBE_DXC` to its executable.
 - Windows: Visual Studio with MSVC v145, Windows SDK, and .NET 11 support. BuildTool discovers Visual Studio through vswhere and directly invokes cl.exe, lib.exe, and link.exe. Visual Studio 2026 Insiders was used for validation.
 - Linux through WSL: a default WSL 2 Linux distribution with WSLg, a C++23 Clang or GCC compiler, ar, X11 and Vulkan development headers/libraries, and a Vulkan 1.1+ driver (hardware or software). Ubuntu 24.04, Clang 20, and libX11 were used for validation. The script defaults to `clang++`; override with `-LinuxCompiler g++` if appropriate. On Ubuntu, the dependency packages include `clang`, `binutils`, `libx11-dev`, `libvulkan-dev`, and a driver such as `mesa-vulkan-drivers`; confirm the chosen compiler supports C++23.
 
@@ -25,7 +25,7 @@ The Windows host publishes BuildTool self-contained for Linux; that tool runs in
 
 Launch owns the platform entry points and common engine loop. EditorEngine supplies its window configuration through the Launch contract; runtime products can supply the same contract without depending on Editor modules.
 
-See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [RHI initialization](Docs/Graphics.md) for the current contracts and limits.
+See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [RHI, shader build and pixel validation](Docs/Graphics.md) for the current contracts and limits.
 
 ## Project Generation
 

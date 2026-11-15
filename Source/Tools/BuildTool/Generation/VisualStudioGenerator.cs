@@ -74,6 +74,8 @@ internal static class VisualStudioGenerator
 
             return module.Sources.Select(path => new NativeItem("ClCompile", path, Filter(path)))
                 .Concat(module.Headers.Select(path => new NativeItem("ClInclude", path, Filter(path))))
+                .Concat(module.Definition.Shaders.Select(shader => new NativeItem("None",
+                    Path.GetFullPath(shader.Source, module.Directory), "Shaders")))
                 .Append(new("None", module.RulesPath, ""));
         });
 

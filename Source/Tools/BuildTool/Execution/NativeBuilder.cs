@@ -69,9 +69,11 @@ internal static class NativeBuilder
 
         Select(moduleId ?? project.Target.EntryModule);
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
+        var shaders = await ShaderCompiler.PlanAsync(project, modules, configurationName, objectRoot, cancellationToken);
+        var shaderModules = shaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
         var sharedSearchIdentity = ActionCache.SearchIdentity(installation.SystemIncludes.Append(Path.Combine(project.Root, "Source")), cancellationToken);
         var searchIdentities = modules.ToDictionary(module => module.Id, module => ActionCache.Hash(sharedSearchIdentity +
-            ActionCache.SearchIdentity(ModuleSettings.For(configuration, module).Includes
+            ActionCache.SearchIdentity(ModuleSettings.For(configuration, module).Includes.Where(path => !path.StartsWith(objectRoot, StringComparison.Ordinal))
                 .Concat(module.Sources.Select(path => Path.GetDirectoryName(path)!)), cancellationToken)));
         var compilation = modules.SelectMany(module => module.Sources.Select(source =>
         {
@@ -97,7 +99,7 @@ internal static class NativeBuilder
         await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Length), options, async (index, token) =>
         {
             var (action, signature) = candidates[index];
-            pending[index] = !await ActionCache.IsCurrentAsync(action.Output + ".state.json", signature,
+            pending[index] = shaderModules.Contains(action.Module) || !await ActionCache.IsCurrentAsync(action.Output + ".state.json", signature,
                 [action.Source], [action.Output], token);
         });
         var pendingCompilation = candidates.Where((_, index) => pending[index]).ToArray();
@@ -149,8 +151,9 @@ internal static class NativeBuilder
                 objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
         }
 
-        var progress = new BuildProgress(pendingCompilation.Length + archives.Count + (link is null ? 0 : 1), output);
+        var progress = new BuildProgress(shaders.Length + pendingCompilation.Length + archives.Count + (link is null ? 0 : 1), output);
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
+        var shadersCompiled = 0;
         var compiled = 0;
         var archived = 0;
         var linked = 0;
@@ -168,6 +171,13 @@ internal static class NativeBuilder
 
         try
         {
+            await Parallel.ForEachAsync(shaders, options, async (shader, token) =>
+            {
+                await progress.RunAsync("Shader", Path.GetFileName(shader.Header),
+                    () => ShaderCompiler.ExecuteAsync(shader, token));
+                Interlocked.Increment(ref shadersCompiled);
+            });
+
             await Parallel.ForEachAsync(pendingCompilation, options, async (item, token) =>
             {
                 var action = item.Action;
@@ -202,11 +212,11 @@ internal static class NativeBuilder
         }
         catch
         {
-            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
             throw;
         }
 
-        output.WriteLine(FormattableString.Invariant($"Build complete: {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
+        output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
         return new(compiled, archived, linked);
     }
 

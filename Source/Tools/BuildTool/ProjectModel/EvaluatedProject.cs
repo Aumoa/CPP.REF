@@ -90,6 +90,36 @@ internal sealed record EvaluatedProject(
 
                 var publicIncludes = ResolveDirectories(root, directory, definition.PublicIncludeDirectories);
                 var privateIncludes = ResolveDirectories(root, directory, definition.PrivateIncludeDirectories);
+                if (definition.Shaders.IsDefault || definition.Shaders.Any(shader =>
+                    shader is null || !Regex.IsMatch(shader.Name, @"^[A-Za-z][A-Za-z0-9]*$") ||
+                    !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
+                    shader.Profile is not ("vs_6_0" or "ps_6_0")) ||
+                    definition.Shaders.Select(shader => shader.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != definition.Shaders.Length)
+                {
+                    throw new InvalidOperationException($"{definition.Id}: invalid shader definitions.");
+                }
+
+                foreach (var shader in definition.Shaders)
+                {
+                    Manifest.ValidateName(shader.Name);
+                    if (string.IsNullOrWhiteSpace(shader.Source) || Path.IsPathRooted(shader.Source))
+                    {
+                        throw new InvalidOperationException($"{definition.Id}: expected a module-relative shader source.");
+                    }
+
+                    var shaderPath = Manifest.InputPath(root, Path.GetRelativePath(root, Path.GetFullPath(shader.Source, directory)));
+                    if (!File.Exists(shaderPath))
+                    {
+                        throw new InvalidOperationException($"Shader source does not exist: {shaderPath}");
+                    }
+                }
+
+                if (!definition.Shaders.IsEmpty)
+                {
+                    privateIncludes = privateIncludes.Add(Path.Combine(root, "Artifacts", "Obj", target.Name,
+                        platform, architecture, configuration.ToString(), definition.Id, "Shaders"));
+                }
+
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
                 var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx"]);
                 var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl"]);
@@ -99,7 +129,7 @@ internal sealed record EvaluatedProject(
                 }
 
                 if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.PrivateDefinitions.IsEmpty ||
-                    !definition.SystemLibraries.IsEmpty || definition.LinkWholeArchive))
+                    !definition.SystemLibraries.IsEmpty || !definition.Shaders.IsEmpty || definition.LinkWholeArchive))
                 {
                     throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, system libraries, or whole-archive linking.");
                 }

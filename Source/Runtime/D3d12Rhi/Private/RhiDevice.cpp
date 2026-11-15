@@ -5,6 +5,7 @@
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <sstream>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 
@@ -58,6 +59,7 @@ namespace libe
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
         {
             debug->EnableDebugLayer();
+            std::clog << "Direct3D 12 debug layer enabled.\n";
         }
 #endif
 

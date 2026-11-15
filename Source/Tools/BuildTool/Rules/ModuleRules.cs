@@ -43,6 +43,8 @@ public abstract class ModuleRules
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
+public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name);
+
 public sealed record ModuleDefinition
 {
     public required string Id
@@ -100,6 +102,12 @@ public sealed record ModuleDefinition
     } = [];
 
     public ImmutableArray<string> SystemLibraries
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<ShaderDefinition> Shaders
     {
         get;
         init;
