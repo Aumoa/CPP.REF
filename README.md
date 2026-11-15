@@ -4,7 +4,7 @@ A C++23 engine project using CPP.REF as a reference.
 
 ## Build and Run the Editor
 
-The bootstrap opens one resizable editor window and draws a camera-projected RGB triangle through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more use a blue background, and smaller widths use cyan, making resize-driven redraws visible. Scene rendering and editor widgets are not implemented yet.
+The bootstrap opens one resizable editor window and draws a camera-projected RGB triangle through a real swapchain. Windows uses Win32 and Direct3D 12; Linux uses X11 (including WSLg) and Vulkan. Client widths of 1000 pixels or more use a blue background, and smaller widths use cyan, making resize-driven redraws visible. General scene rendering and editor widgets are not implemented yet.
 
 From Windows PowerShell at the repository root:
 
@@ -82,7 +82,7 @@ Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<Modul
 
 Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations; compiler mode alone does not guarantee standard-library feature availability across platforms.
 
-Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. Reflection, factories, reference ownership, and C# GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
+Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. Reflection, binding factories, native/C# reference tracking, and GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 
 ## Verification
 
@@ -95,6 +95,8 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `Scripts/BuildEditor.ps1 -SmokeTest`.
 
 Actor and spatial-value contracts are in [Docs/Actor.md](Docs/Actor.md).
+Scene ownership, ActorHandle and mutation-safe iteration are described in
+[Docs/Scene.md](Docs/Scene.md).
 Scene-independent Camera and RenderView snapshots are described in
 [Docs/Camera.md](Docs/Camera.md).
 For a reproducible Windows Release CPU comparison against SDK DirectXMath, run

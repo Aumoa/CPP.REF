@@ -49,10 +49,19 @@ namespace libe
                 std::as_bytes(std::span(shaders::kTrianglePixel)),
             };
             m_swapchain.InitializeGraphics(graphics);
+            m_triangleActor = m_scene.CreateActor();
+            m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
+            {
+                .Position = Vector3F(0.1f, 0.05f, 0.0f),
+                .Rotation = QuaternionF::Identity(),
+                .Scale = Vector3F(0.8f, 0.8f, 1.0f),
+            });
             m_waitForEvents = false;
         }
         catch (...)
         {
+            m_scene.Clear();
+            m_triangleActor = ActorHandle();
             m_swapchain.Shutdown();
             m_graphicsDevice.Shutdown();
             m_application.CloseWindow();
@@ -82,13 +91,13 @@ namespace libe
             0.0f, surface.Width < 1000 ? 1.0f : 0.0f, 1.0f, 1.0f,
         };
 
-        // A non-identity transform exercises row-major scale and translation on the GPU.
-        const TransformF transform
+        const auto* triangle = m_scene.FindActor(m_triangleActor);
+        if (triangle == nullptr)
         {
-            .Position = Vector3F(0.1f, 0.05f, 0.0f),
-            .Rotation = QuaternionF::Identity(),
-            .Scale = Vector3F(0.8f, 0.8f, 1.0f),
-        };
+            m_swapchain.ClearAndPresent(surface.Width, surface.Height, color);
+            return true;
+        }
+
         const Camera camera
         {
             .Projection = CameraProjection::Perspective,
@@ -105,7 +114,7 @@ namespace libe
             .Height = surface.Height,
         };
         const auto view = camera.CreateRenderView(cameraPose, viewport);
-        const auto matrix = view.GetLocalToClip(transform.GetMatrix());
+        const auto matrix = view.GetLocalToClip(triangle->GetTransform().GetMatrix());
         RhiDrawCommand draw
         {
             .LocalToClip =
@@ -128,6 +137,8 @@ namespace libe
 
     void Engine::Shutdown() noexcept
     {
+        m_scene.Clear();
+        m_triangleActor = ActorHandle();
         m_swapchain.Shutdown();
         m_graphicsDevice.Shutdown();
         m_application.CloseWindow();

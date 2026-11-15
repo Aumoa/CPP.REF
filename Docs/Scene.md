@@ -1,0 +1,134 @@
+# Scene ownership and Actor handles
+
+Scene derives from Object and owns Actors through native RAII. It is noncopyable
+and nonmovable. It has no serialization/generated headers, components, parent-child
+hierarchy, update callbacks, reflection factory or GC integration. Detached Actors
+remain constructible for existing native code/tests. The editor's diagnostic
+triangle now gets its model transform from a Scene-owned Actor; this is not a
+general scene renderer or mesh registration system.
+
+## Create, resolve and destroy
+
+```cpp
+libe::Scene scene;
+const auto handle = scene.CreateActor<libe::Actor>();
+if (auto* actor = scene.FindActor(handle))
+{
+    actor->SetTransform(libe::TransformF
+    {
+        .Position = libe::Vector3F(1.0f, 2.0f, 3.0f),
+        .Rotation = libe::QuaternionF::Identity(),
+        .Scale = libe::Vector3F(1.0f),
+    });
+}
+
+scene.DestroyActor(handle);
+// scene.IsAlive(handle) is now false; scene.FindActor(handle) returns nullptr.
+```
+
+CreateActor<T>(arguments...) supports concrete publicly derived Actor types and
+forwards constructor arguments. It returns an untyped identity; FindActor returns
+Actor* (const Actor* for a const Scene). No reflection/type registry is implied.
+The Actor is registered only after its constructor completes, then receives its
+GetScene()/GetHandle() metadata. Failed construction does not publish an actor.
+User constructor side effects are not rolled back. Detached actors report nullptr
+and a null handle. The API does not adopt externally allocated or stack actors.
+
+Scene is the exclusive native owner. Lookup pointers, callback references and
+Actor.GetScene() are borrowed: never delete them or retain an Actor pointer across
+an operation that can destroy it. Keep ActorHandle for longer-lived references
+and resolve again through a live Scene. Actor addresses remain stable while alive,
+including when the registry's slot vector grows.
+
+## Identity and invalidation
+
+ActorHandle is a 16-byte, copyable value containing a runtime Scene ID, slot index
+and generation. It has equality and IsNull(); non-null does **not** imply alive.
+Use Scene.IsAlive/FindActor for liveness. Handles neither keep actors/scenes alive
+nor dereference a stored Scene pointer. After a Scene is destroyed, the handle is
+still safe to store/compare, but there is no lookup without a live Scene.
+
+Scene IDs are allocated monotonically within this engine instance and never
+reused; exhaustion throws. They are not asset IDs, serialized GUIDs or network
+identities. A new Scene, even at the same address, rejects old handles. Reusing a
+slot increments its generation; exhausted generation counters retire that slot
+rather than wrapping. Wrong-scene, null, deleted and stale handles resolve to
+nullptr. DestroyActor returns false for those handles, making repeated deletion
+harmless. Clear preserves identity history; it does not reset the Scene ID or
+reinitialize slot generations.
+
+## Iteration and mutation
+
+All Scene operations, including const lookups/iteration, require serialized access
+on one owning thread. Atomic Scene-ID allocation does not make registries thread
+safe. The Scene must outlive its callbacks and all operations on it.
+
+ForEachActor takes a callable receiving Actor&; the const overload supplies
+const Actor&. Both snapshot entry handles and resolve each immediately before
+calling the visitor. Iteration order is not a gameplay contract.
+
+| Operation | Logical effect | Physical lifetime |
+| --- | --- | --- |
+| CreateActor | Live as soon as creation returns | Owned until destruction |
+| DestroyActor outside iteration | Handle invalid immediately | Destructor runs before return |
+| DestroyActor during iteration | Handle invalid immediately; later visits skip it | Retained until outermost iteration exits |
+| Clear | Invalidates all currently live actors | Immediate outside iteration; deferred inside |
+| Create during iteration | Newly created actor is live and resolvable | Excluded from that already-started snapshot |
+
+Nested iterations make their own snapshots and can see actors created before
+they start. They cannot flush an outer callback's borrowed Actor. Pending actors
+remain attached for the current callback; GetScene/GetHandle are cleared just
+before the derived destructor executes. GetActorCount counts only logically live
+actors, excluding pending destruction.
+
+Actors created **after** Clear returns inside a visitor survive that Clear.
+Visitor exceptions propagate, unwind iteration guards and flush pending deletion
+at the outermost boundary. Successful creations/deletions remain in effect; this
+is not a transaction. The same rules apply when const iteration observes a Scene
+that is mutated through a separate mutable owner reference.
+
+Native destructors are cleanup only. During Scene-owned physical destruction, CreateActor and
+ForEachActor throw std::logic_error, DestroyActor returns false and reentrant
+Clear is a no-op. Do not initiate gameplay/registry changes from destructors.
+These guards prevent reentry into partially cleaned storage; future lifecycle
+callbacks require a separate contract. Actor destructors remain noexcept.
+
+## Costs and engine lifetime
+
+Scene uses one private-state allocation, a growable slot vector and one allocation
+per Actor. Handles do not use weak_ptr/shared_ptr reference counts. Lookup and
+single deletion are O(1), creation is amortized O(1) plus allocation/construction.
+Snapshot iteration scans slot capacity and temporarily stores 16 bytes per live
+actor; Clear scans capacity. Nested visits allocate separate snapshots. These are
+explicit bootstrap costs, not a claim of free iteration. Intrusive free/pending
+slot lists allow destruction/guard unwinding without allocating memory.
+
+Engine clears its Scene before graphics/window shutdown. Member order also keeps
+Scene destruction ahead of GPU/window teardown if normal C++ destruction performs
+cleanup. Components, CameraComponent, scene camera selection, hierarchy, tick
+scheduling and cross-scene transfer remain future work. Camera/RenderView stay
+scene-independent; see [Camera.md](Camera.md).
+
+## Validation
+
+SceneTests.cpp covers exclusive ownership and virtual destruction, detached
+metadata, failed construction, default/stale/wrong-scene handles, slot reuse,
+Scene address reuse, slot growth while visiting, nested mutable/const visits,
+self/next deletion, Clear followed by creation, visitor exceptions, destruction
+reentry and continued operation afterward. Its C# xUnit wrapper builds/runs Debug
+and Release through BuildTool:
+
+```powershell
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~SceneTests
+```
+
+Native probes can link only Core/Object.cpp, Engine/Actor.cpp and Engine/Scene.cpp;
+no window or GPU initialization is required. Runtime captures and sanitizer
+binaries stay under ignored Artifacts/Tests/.
+
+Validated on 2026-11-15: all 53 C# tests passed, including native Scene probes in
+MSVC Debug/Release. Linux GCC/Clang native probes passed; the expanded ownership,
+iteration and exception tests passed GCC AddressSanitizer + UndefinedBehaviorSanitizer.
+Windows D3D12 and WSLg Vulkan Debug window probes passed with the same projected
+triangle, resize/restore, idle wait and normal shutdown. WSL uses software Vulkan;
+no graphics performance claim is made by these lifetime tests.

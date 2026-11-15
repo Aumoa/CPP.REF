@@ -3,8 +3,10 @@
 `libe::Actor` (`Source/Runtime/Engine`) derives directly from `Object` and owns a
 `TransformF` value. `GetTransform()` provides mutable/const access;
 `SetTransform()` replaces that value. Object identity remains noncopyable and
-nonmovable. There are no serialized properties, generated headers, scene
-ownership, components, parent/child relationships or lifecycle callbacks yet.
+nonmovable. Scene can own actors, exposing borrowed GetScene() and value GetHandle()
+metadata; detached actors remain supported. See [Scene.md](Scene.md) for ownership,
+stale-handle detection and iteration rules. There are no serialized properties,
+generated headers, components, parent/child relationships or lifecycle callbacks yet.
 
 ## Numerics
 

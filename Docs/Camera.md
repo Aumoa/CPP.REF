@@ -5,7 +5,9 @@ Object or an Actor. It stores projection mode, vertical FOV in radians,
 orthographic height in world units, and near/far distances. Pose belongs to the
 caller. A future scene CameraActor can own Camera settings and supply its Actor
 Transform; an editor viewport can keep its own pose/settings outside the scene.
-No Scene, CameraActor, component, active-camera global or controller is introduced.
+[Scene](Scene.md) now owns Actors, while Camera/RenderView remain independent of
+that ownership. CameraActor, components, an active-camera global and controllers
+are not implemented.
 
 ## Constructing a view
 

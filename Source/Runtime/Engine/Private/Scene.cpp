@@ -1,0 +1,240 @@
+#include <Scene.h>
+
+#include <atomic>
+#include <limits>
+#include <stdexcept>
+
+namespace libe
+{
+    namespace
+    {
+        constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+
+        uint64_t AllocateSceneId()
+        {
+            static std::atomic<uint64_t> nextId(1);
+            auto value = nextId.load(std::memory_order_relaxed);
+            for (;;)
+            {
+                if (value == std::numeric_limits<uint64_t>::max())
+                {
+                    throw std::overflow_error("Scene identity space is exhausted.");
+                }
+
+                if (nextId.compare_exchange_weak(value, value + 1, std::memory_order_relaxed))
+                {
+                    return value;
+                }
+            }
+        }
+    }
+
+    struct Scene::State
+    {
+        struct Slot
+        {
+            std::unique_ptr<Actor> Value;
+            uint32_t Generation = 1;
+            uint32_t Next = kInvalidIndex;
+            bool IsPendingDestroy = false;
+        };
+
+        explicit State(uint64_t id) noexcept
+            : Id(id)
+        {
+        }
+
+        const uint64_t Id;
+        std::vector<Slot> Slots;
+        std::size_t ActorCount = 0;
+        std::size_t IterationDepth = 0;
+        uint32_t FirstFree = kInvalidIndex;
+        uint32_t FirstPending = kInvalidIndex;
+        bool IsFlushing = false;
+        bool IsClosing = false;
+
+        void MarkForDestroy(uint32_t index) noexcept
+        {
+            auto& slot = Slots[index];
+            slot.IsPendingDestroy = true;
+            slot.Next = FirstPending;
+            FirstPending = index;
+            --ActorCount;
+        }
+    };
+
+    Scene::Scene()
+        : m_state(std::make_unique<State>(AllocateSceneId()))
+    {
+    }
+
+    Scene::~Scene() noexcept
+    {
+        m_state->IsClosing = true;
+        Clear();
+    }
+
+    void Scene::EnsureCanCreate() const
+    {
+        if (m_state->IsFlushing || m_state->IsClosing)
+        {
+            throw std::logic_error("Cannot create actors during Scene destruction/cleanup.");
+        }
+    }
+
+    ActorHandle Scene::AddActor(std::unique_ptr<Actor> actor)
+    {
+        EnsureCanCreate();
+        uint32_t index = m_state->FirstFree;
+        if (index == kInvalidIndex)
+        {
+            if (m_state->Slots.size() >= kInvalidIndex)
+            {
+                throw std::length_error("Scene actor capacity is exhausted.");
+            }
+
+            index = static_cast<uint32_t>(m_state->Slots.size());
+            m_state->Slots.emplace_back();
+        }
+        else
+        {
+            m_state->FirstFree = m_state->Slots[index].Next;
+        }
+
+        auto& slot = m_state->Slots[index];
+        const ActorHandle handle(m_state->Id, index, slot.Generation);
+        actor->m_scene = this;
+        actor->m_handle = handle;
+        slot.Value = std::move(actor);
+        slot.Next = kInvalidIndex;
+        slot.IsPendingDestroy = false;
+        ++m_state->ActorCount;
+        return handle;
+    }
+
+    Actor* Scene::FindActor(ActorHandle handle) noexcept
+    {
+        return const_cast<Actor*>(std::as_const(*this).FindActor(handle));
+    }
+
+    const Actor* Scene::FindActor(ActorHandle handle) const noexcept
+    {
+        if (handle.m_sceneId != m_state->Id || handle.m_index >= m_state->Slots.size())
+        {
+            return nullptr;
+        }
+
+        const auto& slot = m_state->Slots[handle.m_index];
+        return slot.Generation == handle.m_generation && !slot.IsPendingDestroy ? slot.Value.get() : nullptr;
+    }
+
+    bool Scene::IsAlive(ActorHandle handle) const noexcept
+    {
+        return FindActor(handle) != nullptr;
+    }
+
+    std::size_t Scene::GetActorCount() const noexcept
+    {
+        return m_state->ActorCount;
+    }
+
+    bool Scene::DestroyActor(ActorHandle handle) noexcept
+    {
+        if (m_state->IsFlushing || !IsAlive(handle))
+        {
+            return false;
+        }
+
+        m_state->MarkForDestroy(handle.m_index);
+        if (m_state->IterationDepth == 0)
+        {
+            FlushPending();
+        }
+
+        return true;
+    }
+
+    void Scene::Clear() noexcept
+    {
+        if (m_state->IsFlushing)
+        {
+            return;
+        }
+
+        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
+        {
+            const auto& slot = m_state->Slots[index];
+            if (slot.Value && !slot.IsPendingDestroy)
+            {
+                m_state->MarkForDestroy(static_cast<uint32_t>(index));
+            }
+        }
+
+        if (m_state->IterationDepth == 0)
+        {
+            FlushPending();
+        }
+    }
+
+    void Scene::FlushPending() const noexcept
+    {
+        m_state->IsFlushing = true;
+        while (m_state->FirstPending != kInvalidIndex)
+        {
+            const auto index = m_state->FirstPending;
+            auto& slot = m_state->Slots[index];
+            m_state->FirstPending = slot.Next;
+            auto actor = std::move(slot.Value);
+            slot.IsPendingDestroy = false;
+            slot.Next = kInvalidIndex;
+            // Retire exhausted slots rather than letting an old handle become valid again.
+            if (slot.Generation != std::numeric_limits<uint32_t>::max())
+            {
+                ++slot.Generation;
+                slot.Next = m_state->FirstFree;
+                m_state->FirstFree = index;
+            }
+
+            actor->m_scene = nullptr;
+            actor->m_handle = ActorHandle();
+            actor.reset();
+        }
+
+        m_state->IsFlushing = false;
+    }
+
+    Scene::IterationScope::IterationScope(const Scene& scene)
+        : m_scene(scene)
+    {
+        if (scene.m_state->IsFlushing || scene.m_state->IsClosing)
+        {
+            throw std::logic_error("Cannot iterate during Scene destruction/cleanup.");
+        }
+
+        ++scene.m_state->IterationDepth;
+    }
+
+    Scene::IterationScope::~IterationScope() noexcept
+    {
+        if (--m_scene.m_state->IterationDepth == 0)
+        {
+            m_scene.FlushPending();
+        }
+    }
+
+    std::vector<ActorHandle> Scene::SnapshotActors() const
+    {
+        std::vector<ActorHandle> snapshot;
+        snapshot.reserve(m_state->ActorCount);
+        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
+        {
+            const auto& slot = m_state->Slots[index];
+            if (slot.Value && !slot.IsPendingDestroy)
+            {
+                snapshot.push_back(ActorHandle(m_state->Id, static_cast<uint32_t>(index), slot.Generation));
+            }
+        }
+
+        return snapshot;
+    }
+}
