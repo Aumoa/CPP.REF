@@ -52,6 +52,12 @@ public sealed class ReflectionTests
             }
 
             LCLASS()
+            class Child : public sample::nested::Widget
+            {
+                LGBODY()
+            };
+
+            LCLASS()
             struct GlobalValue
             {
                 LGBODY()
@@ -90,6 +96,14 @@ public sealed class ReflectionTests
                     throw std::runtime_error("Incorrect generated type metadata.");
                 }
 
+                if (type->GetBaseType() != libe::Object::StaticType() ||
+                    Child::StaticType()->GetBaseType() != type ||
+                    libe::Object::StaticType()->GetBaseType() != nullptr ||
+                    GlobalValue::StaticType()->GetBaseType() != nullptr)
+                {
+                    throw std::runtime_error("Incorrect base type metadata.");
+                }
+
                 constexpr bool expectExtra = true;
                 const auto* assembly = type->GetAssembly();
                 const auto types = assembly->GetTypes();
@@ -109,7 +123,7 @@ public sealed class ReflectionTests
                 }
 
                 if (assembly->GetName() != "test.Types" || assembly != type->GetAssembly() ||
-                    !hasWidget || !hasGlobal || hasExtra != expectExtra || types.size() != (expectExtra ? 3u : 2u))
+                    !hasWidget || !hasGlobal || hasExtra != expectExtra || types.size() != (expectExtra ? 4u : 3u))
                 {
                     throw std::runtime_error("Incomplete assembly type list.");
                 }
@@ -167,7 +181,7 @@ public sealed class ReflectionTests
 
         var header = Path.Combine(module, "Include", "Types.h");
         await File.WriteAllTextAsync(header, (await File.ReadAllTextAsync(header)).Replace(
-            "namespace sample::nested", "namespace sample::renamed", StringComparison.Ordinal));
+            "sample::nested", "sample::renamed", StringComparison.Ordinal));
         var entry = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");
         await File.WriteAllTextAsync(entry, (await File.ReadAllTextAsync(entry)).Replace(
             "sample::nested", "sample::renamed", StringComparison.Ordinal));

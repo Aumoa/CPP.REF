@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace HeaderTool;
@@ -13,7 +14,8 @@ public sealed record ReflectedType(
     int Line,
     int BodyLine = 0,
     bool IsStruct = false,
-    string BodyAccess = "private");
+    string BodyAccess = "private",
+    [property: JsonIgnore] string? BaseTypeSpelling = null);
 
 public sealed record ReflectionMetadata(
     int SchemaVersion,
@@ -156,7 +158,7 @@ public static partial class MetadataGenerator
 
             var namespaces = namespaceScopes.At(index);
             var qualifiedName = namespaces.IsEmpty ? name : string.Join("::", namespaces) + "::" + name;
-            var baseType = ParseBaseType(tokens, classNameIndex + 1, bodyIndex, namespaces, sourcePath);
+            var (baseType, baseTypeSpelling) = ParseBaseType(tokens, classNameIndex + 1, bodyIndex, namespaces, sourcePath);
             var bodyLine = bodyMacros[0];
             var isStruct = tokens[classIndex].Text == "struct";
             var access = isStruct ? "public" : "private";
@@ -185,7 +187,7 @@ public static partial class MetadataGenerator
                 }
             }
 
-            types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access));
+            types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling));
             index = annotationEnd;
         }
 
@@ -314,7 +316,7 @@ public static partial class MetadataGenerator
         return lines;
     }
 
-    private static string? ParseBaseType(
+    private static (string? Qualified, string? Spelling) ParseBaseType(
         ImmutableArray<CppToken> tokens,
         int start,
         int body,
@@ -333,7 +335,7 @@ public static partial class MetadataGenerator
 
         if (colon < 0)
         {
-            return null;
+            return (null, null);
         }
 
         var parts = new List<string>();
@@ -363,18 +365,19 @@ public static partial class MetadataGenerator
 
         if (parts.Count == 0)
         {
-            return null;
+            return (null, null);
         }
 
         var baseName = string.Concat(parts);
         if (baseName.StartsWith("::", StringComparison.Ordinal))
         {
-            return baseName[2..];
+            return (baseName[2..], baseName);
         }
 
-        return baseName.Contains("::", StringComparison.Ordinal) || namespaces.IsEmpty
+        var qualified = baseName.Contains("::", StringComparison.Ordinal) || namespaces.IsEmpty
             ? baseName
             : string.Join("::", namespaces) + "::" + baseName;
+        return (qualified, baseName);
     }
 
     private static bool IsIdentifier(string value) => value.Length > 0 &&

@@ -60,7 +60,9 @@ public static partial class MetadataGenerator
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::StaticType() noexcept\n{\n")
                     .Append("    static constexpr ::libe::Type type(\"").Append(namespaceName).Append("\", \"")
                     .Append(type.Name).Append("\", \"").Append(type.QualifiedName)
-                    .Append("\", &::libe::reflection::").Append(assemblyFunction).Append(");\n")
+                    .Append("\", &::libe::reflection::").Append(assemblyFunction)
+                    .Append(type.BaseTypeSpelling is null ? "" : ", &" + type.BaseTypeSpelling + "::StaticType")
+                    .Append(");\n")
                     .Append("    return &type;\n}\n\n");
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")
                     .Append("    return StaticType();\n}\n\n");
