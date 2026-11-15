@@ -48,7 +48,7 @@ namespace libe
                 }
             }
 
-            auto result = Rotation.Normalized().Conjugate().RotateVector(vector);
+            auto result = Rotation.Conjugate().RotateVector(vector);
             for (std::size_t index = 0; index < 3; ++index)
             {
                 result[index] /= Scale[index];

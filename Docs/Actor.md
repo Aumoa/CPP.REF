@@ -9,12 +9,13 @@ ownership, components, parent/child relationships or lifecycle callbacks yet.
 ## Numerics
 
 The header-only `libe.Numerics` module adapts CPP.REF's
-`Numerics/VectorInterface/Vector.h`, `Numerics/TransformInterface/Quaternion.h`
+`Numerics/VectorInterface/Vector.h`, `Numerics/TransformInterface/Quaternion.h`,
 `Numerics/TransformInterface/Transform.h` and `Numerics/MatrixInterface/`. It keeps dimension/scalar templates,
 Hamilton quaternion multiplication and scale/rotate/translate evaluation, with
 libeEngine naming and standard C++ implementations. It does not import the
 reference's CoreMinimal, reflection, strings or DirectXMath dependencies.
-This initial subset does not promise SIMD optimization.
+Common runtime float operations have measured SIMD/fixed-expression paths;
+see [NumericsOptimization.md](NumericsOptimization.md) for scope and results.
 
 - `Vector<T, N>` stores floating-point components in `Values`, accessed with
   `operator[]`. `Vector2<T>`, `Vector3<T>`, `Vector4<T>` default to float;
@@ -37,8 +38,11 @@ has normal floating-point behavior; callers supply finite spatial values.
 There is no general TRS composition/inverse-value API: rotated nonuniform scales
 can produce shear, which cannot always be represented by another TRS value.
 `Matrix<T, Rows, Columns>` stores row-major `Rows` and supports rectangular
-multiplication and transpose. Square matrices provide determinant and inverse
-with partial pivoting. Singular inverse and non-finite input/result are rejected;
+multiplication and transpose. Square matrices provide determinant and inverse.
+Common float3x3/4x4 runtime operations have SSE2 specializations; inverse falls
+back to partial pivoting for sensitive/range-limited candidates. Other scalars,
+dimensions and unsupported ISAs use the generic implementation. Inverse rejects singular matrices and non-finite input/results; determinant rejects
+non-finite input, with normal floating-point overflow behavior;
 ill-conditioned matrices have ordinary floating-point accuracy limits. Aliases
 include Matrix2x2/3x2/3x3/4x4 and float aliases ending in F. Default matrices are
 zero; `Identity()` is explicit (rectangular identity sets the available diagonal).

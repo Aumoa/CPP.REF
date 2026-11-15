@@ -89,7 +89,9 @@
 ## Actor and Numerics
 
 - `Actor` in the Engine module derives from `Object` and directly owns a `TransformF` value. Keep it free of generated headers/serialization until HeaderTool support is implemented. Scene ownership, hierarchy and components are not implemented yet.
+- Use `Scripts/BenchmarkNumerics.ps1` for the Windows Release CPU comparison against SDK DirectXMath. Keep benchmark inputs/checksums outside timing, preserve SIMD-enabled comparisons, and distinguish robust math contracts from diagnostic fast formulas. See `Docs/NumericsBenchmark.md` for methodology and measured limits.
 - Matrices use row-major storage and row vectors; matrix products apply the left operand first. Keep this distinct from quaternion multiplication. `Transform.GetMatrix()` produces an affine matrix with translation in its last row.
+- Optimize common graphics math toward at most 2x DirectXMath time on equivalent measured workloads, continuing until that target or an evidenced hardware/contract limit. Keep generic dimensions/scalars and constexpr evaluation extensible; changes that constrain them require review. Specialization is allowed. Alignment/layout changes are allowed when normal C++ usage handles them naturally, but reject designs imposing substantial alignment/packing work on game code. Preserve validity/error behavior and document benchmark scope; a failed candidate is not evidence of a physical limit.
 - Keep reusable spatial value types in the header-only `Numerics` module, independent of platform/rendering APIs and managed Object lifetime. Preserve scalar/dimension templates and explicit float aliases.
 - Transform points by scale, then rotation, then translation. Quaternion products apply the right operand first; axis-angle APIs explicitly use radians. Do not model arbitrary nonuniform TRS composition/inversion as another TRS without handling shear. See `Docs/Actor.md` for contracts and validation.
 

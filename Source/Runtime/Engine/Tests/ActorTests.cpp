@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <stdexcept>
 #include <type_traits>
 
@@ -47,6 +48,16 @@ namespace
         Require(libe::Vector2<T>(3, 4).Length() == T(5), "Vector2 norm.");
         Require(libe::Vector4<T>(T(2)).Length() == T(4), "Vector4 scalar constructor.");
         Require(V(std::numeric_limits<T>::min(), 0, 0).Normalized().NearlyEquals(x), "Tiny vector.");
+        Require(V(std::numeric_limits<T>::denorm_min(), 0, 0).Normalized().NearlyEquals(x), "Subnormal normalization.");
+        const T large = std::numeric_limits<T>::max() / T(4);
+        Require(V(large, large, 0).Normalized().NearlyEquals(V(T(1) / std::sqrt(T(2)), T(1) / std::sqrt(T(2)), 0)),
+            "Large normalization fallback.");
+        V compound(1, 2, 3);
+        compound += compound;
+        compound -= V(1, 2, 3);
+        compound *= T(2);
+        compound /= T(2);
+        Require(compound == V(1, 2, 3), "Compound operations and self aliasing.");
         Require(!V(std::numeric_limits<T>::quiet_NaN(), 0, 0).NearlyEquals(x), "NaN comparison.");
 
         const T quarterTurn = std::numbers::pi_v<T> / T(2);
@@ -122,12 +133,180 @@ namespace
         {
             (void)Q::FromAxisAngle(x, std::numeric_limits<T>::infinity());
         });
+        RequireDomainError([]
+        {
+            (void)V(std::numeric_limits<T>::max()).Normalized();
+        });
+        RequireDomainError([]
+        {
+            (void)V(std::numeric_limits<T>::infinity(), 0, 0).Normalized();
+        });
+        RequireDomainError([]
+        {
+            (void)V(std::numeric_limits<T>::quiet_NaN(), 0, 0).Normalized();
+        });
         transform.Scale[0] = T(0);
         RequireDomainError([&]
         {
             (void)transform.InverseTransformPoint(x);
         });
     }
+    template<std::size_t N>
+    void CheckMatrixAndVectorPaths()
+    {
+        using V = libe::Vector<float, N>;
+        using M = libe::Matrix<float, N, N>;
+        std::mt19937 random(1729);
+        std::uniform_real_distribution<float> distribution(-3, 3);
+        for (int iteration = 0; iteration < 512; ++iteration)
+        {
+            V a;
+            V b;
+            M left;
+            M right;
+            for (std::size_t row = 0; row < N; ++row)
+            {
+                a[row] = distribution(random);
+                b[row] = distribution(random);
+                for (std::size_t column = 0; column < N; ++column)
+                {
+                    left[row][column] = distribution(random);
+                    right[row][column] = distribution(random);
+                }
+            }
+
+            if constexpr (N == 3 || N == 4)
+            {
+                auto stable = left;
+                for (std::size_t row = 0; row < N; ++row)
+                {
+                    stable[row][row] += 16.0f;
+                }
+
+                const auto inverse = stable.Inverse();
+                Require((stable * inverse).NearlyEquals(M::Identity(), 2e-5f), "Inverse randomized residual.");
+                libe::Matrix<double, N, N> reference;
+                for (std::size_t row = 0; row < N; ++row)
+                {
+                    for (std::size_t column = 0; column < N; ++column)
+                    {
+                        reference[row][column] = stable[row][column];
+                    }
+                }
+
+                const double referenceDeterminant = reference.Determinant();
+                Require(std::abs(stable.Determinant() - referenceDeterminant) < std::abs(referenceDeterminant) * 1e-5,
+                    "Determinant independent double reference.");
+                const auto referenceInverse = reference.Inverse();
+                for (std::size_t row = 0; row < N; ++row)
+                {
+                    for (std::size_t column = 0; column < N; ++column)
+                    {
+                        Require(std::abs(inverse[row][column] - referenceInverse[row][column]) < 1e-5,
+                            "Inverse independent double reference.");
+                    }
+                }
+            }
+
+            const auto product = left * right;
+            const auto transformed = left.TransformVector(a);
+            const auto transpose = left.Transposed();
+            for (std::size_t row = 0; row < N; ++row)
+            {
+                double reference = 0;
+                for (std::size_t inner = 0; inner < N; ++inner)
+                {
+                    reference += double(a[inner]) * left[inner][row];
+                }
+
+                Require(std::abs(transformed[row] - reference) < 1e-4, "Matrix vector reference.");
+                for (std::size_t column = 0; column < N; ++column)
+                {
+                    reference = 0;
+                    for (std::size_t inner = 0; inner < N; ++inner)
+                    {
+                        reference += double(left[row][inner]) * right[inner][column];
+                    }
+
+                    Require(std::abs(product[row][column] - reference) < 1e-4, "Matrix product reference.");
+                    Require(transpose[row][column] == left[column][row], "Transpose reference.");
+                }
+            }
+
+            const auto normal = a.Normalized();
+            Require(std::abs(normal.Length() - 1.0f) < 1e-5f, "Normalization accuracy.");
+            left = left * right;
+            Require(left.NearlyEquals(product), "Matrix assignment aliasing.");
+            a += a;
+            a *= 0.5f;
+            Require((a + b - b).NearlyEquals(a), "Generic arithmetic.");
+        }
+    }
+
+    template<std::size_t N>
+    void CheckInverseEdges()
+    {
+        using M = libe::Matrix<float, N, N>;
+        auto singular = M::Identity();
+        singular[1] = singular[0];
+        RequireDomainError([&]
+        {
+            (void)singular.Inverse();
+        });
+        Require(std::abs(singular.Determinant()) < 1e-5f, "Duplicate-row determinant.");
+        for (std::size_t row = 0; row < N; ++row)
+        {
+            for (std::size_t column = 0; column < N; ++column)
+            {
+                auto invalid = M::Identity();
+                invalid[row][column] = std::numeric_limits<float>::infinity();
+                RequireDomainError([&]
+                {
+                    (void)invalid.Inverse();
+                });
+                RequireDomainError([&]
+                {
+                    (void)invalid.Determinant();
+                });
+                invalid[row][column] = std::numeric_limits<float>::quiet_NaN();
+                RequireDomainError([&]
+                {
+                    (void)invalid.Inverse();
+                });
+                RequireDomainError([&]
+                {
+                    (void)invalid.Determinant();
+                });
+            }
+        }
+
+        const std::array<float, 2> scales
+        {
+            1e-20f, 1e20f
+        };
+        for (float scale : scales)
+        {
+            auto extreme = M::Identity();
+            for (std::size_t row = 0; row < N; ++row)
+            {
+                extreme[row][row] = scale;
+            }
+
+            Require((extreme * extreme.Inverse()).NearlyEquals(M::Identity()), "Extreme inverse fallback.");
+        }
+
+        M hilbert;
+        for (std::size_t row = 0; row < N; ++row)
+        {
+            for (std::size_t column = 0; column < N; ++column)
+            {
+                hilbert[row][column] = 1.0f / float(row + column + 1);
+            }
+        }
+
+        Require((hilbert * hilbert.Inverse()).NearlyEquals(M::Identity(), 0.002f), "Ill-conditioned inverse residual.");
+    }
+
 }
 
 int main()
@@ -141,11 +320,31 @@ int main()
     static_assert(libe::Matrix<float, 2, 3>(1, 2, 3, 4, 5, 6).Transposed()[2][1] == 6);
     constexpr libe::Vector3F vector(1, 2, 3);
     static_assert(libe::Vector3F::Dot(vector, vector) == 14);
+    static_assert((vector * 2.0f + vector)[2] == 9);
+    static_assert(identity.Transposed()[3][3] == 1);
+    static_assert(identity.TransformVector(libe::Vector4F(1, 2, 3, 4))[3] == 4);
+    static_assert(sizeof(libe::Vector3F) == 12);
+    static_assert(sizeof(libe::Vector4F) == 16);
+    static_assert(sizeof(libe::Matrix3x3F) == 36);
+    static_assert(sizeof(libe::Matrix4x4F) == 64);
 
     try
     {
         CheckMath<float>();
         CheckMath<double>();
+        CheckMatrixAndVectorPaths<3>();
+        CheckMatrixAndVectorPaths<4>();
+        CheckMatrixAndVectorPaths<7>();
+        CheckInverseEdges<3>();
+        CheckInverseEdges<4>();
+        struct EmbeddedMath
+        {
+            float Prefix = 0;
+            libe::Matrix4x4F Value = libe::Matrix4x4F::Identity();
+        };
+        alignas(16) EmbeddedMath embedded;
+        Require(embedded.Value.Transposed().NearlyEquals(embedded.Value), "Naturally embedded matrix alignment.");
+        Require((embedded.Value * embedded.Value).NearlyEquals(embedded.Value), "Unaligned matrix multiplication.");
         libe::Actor actor;
         Require(actor.GetTransform().Position == libe::Vector3F(), "Default actor position.");
         Require(actor.GetTransform().Rotation == libe::QuaternionF::Identity(), "Default actor rotation.");

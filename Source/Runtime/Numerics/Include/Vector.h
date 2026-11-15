@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Detail/Simd.h>
+
 #include <array>
 #include <cmath>
 #include <concepts>
@@ -50,9 +52,16 @@ namespace libe
 
         constexpr Vector& operator+=(const Vector& other) noexcept
         {
-            for (std::size_t index = 0; index < N; ++index)
+            if constexpr (N == 3 || N == 4)
             {
-                Values[index] += other[index];
+                *this = *this + other;
+            }
+            else
+            {
+                for (std::size_t index = 0; index < N; ++index)
+                {
+                    Values[index] += other[index];
+                }
             }
 
             return *this;
@@ -60,9 +69,16 @@ namespace libe
 
         constexpr Vector& operator-=(const Vector& other) noexcept
         {
-            for (std::size_t index = 0; index < N; ++index)
+            if constexpr (N == 3 || N == 4)
             {
-                Values[index] -= other[index];
+                *this = *this - other;
+            }
+            else
+            {
+                for (std::size_t index = 0; index < N; ++index)
+                {
+                    Values[index] -= other[index];
+                }
             }
 
             return *this;
@@ -70,9 +86,16 @@ namespace libe
 
         constexpr Vector& operator*=(T scalar) noexcept
         {
-            for (T& value : Values)
+            if constexpr (N == 3 || N == 4)
             {
-                value *= scalar;
+                *this = *this * scalar;
+            }
+            else
+            {
+                for (T& value : Values)
+                {
+                    value *= scalar;
+                }
             }
 
             return *this;
@@ -85,9 +108,16 @@ namespace libe
                 throw std::domain_error("Cannot divide a vector by zero.");
             }
 
-            for (T& value : Values)
+            if constexpr (N == 3 || N == 4)
             {
-                value /= scalar;
+                *this = *this / scalar;
+            }
+            else
+            {
+                for (T& value : Values)
+                {
+                    value /= scalar;
+                }
             }
 
             return *this;
@@ -95,38 +125,98 @@ namespace libe
 
         friend constexpr Vector operator+(Vector left, const Vector& right) noexcept
         {
-            return left += right;
+            if constexpr (N == 3)
+            {
+                return Vector(left[0] + right[0], left[1] + right[1], left[2] + right[2]);
+            }
+            else if constexpr (N == 4)
+            {
+                return Vector(left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3]);
+            }
+            else
+            {
+                return left += right;
+            }
         }
 
         friend constexpr Vector operator-(Vector left, const Vector& right) noexcept
         {
-            return left -= right;
+            if constexpr (N == 3)
+            {
+                return Vector(left[0] - right[0], left[1] - right[1], left[2] - right[2]);
+            }
+            else if constexpr (N == 4)
+            {
+                return Vector(left[0] - right[0], left[1] - right[1], left[2] - right[2], left[3] - right[3]);
+            }
+            else
+            {
+                return left -= right;
+            }
         }
 
         friend constexpr Vector operator*(Vector vector, T scalar) noexcept
         {
-            return vector *= scalar;
+            if constexpr (N == 3)
+            {
+                return Vector(vector[0] * scalar, vector[1] * scalar, vector[2] * scalar);
+            }
+            else if constexpr (N == 4)
+            {
+                return Vector(vector[0] * scalar, vector[1] * scalar, vector[2] * scalar, vector[3] * scalar);
+            }
+            else
+            {
+                return vector *= scalar;
+            }
         }
 
         friend constexpr Vector operator*(T scalar, Vector vector) noexcept
         {
-            return vector *= scalar;
+            return vector * scalar;
         }
 
         // Component-wise multiplication, used for non-uniform scale.
         friend constexpr Vector operator*(Vector left, const Vector& right) noexcept
         {
-            for (std::size_t index = 0; index < N; ++index)
+            if constexpr (N == 3)
             {
-                left[index] *= right[index];
+                return Vector(left[0] * right[0], left[1] * right[1], left[2] * right[2]);
             }
+            else if constexpr (N == 4)
+            {
+                return Vector(left[0] * right[0], left[1] * right[1], left[2] * right[2], left[3] * right[3]);
+            }
+            else
+            {
+                for (std::size_t index = 0; index < N; ++index)
+                {
+                    left[index] *= right[index];
+                }
 
-            return left;
+                return left;
+            }
         }
 
         friend constexpr Vector operator/(Vector vector, T scalar)
         {
-            return vector /= scalar;
+            if (scalar == T(0))
+            {
+                throw std::domain_error("Cannot divide a vector by zero.");
+            }
+
+            if constexpr (N == 3)
+            {
+                return Vector(vector[0] / scalar, vector[1] / scalar, vector[2] / scalar);
+            }
+            else if constexpr (N == 4)
+            {
+                return Vector(vector[0] / scalar, vector[1] / scalar, vector[2] / scalar, vector[3] / scalar);
+            }
+            else
+            {
+                return vector /= scalar;
+            }
         }
 
         static constexpr T Dot(const Vector& left, const Vector& right) noexcept
@@ -155,6 +245,15 @@ namespace libe
 
         T Length() const noexcept
         {
+            if constexpr (N == 3 || N == 4)
+            {
+                const T squared = LengthSquared();
+                if (squared >= std::numeric_limits<T>::min() && squared <= std::numeric_limits<T>::max())
+                {
+                    return std::sqrt(squared);
+                }
+            }
+
             // hypot avoids overflow/underflow while accumulating the norm.
             T length = 0;
             for (T value : Values)
@@ -165,8 +264,18 @@ namespace libe
             return length;
         }
 
-        Vector Normalized() const
+        LIBE_NUMERICS_INLINE Vector Normalized() const
         {
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && (N == 3 || N == 4))
+            {
+                Vector result;
+                if (detail::Normalize<N>(Values.data(), result.Values.data()))
+                {
+                    return result;
+                }
+            }
+#endif
             const T length = Length();
             if (!(length > T(0)) || !std::isfinite(length))
             {

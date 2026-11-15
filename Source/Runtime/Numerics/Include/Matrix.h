@@ -15,6 +15,11 @@ namespace libe
 
         constexpr Matrix() noexcept = default;
 
+        explicit constexpr Matrix(const std::array<Vector<T, ColumnCount>, RowCount>& rows) noexcept
+            : Rows(rows)
+        {
+        }
+
         template<class... Elements>
             requires (sizeof...(Elements) == RowCount * ColumnCount && (std::convertible_to<Elements, T> && ...))
         explicit constexpr Matrix(Elements... elements) noexcept
@@ -55,8 +60,17 @@ namespace libe
             return result;
         }
 
-        constexpr Matrix<T, ColumnCount, RowCount> Transposed() const noexcept
+        LIBE_NUMERICS_INLINE constexpr Matrix<T, ColumnCount, RowCount> Transposed() const noexcept
         {
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && RowCount == ColumnCount && (RowCount == 3 || RowCount == 4))
+            {
+                if !consteval
+                {
+                    return Matrix(detail::TransposedRows<RowCount>(Rows));
+                }
+            }
+#endif
             Matrix<T, ColumnCount, RowCount> result;
             for (std::size_t row = 0; row < RowCount; ++row)
             {
@@ -73,6 +87,17 @@ namespace libe
         constexpr Matrix<T, RowCount, OtherColumns> operator*(const Matrix<T, ColumnCount, OtherColumns>& right) const noexcept
         {
             Matrix<T, RowCount, OtherColumns> result;
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && RowCount == ColumnCount && ColumnCount == OtherColumns &&
+                (RowCount == 3 || RowCount == 4))
+            {
+                if !consteval
+                {
+                    detail::Multiply<RowCount>(Rows, right.Rows, result.Rows);
+                    return result;
+                }
+            }
+#endif
             for (std::size_t row = 0; row < RowCount; ++row)
             {
                 for (std::size_t column = 0; column < OtherColumns; ++column)
@@ -90,6 +115,16 @@ namespace libe
         constexpr Vector<T, ColumnCount> TransformVector(const Vector<T, RowCount>& vector) const noexcept
         {
             Vector<T, ColumnCount> result;
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && RowCount == ColumnCount && (RowCount == 3 || RowCount == 4))
+            {
+                if !consteval
+                {
+                    detail::Transform<RowCount>(Rows, vector.Values.data(), result.Values.data());
+                    return result;
+                }
+            }
+#endif
             for (std::size_t column = 0; column < ColumnCount; ++column)
             {
                 for (std::size_t row = 0; row < RowCount; ++row)
@@ -114,7 +149,83 @@ namespace libe
             return true;
         }
 
-        Matrix Inverse() const requires (RowCount == ColumnCount)
+        LIBE_NUMERICS_INLINE Matrix Inverse() const requires (RowCount == ColumnCount)
+        {
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && (RowCount == 3 || RowCount == 4))
+            {
+                bool accepted;
+                const auto rows = detail::InverseRows<RowCount>(Rows, accepted);
+                if (accepted)
+                {
+                    return Matrix(rows);
+                }
+            }
+#endif
+            return InversePivoted();
+        }
+
+        LIBE_NUMERICS_INLINE T Determinant() const requires (RowCount == ColumnCount)
+        {
+#if LIBE_NUMERICS_SSE2
+            if constexpr (std::same_as<T, float> && (RowCount == 3 || RowCount == 4))
+            {
+                const T result = detail::Determinant<RowCount>(Rows);
+                if (!std::isfinite(result))
+                {
+                    ValidateFinite();
+                }
+
+                return result;
+            }
+            else
+#endif
+            {
+                return DeterminantPivoted();
+            }
+        }
+
+        static Matrix AffineTransformation(const Vector3<T>& position, const Vector3<T>& scale,
+            const Quaternion<T>& rotation) requires (RowCount == 4 && ColumnCount == 4)
+        {
+            const auto unit = rotation.Normalized();
+            const T x = unit.Imaginary[0];
+            const T y = unit.Imaginary[1];
+            const T z = unit.Imaginary[2];
+            const T w = unit.W;
+            const T xx = T(2) * x * x;
+            const T yy = T(2) * y * y;
+            const T zz = T(2) * z * z;
+            const T xy = T(2) * x * y;
+            const T xz = T(2) * x * z;
+            const T yz = T(2) * y * z;
+            const T wx = T(2) * w * x;
+            const T wy = T(2) * w * y;
+            const T wz = T(2) * w * z;
+            Matrix result(
+                (T(1) - yy - zz) * scale[0], (xy + wz) * scale[0], (xz - wy) * scale[0], T(0),
+                (xy - wz) * scale[1], (T(1) - xx - zz) * scale[1], (yz + wx) * scale[1], T(0),
+                (xz + wy) * scale[2], (yz - wx) * scale[2], (T(1) - xx - yy) * scale[2], T(0),
+                position[0], position[1], position[2], T(1));
+
+            return result;
+        }
+
+        // Affine point transform (w = 1). No perspective divide.
+        Vector3<T> TransformPoint(const Vector3<T>& point) const noexcept requires (RowCount == 4 && ColumnCount == 4)
+        {
+            const auto result = TransformVector(Vector4<T>(point[0], point[1], point[2], T(1)));
+            return Vector3<T>(result[0], result[1], result[2]);
+        }
+
+        Vector3<T> TransformDirection(const Vector3<T>& direction) const noexcept requires (RowCount == 4 && ColumnCount == 4)
+        {
+            const auto result = TransformVector(Vector4<T>(direction[0], direction[1], direction[2], T(0)));
+            return Vector3<T>(result[0], result[1], result[2]);
+        }
+
+    private:
+        Matrix InversePivoted() const requires (RowCount == ColumnCount)
         {
             ValidateFinite();
             Matrix work = *this;
@@ -147,7 +258,7 @@ namespace libe
             return result;
         }
 
-        T Determinant() const requires (RowCount == ColumnCount)
+        T DeterminantPivoted() const requires (RowCount == ColumnCount)
         {
             ValidateFinite();
             Matrix work = *this;
@@ -178,41 +289,6 @@ namespace libe
             return result;
         }
 
-        static Matrix AffineTransformation(const Vector3<T>& position, const Vector3<T>& scale,
-            const Quaternion<T>& rotation) requires (RowCount == 4 && ColumnCount == 4)
-        {
-            const auto unit = rotation.Normalized();
-            Matrix result = Identity();
-            for (std::size_t row = 0; row < 3; ++row)
-            {
-                Vector3<T> axis;
-                axis[row] = scale[row];
-                const auto rotated = unit.RotateVector(axis);
-                for (std::size_t column = 0; column < 3; ++column)
-                {
-                    result[row][column] = rotated[column];
-                }
-
-                result[3][row] = position[row];
-            }
-
-            return result;
-        }
-
-        // Affine point transform (w = 1). No perspective divide.
-        Vector3<T> TransformPoint(const Vector3<T>& point) const noexcept requires (RowCount == 4 && ColumnCount == 4)
-        {
-            const auto result = TransformVector(Vector4<T>(point[0], point[1], point[2], T(1)));
-            return Vector3<T>(result[0], result[1], result[2]);
-        }
-
-        Vector3<T> TransformDirection(const Vector3<T>& direction) const noexcept requires (RowCount == 4 && ColumnCount == 4)
-        {
-            const auto result = TransformVector(Vector4<T>(direction[0], direction[1], direction[2], T(0)));
-            return Vector3<T>(result[0], result[1], result[2]);
-        }
-
-    private:
         void ValidateFinite() const
         {
             for (const auto& row : Rows)

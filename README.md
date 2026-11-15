@@ -61,6 +61,7 @@ Visual Studio native Build/Rebuild/Clean delegate to BuildTool. The default solu
 | Path | Purpose |
 | --- | --- |
 | `Source/Runtime/Core/` | Common foundation and the native managed-object root |
+| `Source/Runtime/Numerics/` | Portable vector, quaternion, matrix and transform values |
 | `Source/Runtime/Platform/` | OS-neutral platform contracts |
 | `Source/Runtime/WindowsPlatform/`, `Source/Runtime/LinuxPlatform/` | Selected OS implementation |
 | `Source/Runtime/Rhi/` | Graphics API-neutral device lifetime and adapter information |
@@ -68,14 +69,14 @@ Visual Studio native Build/Rebuild/Clean delegate to BuildTool. The default solu
 | `Source/Runtime/Engine/` | Runtime initialization, tick, and shutdown |
 | `Source/Runtime/Launch/` | Shared native entry points, startup/engine loop, and exception boundary |
 | `Source/Editor/EditorEngine/` | Editor product configuration |
-| `Source/Tools/` | Authored C# tools and test projects |
+| `Source/Tools/` | C# and C++ development tools, and C# tool test projects |
 | `Build/` | Authored build definitions and configuration |
 | `Scripts/` | User-facing bootstrap, build, run, and validation scripts |
 | `Targets/` | Authored product definitions |
 | `ThirdParty/` | Dependency definitions, patches, licenses, and vendored source, when needed |
 | `Artifacts/` | Generated code/projects, intermediates, binaries, and packages |
 
-Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<ModuleId>/`. Tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`. Rule assemblies are emitted and loaded in memory. Bindings will be generated under `Artifacts/Generated/Bindings/`; they are not tracked. Module boundaries do not dictate the eventual DLL layout.
+Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<ModuleId>/`. Managed tools use `Artifacts/Bin/Tools/` and `Artifacts/Obj/Tools/`. Rule assemblies are emitted and loaded in memory. Bindings will be generated under `Artifacts/Generated/Bindings/`; they are not tracked. Module boundaries do not dictate the eventual DLL layout.
 
 ## Runtime Baseline
 
@@ -92,5 +93,12 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
 ```
 
 Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `Scripts/BuildEditor.ps1 -SmokeTest`.
+
+Actor and spatial-value contracts are in [Docs/Actor.md](Docs/Actor.md).
+For a reproducible Windows Release CPU comparison against SDK DirectXMath, run
+`./Scripts/BenchmarkNumerics.ps1 -Samples 11`; methodology and measured results
+are in [Docs/NumericsBenchmark.md](Docs/NumericsBenchmark.md). Add `-Specializations`
+for packed 3D-math experiments, or `-Extended` for inverse/determinant and other APIs.
+Production results and memory-layout decisions are in [Docs/NumericsOptimization.md](Docs/NumericsOptimization.md).
 
 BuildTool directly schedules native compilation, archiving, and linking, with compiler-reported header dependencies and content-based incremental builds. Shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).
