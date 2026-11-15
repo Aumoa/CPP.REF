@@ -159,11 +159,12 @@ namespace libe
             return PollEvents();
         }
 
-        pollfd descriptor =
+        pollfd descriptor
         {
+            .fd = ConnectionNumber(m_state->DisplayHandle),
+            .events = POLLIN,
+            .revents = 0,
         };
-        descriptor.fd = ConnectionNumber(m_state->DisplayHandle);
-        descriptor.events = POLLIN;
         int result;
         do
         {

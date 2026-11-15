@@ -96,137 +96,208 @@ namespace libe
                 },
             };
             static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
-            VkPipelineVertexInputStateCreateInfo vertexInput
+            const VkPipelineVertexInputStateCreateInfo vertexInput
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .vertexBindingDescriptionCount = 1,
+                .pVertexBindingDescriptions = &binding,
+                .vertexAttributeDescriptionCount = 2,
+                .pVertexAttributeDescriptions = attributes,
             };
-            vertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-            vertexInput.vertexBindingDescriptionCount = 1;
-            vertexInput.pVertexBindingDescriptions = &binding;
-            vertexInput.vertexAttributeDescriptionCount = 2;
-            vertexInput.pVertexAttributeDescriptions = attributes;
-            VkPipelineInputAssemblyStateCreateInfo assembly
+            const VkPipelineInputAssemblyStateCreateInfo assembly
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                .primitiveRestartEnable = 0,
             };
-            assembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-            assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-            VkPipelineViewportStateCreateInfo viewport
+            const VkPipelineViewportStateCreateInfo viewport
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .viewportCount = 1,
+                .pViewports = nullptr,
+                .scissorCount = 1,
+                .pScissors = nullptr,
             };
-            viewport.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-            viewport.viewportCount = 1;
-            viewport.scissorCount = 1;
-            VkPipelineRasterizationStateCreateInfo raster
+            const VkPipelineRasterizationStateCreateInfo raster
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .depthClampEnable = 0,
+                .rasterizerDiscardEnable = 0,
+                .polygonMode = VK_POLYGON_MODE_FILL,
+                .cullMode = VK_CULL_MODE_NONE,
+                .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+                .depthBiasEnable = 0,
+                .depthBiasConstantFactor = 0.0f,
+                .depthBiasClamp = 0.0f,
+                .depthBiasSlopeFactor = 0.0f,
+                .lineWidth = 1.0f,
             };
-            raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-            raster.polygonMode = VK_POLYGON_MODE_FILL;
-            raster.cullMode = VK_CULL_MODE_NONE;
-            raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-            raster.lineWidth = 1.0f;
-            VkPipelineMultisampleStateCreateInfo multisample
+            const VkPipelineMultisampleStateCreateInfo multisample
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+                .sampleShadingEnable = 0,
+                .minSampleShading = 0.0f,
+                .pSampleMask = nullptr,
+                .alphaToCoverageEnable = 0,
+                .alphaToOneEnable = 0,
             };
-            multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-            multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-            VkPipelineColorBlendAttachmentState attachment
+            const VkPipelineColorBlendAttachmentState attachment
             {
+                .blendEnable = 0,
+                .srcColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+                .dstColorBlendFactor = VK_BLEND_FACTOR_ZERO,
+                .colorBlendOp = VK_BLEND_OP_ADD,
+                .srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+                .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
+                .alphaBlendOp = VK_BLEND_OP_ADD,
+                .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
             };
-            attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-            VkPipelineColorBlendStateCreateInfo blend
+            const VkPipelineColorBlendStateCreateInfo blend
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .logicOpEnable = 0,
+                .logicOp = VK_LOGIC_OP_CLEAR,
+                .attachmentCount = 1,
+                .pAttachments = &attachment,
+                .blendConstants =
+                {
+                },
             };
-            blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-            blend.attachmentCount = 1;
-            blend.pAttachments = &attachment;
             const VkDynamicState dynamicStates[]
             {
                 VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
             };
-            VkPipelineDynamicStateCreateInfo dynamic
+            const VkPipelineDynamicStateCreateInfo dynamic
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .dynamicStateCount = 2,
+                .pDynamicStates = dynamicStates,
             };
-            dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-            dynamic.dynamicStateCount = 2;
-            dynamic.pDynamicStates = dynamicStates;
-            VkGraphicsPipelineCreateInfo desc
+            const VkGraphicsPipelineCreateInfo desc
             {
+                .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stageCount = 2,
+                .pStages = stages,
+                .pVertexInputState = &vertexInput,
+                .pInputAssemblyState = &assembly,
+                .pTessellationState = nullptr,
+                .pViewportState = &viewport,
+                .pRasterizationState = &raster,
+                .pMultisampleState = &multisample,
+                .pDepthStencilState = nullptr,
+                .pColorBlendState = &blend,
+                .pDynamicState = &dynamic,
+                .layout = Layout,
+                .renderPass = RenderPass,
+                .subpass = 0,
+                .basePipelineHandle = VK_NULL_HANDLE,
+                .basePipelineIndex = 0,
             };
-            desc.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-            desc.stageCount = 2;
-            desc.pStages = stages;
-            desc.pVertexInputState = &vertexInput;
-            desc.pInputAssemblyState = &assembly;
-            desc.pViewportState = &viewport;
-            desc.pRasterizationState = &raster;
-            desc.pMultisampleState = &multisample;
-            desc.pColorBlendState = &blend;
-            desc.pDynamicState = &dynamic;
-            desc.layout = Layout;
-            desc.renderPass = RenderPass;
             Check(vkCreateGraphicsPipelines(Device->Device, VK_NULL_HANDLE, 1, &desc, nullptr, &Pipeline),
                 "Create graphics pipeline");
         }
 
         void CreateAttachments(VkFormat format)
         {
-            VkAttachmentDescription attachment
+            const VkAttachmentDescription attachment
             {
+                .flags = 0,
+                .format = format,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             };
-            attachment.format = format;
-            attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-            attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-            attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-            attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            attachment.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             const VkAttachmentReference reference
             {
                 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
             };
-            VkSubpassDescription subpass
+            const VkSubpassDescription subpass
             {
+                .flags = 0,
+                .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+                .inputAttachmentCount = 0,
+                .pInputAttachments = nullptr,
+                .colorAttachmentCount = 1,
+                .pColorAttachments = &reference,
+                .pResolveAttachments = nullptr,
+                .pDepthStencilAttachment = nullptr,
+                .preserveAttachmentCount = 0,
+                .pPreserveAttachments = nullptr,
             };
-            subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-            subpass.colorAttachmentCount = 1;
-            subpass.pColorAttachments = &reference;
-            VkRenderPassCreateInfo pass
+            const VkRenderPassCreateInfo pass
             {
+                .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .attachmentCount = 1,
+                .pAttachments = &attachment,
+                .subpassCount = 1,
+                .pSubpasses = &subpass,
+                .dependencyCount = 0,
+                .pDependencies = nullptr,
             };
-            pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-            pass.attachmentCount = 1;
-            pass.pAttachments = &attachment;
-            pass.subpassCount = 1;
-            pass.pSubpasses = &subpass;
             Check(vkCreateRenderPass(Device->Device, &pass, nullptr, &RenderPass), "Create render pass");
             Views.reserve(Images.size());
             Framebuffers.reserve(Images.size());
             for (auto image : Images)
             {
-                VkImageViewCreateInfo viewDesc
+                const VkImageViewCreateInfo viewDesc
                 {
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                    .pNext = nullptr,
+                    .flags = 0,
+                    .image = image,
+                    .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                    .format = format,
+                    .components =
+                    {
+                    },
+                    .subresourceRange =
+                    {
+                        .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                        .baseMipLevel = 0,
+                        .levelCount = 1,
+                        .baseArrayLayer = 0,
+                        .layerCount = 1,
+                    },
                 };
-                viewDesc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-                viewDesc.image = image;
-                viewDesc.viewType = VK_IMAGE_VIEW_TYPE_2D;
-                viewDesc.format = format;
-                viewDesc.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                viewDesc.subresourceRange.levelCount = 1;
-                viewDesc.subresourceRange.layerCount = 1;
                 VkImageView view = VK_NULL_HANDLE;
                 Check(vkCreateImageView(Device->Device, &viewDesc, nullptr, &view), "Create swapchain view");
                 Views.push_back(view);
-                VkFramebufferCreateInfo frameDesc
+                const VkFramebufferCreateInfo frameDesc
                 {
+                    .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+                    .pNext = nullptr,
+                    .flags = 0,
+                    .renderPass = RenderPass,
+                    .attachmentCount = 1,
+                    .pAttachments = &view,
+                    .width = Extent.width,
+                    .height = Extent.height,
+                    .layers = 1,
                 };
-                frameDesc.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-                frameDesc.renderPass = RenderPass;
-                frameDesc.attachmentCount = 1;
-                frameDesc.pAttachments = &view;
-                frameDesc.width = Extent.width;
-                frameDesc.height = Extent.height;
-                frameDesc.layers = 1;
                 VkFramebuffer frame = VK_NULL_HANDLE;
                 Check(vkCreateFramebuffer(Device->Device, &frameDesc, nullptr, &frame), "Create framebuffer");
                 Framebuffers.push_back(frame);
@@ -360,22 +431,27 @@ namespace libe
 
             Check(vkDeviceWaitIdle(Device->Device), "Wait before swapchain recreation");
             DestroySwapchain();
-            VkSwapchainCreateInfoKHR desc
+            const VkSwapchainCreateInfoKHR desc
             {
+                .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .flags = 0,
+                .surface = Device->Surface,
+                .minImageCount = images,
+                .imageFormat = format.format,
+                .imageColorSpace = format.colorSpace,
+                .imageExtent = extent,
+                .imageArrayLayers = 1,
+                .imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+                .preTransform = capabilities.currentTransform,
+                .compositeAlpha = alpha,
+                .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+                .clipped = VK_TRUE,
+                .oldSwapchain = VK_NULL_HANDLE,
             };
-            desc.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-            desc.surface = Device->Surface;
-            desc.minImageCount = images;
-            desc.imageFormat = format.format;
-            desc.imageColorSpace = format.colorSpace;
-            desc.imageExtent = extent;
-            desc.imageArrayLayers = 1;
-            desc.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            desc.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            desc.preTransform = capabilities.currentTransform;
-            desc.compositeAlpha = alpha;
-            desc.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-            desc.clipped = VK_TRUE;
             Check(vkCreateSwapchainKHR(Device->Device, &desc, nullptr, &Swapchain), "vkCreateSwapchainKHR");
             do
             {
@@ -388,10 +464,12 @@ namespace libe
             Images.resize(count);
             Initialized.assign(count, false);
             Finished.assign(count, VK_NULL_HANDLE);
-            VkSemaphoreCreateInfo semaphore
+            const VkSemaphoreCreateInfo semaphore
             {
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
             };
-            semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
             for (auto& finished : Finished)
             {
                 Check(vkCreateSemaphore(Device->Device, &semaphore, nullptr, &finished), "Create per-image present semaphore");
@@ -418,31 +496,36 @@ namespace libe
 
         auto state = std::make_unique<State>();
         state->Device = device.m_state.get();
-        VkCommandPoolCreateInfo pool
+        const VkCommandPoolCreateInfo pool
         {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            .queueFamilyIndex = state->Device->GraphicsFamily,
         };
-        pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        pool.queueFamilyIndex = state->Device->GraphicsFamily;
         Check(vkCreateCommandPool(state->Device->Device, &pool, nullptr, &state->Pool), "vkCreateCommandPool");
-        VkCommandBufferAllocateInfo commands
+        const VkCommandBufferAllocateInfo commands
         {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .commandPool = state->Pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
         };
-        commands.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        commands.commandPool = state->Pool;
-        commands.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        commands.commandBufferCount = 1;
         Check(vkAllocateCommandBuffers(state->Device->Device, &commands, &state->Commands), "vkAllocateCommandBuffers");
-        VkSemaphoreCreateInfo semaphore
+        const VkSemaphoreCreateInfo semaphore
         {
+            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
         };
-        semaphore.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
         Check(vkCreateSemaphore(state->Device->Device, &semaphore, nullptr, &state->Acquired), "Create acquire semaphore");
-        VkFenceCreateInfo fence
+        const VkFenceCreateInfo fence
         {
+            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_FENCE_CREATE_SIGNALED_BIT,
         };
-        fence.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-        fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         Check(vkCreateFence(state->Device->Device, &fence, nullptr, &state->Fence), "vkCreateFence");
         m_state = std::move(state);
     }
@@ -459,13 +542,17 @@ namespace libe
         Check(vkDeviceWaitIdle(device), "Wait before graphics initialization");
         try
         {
-            VkBufferCreateInfo buffer
+            const VkBufferCreateInfo buffer
             {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .size = desc.Vertices.size_bytes(),
+                .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
             };
-            buffer.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-            buffer.size = desc.Vertices.size_bytes();
-            buffer.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-            buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
             Check(vkCreateBuffer(device, &buffer, nullptr, &state.VertexBuffer), "Create vertex buffer");
             VkMemoryRequirements requirements;
             vkGetBufferMemoryRequirements(device, state.VertexBuffer, &requirements);
@@ -488,12 +575,13 @@ namespace libe
                 throw std::runtime_error("No coherent host-visible vertex memory is available.");
             }
 
-            VkMemoryAllocateInfo allocation
+            const VkMemoryAllocateInfo allocation
             {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .pNext = nullptr,
+                .allocationSize = requirements.size,
+                .memoryTypeIndex = type,
             };
-            allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            allocation.allocationSize = requirements.size;
-            allocation.memoryTypeIndex = type;
             Check(vkAllocateMemory(device, &allocation, nullptr, &state.VertexMemory), "Allocate vertex memory");
             Check(vkBindBufferMemory(device, state.VertexBuffer, state.VertexMemory, 0), "Bind vertex memory");
             void* mapped = nullptr;
@@ -505,12 +593,14 @@ namespace libe
             {
                 std::vector<uint32_t> words(code.size_bytes() / sizeof(uint32_t));
                 std::memcpy(words.data(), code.data(), code.size_bytes());
-                VkShaderModuleCreateInfo info
+                const VkShaderModuleCreateInfo info
                 {
+                    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                    .pNext = nullptr,
+                    .flags = 0,
+                    .codeSize = code.size_bytes(),
+                    .pCode = words.data(),
                 };
-                info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-                info.codeSize = code.size_bytes();
-                info.pCode = words.data();
                 Check(vkCreateShaderModule(device, &info, nullptr, &shader), "Create shader module");
             };
             createShader(desc.VertexShader, state.VertexShader);
@@ -521,12 +611,16 @@ namespace libe
             {
                 VK_SHADER_STAGE_VERTEX_BIT, 0, 64,
             };
-            VkPipelineLayoutCreateInfo layout
+            const VkPipelineLayoutCreateInfo layout
             {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .setLayoutCount = 0,
+                .pSetLayouts = nullptr,
+                .pushConstantRangeCount = 1,
+                .pPushConstantRanges = &constants,
             };
-            layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-            layout.pushConstantRangeCount = 1;
-            layout.pPushConstantRanges = &constants;
             Check(vkCreatePipelineLayout(device, &layout, nullptr, &state.Layout), "Create pipeline layout");
             if (state.RenderPass != VK_NULL_HANDLE)
             {
@@ -583,41 +677,63 @@ namespace libe
             }
 
             Check(vkResetCommandBuffer(state.Commands, 0), "vkResetCommandBuffer");
-            VkCommandBufferBeginInfo begin
+            const VkCommandBufferBeginInfo begin
             {
+                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                .pNext = nullptr,
+                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+                .pInheritanceInfo = nullptr,
             };
-            begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             Check(vkBeginCommandBuffer(state.Commands, &begin), "vkBeginCommandBuffer");
             VkImageMemoryBarrier barrier
             {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                .oldLayout = state.Initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = state.Images[index],
+                .subresourceRange =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
             };
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.oldLayout = state.Initialized[index] ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_UNDEFINED;
-            barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            barrier.image = state.Images[index];
-            barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.layerCount = 1;
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            VkClearValue color
+            const VkClearValue color
             {
+                .color =
+                {
+                    .float32 =
+                    {
+                        clearColor[0], clearColor[1], clearColor[2], clearColor[3],
+                    },
+                },
             };
-            std::copy(clearColor.begin(), clearColor.end(), color.color.float32);
-            VkRenderPassBeginInfo render
+            const VkRenderPassBeginInfo render
             {
+                .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                .pNext = nullptr,
+                .renderPass = state.RenderPass,
+                .framebuffer = state.Framebuffers[index],
+                .renderArea =
+                {
+                    .offset =
+                    {
+                    },
+                    .extent = state.Extent,
+                },
+                .clearValueCount = 1,
+                .pClearValues = &color,
             };
-            render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-            render.renderPass = state.RenderPass;
-            render.framebuffer = state.Framebuffers[index];
-            render.renderArea.extent = state.Extent;
-            render.clearValueCount = 1;
-            render.pClearValues = &color;
             vkCmdBeginRenderPass(state.Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
             if (draw != nullptr)
             {
@@ -652,28 +768,31 @@ namespace libe
             Check(vkEndCommandBuffer(state.Commands), "vkEndCommandBuffer");
             Check(vkResetFences(device, 1, &state.Fence), "vkResetFences");
             const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            VkSubmitInfo submit
+            const VkSubmitInfo submit
             {
+                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                .pNext = nullptr,
+                .waitSemaphoreCount = 1,
+                .pWaitSemaphores = &state.Acquired,
+                .pWaitDstStageMask = &waitStage,
+                .commandBufferCount = 1,
+                .pCommandBuffers = &state.Commands,
+                .signalSemaphoreCount = 1,
+                .pSignalSemaphores = &state.Finished[index],
             };
-            submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-            submit.waitSemaphoreCount = 1;
-            submit.pWaitSemaphores = &state.Acquired;
-            submit.pWaitDstStageMask = &waitStage;
-            submit.commandBufferCount = 1;
-            submit.pCommandBuffers = &state.Commands;
-            submit.signalSemaphoreCount = 1;
-            submit.pSignalSemaphores = &state.Finished[index];
             Check(vkQueueSubmit(state.Device->GraphicsQueue, 1, &submit, state.Fence), "vkQueueSubmit");
             state.Initialized[index] = true;
-            VkPresentInfoKHR present
+            const VkPresentInfoKHR present
             {
+                .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+                .pNext = nullptr,
+                .waitSemaphoreCount = 1,
+                .pWaitSemaphores = &state.Finished[index],
+                .swapchainCount = 1,
+                .pSwapchains = &state.Swapchain,
+                .pImageIndices = &index,
+                .pResults = nullptr,
             };
-            present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-            present.waitSemaphoreCount = 1;
-            present.pWaitSemaphores = &state.Finished[index];
-            present.swapchainCount = 1;
-            present.pSwapchains = &state.Swapchain;
-            present.pImageIndices = &index;
             const auto result = vkQueuePresentKHR(state.Device->GraphicsQueue, &present);
             state.NeedsRecreate = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
             if (result == VK_ERROR_OUT_OF_DATE_KHR)

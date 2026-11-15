@@ -105,10 +105,10 @@ namespace libe
                 IID_PPV_ARGS(&state->Device)), "D3D12CreateDevice (WARP)");
         }
 
-        D3D12_COMMAND_QUEUE_DESC queueDesc
+        const D3D12_COMMAND_QUEUE_DESC queueDesc
         {
+            .Type = D3D12_COMMAND_LIST_TYPE_DIRECT,
         };
-        queueDesc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         Check(state->Device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&state->GraphicsQueue)), "CreateCommandQueue");
         DXGI_ADAPTER_DESC1 desc;
         Check(state->Adapter->GetDesc1(&desc), "GetDesc1");

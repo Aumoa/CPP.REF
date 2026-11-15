@@ -105,15 +105,15 @@ namespace libe
 
         const auto title = ToWide(desc.Title);
         const auto instance = GetModuleHandleW(nullptr);
-        WNDCLASSEXW windowClass =
+        const WNDCLASSEXW windowClass
         {
+            .cbSize = sizeof(windowClass),
+            .lpfnWndProc = State::WindowProcedure,
+            .hInstance = instance,
+            .hCursor = LoadCursorW(nullptr, IDC_ARROW),
+            .hbrBackground = nullptr,
+            .lpszClassName = kWindowClassName,
         };
-        windowClass.cbSize = sizeof(windowClass);
-        windowClass.lpfnWndProc = State::WindowProcedure;
-        windowClass.hInstance = instance;
-        windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        windowClass.hbrBackground = nullptr;
-        windowClass.lpszClassName = kWindowClassName;
         if (RegisterClassExW(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         {
             ThrowWindowsError("RegisterClassExW");

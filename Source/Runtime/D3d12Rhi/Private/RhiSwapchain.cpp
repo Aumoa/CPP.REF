@@ -121,16 +121,19 @@ namespace libe
 
             if (!Swapchain)
             {
-                DXGI_SWAP_CHAIN_DESC1 desc
+                const DXGI_SWAP_CHAIN_DESC1 desc
                 {
+                    .Width = width,
+                    .Height = height,
+                    .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+                    .SampleDesc =
+                    {
+                        .Count = 1,
+                    },
+                    .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                    .BufferCount = static_cast<UINT>(Buffers.size()),
+                    .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 };
-                desc.Width = width;
-                desc.Height = height;
-                desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-                desc.SampleDesc.Count = 1;
-                desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-                desc.BufferCount = static_cast<UINT>(Buffers.size());
-                desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
                 ComPtr<IDXGISwapChain1> swapchain;
                 const auto window = reinterpret_cast<HWND>(Device->Surface.WindowHandle);
                 Check(Device->Factory->CreateSwapChainForHwnd(Device->GraphicsQueue.Get(), window,
@@ -181,11 +184,11 @@ namespace libe
             throw std::runtime_error("Cannot create Direct3D 12 fence event.");
         }
 
-        D3D12_DESCRIPTOR_HEAP_DESC heap
+        const D3D12_DESCRIPTOR_HEAP_DESC heap
         {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            .NumDescriptors = static_cast<UINT>(state->Buffers.size()),
         };
-        heap.NumDescriptors = static_cast<UINT>(state->Buffers.size());
-        heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&state->RtvHeap)), "Create RTV heap");
         state->RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         m_state = std::move(state);
@@ -199,19 +202,22 @@ namespace libe
         }
 
         auto* native = m_state->Device->Device.Get();
-        D3D12_ROOT_PARAMETER parameter
+        const D3D12_ROOT_PARAMETER parameter
         {
+            .ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+            .Constants =
+            {
+                .ShaderRegister = 0,
+                .Num32BitValues = 16,
+            },
+            .ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX,
         };
-        parameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        parameter.Constants.Num32BitValues = 16;
-        parameter.Constants.ShaderRegister = 0;
-        parameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
-        D3D12_ROOT_SIGNATURE_DESC rootDesc
+        const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
+            .NumParameters = 1,
+            .pParameters = &parameter,
+            .Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
         };
-        rootDesc.NumParameters = 1;
-        rootDesc.pParameters = &parameter;
-        rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
         ComPtr<ID3DBlob> signature;
         ComPtr<ID3DBlob> errors;
         Check(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1,
@@ -229,50 +235,83 @@ namespace libe
             },
         };
         static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
-        D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
+        const D3D12_RENDER_TARGET_BLEND_DESC blend
         {
+            .SrcBlend = D3D12_BLEND_ONE,
+            .DestBlend = D3D12_BLEND_ZERO,
+            .BlendOp = D3D12_BLEND_OP_ADD,
+            .SrcBlendAlpha = D3D12_BLEND_ONE,
+            .DestBlendAlpha = D3D12_BLEND_ZERO,
+            .BlendOpAlpha = D3D12_BLEND_OP_ADD,
+            .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
-        pipelineDesc.pRootSignature = root.Get();
-        pipelineDesc.VS.pShaderBytecode = desc.VertexShader.data();
-        pipelineDesc.VS.BytecodeLength = desc.VertexShader.size_bytes();
-        pipelineDesc.PS.pShaderBytecode = desc.PixelShader.data();
-        pipelineDesc.PS.BytecodeLength = desc.PixelShader.size_bytes();
-        pipelineDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-        auto& blend = pipelineDesc.BlendState.RenderTarget[0];
-        blend.SrcBlend = D3D12_BLEND_ONE;
-        blend.DestBlend = D3D12_BLEND_ZERO;
-        blend.BlendOp = D3D12_BLEND_OP_ADD;
-        blend.SrcBlendAlpha = D3D12_BLEND_ONE;
-        blend.DestBlendAlpha = D3D12_BLEND_ZERO;
-        blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-        pipelineDesc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS;
-        pipelineDesc.SampleMask = UINT_MAX;
-        pipelineDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
-        pipelineDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
-        pipelineDesc.RasterizerState.DepthClipEnable = TRUE;
-        pipelineDesc.InputLayout.pInputElementDescs = elements;
-        pipelineDesc.InputLayout.NumElements = 2;
-        pipelineDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        pipelineDesc.NumRenderTargets = 1;
-        pipelineDesc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
-        pipelineDesc.SampleDesc.Count = 1;
+        const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
+        {
+            .pRootSignature = root.Get(),
+            .VS =
+            {
+                .pShaderBytecode = desc.VertexShader.data(),
+                .BytecodeLength = desc.VertexShader.size_bytes(),
+            },
+            .PS =
+            {
+                .pShaderBytecode = desc.PixelShader.data(),
+                .BytecodeLength = desc.PixelShader.size_bytes(),
+            },
+            .BlendState =
+            {
+                .RenderTarget =
+                {
+                    blend,
+                },
+            },
+            .SampleMask = UINT_MAX,
+            .RasterizerState =
+            {
+                .FillMode = D3D12_FILL_MODE_SOLID,
+                .CullMode = D3D12_CULL_MODE_NONE,
+                .DepthClipEnable = TRUE,
+            },
+            .DepthStencilState =
+            {
+                .DepthFunc = D3D12_COMPARISON_FUNC_LESS,
+            },
+            .InputLayout =
+            {
+                .pInputElementDescs = elements,
+                .NumElements = 2,
+            },
+            .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+            .NumRenderTargets = 1,
+            .RTVFormats =
+            {
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+            },
+            .SampleDesc =
+            {
+                .Count = 1,
+            },
+        };
         ComPtr<ID3D12PipelineState> pipeline;
         Check(native->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)), "Create graphics pipeline");
 
-        D3D12_HEAP_PROPERTIES heap
+        const D3D12_HEAP_PROPERTIES heap
         {
+            .Type = D3D12_HEAP_TYPE_UPLOAD,
         };
-        heap.Type = D3D12_HEAP_TYPE_UPLOAD;
-        D3D12_RESOURCE_DESC bufferDesc
+        const D3D12_RESOURCE_DESC bufferDesc
         {
+            .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+            .Width = desc.Vertices.size_bytes(),
+            .Height = 1,
+            .DepthOrArraySize = 1,
+            .MipLevels = 1,
+            .SampleDesc =
+            {
+                .Count = 1,
+            },
+            .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         };
-        bufferDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bufferDesc.Width = desc.Vertices.size_bytes();
-        bufferDesc.Height = 1;
-        bufferDesc.DepthOrArraySize = 1;
-        bufferDesc.MipLevels = 1;
-        bufferDesc.SampleDesc.Count = 1;
-        bufferDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         ComPtr<ID3D12Resource> buffer;
         Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
             D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
@@ -285,9 +324,12 @@ namespace libe
         std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
         buffer->Unmap(0, nullptr);
 
-        m_state->VertexView.BufferLocation = buffer->GetGPUVirtualAddress();
-        m_state->VertexView.SizeInBytes = static_cast<UINT>(desc.Vertices.size_bytes());
-        m_state->VertexView.StrideInBytes = sizeof(RhiVertex);
+        m_state->VertexView = D3D12_VERTEX_BUFFER_VIEW
+        {
+            .BufferLocation = buffer->GetGPUVirtualAddress(),
+            .SizeInBytes = static_cast<UINT>(desc.Vertices.size_bytes()),
+            .StrideInBytes = sizeof(RhiVertex),
+        };
         m_state->RootSignature = std::move(root);
         m_state->Pipeline = std::move(pipeline);
         m_state->VertexBuffer = std::move(buffer);
@@ -317,12 +359,15 @@ namespace libe
         const auto index = state.Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
         {
+            .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            .Transition =
+            {
+                .pResource = state.Buffers[index].Get(),
+                .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                .StateBefore = D3D12_RESOURCE_STATE_PRESENT,
+                .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
+            },
         };
-        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        barrier.Transition.pResource = state.Buffers[index].Get();
-        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
-        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
         state.Commands->ResourceBarrier(1, &barrier);
         auto target = state.RtvHeap->GetCPUDescriptorHandleForHeapStart();
         target.ptr += static_cast<SIZE_T>(index) * state.RtvStride;

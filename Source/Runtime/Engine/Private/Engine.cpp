@@ -78,12 +78,19 @@ namespace libe
         };
 
         // A non-identity transform exercises row-major scale and translation on the GPU.
-        TransformF transform;
-        transform.Scale = Vector3F(0.8f, 0.8f, 1.0f);
-        transform.Position = Vector3F(0.1f, 0.05f, 0.0f);
+        const TransformF transform
+        {
+            .Position = Vector3F(0.1f, 0.05f, 0.0f),
+            .Rotation = QuaternionF::Identity(),
+            .Scale = Vector3F(0.8f, 0.8f, 1.0f),
+        };
         const auto matrix = transform.GetMatrix();
         RhiDrawCommand draw
         {
+            .LocalToClip =
+            {
+            },
+            .VertexCount = 3,
         };
         for (std::size_t row = 0; row < 4; ++row)
         {
@@ -93,7 +100,6 @@ namespace libe
             }
         }
 
-        draw.VertexCount = 3;
         m_swapchain.DrawAndPresent(surface.Width, surface.Height, color, draw);
         return true;
     }

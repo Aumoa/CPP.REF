@@ -109,32 +109,40 @@ namespace libe
 #endif
         }
 
-        VkApplicationInfo application
+        const VkApplicationInfo application
         {
+            .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+            .pNext = nullptr,
+            .pApplicationName = "libeEngine",
+            .applicationVersion = 0,
+            .pEngineName = "libeEngine",
+            .engineVersion = 0,
+            .apiVersion = VK_API_VERSION_1_1,
         };
-        application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        application.pApplicationName = "libeEngine";
-        application.pEngineName = "libeEngine";
-        application.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo instanceDesc
+        const VkInstanceCreateInfo instanceDesc
         {
+            .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = flags,
+            .pApplicationInfo = &application,
+            .enabledLayerCount = 0,
+            .ppEnabledLayerNames = nullptr,
+            .enabledExtensionCount = static_cast<uint32_t>(instanceExtensions.size()),
+            .ppEnabledExtensionNames = instanceExtensions.data(),
         };
-        instanceDesc.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        instanceDesc.pApplicationInfo = &application;
-        instanceDesc.flags = flags;
-        instanceDesc.enabledExtensionCount = static_cast<uint32_t>(instanceExtensions.size());
-        instanceDesc.ppEnabledExtensionNames = instanceExtensions.data();
         auto state = std::make_unique<State>();
         Check(vkCreateInstance(&instanceDesc, nullptr, &state->Instance), "vkCreateInstance");
 #if defined(VK_USE_PLATFORM_XLIB_KHR)
         if (surface.System == WindowSystem::Xlib)
         {
-            VkXlibSurfaceCreateInfoKHR desc
+            const VkXlibSurfaceCreateInfoKHR desc
             {
+                .sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .flags = 0,
+                .dpy = static_cast<Display*>(surface.DisplayHandle),
+                .window = static_cast<Window>(surface.WindowHandle),
             };
-            desc.sType = VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR;
-            desc.dpy = static_cast<Display*>(surface.DisplayHandle);
-            desc.window = static_cast<Window>(surface.WindowHandle);
             Check(vkCreateXlibSurfaceKHR(state->Instance, &desc, nullptr, &state->Surface), "vkCreateXlibSurfaceKHR");
         }
 #endif
@@ -226,21 +234,28 @@ namespace libe
         }
 
         const float priority = 1.0f;
-        VkDeviceQueueCreateInfo queueDesc
+        const VkDeviceQueueCreateInfo queueDesc
         {
+            .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .queueFamilyIndex = state->GraphicsFamily,
+            .queueCount = 1,
+            .pQueuePriorities = &priority,
         };
-        queueDesc.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queueDesc.queueFamilyIndex = state->GraphicsFamily;
-        queueDesc.queueCount = 1;
-        queueDesc.pQueuePriorities = &priority;
-        VkDeviceCreateInfo deviceDesc
+        const VkDeviceCreateInfo deviceDesc
         {
+            .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &queueDesc,
+            .enabledLayerCount = 0,
+            .ppEnabledLayerNames = nullptr,
+            .enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size()),
+            .ppEnabledExtensionNames = enabledExtensions.data(),
+            .pEnabledFeatures = nullptr,
         };
-        deviceDesc.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        deviceDesc.queueCreateInfoCount = 1;
-        deviceDesc.pQueueCreateInfos = &queueDesc;
-        deviceDesc.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
-        deviceDesc.ppEnabledExtensionNames = enabledExtensions.data();
         Check(vkCreateDevice(state->PhysicalDevice, &deviceDesc, nullptr, &state->Device), "vkCreateDevice");
         vkGetDeviceQueue(state->Device, state->GraphicsFamily, 0, &state->GraphicsQueue);
         m_info = RhiDeviceInfo
