@@ -1,0 +1,21 @@
+#pragma once
+
+#include <KeyboardState.h>
+#include <MovementComponent.h>
+
+namespace libe
+{
+    // Keyboard-controlled free camera. -Z is forward and +Y is up.
+    class DebugCameraMovementComponent final : public MovementComponent
+    {
+    public:
+        void SetInput(const KeyboardState& keyboard) noexcept;
+        void Tick(float deltaTime) override;
+
+    private:
+        Vector3F m_direction;
+        float m_yawInput = 0.0f;
+        float m_pitchInput = 0.0f;
+        float m_pitchRadians = 0.0f;
+    };
+}

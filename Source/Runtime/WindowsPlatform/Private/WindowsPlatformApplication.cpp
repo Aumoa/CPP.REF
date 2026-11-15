@@ -44,6 +44,7 @@ namespace libe
     {
         HWND WindowHandle = nullptr;
         bool IsClosing = false;
+        KeyboardState Keyboard;
 
         ~State() noexcept
         {
@@ -64,6 +65,51 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_KILLFOCUS)
+                {
+                    state->Keyboard.Clear();
+                }
+                else if (message == WM_KEYDOWN || message == WM_KEYUP ||
+                    message == WM_SYSKEYDOWN || message == WM_SYSKEYUP)
+                {
+                    Key key = Key::Count;
+                    switch (wParam)
+                    {
+                    case 'W':
+                        key = Key::W;
+                        break;
+                    case 'A':
+                        key = Key::A;
+                        break;
+                    case 'S':
+                        key = Key::S;
+                        break;
+                    case 'D':
+                        key = Key::D;
+                        break;
+                    case 'Q':
+                        key = Key::Q;
+                        break;
+                    case 'E':
+                        key = Key::E;
+                        break;
+                    case VK_LEFT:
+                        key = Key::Left;
+                        break;
+                    case VK_RIGHT:
+                        key = Key::Right;
+                        break;
+                    case VK_UP:
+                        key = Key::Up;
+                        break;
+                    case VK_DOWN:
+                        key = Key::Down;
+                        break;
+                    }
+
+                    state->Keyboard.SetDown(key, message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
+                }
+
                 if (message == WM_ERASEBKGND)
                 {
                     return 1;
@@ -170,6 +216,16 @@ namespace libe
             .Width = visible ? static_cast<uint32_t>(rectangle.right - rectangle.left) : 0,
             .Height = visible ? static_cast<uint32_t>(rectangle.bottom - rectangle.top) : 0,
         };
+    }
+
+    const KeyboardState& PlatformApplication::GetKeyboardState() const
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("No window exists.");
+        }
+
+        return m_state->Keyboard;
     }
 
     bool PlatformApplication::PollEvents()

@@ -2,6 +2,8 @@
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
 #include <cerrno>
 #include <poll.h>
 #include <limits>
@@ -18,6 +20,7 @@ namespace libe
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
+        KeyboardState Keyboard;
 
         ~State() noexcept
         {
@@ -72,7 +75,10 @@ namespace libe
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
-        XSelectInput(state->DisplayHandle, state->WindowHandle, StructureNotifyMask | ExposureMask);
+        Bool detectableRepeat = False;
+        XkbSetDetectableAutoRepeat(state->DisplayHandle, True, &detectableRepeat);
+        XSelectInput(state->DisplayHandle, state->WindowHandle,
+            StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask);
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
         const Atom name = XInternAtom(state->DisplayHandle, "_NET_WM_NAME", False);
@@ -116,6 +122,16 @@ namespace libe
         };
     }
 
+    const KeyboardState& PlatformApplication::GetKeyboardState() const
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("No window exists.");
+        }
+
+        return m_state->Keyboard;
+    }
+
     bool PlatformApplication::PollEvents()
     {
         if (!m_state || m_state->IsClosing)
@@ -132,7 +148,69 @@ namespace libe
                 continue;
             }
 
-            if (event.type == ClientMessage && event.xclient.message_type == m_state->Protocols &&
+            if (event.type == FocusOut)
+            {
+                m_state->Keyboard.Clear();
+            }
+            else if (event.type == KeyPress || event.type == KeyRelease)
+            {
+                // Older X servers synthesize a release/press pair for key repeat.
+                if (event.type == KeyRelease && XPending(m_state->DisplayHandle) > 0)
+                {
+                    XEvent next;
+                    XPeekEvent(m_state->DisplayHandle, &next);
+                    if (next.type == KeyPress && next.xkey.window == event.xkey.window &&
+                        next.xkey.keycode == event.xkey.keycode && next.xkey.time == event.xkey.time)
+                    {
+                        continue;
+                    }
+                }
+
+                const auto symbol = XLookupKeysym(&event.xkey, 0);
+                Key key = Key::Count;
+                switch (symbol)
+                {
+                case XK_w:
+                case XK_W:
+                    key = Key::W;
+                    break;
+                case XK_a:
+                case XK_A:
+                    key = Key::A;
+                    break;
+                case XK_s:
+                case XK_S:
+                    key = Key::S;
+                    break;
+                case XK_d:
+                case XK_D:
+                    key = Key::D;
+                    break;
+                case XK_q:
+                case XK_Q:
+                    key = Key::Q;
+                    break;
+                case XK_e:
+                case XK_E:
+                    key = Key::E;
+                    break;
+                case XK_Left:
+                    key = Key::Left;
+                    break;
+                case XK_Right:
+                    key = Key::Right;
+                    break;
+                case XK_Up:
+                    key = Key::Up;
+                    break;
+                case XK_Down:
+                    key = Key::Down;
+                    break;
+                }
+
+                m_state->Keyboard.SetDown(key, event.type == KeyPress);
+            }
+            else if (event.type == ClientMessage && event.xclient.message_type == m_state->Protocols &&
                 event.xclient.format == 32 && static_cast<Atom>(event.xclient.data.l[0]) == m_state->DeleteWindow)
             {
                 m_state->IsClosing = true;

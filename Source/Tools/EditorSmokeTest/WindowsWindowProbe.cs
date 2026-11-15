@@ -107,6 +107,14 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
+    public override void SetMovementKey(bool down)
+    {
+        if (!PostMessageW(window, down ? 0x0100u : 0x0101u, (nuint)'D', 0))
+        {
+            throw new InvalidOperationException("Posting movement key failed.");
+        }
+    }
+
     public override void Close()
     {
         if (!PostMessageW(window, 0x0010, 0, 0))

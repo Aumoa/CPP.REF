@@ -141,6 +141,20 @@ internal static class Program
 
             await CaptureFrame("restored");
 
+            var beforeMovement = probe.Capture();
+            probe.SetMovementKey(true);
+            await Task.Delay(350);
+            probe.SetMovementKey(false);
+            await Task.Delay(300);
+            var afterMovement = probe.Capture();
+            if (beforeMovement.Width != afterMovement.Width || beforeMovement.Height != afterMovement.Height ||
+                beforeMovement.Pixels.Zip(afterMovement.Pixels).Count(pair => Math.Abs(pair.First - pair.Second) > 20) < 3000)
+            {
+                throw new InvalidOperationException("Camera movement did not visibly change the presented frame.");
+            }
+
+            afterMovement.Save(Path.Combine(captures, "camera-moved.png"));
+
             // An empty editor should block on events rather than occupy a CPU core.
             await Task.Delay(200);
             var cpu = process.TotalProcessorTime;
@@ -172,7 +186,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle and swapchain pixels, resize x3, suspend/restore, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -200,6 +214,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract WindowCapture Capture();
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
+    public abstract void SetMovementKey(bool down);
     public abstract void Close();
     public virtual void Dispose()
     {

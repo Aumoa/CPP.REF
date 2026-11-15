@@ -1,5 +1,6 @@
 #include <Engine.h>
 #include <CameraComponent.h>
+#include <DebugCameraMovementComponent.h>
 #include <TriangleVertex.h>
 #include <TrianglePixel.h>
 #include <chrono>
@@ -70,6 +71,7 @@ namespace libe
                 .Projection = CameraProjection::Perspective,
                 .VerticalFovRadians = std::numbers::pi_v<float> / 2.0f,
             });
+            m_cameraMovement = cameraActor->AddComponent<DebugCameraMovementComponent>();
             m_frameTimer.Reset();
             m_waitForEvents = false;
         }
@@ -79,6 +81,7 @@ namespace libe
             m_triangleActor = ActorHandle();
             m_cameraActor = ActorHandle();
             m_cameraComponent = ComponentHandle();
+            m_cameraMovement = ComponentHandle();
             m_swapchain.Shutdown();
             m_graphicsDevice.Shutdown();
             m_application.CloseWindow();
@@ -100,6 +103,14 @@ namespace libe
         }
 
         const float deltaTime = m_frameTimer.Advance();
+        auto* inputActor = m_scene.FindActor(m_cameraActor);
+        auto* movement = inputActor == nullptr ? nullptr
+            : inputActor->FindComponent<DebugCameraMovementComponent>(m_cameraMovement);
+        if (movement != nullptr)
+        {
+            movement->SetInput(m_application.GetKeyboardState());
+        }
+
         m_scene.Tick(deltaTime);
         m_waitForEvents = true;
         const auto surface = m_application.GetWindowSurface();
@@ -179,6 +190,7 @@ namespace libe
         m_triangleActor = ActorHandle();
         m_cameraActor = ActorHandle();
         m_cameraComponent = ComponentHandle();
+        m_cameraMovement = ComponentHandle();
         m_swapchain.Shutdown();
         m_graphicsDevice.Shutdown();
         m_application.CloseWindow();

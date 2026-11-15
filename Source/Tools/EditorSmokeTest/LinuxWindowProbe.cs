@@ -146,6 +146,25 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
+    public override void SetMovementKey(bool down)
+    {
+        var message = new KeyEvent
+        {
+            Type = down ? 2 : 3,
+            Display = display,
+            Window = window,
+            Root = XDefaultRootWindow(display),
+            KeyCode = XKeysymToKeycode(display, (nuint)'d'),
+            SameScreen = 1,
+        };
+        if (message.KeyCode == 0 || XSendKeyEvent(display, window, false, down ? 1 : 2, ref message) == 0)
+        {
+            throw new InvalidOperationException("Sending movement key failed.");
+        }
+
+        XSync(display, false);
+    }
+
     public override void Close()
     {
         var message = new ClientMessage
@@ -180,6 +199,17 @@ internal sealed class LinuxWindowProbe : WindowProbe
         [FieldOffset(40)] public nuint MessageType;
         [FieldOffset(48)] public int Format;
         [FieldOffset(56)] public nint Data0;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 192)]
+    private struct KeyEvent
+    {
+        [FieldOffset(0)] public int Type;
+        [FieldOffset(24)] public nint Display;
+        [FieldOffset(32)] public nuint Window;
+        [FieldOffset(40)] public nuint Root;
+        [FieldOffset(84)] public uint KeyCode;
+        [FieldOffset(88)] public int SameScreen;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -237,6 +267,10 @@ internal sealed class LinuxWindowProbe : WindowProbe
     private static extern int XResizeWindow(nint display, nuint window, uint width, uint height);
     [DllImport(X11)]
     private static extern int XSendEvent(nint display, nuint window, bool propagate, nint mask, ref ClientMessage message);
+    [DllImport(X11, EntryPoint = "XSendEvent")]
+    private static extern int XSendKeyEvent(nint display, nuint window, bool propagate, nint mask, ref KeyEvent message);
+    [DllImport(X11)]
+    private static extern byte XKeysymToKeycode(nint display, nuint keysym);
     [DllImport(X11)]
     private static extern int XSync(nint display, bool discard);
     [DllImport(X11)]

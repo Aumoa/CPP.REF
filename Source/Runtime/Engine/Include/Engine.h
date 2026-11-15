@@ -25,6 +25,7 @@ namespace libe
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;
         ComponentHandle m_cameraComponent;
+        ComponentHandle m_cameraMovement;
         FrameTimer m_frameTimer;
         bool m_waitForEvents = false;
     };
