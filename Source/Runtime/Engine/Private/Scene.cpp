@@ -1,6 +1,7 @@
 #include <Scene.h>
 
 #include <atomic>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -52,6 +53,7 @@ namespace libe
         uint32_t FirstPending = kInvalidIndex;
         bool IsFlushing = false;
         bool IsClosing = false;
+        bool IsTicking = false;
 
         void MarkForDestroy(uint32_t index) noexcept
         {
@@ -168,6 +170,93 @@ namespace libe
         if (m_state->IterationDepth == 0)
         {
             FlushPending();
+        }
+    }
+
+    bool Scene::HasTickableObjects() const
+    {
+        bool enabled = false;
+        ForEachActor([&](const Actor& actor)
+        {
+            enabled |= actor.IsTickEnabled();
+            actor.ForEachComponent([&](const Component& component)
+            {
+                enabled |= component.IsTickEnabled();
+            });
+        });
+        return enabled;
+    }
+
+    void Scene::Tick(float deltaTime)
+    {
+        if (!std::isfinite(deltaTime) || deltaTime < 0.0f)
+        {
+            throw std::invalid_argument("Tick delta time must be finite and nonnegative.");
+        }
+
+        if (m_state->IsTicking)
+        {
+            throw std::logic_error("A Scene cannot tick recursively.");
+        }
+
+        const IterationScope iteration(*this);
+        struct TickScope final
+        {
+            explicit TickScope(bool& ticking) noexcept : Ticking(ticking)
+            {
+                Ticking = true;
+            }
+
+            ~TickScope() noexcept
+            {
+                Ticking = false;
+            }
+
+            bool& Ticking;
+        };
+        const TickScope tickScope(m_state->IsTicking);
+
+        struct TickEntry final
+        {
+            ActorHandle Handle;
+            std::vector<ComponentHandle> Components;
+        };
+        std::vector<TickEntry> entries;
+        for (const auto handle : SnapshotActors())
+        {
+            auto* actor = FindActor(handle);
+            entries.push_back(TickEntry
+            {
+                handle, actor->SnapshotComponents(),
+            });
+        }
+
+        for (const auto& entry : entries)
+        {
+            auto* actor = FindActor(entry.Handle);
+            if (actor == nullptr)
+            {
+                continue;
+            }
+
+            const Actor::ComponentScope scope(*actor);
+            if (!scope.IsActive())
+            {
+                continue;
+            }
+
+            if (actor->IsTickEnabled())
+            {
+                actor->Tick(deltaTime);
+            }
+
+            for (const auto handle : entry.Components)
+            {
+                if (auto* component = actor->FindComponent(handle); component != nullptr && component->IsTickEnabled())
+                {
+                    component->Tick(deltaTime);
+                }
+            }
         }
     }
 

@@ -11,7 +11,7 @@
 
 namespace libe
 {
-    // Single-threaded native owner. No serialization, hierarchy or lifecycle callbacks yet.
+    // Single-threaded native owner. No serialization or hierarchy yet.
     class Scene final : public Object
     {
         struct State;
@@ -51,6 +51,9 @@ namespace libe
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
         bool DestroyActor(ActorHandle handle) noexcept;
         void Clear() noexcept;
+
+        void Tick(float deltaTime);
+        bool HasTickableObjects() const;
 
         template<class Visitor>
             requires std::invocable<Visitor&, Actor&>

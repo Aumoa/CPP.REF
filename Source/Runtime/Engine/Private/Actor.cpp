@@ -67,6 +67,21 @@ namespace libe
         PrepareForDestroy();
     }
 
+    void Actor::Tick(float deltaTime)
+    {
+        (void)deltaTime;
+    }
+
+    bool Actor::IsTickEnabled() const noexcept
+    {
+        return m_isTickEnabled;
+    }
+
+    void Actor::SetTickEnabled(bool enabled) noexcept
+    {
+        m_isTickEnabled = enabled;
+    }
+
     Scene* Actor::GetScene() noexcept
     {
         return m_scene;

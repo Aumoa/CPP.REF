@@ -2,6 +2,8 @@
 #include <CameraComponent.h>
 #include <TriangleVertex.h>
 #include <TrianglePixel.h>
+#include <chrono>
+#include <thread>
 
 namespace libe
 {
@@ -68,6 +70,7 @@ namespace libe
                 .Projection = CameraProjection::Perspective,
                 .VerticalFovRadians = std::numbers::pi_v<float> / 2.0f,
             });
+            m_frameTimer.Reset();
             m_waitForEvents = false;
         }
         catch (...)
@@ -85,17 +88,29 @@ namespace libe
 
     bool Engine::Tick()
     {
-        // A static editor redraws only on window events, including exposure and restore.
-        if (!(m_waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents()))
+        const bool waitForEvents = m_waitForEvents && !m_scene.HasTickableObjects();
+        if (!(waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents()))
         {
             return false;
         }
 
+        if (waitForEvents)
+        {
+            m_frameTimer.Reset();
+        }
+
+        const float deltaTime = m_frameTimer.Advance();
+        m_scene.Tick(deltaTime);
         m_waitForEvents = true;
         const auto surface = m_application.GetWindowSurface();
 
         if (surface.Width == 0 || surface.Height == 0)
         {
+            if (m_scene.HasTickableObjects())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+
             return true;
         }
 
@@ -146,6 +161,16 @@ namespace libe
 
         m_swapchain.DrawAndPresent(surface.Width, surface.Height, color, draw);
         return true;
+    }
+
+    Scene& Engine::GetScene() noexcept
+    {
+        return m_scene;
+    }
+
+    const Scene& Engine::GetScene() const noexcept
+    {
+        return m_scene;
     }
 
     void Engine::Shutdown() noexcept

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <FrameTimer.h>
 #include <PlatformApplication.h>
 #include <Scene.h>
 #include <RhiDevice.h>
@@ -12,6 +13,8 @@ namespace libe
     public:
         void Initialize(const WindowDesc& desc);
         bool Tick();
+        Scene& GetScene() noexcept;
+        const Scene& GetScene() const noexcept;
         void Shutdown() noexcept;
 
     private:
@@ -22,6 +25,7 @@ namespace libe
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;
         ComponentHandle m_cameraComponent;
+        FrameTimer m_frameTimer;
         bool m_waitForEvents = false;
     };
 }

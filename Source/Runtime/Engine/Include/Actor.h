@@ -28,6 +28,11 @@ namespace libe
         Actor() noexcept;
         ~Actor() noexcept override;
 
+        // Tick is disabled by default and receives elapsed seconds.
+        virtual void Tick(float deltaTime);
+        bool IsTickEnabled() const noexcept;
+        void SetTickEnabled(bool enabled) noexcept;
+
         Scene* GetScene() noexcept;
         const Scene* GetScene() const noexcept;
         ActorHandle GetHandle() const noexcept;
@@ -128,6 +133,7 @@ namespace libe
         }
 
     private:
+        bool m_isTickEnabled = false;
         friend class Scene;
         class ComponentScope final
         {
