@@ -1,6 +1,9 @@
 #include <PlatformApplication.h>
 
 #include <Windows.h>
+#include <windowsx.h>
+#include <exception>
+#include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
@@ -10,6 +13,89 @@ namespace libe
     namespace
     {
         constexpr wchar_t kWindowClassName[] = L"LibeEngineWindow";
+
+        Key TranslateKey(WPARAM key, LPARAM flags) noexcept
+        {
+            if (key >= 'A' && key <= 'Z')
+            {
+                return static_cast<Key>(static_cast<int>(Key::A) + key - 'A');
+            }
+
+            if (key >= '0' && key <= '9')
+            {
+                return static_cast<Key>(static_cast<int>(Key::Digit0) + key - '0');
+            }
+
+            if (key >= VK_F1 && key <= VK_F12)
+            {
+                return static_cast<Key>(static_cast<int>(Key::F1) + key - VK_F1);
+            }
+
+            switch (key)
+            {
+            case VK_OEM_MINUS:
+                return Key::Minus;
+            case VK_OEM_PLUS:
+                return Key::Equals;
+            case VK_OEM_4:
+                return Key::LeftBracket;
+            case VK_OEM_6:
+                return Key::RightBracket;
+            case VK_OEM_5:
+                return Key::Backslash;
+            case VK_OEM_1:
+                return Key::Semicolon;
+            case VK_OEM_7:
+                return Key::Apostrophe;
+            case VK_OEM_COMMA:
+                return Key::Comma;
+            case VK_OEM_PERIOD:
+                return Key::Period;
+            case VK_OEM_2:
+                return Key::Slash;
+            case VK_OEM_3:
+                return Key::Grave;
+            case VK_LEFT:
+                return Key::Left;
+            case VK_RIGHT:
+                return Key::Right;
+            case VK_UP:
+                return Key::Up;
+            case VK_DOWN:
+                return Key::Down;
+            case VK_SPACE:
+                return Key::Space;
+            case VK_RETURN:
+                return Key::Enter;
+            case VK_ESCAPE:
+                return Key::Escape;
+            case VK_TAB:
+                return Key::Tab;
+            case VK_BACK:
+                return Key::Backspace;
+            case VK_DELETE:
+                return Key::Delete;
+            case VK_HOME:
+                return Key::Home;
+            case VK_END:
+                return Key::End;
+            case VK_PRIOR:
+                return Key::PageUp;
+            case VK_NEXT:
+                return Key::PageDown;
+            case VK_INSERT:
+                return Key::Insert;
+            case VK_SHIFT:
+                return MapVirtualKeyW((flags >> 16) & 0xff, MAPVK_VSC_TO_VK_EX) == VK_RSHIFT
+                    ? Key::RightShift : Key::LeftShift;
+            case VK_CONTROL:
+                return (flags & (static_cast<LPARAM>(1) << 24)) != 0 ? Key::RightControl : Key::LeftControl;
+            case VK_MENU:
+                return (flags & (static_cast<LPARAM>(1) << 24)) != 0 ? Key::RightAlt : Key::LeftAlt;
+            default:
+                return Key::Count;
+            }
+        }
 
         [[noreturn]] void ThrowWindowsError(const char* operation)
         {
@@ -44,7 +130,25 @@ namespace libe
     {
         HWND WindowHandle = nullptr;
         bool IsClosing = false;
-        KeyboardState Keyboard;
+        std::vector<PlatformEvent> Events;
+        std::exception_ptr EventError;
+        char16_t HighSurrogate = 0;
+        std::array<bool, static_cast<std::size_t>(MouseButton::Count)> MouseButtons =
+        {
+        };
+
+        template<class Event>
+        void Push(Event event) noexcept
+        {
+            try
+            {
+                Events.emplace_back(event);
+            }
+            catch (...)
+            {
+                EventError = std::current_exception();
+            }
+        }
 
         ~State() noexcept
         {
@@ -65,49 +169,143 @@ namespace libe
 
             if (state != nullptr)
             {
-                if (message == WM_KILLFOCUS)
+                if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
                 {
-                    state->Keyboard.Clear();
+                    state->HighSurrogate = 0;
+                    state->Push(FocusEvent
+                    {
+                        message == WM_SETFOCUS,
+                    });
+                    if (message == WM_KILLFOCUS)
+                    {
+                        state->MouseButtons.fill(false);
+                        if (GetCapture() == window)
+                        {
+                            ReleaseCapture();
+                        }
+                    }
                 }
                 else if (message == WM_KEYDOWN || message == WM_KEYUP ||
                     message == WM_SYSKEYDOWN || message == WM_SYSKEYUP)
                 {
-                    Key key = Key::Count;
-                    switch (wParam)
+                    const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+                    const Key key = TranslateKey(wParam, lParam);
+                    if (key != Key::Count)
                     {
-                    case 'W':
-                        key = Key::W;
-                        break;
-                    case 'A':
-                        key = Key::A;
-                        break;
-                    case 'S':
-                        key = Key::S;
-                        break;
-                    case 'D':
-                        key = Key::D;
-                        break;
-                    case 'Q':
-                        key = Key::Q;
-                        break;
-                    case 'E':
-                        key = Key::E;
-                        break;
-                    case VK_LEFT:
-                        key = Key::Left;
-                        break;
-                    case VK_RIGHT:
-                        key = Key::Right;
-                        break;
-                    case VK_UP:
-                        key = Key::Up;
-                        break;
-                    case VK_DOWN:
-                        key = Key::Down;
-                        break;
+                        state->Push(KeyEvent
+                        {
+                            key, down, down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                        });
+                    }
+                }
+                else if (message == WM_CHAR)
+                {
+                    const auto value = static_cast<char16_t>(wParam);
+                    if (value >= 0xd800 && value <= 0xdbff)
+                    {
+                        state->HighSurrogate = value;
+                    }
+                    else if (value >= 0xdc00 && value <= 0xdfff)
+                    {
+                        if (state->HighSurrogate != 0)
+                        {
+                            const char32_t codePoint = 0x10000 + ((state->HighSurrogate - 0xd800) << 10) + (value - 0xdc00);
+                            state->Push(TextInputEvent
+                            {
+                                codePoint,
+                            });
+                        }
+
+                        state->HighSurrogate = 0;
+                    }
+                    else
+                    {
+                        state->HighSurrogate = 0;
+                        if (value >= 0x20 && value != 0x7f)
+                        {
+                            state->Push(TextInputEvent
+                            {
+                                value,
+                            });
+                        }
+                    }
+                }
+                else if (message == WM_MOUSEMOVE)
+                {
+                    state->Push(MouseMoveEvent
+                    {
+                        GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+                    });
+                }
+                else if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ||
+                    message == WM_RBUTTONDOWN || message == WM_RBUTTONUP ||
+                    message == WM_MBUTTONDOWN || message == WM_MBUTTONUP ||
+                    message == WM_XBUTTONDOWN || message == WM_XBUTTONUP)
+                {
+                    const bool down = message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN ||
+                        message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN;
+                    MouseButton button = MouseButton::Middle;
+                    if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP)
+                    {
+                        button = MouseButton::Left;
+                    }
+                    else if (message == WM_RBUTTONDOWN || message == WM_RBUTTONUP)
+                    {
+                        button = MouseButton::Right;
+                    }
+                    else if (message == WM_XBUTTONDOWN || message == WM_XBUTTONUP)
+                    {
+                        button = GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? MouseButton::X1 : MouseButton::X2;
                     }
 
-                    state->Keyboard.SetDown(key, message == WM_KEYDOWN || message == WM_SYSKEYDOWN);
+                    state->MouseButtons[static_cast<std::size_t>(button)] = down;
+                    if (down)
+                    {
+                        SetCapture(window);
+                    }
+
+                    state->Push(MouseButtonEvent
+                    {
+                        button, down,
+                    });
+                    if (!down && GetCapture() == window &&
+                        std::none_of(state->MouseButtons.begin(), state->MouseButtons.end(), [](bool value)
+                        {
+                            return value;
+                        }))
+                    {
+                        ReleaseCapture();
+                    }
+                }
+                else if (message == WM_CAPTURECHANGED)
+                {
+                    for (std::size_t index = 0; index < state->MouseButtons.size(); ++index)
+                    {
+                        if (state->MouseButtons[index])
+                        {
+                            state->MouseButtons[index] = false;
+                            state->Push(MouseButtonEvent
+                            {
+                                static_cast<MouseButton>(index), false,
+                            });
+                        }
+                    }
+                }
+                else if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL)
+                {
+                    const float amount = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
+                    state->Push(MouseWheelEvent
+                    {
+                        message == WM_MOUSEHWHEEL ? amount : 0.0f,
+                        message == WM_MOUSEWHEEL ? amount : 0.0f,
+                    });
+                }
+                else if (message == WM_SIZE)
+                {
+                    state->Push(WindowResizeEvent
+                    {
+                        LOWORD(lParam), HIWORD(lParam),
+                    });
                 }
 
                 if (message == WM_ERASEBKGND)
@@ -117,12 +315,18 @@ namespace libe
 
                 if (message == WM_CLOSE)
                 {
+                    state->Push(WindowCloseEvent());
                     state->IsClosing = true;
                     return 0;
                 }
 
                 if (message == WM_NCDESTROY)
                 {
+                    if (!state->IsClosing)
+                    {
+                        state->Push(WindowCloseEvent());
+                    }
+
                     state->WindowHandle = nullptr;
                     state->IsClosing = true;
                     SetWindowLongPtrW(window, GWLP_USERDATA, 0);
@@ -218,14 +422,21 @@ namespace libe
         };
     }
 
-    const KeyboardState& PlatformApplication::GetKeyboardState() const
+    std::vector<PlatformEvent> PlatformApplication::TakeEvents()
     {
         if (!m_state)
         {
             throw std::logic_error("No window exists.");
         }
 
-        return m_state->Keyboard;
+        if (m_state->EventError)
+        {
+            std::rethrow_exception(m_state->EventError);
+        }
+
+        std::vector<PlatformEvent> result;
+        result.swap(m_state->Events);
+        return result;
     }
 
     bool PlatformApplication::PollEvents()
@@ -242,12 +453,18 @@ namespace libe
         {
             if (message.message == WM_QUIT)
             {
+                m_state->Push(WindowCloseEvent());
                 m_state->IsClosing = true;
                 break;
             }
 
             TranslateMessage(&message);
             DispatchMessageW(&message);
+        }
+
+        if (m_state->EventError)
+        {
+            std::rethrow_exception(m_state->EventError);
         }
 
         return !m_state->IsClosing;
@@ -258,6 +475,11 @@ namespace libe
         if (!m_state || m_state->IsClosing)
         {
             return false;
+        }
+
+        if (!m_state->Events.empty())
+        {
+            return PollEvents();
         }
 
         MSG pending;

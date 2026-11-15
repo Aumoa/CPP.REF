@@ -1,10 +1,14 @@
 #pragma once
 
 #include <FrameTimer.h>
+#include <InputRouter.h>
 #include <PlatformApplication.h>
 #include <Scene.h>
 #include <RhiDevice.h>
 #include <RhiSwapchain.h>
+#include <functional>
+#include <span>
+#include <vector>
 
 namespace libe
 {
@@ -15,6 +19,11 @@ namespace libe
         bool Tick();
         Scene& GetScene() noexcept;
         const Scene& GetScene() const noexcept;
+        // Called after the event batch is applied and before gameplay input is routed.
+        using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;
+        void SetInputHandler(InputHandler handler);
+        const InputState& GetInputState() const noexcept;
+        const RoutedInput& GetRoutedInput() const noexcept;
         void Shutdown() noexcept;
 
     private:
@@ -27,6 +36,10 @@ namespace libe
         ComponentHandle m_cameraComponent;
         ComponentHandle m_cameraMovement;
         FrameTimer m_frameTimer;
+        InputState m_inputState;
+        InputRouter m_inputRouter;
+        RoutedInput m_routedInput;
+        InputHandler m_inputHandler;
         bool m_waitForEvents = false;
     };
 }

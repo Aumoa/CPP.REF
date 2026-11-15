@@ -1,9 +1,10 @@
 #pragma once
 
-#include <KeyboardState.h>
+#include <PlatformEvent.h>
 #include <WindowDesc.h>
 #include <WindowSurface.h>
 #include <memory>
+#include <vector>
 
 namespace libe
 {
@@ -23,7 +24,7 @@ namespace libe
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
         WindowSurface GetWindowSurface() const;
-        const KeyboardState& GetKeyboardState() const;
+        std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();
         bool WaitForEvents();
 

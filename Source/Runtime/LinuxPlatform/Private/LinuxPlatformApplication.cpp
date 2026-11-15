@@ -4,6 +4,8 @@
 #include <X11/Xlib.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
+#include <X11/Xutil.h>
+#include <string>
 #include <cerrno>
 #include <poll.h>
 #include <limits>
@@ -13,6 +15,155 @@
 
 namespace libe
 {
+    namespace
+    {
+        Key TranslateKey(KeySym symbol) noexcept
+        {
+            if (symbol >= XK_a && symbol <= XK_z)
+            {
+                return static_cast<Key>(static_cast<int>(Key::A) + symbol - XK_a);
+            }
+
+            if (symbol >= XK_A && symbol <= XK_Z)
+            {
+                return static_cast<Key>(static_cast<int>(Key::A) + symbol - XK_A);
+            }
+
+            if (symbol >= XK_0 && symbol <= XK_9)
+            {
+                return static_cast<Key>(static_cast<int>(Key::Digit0) + symbol - XK_0);
+            }
+
+            if (symbol >= XK_F1 && symbol <= XK_F12)
+            {
+                return static_cast<Key>(static_cast<int>(Key::F1) + symbol - XK_F1);
+            }
+
+            switch (symbol)
+            {
+            case XK_minus:
+                return Key::Minus;
+            case XK_equal:
+                return Key::Equals;
+            case XK_bracketleft:
+                return Key::LeftBracket;
+            case XK_bracketright:
+                return Key::RightBracket;
+            case XK_backslash:
+                return Key::Backslash;
+            case XK_semicolon:
+                return Key::Semicolon;
+            case XK_apostrophe:
+                return Key::Apostrophe;
+            case XK_comma:
+                return Key::Comma;
+            case XK_period:
+                return Key::Period;
+            case XK_slash:
+                return Key::Slash;
+            case XK_grave:
+                return Key::Grave;
+            case XK_Left:
+                return Key::Left;
+            case XK_Right:
+                return Key::Right;
+            case XK_Up:
+                return Key::Up;
+            case XK_Down:
+                return Key::Down;
+            case XK_space:
+                return Key::Space;
+            case XK_Return:
+                return Key::Enter;
+            case XK_Escape:
+                return Key::Escape;
+            case XK_Tab:
+                return Key::Tab;
+            case XK_BackSpace:
+                return Key::Backspace;
+            case XK_Delete:
+                return Key::Delete;
+            case XK_Home:
+                return Key::Home;
+            case XK_End:
+                return Key::End;
+            case XK_Page_Up:
+                return Key::PageUp;
+            case XK_Page_Down:
+                return Key::PageDown;
+            case XK_Insert:
+                return Key::Insert;
+            case XK_Shift_L:
+                return Key::LeftShift;
+            case XK_Shift_R:
+                return Key::RightShift;
+            case XK_Control_L:
+                return Key::LeftControl;
+            case XK_Control_R:
+                return Key::RightControl;
+            case XK_Alt_L:
+                return Key::LeftAlt;
+            case XK_Alt_R:
+                return Key::RightAlt;
+            default:
+                return Key::Count;
+            }
+        }
+
+        void AppendUtf8(std::vector<PlatformEvent>& events, const char* text, int length)
+        {
+            for (int index = 0; index < length;)
+            {
+                const auto first = static_cast<unsigned char>(text[index++]);
+                char32_t value = first;
+                int remaining = 0;
+                if ((first & 0xe0) == 0xc0)
+                {
+                    value = first & 0x1f;
+                    remaining = 1;
+                }
+                else if ((first & 0xf0) == 0xe0)
+                {
+                    value = first & 0x0f;
+                    remaining = 2;
+                }
+                else if ((first & 0xf8) == 0xf0)
+                {
+                    value = first & 0x07;
+                    remaining = 3;
+                }
+                else if (first >= 0x80)
+                {
+                    continue;
+                }
+
+                if (index + remaining > length)
+                {
+                    break;
+                }
+
+                const int count = remaining;
+                bool valid = true;
+                while (remaining-- > 0)
+                {
+                    const auto next = static_cast<unsigned char>(text[index++]);
+                    valid &= (next & 0xc0) == 0x80;
+                    value = (value << 6) | (next & 0x3f);
+                }
+
+                if (valid && value >= 0x20 && value != 0x7f && value <= 0x10ffff &&
+                    !(value >= 0xd800 && value <= 0xdfff) &&
+                    (count == 0 || value >= (count == 1 ? 0x80 : count == 2 ? 0x800 : 0x10000)))
+                {
+                    events.emplace_back(TextInputEvent
+                    {
+                        value,
+                    });
+                }
+            }
+        }
+    }
+
     struct PlatformApplication::State
     {
         Display* DisplayHandle = nullptr;
@@ -20,12 +171,25 @@ namespace libe
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
+        std::vector<PlatformEvent> Events;
         KeyboardState Keyboard;
+        XIM InputMethod = nullptr;
+        XIC InputContext = nullptr;
 
         ~State() noexcept
         {
             if (DisplayHandle != nullptr)
             {
+                if (InputContext != nullptr)
+                {
+                    XDestroyIC(InputContext);
+                }
+
+                if (InputMethod != nullptr)
+                {
+                    XCloseIM(InputMethod);
+                }
+
                 if (WindowHandle != 0)
                 {
                     XDestroyWindow(DisplayHandle, WindowHandle);
@@ -75,10 +239,20 @@ namespace libe
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
+        XSetLocaleModifiers("");
+        state->InputMethod = XOpenIM(state->DisplayHandle, nullptr, nullptr, nullptr);
+        if (state->InputMethod != nullptr)
+        {
+            state->InputContext = XCreateIC(state->InputMethod,
+                XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                XNClientWindow, state->WindowHandle, XNFocusWindow, state->WindowHandle, nullptr);
+        }
+
         Bool detectableRepeat = False;
         XkbSetDetectableAutoRepeat(state->DisplayHandle, True, &detectableRepeat);
         XSelectInput(state->DisplayHandle, state->WindowHandle,
-            StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask);
+            StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
+            PointerMotionMask | ButtonPressMask | ButtonReleaseMask);
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
         const Atom name = XInternAtom(state->DisplayHandle, "_NET_WM_NAME", False);
@@ -122,14 +296,16 @@ namespace libe
         };
     }
 
-    const KeyboardState& PlatformApplication::GetKeyboardState() const
+    std::vector<PlatformEvent> PlatformApplication::TakeEvents()
     {
         if (!m_state)
         {
             throw std::logic_error("No window exists.");
         }
 
-        return m_state->Keyboard;
+        std::vector<PlatformEvent> result;
+        result.swap(m_state->Events);
+        return result;
     }
 
     bool PlatformApplication::PollEvents()
@@ -148,13 +324,32 @@ namespace libe
                 continue;
             }
 
-            if (event.type == FocusOut)
+            if (event.type == FocusIn || event.type == FocusOut)
             {
-                m_state->Keyboard.Clear();
+                const bool focused = event.type == FocusIn;
+                m_state->Events.emplace_back(FocusEvent
+                {
+                    focused,
+                });
+                if (!focused)
+                {
+                    m_state->Keyboard.Clear();
+                }
+
+                if (m_state->InputContext != nullptr)
+                {
+                    if (focused)
+                    {
+                        XSetICFocus(m_state->InputContext);
+                    }
+                    else
+                    {
+                        XUnsetICFocus(m_state->InputContext);
+                    }
+                }
             }
             else if (event.type == KeyPress || event.type == KeyRelease)
             {
-                // Older X servers synthesize a release/press pair for key repeat.
                 if (event.type == KeyRelease && XPending(m_state->DisplayHandle) > 0)
                 {
                     XEvent next;
@@ -166,57 +361,123 @@ namespace libe
                     }
                 }
 
-                const auto symbol = XLookupKeysym(&event.xkey, 0);
-                Key key = Key::Count;
-                switch (symbol)
+                const bool down = event.type == KeyPress;
+                const Key key = TranslateKey(XLookupKeysym(&event.xkey, 0));
+                if (key != Key::Count)
                 {
-                case XK_w:
-                case XK_W:
-                    key = Key::W;
-                    break;
-                case XK_a:
-                case XK_A:
-                    key = Key::A;
-                    break;
-                case XK_s:
-                case XK_S:
-                    key = Key::S;
-                    break;
-                case XK_d:
-                case XK_D:
-                    key = Key::D;
-                    break;
-                case XK_q:
-                case XK_Q:
-                    key = Key::Q;
-                    break;
-                case XK_e:
-                case XK_E:
-                    key = Key::E;
-                    break;
-                case XK_Left:
-                    key = Key::Left;
-                    break;
-                case XK_Right:
-                    key = Key::Right;
-                    break;
-                case XK_Up:
-                    key = Key::Up;
-                    break;
-                case XK_Down:
-                    key = Key::Down;
-                    break;
+                    const bool repeat = down && m_state->Keyboard.IsDown(key);
+                    m_state->Keyboard.SetDown(key, down);
+                    m_state->Events.emplace_back(KeyEvent
+                    {
+                        key, down, repeat,
+                    });
                 }
 
-                m_state->Keyboard.SetDown(key, event.type == KeyPress);
+                if (down && !XFilterEvent(&event, m_state->WindowHandle))
+                {
+                    if (m_state->InputContext != nullptr)
+                    {
+                        char buffer[128];
+                        Status status;
+                        KeySym symbol;
+                        int length = Xutf8LookupString(m_state->InputContext, &event.xkey,
+                            buffer, sizeof(buffer), &symbol, &status);
+                        if (status == XBufferOverflow)
+                        {
+                            std::string text(static_cast<std::size_t>(length), '\0');
+                            length = Xutf8LookupString(m_state->InputContext, &event.xkey,
+                                text.data(), length, &symbol, &status);
+                            if (status == XLookupChars || status == XLookupBoth)
+                            {
+                                AppendUtf8(m_state->Events, text.data(), length);
+                            }
+                        }
+                        else if (status == XLookupChars || status == XLookupBoth)
+                        {
+                            AppendUtf8(m_state->Events, buffer, length);
+                        }
+                    }
+                    else
+                    {
+                        char buffer[32];
+                        const int length = XLookupString(&event.xkey, buffer, sizeof(buffer), nullptr, nullptr);
+                        AppendUtf8(m_state->Events, buffer, length);
+                    }
+                }
+            }
+            else if (event.type == MotionNotify)
+            {
+                m_state->Events.emplace_back(MouseMoveEvent
+                {
+                    event.xmotion.x, event.xmotion.y,
+                });
+            }
+            else if (event.type == ButtonPress || event.type == ButtonRelease)
+            {
+                const bool down = event.type == ButtonPress;
+                if (event.xbutton.button >= 4 && event.xbutton.button <= 7)
+                {
+                    if (down)
+                    {
+                        const auto button = event.xbutton.button;
+                        m_state->Events.emplace_back(MouseWheelEvent
+                        {
+                            button == 6 ? -1.0f : button == 7 ? 1.0f : 0.0f,
+                            button == 4 ? 1.0f : button == 5 ? -1.0f : 0.0f,
+                        });
+                    }
+                }
+                else
+                {
+                    MouseButton button = MouseButton::Count;
+                    switch (event.xbutton.button)
+                    {
+                    case 1:
+                        button = MouseButton::Left;
+                        break;
+                    case 2:
+                        button = MouseButton::Middle;
+                        break;
+                    case 3:
+                        button = MouseButton::Right;
+                        break;
+                    case 8:
+                        button = MouseButton::X1;
+                        break;
+                    case 9:
+                        button = MouseButton::X2;
+                        break;
+                    }
+
+                    if (button != MouseButton::Count)
+                    {
+                        m_state->Events.emplace_back(MouseButtonEvent
+                        {
+                            button, down,
+                        });
+                    }
+                }
+            }
+            else if (event.type == ConfigureNotify)
+            {
+                m_state->Events.emplace_back(WindowResizeEvent
+                {
+                    static_cast<uint32_t>(event.xconfigure.width), static_cast<uint32_t>(event.xconfigure.height),
+                });
             }
             else if (event.type == ClientMessage && event.xclient.message_type == m_state->Protocols &&
                 event.xclient.format == 32 && static_cast<Atom>(event.xclient.data.l[0]) == m_state->DeleteWindow)
             {
+                m_state->Events.emplace_back(WindowCloseEvent());
                 m_state->IsClosing = true;
             }
             else if (event.type == DestroyNotify)
             {
+                if (!m_state->IsClosing)
+                {
+                    m_state->Events.emplace_back(WindowCloseEvent());
+                }
+
                 m_state->WindowHandle = 0;
                 m_state->IsClosing = true;
             }

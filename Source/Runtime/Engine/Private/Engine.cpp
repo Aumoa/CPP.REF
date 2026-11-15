@@ -92,7 +92,13 @@ namespace libe
     bool Engine::Tick()
     {
         const bool waitForEvents = m_waitForEvents && !m_scene.HasTickableObjects();
-        if (!(waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents()))
+        const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
+        const auto events = m_application.TakeEvents();
+        m_inputState.BeginFrame();
+        m_inputState.Apply(events);
+        const InputCapture capture = m_inputHandler ? m_inputHandler(events, m_inputState) : InputCapture();
+        m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        if (!isOpen)
         {
             return false;
         }
@@ -108,7 +114,7 @@ namespace libe
             : inputActor->FindComponent<DebugCameraMovementComponent>(m_cameraMovement);
         if (movement != nullptr)
         {
-            movement->SetInput(m_application.GetKeyboardState());
+            movement->SetInput(m_routedInput.Keyboard);
         }
 
         m_scene.Tick(deltaTime);
@@ -184,6 +190,21 @@ namespace libe
         return m_scene;
     }
 
+    void Engine::SetInputHandler(InputHandler handler)
+    {
+        m_inputHandler = std::move(handler);
+    }
+
+    const InputState& Engine::GetInputState() const noexcept
+    {
+        return m_inputState;
+    }
+
+    const RoutedInput& Engine::GetRoutedInput() const noexcept
+    {
+        return m_routedInput;
+    }
+
     void Engine::Shutdown() noexcept
     {
         m_scene.Clear();
@@ -194,5 +215,9 @@ namespace libe
         m_swapchain.Shutdown();
         m_graphicsDevice.Shutdown();
         m_application.CloseWindow();
+        m_inputState = InputState();
+        m_inputRouter = InputRouter();
+        m_routedInput = RoutedInput();
+        m_inputHandler = nullptr;
     }
 }

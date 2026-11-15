@@ -20,10 +20,10 @@ orientation. The movement is not collision-aware and there is no mouse-look yet.
 The component enables its Tick while nonzero input is present and disables it
 when input stops, allowing the editor to return to the existing event wait.
 
-The bootstrap `KeyboardState` only models these logical keys, not text input,
-key bindings or a general input system. Win32 and X11 update it from window
-messages, clear it on focus loss, and handle key repeat as held input. Input and
-Scene processing remain main-thread-only.
+The camera receives a routed `KeyboardState` derived from platform events.
+GUI input capture can suppress camera input, and focus loss clears held keys.
+See [Input.md](Input.md) for event, text and mouse support and current limits.
+Input and Scene processing remain main-thread-only.
 
 `MovementTests.cpp` checks movement units, diagonal normalization, yaw, idle
 state, and detached use. EditorSmokeTest also sends a movement key to the actual
