@@ -1,4 +1,4 @@
-# Production graphics math optimization
+# Numerics benchmarks and graphics math optimization
 
 The requested stop condition was met for every measured workload on the tested
 Windows x64 machine: **all median libe/DirectXMath time ratios were below 2.0**
@@ -6,6 +6,19 @@ in both final data sets. The largest ratio was 1.87 for rotating a unit input:
 libe still normalizes it automatically, while that DirectXMath case trusts it.
 With both sides normalizing, the rotation ratio was 0.99-1.02. No physical-limit
 claim was needed to stop this optimization pass.
+
+## Report maintenance and tracked files
+
+This is the single current report for benchmark usage, methodology, production
+results and optimization decisions. The tables below describe the measured
+implementation, not the initial unoptimized baseline. Previous measurements and
+prototype reports remain available in Git history.
+
+Track the benchmark source, module/target definitions, execution script and this
+summary report. Keep per-run CSVs, assembly dumps, binaries and other generated
+outputs under ignored `Artifacts/`; they are local evidence, not required inputs
+to reproduce the benchmark. When updating results, record the date, environment,
+commands, scope and validation together, and replace superseded result tables.
 
 ## Constraints and implementation
 
@@ -68,12 +81,32 @@ products, transpose, inverse and determinant at a protected boundary.
 
 ## Reproduction and measurement scope
 
+Run from PowerShell 7 on Windows with the .NET SDK for BuildTool bootstrap,
+Visual Studio C++ tools and Windows SDK. The script builds the authored
+`NumericsBenchmark` target through BuildTool in Release. DirectXMath is the
+header-only CPU library supplied by the SDK; no GPU or Direct3D device is needed,
+and production Numerics has no DirectXMath dependency.
+
 ```powershell
 ./Scripts/BenchmarkNumerics.ps1 -Count 16384 -Samples 11 -Seed 1729
 ./Scripts/BenchmarkNumerics.ps1 -Extended -Count 16384 -Samples 11 -Seed 1729
 ./Scripts/BenchmarkNumerics.ps1 -Specializations -Count 16384 -Samples 11 -Seed 1729 -Disassemble
 # Repeat the three modes with -Count 4096 -Seed 2026.
 ```
+
+The default mode compares the original API workloads; `-Extended` adds lengths,
+float4 normalization, quaternion product, affine construction and inverse/
+determinant. `-Specializations` compares production, fixed-expression, explicit
+SSE2 and DirectXMath kernels with packed storage. `-Extended` and
+`-Specializations` are mutually exclusive. `-Samples` must be odd (3-101).
+
+CSV output and optional `-Disassemble` dumps are saved under
+`Artifacts/Benchmarks/Numerics/`. CSV lines beginning with `#` contain metadata,
+validation and checksum output. Actual compiler arguments are recorded in
+`Artifacts/Projects/NumericsBenchmark/Windows/x64/Release/compile_commands.json`.
+The script preserves the root editing solution. To inspect the benchmark in
+Visual Studio, generate target `NumericsBenchmark`; regenerate `EditorEngine`
+to restore the editor solution.
 
 2026-11-15, Intel Core i9-14900K, CPU affinity mask 0x1, MSVC 19.52.37032/toolset
 14.52.37025, Windows SDK DirectXMath 3.20, x64 SSE/SSE2. BuildTool Release `/O2`,
@@ -90,8 +123,8 @@ well-conditioned; 3x3 uses the upper-left block. SDK 3x3 operations load packed
 XMFLOAT3X3 into XMMATRIX and store the relevant 3x3 result. Affine construction
 normalizes on both sides. The packed mode additionally uses signed inputs,
 scalar dot-result arrays and independent double references checked after every
-sample. See NumericsBenchmark.md and NumericsSpecializations.md for the other
-kernel/storage details. Larger active data sets and generated-code context explain
+sample. The mode-specific methods below describe the other kernel/storage
+details. Larger active data sets and generated-code context explain
 why the original and packed 4x4 multiply have different ns/op.
 
 Exceptional inputs are deliberately **not** timed as equivalent to SDK fast math:
@@ -100,6 +133,93 @@ behavior. Those paths have correctness checks, not a claim of a 2x speed bound.
 ARM/NEON, double math, other CPUs/compilers and all possible dimensions are also
 outside this measured performance claim. Preserving their generic implementation
 is an extensibility contract, not evidence of identical performance.
+
+## Original-mode method
+
+- CPU-only, single thread, pinned to the first allowed logical processor to avoid
+  moving between performance/efficiency cores during measurement. Pinning does
+  not lock frequency, prevent preemption or isolate that core from other work.
+- BuildTool Release: MSVC `/O2 /MD /DNDEBUG`, C++23, default `/fp:precise`, default
+  x64 ISA, no LTCG, AVX2 override or fast-math. The executable reports the active
+  DirectXMath ISA macros and SDK library version; SIMD-disabled builds are rejected.
+- Fixed runtime seed; bounded, finite positive vector components in [0.25, 4],
+  dense signed matrices in [-1.75, 2] and generated unit quaternions. Both backends
+  get identical values, prepared outside timing in their native storage types.
+- Each sample processes independent array elements, including loads/stores.
+  Vector inputs/results use equal 16-byte records, including Vector3 cases
+  (construct a 3D value from xyz). Matrices use equal 64-byte records, unaligned
+  load/store APIs on the DirectXMath side. No casts between unrelated storage types.
+  This intentionally isolates arithmetic from 12-byte versus 16-byte packing;
+  it is not a measurement of Actor memory bandwidth or register-resident chains.
+- Each backend warms its data, then calibrates its own repeat count to at least
+  20 ms per sample (with a safety cap). Collection alternates backend order and
+  reports median, minimum, maximum ns per array element, and repeat counts.
+  One matrix operation means a whole 4x4 multiply, not one scalar product.
+- Batch kernels are noinline, and compile-time memory barriers separate repeats.
+  Every result component is checked before timing at abs/relative tolerance 1e-4;
+  full output checksums are consumed and printed after timed samples. Setup,
+  allocation, correctness checks, checksums and CSV output are outside timing.
+  No speed threshold is used as a unit-test assertion.
+
+Cases measure `a + b * 0.75`, dot product, normalization, quaternion vector rotation,
+full homogeneous row-vector/matrix multiplication and dense 4x4 multiplication.
+Two diagnostic cases intentionally bypass parts of the current abstraction:
+
+- **AddScale4 unrolled diagnostic** spells out the four scalar expressions on
+  the same Vector4 storage. It is a diagnostic kernel rather than a separate production API.
+- **Normalize3 sqrt-dot diagnostic** uses `v / sqrt(dot(v,v))`, which lacks the
+  production norm protection against extreme magnitudes.
+
+**Normalize3 API** has different exceptional-input behavior: libe rejects zero or
+non-finite normalization and uses a robust norm; DirectXMath's normal normalize
+returns zero for zero length and NaNs for infinite length. Both rotation cases
+use unit inputs: libe always normalizes in `RotateVector`; DirectXMath either
+trusts unit input or calls `XMQuaternionNormalize` in **normalize both**. Even in
+that case the norm algorithms/error policies differ outside these benign inputs.
+The diagnostic rows prevent interpreting every speed difference as SIMD alone.
+
+## Packed-mode method
+
+- CSV backend labels are **Production**, **Unrolled**, **SSE2** and
+  **DirectXMath**. Production calls the current public API; Unrolled uses fixed
+  C++ expressions and may itself be auto-vectorized. It is not a forced scalar
+  baseline. Prototype timings do not substitute for the production tables below.
+- Vector3/4 and Matrix3x3/4x4 use matching native/SDK storage sizes of
+  12/16/36/64 bytes, checked at compile time. Signed inputs are in [-4, 4].
+  Dot products write scalar float arrays; vector/matrix results retain their
+  packed types. Each matrix operation handles a complete matrix.
+- Every backend independently warms and calibrates for at least 20 ms per sample,
+  capped at 2^20 repeats. Starting backend rotates between samples. Setup,
+  conversions, allocation, validation and checksums are outside timing.
+- Independent double-precision references validate all outputs before timing and
+  after every timed sample at tolerance `1e-4 * max(1, abs(reference))`.
+  Compiler barriers separate repeated noinline batch calls. No timing threshold
+  is a unit-test assertion.
+- Separate noinline guard-page probes put Vector3/Matrix3x3 immediately before
+  inaccessible memory and exercise runtime accesses and returned results.
+- Unaligned APIs are used, but heap bases may naturally be 16-byte aligned;
+  these arrays are not deliberately offset to force misalignment. The benchmark
+  measures independent-element throughput, not dependency-chain latency.
+
+## Retained investigation findings
+
+The initial generic implementation sometimes left short scalar loops and
+avoidable temporary traffic in MSVC output. Fixed expressions removed those
+costs for common vector sizes. Broadcast/multiply/add and shuffle operations
+helped matrix products and transposes; dot/cross candidates did not show a
+consistent intrinsic advantage. These findings informed the production choices
+above; the superseded timing tables are retained only in Git history.
+
+Small-helper inlining and load/store arrangement mattered as much as choosing
+intrinsics. Source-level unrolling alone did not reliably remove calls or stack
+traffic. Inspect assembly and measure each workload before adopting a candidate.
+Wider ISA requirements, reciprocal estimates and fast-math remain separate
+policy choices; no ARM performance conclusion follows from these x64 results.
+
+The SDK 3x3 path expands packed XMFLOAT3X3 into XMMATRIX and stores the relevant
+3x3 result. That conversion cost is part of this comparison; internal four-lane
+registers do not require padding every stored Vector3 or Matrix3x3.
+See [XMLoadFloat3x3 storage behavior](https://learn.microsoft.com/en-us/windows/win32/api/directxmath/nf-directxmath-xmloadfloat3x3).
 
 ## Original API comparison
 
@@ -172,7 +292,8 @@ Median ns/op, 16,384 elements; the final column shows the ratio range across bot
 - Windows editor Release build and Linux Engine dependency-closure build passed;
   the Windows editing solution was regenerated. No new GUI claim is made here.
 
-Raw final CSVs under Artifacts/Benchmarks/Numerics:
+Local evidence for the recorded measurements (untracked files under
+`Artifacts/Benchmarks/Numerics/`; a fresh checkout regenerates new filenames):
 
 - `20261115-042748-162.csv`: original-16384.
 - `20261115-042758-553.csv`: extended-16384.
@@ -184,3 +305,10 @@ Raw final CSVs under Artifacts/Benchmarks/Numerics:
 These final measurements meet the requested budget; further ABI/layout changes
 or unchecked APIs are not justified by this pass. Future workloads can reopen
 optimization with the same correctness/usability constraints.
+
+## Primary references
+
+- [DirectXMath conventions and baseline instruction requirements](https://learn.microsoft.com/en-us/windows/win32/dxmath/pg-xnamath-getting-started)
+- [Optimizing DirectXMath, aligned and unaligned storage](https://learn.microsoft.com/en-us/windows/win32/dxmath/pg-xnamath-optimizing)
+- [XMVector3Normalize behavior and robust normalization example](https://learn.microsoft.com/en-us/windows/win32/api/directxmath/nf-directxmath-xmvector3normalize)
+- [DirectXMath source and supported intrinsic backends](https://github.com/microsoft/DirectXMath)

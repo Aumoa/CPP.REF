@@ -96,9 +96,11 @@ Direct native integration tests require the host C++ toolchain. The project is a
 
 Actor and spatial-value contracts are in [Docs/Actor.md](Docs/Actor.md).
 For a reproducible Windows Release CPU comparison against SDK DirectXMath, run
-`./Scripts/BenchmarkNumerics.ps1 -Samples 11`; methodology and measured results
-are in [Docs/NumericsBenchmark.md](Docs/NumericsBenchmark.md). Add `-Specializations`
-for packed 3D-math experiments, or `-Extended` for inverse/determinant and other APIs.
-Production results and memory-layout decisions are in [Docs/NumericsOptimization.md](Docs/NumericsOptimization.md).
+`./Scripts/BenchmarkNumerics.ps1 -Samples 11`. Add `-Specializations` for packed
+3D-math comparisons, or `-Extended` for inverse/determinant and other APIs.
+Methodology, current results and memory-layout decisions are maintained together
+in [Docs/NumericsOptimization.md](Docs/NumericsOptimization.md). Benchmark source,
+scripts and the summary report are tracked; per-run CSVs and assembly dumps stay
+under ignored `Artifacts/Benchmarks/Numerics/`.
 
 BuildTool directly schedules native compilation, archiving, and linking, with compiler-reported header dependencies and content-based incremental builds. Shared libraries, packaging, bindings, and external engine/game composition remain future work. Repository conventions are in [AGENTS.md](AGENTS.md).
