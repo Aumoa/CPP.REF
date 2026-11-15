@@ -123,6 +123,12 @@ internal sealed record EvaluatedProject(
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
                 var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx"]);
                 var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl"]);
+                if (definition.GenerateReflection)
+                {
+                    publicIncludes = publicIncludes.Add(Path.Combine(root, "Artifacts", "Generated", "Reflection",
+                        target.Name, platform, architecture, configuration.ToString(), definition.Id));
+                }
+
                 if (sources.Length == 0 && headers.Length == 0)
                 {
                     throw new InvalidOperationException($"{definition.Id} has no C++ sources or headers.");

@@ -119,6 +119,12 @@ public sealed record ModuleDefinition
         init;
     }
 
+    public bool GenerateReflection
+    {
+        get;
+        init;
+    }
+
     public bool GenerateBindings
     {
         get;

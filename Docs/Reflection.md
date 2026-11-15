@@ -1,0 +1,76 @@
+# Reflection Metadata Bootstrap
+
+libeEngine uses short macro markers for declarations consumed by HeaderTool:
+
+```cpp
+#include <ReflectionMacros.h>
+#include <Actor.generated.h> // Last include in this header.
+
+namespace libe
+{
+    LCLASS()
+    class Actor : public Object
+    {
+        LGBODY()
+
+    public:
+        Actor() noexcept;
+    };
+}
+```
+
+`LCLASS` marks a class or struct for type metadata. `LGBODY` marks the generated-code insertion point. By convention, put `LGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. `LPROPERTY` and `LFUNCTION` are reserved markers whose metadata is not generated yet.
+
+Set `GenerateReflection = true` in a module's rules to enable HeaderTool. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
+
+```text
+Artifacts/Generated/Reflection/<target>/<platform>/<architecture>/<configuration>/<module-id>/
+```
+
+Include the matching generated header as the **last include** in the authored header, without a blank line before it. It selects the file-specific `LGBODY()` definitions; the line number selects the class. Moving the marker triggers regeneration. The body declares `StaticType()` and the virtual `GetType()`; their definitions are in the generated source. Both return the same immutable `const Type*` for the reflected class. `Type::GetNamespace()`, `GetName()`, and `GetFullName()` return `std::string_view` values; C++ namespace separators remain `::`, and a global namespace is an empty string. The metadata and its strings live for the program lifetime. `Object` provides its own hand-written metadata without generated files.
+
+A reflected class with a base requires that base to provide a virtual `GetType()`; the generated declaration overrides it. An unreflected derived class inherits the nearest reflected ancestor's `GetType()`; annotate that class too if its own identity is needed. There is no global Assembly registry or type lookup by name. The preceding access level is restored after the generated declarations, including when an explicit label precedes the marker.
+
+BuildTool references HeaderTool directly and runs it for selected reflection-enabled modules before planning C++ compilation on every build. Changed or missing generated files are written again; unchanged files retain their timestamps. BuildTool exports the generated include directory through module dependencies and compiles the generated sources with their owning module, including when that module has no authored C++ sources. They use the normal dependency cache and are not added to generated Visual Studio project items. Outputs for removed reflected headers are removed. Different build partitions have separate C++ outputs.
+
+## Assemblies
+
+`Type::GetAssembly()` returns the immutable Reflection Assembly corresponding to the BuildTool module ID, such as `libe.Engine`. It is a logical module, not necessarily a separate DLL or managed assembly.
+
+```cpp
+const libe::Assembly* assembly = actor.GetType()->GetAssembly();
+std::string_view name = assembly->GetName();
+
+for (const libe::Type* type : assembly->GetTypes())
+{
+    // Inspect type->GetFullName().
+}
+```
+
+`GetTypes()` returns a read-only `std::span<const Type* const>` of the module's reflected types. The Assembly, its array, and its Type objects live for the program lifetime. Do not rely on enumeration order. Unannotated C++ types are excluded.
+
+HeaderTool generates a module-level source that references each reflected `StaticType()`. A Type holds a function pointer to its module's Assembly, so accessing a linked type pulls the module table and otherwise-unreferenced reflected types out of static archives. Function-local initialization avoids static initialization order dependencies. The Core table also includes the hand-written `Object` metadata; Object itself does not need a generated header. Adding a reflected Core type adds it to that same table.
+
+An Assembly is accessible from its reflected types; enumerating every Assembly or loading/unloading dynamic modules remains future work. Conditional declarations remain subject to the parser limitations below.
+
+HeaderTool also writes deterministic diagnostic JSON to:
+
+```text
+Artifacts/Generated/Reflection/<module-id-as-path>/TypeMetadata.json
+```
+
+The document records schema version, module ID, reflected type name, qualified name, direct base spelling (unqualified names are prefixed with the enclosing namespace), source-relative header path, and marker line. Paths and type ordering are stable, and unchanged output keeps its timestamp.
+
+Run it from the engine or game project root:
+
+```powershell
+dotnet run --project Source/Tools/HeaderTool/HeaderTool.csproj --configuration Debug -- generate --project . --module libe.Engine --module-directory Source/Runtime/Engine
+```
+
+```sh
+dotnet run --project Source/Tools/HeaderTool/HeaderTool.csproj --configuration Debug -- generate --project . --module libe.Engine --module-directory Source/Runtime/Engine
+```
+
+The standalone command writes C++ files under `Artifacts/Generated/Reflection/Standalone/<module-id>/`.
+
+This bootstrap parser reads only public `Include/` headers and handles ordinary non-template class and struct declarations, one direct base type, named nested namespaces, export macros ending in `_API`, and exactly one top-level `LGBODY()` per `LCLASS()` declaration. Anonymous namespaces are rejected because they do not provide stable qualified names. It skips preprocessor directive lines but does not evaluate conditional compilation or interpret property/function options. Runtime registration, property access, function invocation, serialization and managed bindings remain future work. All generated output remains under ignored `Artifacts/`.

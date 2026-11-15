@@ -8,6 +8,7 @@ public sealed class Core : ModuleRules
     {
         Id = "libe.Core",
         Role = ModuleRole.Runtime,
+        GenerateReflection = true,
         GenerateBindings = false,
     };
 }

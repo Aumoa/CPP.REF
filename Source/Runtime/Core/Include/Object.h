@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Type.h>
+
 namespace libe
 {
     // Native root of all engine-managed classes. This bootstrap type is maintained
@@ -13,6 +15,9 @@ namespace libe
 
         Object& operator=(const Object&) = delete;
         Object& operator=(Object&&) = delete;
+
+        static const Type* StaticType() noexcept;
+        virtual const Type* GetType() const noexcept;
 
     protected:
         Object() noexcept;

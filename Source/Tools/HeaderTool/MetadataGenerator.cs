@@ -1,0 +1,715 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace HeaderTool;
+
+public sealed record ReflectedType(
+    string Name,
+    string QualifiedName,
+    string? BaseType,
+    string Source,
+    int Line,
+    int BodyLine = 0,
+    bool IsStruct = false,
+    string BodyAccess = "private");
+
+public sealed record ReflectionMetadata(
+    int SchemaVersion,
+    string Module,
+    ImmutableArray<ReflectedType> Types);
+
+public sealed record MetadataOutput(string Path, ReflectionMetadata Metadata);
+
+public static partial class MetadataGenerator
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+    };
+
+    public static async Task<MetadataOutput> GenerateAsync(
+        string projectRoot,
+        string module,
+        string moduleDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        projectRoot = Path.GetFullPath(projectRoot);
+        moduleDirectory = Path.GetFullPath(moduleDirectory);
+        ValidateModule(module);
+        ValidateProjectPaths(projectRoot, moduleDirectory);
+
+        if (!File.Exists(Path.Combine(projectRoot, "libe.project.json")))
+        {
+            throw new InvalidOperationException($"No libe.project.json found in project root '{projectRoot}'.");
+        }
+
+        var includeDirectory = Path.Combine(moduleDirectory, "Include");
+        var headers = EnumerateHeaders(includeDirectory).ToArray();
+        var discovered = new ConcurrentBag<ReflectedType>();
+        var options = new ParallelOptions
+        {
+            CancellationToken = cancellationToken,
+            MaxDegreeOfParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8)),
+        };
+
+        await Parallel.ForEachAsync(headers, options, async (header, token) =>
+        {
+            var contents = await File.ReadAllTextAsync(header, token);
+            var relativePath = NormalizePath(Path.GetRelativePath(moduleDirectory, header));
+            foreach (var reflectedType in ParseHeader(contents, relativePath))
+            {
+                discovered.Add(reflectedType);
+            }
+        });
+
+        var types = discovered
+            .OrderBy(type => type.QualifiedName, StringComparer.Ordinal)
+            .ThenBy(type => type.Source, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        var duplicate = types.GroupBy(type => type.QualifiedName, StringComparer.Ordinal)
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicate is not null)
+        {
+            throw new InvalidOperationException($"Duplicate reflected type '{duplicate.Key}'.");
+        }
+
+        var metadata = new ReflectionMetadata(1, module, types);
+        var modulePath = module.Replace('.', Path.DirectorySeparatorChar);
+        var outputPath = Path.Combine(projectRoot, "Artifacts", "Generated", "Reflection", modulePath, "TypeMetadata.json");
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(metadata, JsonOptions);
+        await WriteIfChangedAsync(outputPath, serialized, cancellationToken);
+        return new(outputPath, metadata);
+    }
+
+    private static IEnumerable<string> EnumerateHeaders(string includeDirectory)
+    {
+        if (!Directory.Exists(includeDirectory))
+        {
+            yield break;
+        }
+
+        var pending = new Stack<string>();
+        pending.Push(includeDirectory);
+        while (pending.TryPop(out var directory))
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
+            {
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    pending.Push(entry);
+                    continue;
+                }
+
+                if (Path.GetExtension(entry) is ".h" or ".hpp")
+                {
+                    yield return entry;
+                }
+            }
+        }
+    }
+
+    public static ImmutableArray<ReflectedType> ParseHeader(string source, string sourcePath)
+    {
+        var tokens = CppTokenizer.Tokenize(source);
+        var types = ImmutableArray.CreateBuilder<ReflectedType>();
+        var namespaceScopes = NamespaceScopes.Create(tokens);
+
+        for (var index = 0; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text != "LCLASS")
+            {
+                continue;
+            }
+
+            if (index > 0 && tokens[index - 1].Text == ">")
+            {
+                throw Error(sourcePath, tokens[index].Line, "Template reflected classes are not supported in metadata v1.");
+            }
+
+            var annotationEnd = FindCallEnd(tokens, index, sourcePath, "LCLASS");
+            var classIndex = FindClassDeclaration(tokens, annotationEnd + 1, sourcePath, tokens[index].Line);
+            var classNameIndex = FindClassName(tokens, classIndex, sourcePath);
+            var bodyIndex = FindClassBody(tokens, classNameIndex + 1, sourcePath);
+            var classEnd = FindMatchingBrace(tokens, bodyIndex, sourcePath);
+            var bodyMacros = FindTopLevelBodyMacros(tokens, bodyIndex, classEnd, sourcePath);
+            if (bodyMacros.Count != 1)
+            {
+                throw Error(sourcePath, tokens[index].Line,
+                    $"A reflected class must contain exactly one LGBODY() at class scope; found {bodyMacros.Count}.");
+            }
+
+            var name = tokens[classNameIndex].Text;
+            if (namespaceScopes.IsAnonymousAt(index))
+            {
+                throw Error(sourcePath, tokens[index].Line, "Reflected types in anonymous namespaces are not supported.");
+            }
+
+            var namespaces = namespaceScopes.At(index);
+            var qualifiedName = namespaces.IsEmpty ? name : string.Join("::", namespaces) + "::" + name;
+            var baseType = ParseBaseType(tokens, classNameIndex + 1, bodyIndex, namespaces, sourcePath);
+            var bodyLine = bodyMacros[0];
+            var isStruct = tokens[classIndex].Text == "struct";
+            var access = isStruct ? "public" : "private";
+            var depth = 0;
+            for (var bodyToken = bodyIndex + 1; bodyToken < classEnd; bodyToken++)
+            {
+                var token = tokens[bodyToken].Text;
+                if (depth == 0 && token == "LGBODY")
+                {
+                    break;
+                }
+
+                if (depth == 0 && token is "public" or "protected" or "private" &&
+                    bodyToken + 1 < classEnd && tokens[bodyToken + 1].Text == ":")
+                {
+                    access = token;
+                }
+
+                if (token == "{")
+                {
+                    depth++;
+                }
+                else if (token == "}")
+                {
+                    depth--;
+                }
+            }
+
+            types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access));
+            index = annotationEnd;
+        }
+
+        return types.ToImmutable();
+    }
+
+    private static int FindCallEnd(ImmutableArray<CppToken> tokens, int callIndex, string sourcePath, string name)
+    {
+        var open = callIndex + 1;
+        if (open >= tokens.Length || tokens[open].Text != "(")
+        {
+            throw Error(sourcePath, tokens[callIndex].Line, $"{name} must be followed by parentheses.");
+        }
+
+        var depth = 0;
+        for (var index = open; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text == "(")
+            {
+                depth++;
+            }
+            else if (tokens[index].Text == ")" && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        throw Error(sourcePath, tokens[callIndex].Line, $"Unterminated {name} annotation.");
+    }
+
+    private static int FindClassDeclaration(ImmutableArray<CppToken> tokens, int start, string sourcePath, int line)
+    {
+        for (var index = start; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text is "class" or "struct")
+            {
+                return index;
+            }
+
+            if (tokens[index].Text is ";" or "LCLASS" or "{")
+            {
+                break;
+            }
+        }
+
+        throw Error(sourcePath, line, "LCLASS() must precede a class or struct definition.");
+    }
+
+    private static int FindClassName(ImmutableArray<CppToken> tokens, int classIndex, string sourcePath)
+    {
+        for (var index = classIndex + 1; index < tokens.Length; index++)
+        {
+            var text = tokens[index].Text;
+            if (text is ":" or "{")
+            {
+                break;
+            }
+
+            if (IsIdentifier(text) && text != "final" && !IsExportMacro(text))
+            {
+                return index;
+            }
+        }
+
+        throw Error(sourcePath, tokens[classIndex].Line, "Cannot determine the reflected class name.");
+    }
+
+    private static int FindClassBody(ImmutableArray<CppToken> tokens, int start, string sourcePath)
+    {
+        for (var index = start; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text == "{")
+            {
+                return index;
+            }
+
+            if (tokens[index].Text == ";")
+            {
+                break;
+            }
+        }
+
+        throw Error(sourcePath, tokens[start - 1].Line, "Reflected forward declarations are not supported.");
+    }
+
+    private static int FindMatchingBrace(ImmutableArray<CppToken> tokens, int open, string sourcePath)
+    {
+        var depth = 0;
+        for (var index = open; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text == "{")
+            {
+                depth++;
+            }
+            else if (tokens[index].Text == "}" && --depth == 0)
+            {
+                return index;
+            }
+        }
+
+        throw Error(sourcePath, tokens[open].Line, "Unterminated reflected class definition.");
+    }
+
+    private static List<int> FindTopLevelBodyMacros(ImmutableArray<CppToken> tokens, int open, int close, string sourcePath)
+    {
+        var lines = new List<int>();
+        var depth = 0;
+        for (var index = open + 1; index < close; index++)
+        {
+            if (tokens[index].Text == "LGBODY" && depth == 0)
+            {
+                _ = FindCallEnd(tokens, index, sourcePath, "LGBODY");
+                lines.Add(tokens[index].Line);
+            }
+
+            if (tokens[index].Text == "{")
+            {
+                depth++;
+            }
+            else if (tokens[index].Text == "}")
+            {
+                depth--;
+            }
+        }
+
+        return lines;
+    }
+
+    private static string? ParseBaseType(
+        ImmutableArray<CppToken> tokens,
+        int start,
+        int body,
+        ImmutableArray<string> namespaces,
+        string sourcePath)
+    {
+        var colon = -1;
+        for (var index = start; index < body; index++)
+        {
+            if (tokens[index].Text == ":")
+            {
+                colon = index;
+                break;
+            }
+        }
+
+        if (colon < 0)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        for (var index = colon + 1; index < body; index++)
+        {
+            var token = tokens[index].Text;
+            if (token == ",")
+            {
+                throw Error(sourcePath, tokens[colon].Line, "Multiple direct base classes are not supported in metadata v1.");
+            }
+
+            if (token is "public" or "protected" or "private" or "virtual")
+            {
+                continue;
+            }
+
+            if (token == "<")
+            {
+                throw Error(sourcePath, tokens[colon].Line, "Template base classes are not supported in reflection metadata v1.");
+            }
+
+            if (IsIdentifier(token) || token == "::")
+            {
+                parts.Add(token);
+            }
+        }
+
+        if (parts.Count == 0)
+        {
+            return null;
+        }
+
+        var baseName = string.Concat(parts);
+        if (baseName.StartsWith("::", StringComparison.Ordinal))
+        {
+            return baseName[2..];
+        }
+
+        return baseName.Contains("::", StringComparison.Ordinal) || namespaces.IsEmpty
+            ? baseName
+            : string.Join("::", namespaces) + "::" + baseName;
+    }
+
+    private static bool IsIdentifier(string value) => value.Length > 0 &&
+        (char.IsLetter(value[0]) || value[0] == '_') && value.Skip(1).All(character => char.IsLetterOrDigit(character) || character == '_');
+
+    private static bool IsExportMacro(string value) => value.EndsWith("_API", StringComparison.Ordinal) &&
+        value.All(character => !char.IsLetter(character) || char.IsUpper(character));
+
+    private static string NormalizePath(string path) => path.Replace(Path.DirectorySeparatorChar, '/');
+
+    private static void ValidateModule(string module)
+    {
+        if (!ModulePattern().IsMatch(module))
+        {
+            throw new InvalidOperationException($"Invalid module ID '{module}'.");
+        }
+    }
+
+    private static void ValidateProjectPaths(string projectRoot, string moduleDirectory)
+    {
+        var relative = Path.GetRelativePath(projectRoot, moduleDirectory);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Module directory must be inside the project root.");
+        }
+
+        if (!Directory.Exists(moduleDirectory))
+        {
+            throw new DirectoryNotFoundException($"Module directory does not exist: {moduleDirectory}");
+        }
+    }
+
+    private static async Task WriteIfChangedAsync(string path, byte[] contents, CancellationToken cancellationToken)
+    {
+        if (File.Exists(path) && (await File.ReadAllBytesAsync(path, cancellationToken)).AsSpan().SequenceEqual(contents))
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(temporary, contents, cancellationToken);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary))
+            {
+                File.Delete(temporary);
+            }
+        }
+    }
+
+    private static InvalidOperationException Error(string path, int line, string message) =>
+        new($"{path}:{line}: {message}");
+
+    [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ModulePattern();
+
+    private readonly record struct CppToken(string Text, int Line);
+
+    private sealed class NamespaceScopes
+    {
+        private readonly ImmutableArray<(int Start, int End, string Name)> m_scopes;
+
+        private NamespaceScopes(ImmutableArray<(int Start, int End, string Name)> scopes)
+        {
+            m_scopes = scopes;
+        }
+
+        public bool IsAnonymousAt(int tokenIndex) => m_scopes.Any(scope =>
+            scope.Start < tokenIndex && tokenIndex < scope.End && scope.Name.Length == 0);
+
+        public ImmutableArray<string> At(int tokenIndex) => m_scopes
+            .Where(scope => scope.Start < tokenIndex && tokenIndex < scope.End)
+            .OrderBy(scope => scope.Start)
+            .Select(scope => scope.Name)
+            .Where(name => name.Length > 0)
+            .ToImmutableArray();
+
+        public static NamespaceScopes Create(ImmutableArray<CppToken> tokens)
+        {
+            var pendingNamespaces = new Dictionary<int, string>();
+            for (var index = 0; index < tokens.Length; index++)
+            {
+                if (tokens[index].Text != "namespace")
+                {
+                    continue;
+                }
+
+                var names = new List<string>();
+                var open = -1;
+                for (var next = index + 1; next < tokens.Length; next++)
+                {
+                    if (tokens[next].Text == "{")
+                    {
+                        open = next;
+                        break;
+                    }
+
+                    if (tokens[next].Text is "=" or ";")
+                    {
+                        break;
+                    }
+
+                    if (IsIdentifier(tokens[next].Text) && tokens[next].Text != "inline")
+                    {
+                        names.Add(tokens[next].Text);
+                    }
+                }
+
+                if (open >= 0)
+                {
+                    pendingNamespaces.Add(open, string.Join("::", names));
+                }
+            }
+
+            var scopes = ImmutableArray.CreateBuilder<(int Start, int End, string Name)>();
+            var stack = new Stack<(int Start, int Depth, string Name)>();
+            var braceDepth = 0;
+            for (var index = 0; index < tokens.Length; index++)
+            {
+                if (tokens[index].Text == "{")
+                {
+                    braceDepth++;
+                    if (pendingNamespaces.TryGetValue(index, out var name))
+                    {
+                        stack.Push((index, braceDepth, name));
+                    }
+                }
+                else if (tokens[index].Text == "}")
+                {
+                    if (stack.TryPeek(out var scope) && scope.Depth == braceDepth)
+                    {
+                        stack.Pop();
+                        scopes.Add((scope.Start, index, scope.Name));
+                    }
+
+                    braceDepth--;
+                }
+            }
+
+            foreach (var scope in stack)
+            {
+                scopes.Add((scope.Start, tokens.Length, scope.Name));
+            }
+
+            return new(scopes.ToImmutable());
+        }
+    }
+
+    private static class CppTokenizer
+    {
+        public static ImmutableArray<CppToken> Tokenize(string source)
+        {
+            var tokens = ImmutableArray.CreateBuilder<CppToken>();
+            var line = 1;
+            for (var index = 0; index < source.Length;)
+            {
+                var current = source[index];
+                if (char.IsWhiteSpace(current))
+                {
+                    if (current == '\n')
+                    {
+                        line++;
+                    }
+
+                    index++;
+                    continue;
+                }
+
+                if (current == '#' && IsDirectiveStart(source, index))
+                {
+                    SkipDirective(source, ref index, ref line);
+                    continue;
+                }
+
+                if (TrySkipRawString(source, ref index, ref line))
+                {
+                    continue;
+                }
+
+                if (current == '/' && index + 1 < source.Length && source[index + 1] == '/')
+                {
+                    index += 2;
+                    while (index < source.Length && source[index] != '\n')
+                    {
+                        index++;
+                    }
+
+                    continue;
+                }
+
+                if (current == '/' && index + 1 < source.Length && source[index + 1] == '*')
+                {
+                    index += 2;
+                    while (index + 1 < source.Length && !(source[index] == '*' && source[index + 1] == '/'))
+                    {
+                        if (source[index] == '\n')
+                        {
+                            line++;
+                        }
+
+                        index++;
+                    }
+
+                    index = Math.Min(source.Length, index + 2);
+                    continue;
+                }
+
+                if (current is '"' or '\'')
+                {
+                    var quote = current;
+                    index++;
+                    while (index < source.Length)
+                    {
+                        if (source[index] == '\n')
+                        {
+                            line++;
+                        }
+
+                        if (source[index] == '\\')
+                        {
+                            index += Math.Min(2, source.Length - index);
+                            continue;
+                        }
+
+                        if (source[index++] == quote)
+                        {
+                            break;
+                        }
+                    }
+
+                    continue;
+                }
+
+                var start = index;
+                if (char.IsLetter(current) || current == '_')
+                {
+                    index++;
+                    while (index < source.Length && (char.IsLetterOrDigit(source[index]) || source[index] == '_'))
+                    {
+                        index++;
+                    }
+                }
+                else if (current == ':' && index + 1 < source.Length && source[index + 1] == ':')
+                {
+                    index += 2;
+                }
+                else
+                {
+                    index++;
+                }
+
+                tokens.Add(new(source[start..index], line));
+            }
+
+            return tokens.ToImmutable();
+        }
+
+        private static bool IsDirectiveStart(string source, int index)
+        {
+            for (var cursor = index - 1; cursor >= 0 && source[cursor] != '\n'; cursor--)
+            {
+                if (!char.IsWhiteSpace(source[cursor]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void SkipDirective(string source, ref int index, ref int line)
+        {
+            while (index < source.Length)
+            {
+                var end = source.IndexOf('\n', index);
+                if (end < 0)
+                {
+                    index = source.Length;
+                    return;
+                }
+
+                var last = end - 1;
+                if (last >= index && source[last] == '\r')
+                {
+                    last--;
+                }
+
+                var continues = last >= index && source[last] == '\\';
+                index = end + 1;
+                line++;
+                if (!continues)
+                {
+                    return;
+                }
+            }
+        }
+
+        private static bool TrySkipRawString(string source, ref int index, ref int line)
+        {
+            var prefixLength = source.AsSpan(index).StartsWith("u8R\"", StringComparison.Ordinal) ? 4
+                : source.AsSpan(index).StartsWith("uR\"", StringComparison.Ordinal) ||
+                    source.AsSpan(index).StartsWith("UR\"", StringComparison.Ordinal) ||
+                    source.AsSpan(index).StartsWith("LR\"", StringComparison.Ordinal) ? 3
+                : source.AsSpan(index).StartsWith("R\"", StringComparison.Ordinal) ? 2
+                : 0;
+            if (prefixLength == 0)
+            {
+                return false;
+            }
+
+            var delimiterStart = index + prefixLength;
+            var openParen = source.IndexOf('(', delimiterStart);
+            if (openParen < 0 || openParen - delimiterStart > 16)
+            {
+                return false;
+            }
+
+            var delimiter = source[delimiterStart..openParen];
+            var close = source.IndexOf(")" + delimiter + "\"", openParen + 1, StringComparison.Ordinal);
+            var end = close < 0 ? source.Length : close + delimiter.Length + 2;
+            for (var cursor = index; cursor < end; cursor++)
+            {
+                if (source[cursor] == '\n')
+                {
+                    line++;
+                }
+            }
+
+            index = end;
+            return true;
+        }
+    }
+}

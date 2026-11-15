@@ -1,0 +1,132 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace HeaderTool;
+
+public static partial class MetadataGenerator
+{
+    public static async Task<ImmutableArray<string>> GenerateCppAsync(
+        string projectRoot,
+        string module,
+        string moduleDirectory,
+        string outputDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await GenerateAsync(projectRoot, module, moduleDirectory, cancellationToken);
+        var sources = ImmutableArray.CreateBuilder<string>();
+        var moduleId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module)))[..32];
+        var isCoreModule = string.Equals(module, "libe.Core", StringComparison.Ordinal);
+        var assemblyFunction = isCoreModule ? "GetCoreAssembly" : "GetAssembly_" + moduleId;
+        var outputs = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var group in result.Metadata.Types.GroupBy(type => type.Source, StringComparer.Ordinal))
+        {
+            var relative = group.Key.StartsWith("Include/", StringComparison.Ordinal) ? group.Key[8..] : group.Key;
+            var stem = Path.ChangeExtension(relative, null)!.Replace('/', Path.DirectorySeparatorChar);
+            var headerPath = Path.Combine(outputDirectory, stem + ".generated.h");
+            var sourcePath = Path.Combine(outputDirectory, stem + ".gen.cpp");
+            outputs.Add(Path.GetFullPath(headerPath));
+            outputs.Add(Path.GetFullPath(sourcePath));
+            if (group.Select(type => type.BodyLine).Distinct().Count() != group.Count())
+            {
+                throw new InvalidOperationException($"Reflected classes in {relative} must have LGBODY on separate lines.");
+            }
+
+            var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module + "/" + relative)))[..16];
+            var header = new StringBuilder("#pragma once\n#include <ReflectionMacros.h>\n#include <Type.h>\n");
+            header.Append("#undef LIBE_REFLECTION_FILE_ID\n#define LIBE_REFLECTION_FILE_ID LIBE_REFLECTION_").Append(id).Append('\n');
+
+            foreach (var type in group)
+            {
+                header.Append("#define LIBE_REFLECTION_").Append(id).Append('_').Append(type.BodyLine)
+                    .Append(" public: static const ::libe::Type* StaticType() noexcept; ")
+                    .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
+                        "const ::libe::Type* GetType() const noexcept override; ")
+                    .Append(type.BodyAccess).Append(':').Append('\n');
+            }
+
+            var source = new StringBuilder();
+            source.Append("#include <").Append(relative).Append(">\n\n")
+                .Append("namespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
+                .Append("() noexcept;\n}\n\n");
+            foreach (var type in group)
+            {
+                var namespaceName = type.QualifiedName[..^(type.Name.Length)];
+                if (namespaceName.EndsWith("::", StringComparison.Ordinal))
+                {
+                    namespaceName = namespaceName[..^2];
+                }
+
+                source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::StaticType() noexcept\n{\n")
+                    .Append("    static constexpr ::libe::Type type(\"").Append(namespaceName).Append("\", \"")
+                    .Append(type.Name).Append("\", \"").Append(type.QualifiedName)
+                    .Append("\", &::libe::reflection::").Append(assemblyFunction).Append(");\n")
+                    .Append("    return &type;\n}\n\n");
+                source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")
+                    .Append("    return StaticType();\n}\n\n");
+            }
+
+            await WriteIfChangedAsync(headerPath, Encoding.UTF8.GetBytes(header.ToString()), cancellationToken);
+            await WriteIfChangedAsync(sourcePath, Encoding.UTF8.GetBytes(source.ToString()), cancellationToken);
+            sources.Add(sourcePath);
+        }
+
+        if (isCoreModule || !result.Metadata.Types.IsEmpty)
+        {
+            var assemblyPath = Path.Combine(outputDirectory, "Module." + moduleId + ".gen.cpp");
+            if (!outputs.Add(Path.GetFullPath(assemblyPath)))
+            {
+                throw new InvalidOperationException($"Reflection output collision: {assemblyPath}");
+            }
+
+            var assembly = new StringBuilder("#include <Assembly.h>\n#include <Type.h>\n");
+            if (isCoreModule)
+            {
+                assembly.Append("#include <Object.h>\n");
+            }
+
+            foreach (var sourcePath in result.Metadata.Types.Select(type => type.Source).Distinct(StringComparer.Ordinal))
+            {
+                var relative = sourcePath.StartsWith("Include/", StringComparison.Ordinal) ? sourcePath[8..] : sourcePath;
+                assembly.Append("#include <").Append(relative).Append(">\n");
+            }
+
+            assembly.Append("\nnamespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
+                .Append("() noexcept\n    {\n        static const Type* const types[]\n        {\n");
+            if (isCoreModule)
+            {
+                assembly.Append("            ::libe::Object::StaticType(),\n");
+            }
+
+            foreach (var type in result.Metadata.Types)
+            {
+                assembly.Append("            ::").Append(type.QualifiedName).Append("::StaticType(),\n");
+            }
+
+            assembly.Append("        };\n        static const Assembly assembly(\"").Append(module)
+                .Append("\", types);\n        return &assembly;\n    }\n}\n");
+            await WriteIfChangedAsync(assemblyPath, Encoding.UTF8.GetBytes(assembly.ToString()), cancellationToken);
+            sources.Add(assemblyPath);
+        }
+
+        if (Directory.Exists(outputDirectory))
+        {
+            var enumeration = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var path in Directory.EnumerateFiles(outputDirectory, "*", enumeration))
+            {
+                if ((path.EndsWith(".generated.h", StringComparison.Ordinal) ||
+                    path.EndsWith(".gen.cpp", StringComparison.Ordinal)) &&
+                    !outputs.Contains(Path.GetFullPath(path)))
+                {
+                    File.Delete(path);
+                }
+            }
+        }
+
+        return sources.ToImmutable();
+    }
+}

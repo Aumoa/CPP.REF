@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../HeaderTool/HeaderTool.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.13.0" />
     <InternalsVisibleTo Include="BuildTool.Tests" />
   </ItemGroup>

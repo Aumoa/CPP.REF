@@ -82,7 +82,7 @@ Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<Modul
 
 Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations; compiler mode alone does not guarantee standard-library feature availability across platforms.
 
-Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. Reflection, binding factories, native/C# reference tracking, and GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
+Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. HeaderTool currently generates offline type metadata from `LCLASS`/`LGBODY` markers; runtime type lookup, binding factories, native/C# reference tracking, and GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 
 ## Verification
 
@@ -90,6 +90,7 @@ C# xUnit tests run without a generated solution:
 
 ```powershell
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj
+dotnet test Source/Tools/HeaderTool.Tests/HeaderTool.Tests.csproj
 ```
 
 Direct native integration tests require the host C++ toolchain. The project is also included in Visual Studio Test Explorer. Fixtures and test results stay under Artifacts. GUI smoke tests require an interactive Windows desktop or an available Linux X11/WSLg display and are run explicitly through `Scripts/BuildEditor.ps1 -SmokeTest`.
@@ -100,6 +101,8 @@ Scene ownership, ActorHandle and mutation-safe iteration are described in
 CameraComponent are described in [Docs/Components.md](Docs/Components.md).
 Scene-independent Camera and RenderView snapshots are described in
 [Docs/Camera.md](Docs/Camera.md).
+The HeaderTool metadata format and current parser limits are documented in
+[Docs/Reflection.md](Docs/Reflection.md).
 For a reproducible Windows Release CPU comparison against SDK DirectXMath, run
 `./Scripts/BenchmarkNumerics.ps1 -Samples 11`. Add `-Specializations` for packed
 3D-math comparisons, or `-Extended` for inverse/determinant and other APIs.

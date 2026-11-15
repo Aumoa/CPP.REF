@@ -3,6 +3,7 @@
 #include <ActorHandle.h>
 #include <Component.h>
 #include <Object.h>
+#include <ReflectionMacros.h>
 #include <Transform.h>
 #include <concepts>
 #include <cstddef>
@@ -11,14 +12,18 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <Actor.generated.h>
 
 namespace libe
 {
     class Scene;
 
     // Spatial object, optionally owned by a Scene. Owns components; hierarchy is not implemented.
+    LCLASS()
     class Actor : public Object
     {
+        LGBODY()
+
     public:
         Actor() noexcept;
         ~Actor() noexcept override;

@@ -69,13 +69,22 @@ internal static class NativeBuilder
 
         Select(moduleId ?? project.Target.EntryModule);
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
+        var generatedSources = new Dictionary<string, System.Collections.Immutable.ImmutableArray<string>>(StringComparer.Ordinal);
+        foreach (var module in modules.Where(module => module.Definition.GenerateReflection))
+        {
+            var generatedDirectory = Path.Combine(project.Root, "Artifacts", "Generated", "Reflection",
+                project.Target.Name, project.Platform, project.Architecture, configurationName.ToString(), module.Id);
+            generatedSources[module.Id] = await HeaderTool.MetadataGenerator.GenerateCppAsync(
+                project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken);
+        }
+
         var shaders = await ShaderCompiler.PlanAsync(project, modules, configurationName, objectRoot, cancellationToken);
         var shaderModules = shaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
         var sharedSearchIdentity = ActionCache.SearchIdentity(installation.SystemIncludes.Append(Path.Combine(project.Root, "Source")), cancellationToken);
         var searchIdentities = modules.ToDictionary(module => module.Id, module => ActionCache.Hash(sharedSearchIdentity +
             ActionCache.SearchIdentity(ModuleSettings.For(configuration, module).Includes.Where(path => !path.StartsWith(objectRoot, StringComparison.Ordinal))
                 .Concat(module.Sources.Select(path => Path.GetDirectoryName(path)!)), cancellationToken)));
-        var compilation = modules.SelectMany(module => module.Sources.Select(source =>
+        var compilation = modules.SelectMany(module => module.Sources.Concat(generatedSources.GetValueOrDefault(module.Id, [])).Select(source =>
         {
             var directory = Path.Combine(objectRoot, module.Id, "Direct");
             Directory.CreateDirectory(directory);
@@ -110,6 +119,7 @@ internal static class NativeBuilder
             string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
         string Binary(EvaluatedModule module) => Path.Combine(binaryRoot, module.Id, installation.BinaryName(module.Id, IsExecutable(module)));
         string[] Objects(EvaluatedModule module) => compilation.Where(action => action.Module == module.Id).Select(action => action.Output).ToArray();
+        bool HasObjects(EvaluatedModule module) => compilation.Any(action => action.Module == module.Id);
 
         async Task<OutputAction?> PlanOutputAsync(NativeCommand command, string path, string[] inputs, bool executable)
         {
@@ -127,7 +137,7 @@ internal static class NativeBuilder
             return new(command, path, statePath, signature, inputs, outputs);
         }
 
-        foreach (var module in modules.Where(module => !module.Sources.IsEmpty && !IsExecutable(module)))
+        foreach (var module in modules.Where(module => HasObjects(module) && !IsExecutable(module)))
         {
             var objects = Objects(module);
             var action = await PlanOutputAsync(installation.Archive(project.Root, Binary(module), objects), Binary(module), objects, false);
@@ -142,7 +152,7 @@ internal static class NativeBuilder
         if (entry is not null)
         {
             var objects = Objects(entry);
-            var libraries = modules.Where(module => !module.Sources.IsEmpty && module.Id != entry.Id)
+            var libraries = modules.Where(module => HasObjects(module) && module.Id != entry.Id)
                 .Select(module => (Path: Binary(module), WholeArchive: module.Definition.LinkWholeArchive)).ToArray();
             var systemLibraries = modules.SelectMany(module => module.Definition.SystemLibraries).Distinct(StringComparer.Ordinal).ToArray();
             var linkInputs = await installation.LinkInputsAsync(systemLibraries, configurationName, cancellationToken);

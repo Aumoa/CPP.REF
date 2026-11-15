@@ -149,7 +149,7 @@ internal static class VisualStudioGenerator
                 E("NMakeBuildCommandLine", Command("build")),
                 E("NMakeReBuildCommandLine", Command("rebuild")),
                 E("NMakeCleanCommandLine", Command("clean")),
-                E("NMakeOutput", module.Sources.IsEmpty ? "" : binary),
+                E("NMakeOutput", module.Sources.IsEmpty && !module.Definition.GenerateReflection ? "" : binary),
                 E("NMakeIncludeSearchPath", string.Join(';', includes)),
                 E("NMakePreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";UNICODE;_UNICODE"),
                 E("NMakeIntelliSenseOptions", "/std:c++23 /permissive- /Zc:__cplusplus /utf-8")));

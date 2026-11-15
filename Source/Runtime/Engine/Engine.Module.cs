@@ -8,6 +8,7 @@ public sealed class Engine : ModuleRules
     {
         Id = "libe.Engine",
         Role = ModuleRole.Runtime,
+        GenerateReflection = true,
         PublicDependencies = ["libe.Core", "libe.Numerics", "libe.Platform", "libe.Rhi"],
         Shaders =
         [
