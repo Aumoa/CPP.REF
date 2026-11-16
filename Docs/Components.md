@@ -1,8 +1,7 @@
 # Components and CameraComponent
 
 Component derives from Object. Actor exclusively owns its attached components;
-Component has no Transform, scene ownership, serialization, generated header,
-tick, activation or attach/detach callback API. Actor keeps the spatial Transform.
+Component and its engine-managed subclasses have generated reflection type metadata and support opt-in ticking. It has no Transform, scene ownership, serialization, activation or attach/detach callback API. Actor keeps the spatial Transform.
 Component constructors run detached; Actor attaches ownership metadata only after
 successful construction. Component's constructor is protected and its destructor
 is public, virtual and noexcept. Detached concrete components remain usable as

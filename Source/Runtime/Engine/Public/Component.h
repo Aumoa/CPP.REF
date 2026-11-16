@@ -2,13 +2,18 @@
 
 #include "ComponentHandle.h"
 #include "Object.h"
+#include "ReflectionMacros.h"
+#include "Component.generated.h"
 
 namespace libe
 {
     class Actor;
 
+    LIBECLASS()
     class Component : public Object
     {
+        LIBEGBODY()
+
     public:
         ~Component() noexcept override;
 

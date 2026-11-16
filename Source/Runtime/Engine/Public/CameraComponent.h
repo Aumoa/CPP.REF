@@ -2,11 +2,15 @@
 
 #include "Camera.h"
 #include "Component.h"
+#include "CameraComponent.generated.h"
 
 namespace libe
 {
+    LIBECLASS()
     class CameraComponent : public Component
     {
+        LIBEGBODY()
+
     public:
         explicit CameraComponent(const Camera& camera = Camera()) noexcept;
         ~CameraComponent() noexcept override;

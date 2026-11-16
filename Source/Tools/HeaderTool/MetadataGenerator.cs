@@ -130,7 +130,7 @@ public static partial class MetadataGenerator
 
         for (var index = 0; index < tokens.Length; index++)
         {
-            if (tokens[index].Text != "LCLASS")
+            if (tokens[index].Text != "LIBECLASS")
             {
                 continue;
             }
@@ -140,7 +140,7 @@ public static partial class MetadataGenerator
                 throw Error(sourcePath, tokens[index].Line, "Template reflected classes are not supported in metadata v1.");
             }
 
-            var annotationEnd = FindCallEnd(tokens, index, sourcePath, "LCLASS");
+            var annotationEnd = FindCallEnd(tokens, index, sourcePath, "LIBECLASS");
             var classIndex = FindClassDeclaration(tokens, annotationEnd + 1, sourcePath, tokens[index].Line);
             var classNameIndex = FindClassName(tokens, classIndex, sourcePath);
             var bodyIndex = FindClassBody(tokens, classNameIndex + 1, sourcePath);
@@ -149,7 +149,7 @@ public static partial class MetadataGenerator
             if (bodyMacros.Count != 1)
             {
                 throw Error(sourcePath, tokens[index].Line,
-                    $"A reflected class must contain exactly one LGBODY() at class scope; found {bodyMacros.Count}.");
+                    $"A reflected class must contain exactly one LIBEGBODY() at class scope; found {bodyMacros.Count}.");
             }
 
             var name = tokens[classNameIndex].Text;
@@ -168,7 +168,7 @@ public static partial class MetadataGenerator
             for (var bodyToken = bodyIndex + 1; bodyToken < classEnd; bodyToken++)
             {
                 var token = tokens[bodyToken].Text;
-                if (depth == 0 && token == "LGBODY")
+                if (depth == 0 && token == "LIBEGBODY")
                 {
                     break;
                 }
@@ -229,13 +229,13 @@ public static partial class MetadataGenerator
                 return index;
             }
 
-            if (tokens[index].Text is ";" or "LCLASS" or "{")
+            if (tokens[index].Text is ";" or "LIBECLASS" or "{")
             {
                 break;
             }
         }
 
-        throw Error(sourcePath, line, "LCLASS() must precede a class or struct definition.");
+        throw Error(sourcePath, line, "LIBECLASS() must precede a class or struct definition.");
     }
 
     private static int FindClassName(ImmutableArray<CppToken> tokens, int classIndex, string sourcePath)
@@ -299,9 +299,9 @@ public static partial class MetadataGenerator
         var depth = 0;
         for (var index = open + 1; index < close; index++)
         {
-            if (tokens[index].Text == "LGBODY" && depth == 0)
+            if (tokens[index].Text == "LIBEGBODY" && depth == 0)
             {
-                _ = FindCallEnd(tokens, index, sourcePath, "LGBODY");
+                _ = FindCallEnd(tokens, index, sourcePath, "LIBEGBODY");
                 lines.Add(tokens[index].Line);
             }
 

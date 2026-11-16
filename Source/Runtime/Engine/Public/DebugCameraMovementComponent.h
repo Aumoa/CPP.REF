@@ -2,12 +2,16 @@
 
 #include "KeyboardState.h"
 #include "MovementComponent.h"
+#include "DebugCameraMovementComponent.generated.h"
 
 namespace libe
 {
     // Keyboard-controlled free camera. -Z is forward and +Y is up.
+    LIBECLASS()
     class DebugCameraMovementComponent final : public MovementComponent
     {
+        LIBEGBODY()
+
     public:
         void SetInput(const KeyboardState& keyboard) noexcept;
         void Tick(float deltaTime) override;

@@ -19,10 +19,10 @@ namespace libe
     class Scene;
 
     // Spatial object, optionally owned by a Scene. Owns components; hierarchy is not implemented.
-    LCLASS()
+    LIBECLASS()
     class Actor : public Object
     {
-        LGBODY()
+        LIBEGBODY()
 
     public:
         Actor() noexcept;

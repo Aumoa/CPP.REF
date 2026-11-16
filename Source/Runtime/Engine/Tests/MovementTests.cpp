@@ -30,6 +30,13 @@ int main()
         auto* actor = scene.FindActor(actorHandle);
         const auto handle = actor->AddComponent<libe::DebugCameraMovementComponent>();
         auto* movement = actor->FindComponent<libe::DebugCameraMovementComponent>(handle);
+        const auto* movementType = movement->GetType();
+        Require(movementType == libe::DebugCameraMovementComponent::StaticType() &&
+            movementType->GetBaseType() == libe::MovementComponent::StaticType() &&
+            movementType->GetBaseType()->GetBaseType() == libe::Component::StaticType(),
+            "Movement reflection preserves its inheritance chain.");
+        Require(scene.GetType() == libe::Scene::StaticType() &&
+            scene.GetType()->GetBaseType() == libe::Object::StaticType(), "Scene has its own reflection metadata.");
         libe::KeyboardState input;
         Require(!movement->IsTickEnabled(), "Movement is initially idle.");
 

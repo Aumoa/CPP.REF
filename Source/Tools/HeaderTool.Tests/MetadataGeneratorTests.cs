@@ -11,14 +11,14 @@ public sealed class MetadataGeneratorTests
         const string source = """
             namespace libe::render
             {
-                // LCLASS() class Ignored {};
-                LCLASS()
+                // LIBECLASS() class Ignored {};
+                LIBECLASS()
                 class LIBE_RENDER_API SpriteActor final : public Object
                 {
-                    LGBODY()
+                    LIBEGBODY()
 
                 public:
-                    const char* Text = R"tag({ LCLASS() " })tag";
+                    const char* Text = R"tag({ LIBECLASS() " })tag";
                 };
             }
             """;
@@ -39,16 +39,16 @@ public sealed class MetadataGeneratorTests
         const string source = """
             namespace libe
             {
-                LCLASS()
+                LIBECLASS()
                 class Child : public core::Object
                 {
-                    LGBODY()
+                    LIBEGBODY()
                 };
 
-                LCLASS()
+                LIBECLASS()
                 struct Value
                 {
-                    LGBODY()
+                    LIBEGBODY()
                 };
             }
             """;
@@ -65,11 +65,11 @@ public sealed class MetadataGeneratorTests
         const string source = """
             #include "Something.generated.h"
             #define IGNORE_ME \
-                LCLASS() class NotADeclaration {};
-            LCLASS()
+                LIBECLASS() class NotADeclaration {};
+            LIBECLASS()
             class Real
             {
-                LGBODY()
+                LIBEGBODY()
             };
             """;
 
@@ -87,18 +87,18 @@ public sealed class MetadataGeneratorTests
             {
                 namespace beta
                 {
-                    LCLASS()
+                    LIBECLASS()
                     class Nested
                     {
-                        LGBODY()
+                        LIBEGBODY()
                     };
                 }
             }
 
-            LCLASS()
+            LIBECLASS()
             struct Global
             {
-                LGBODY()
+                LIBEGBODY()
             };
             """;
 
@@ -107,16 +107,16 @@ public sealed class MetadataGeneratorTests
         Assert.Equal("alpha::beta::Nested", types[0].QualifiedName);
         Assert.Equal("Global", types[1].QualifiedName);
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            MetadataGenerator.ParseHeader("namespace { LCLASS() class Hidden { LGBODY() }; }", "Hidden.h"));
+            MetadataGenerator.ParseHeader("namespace { LIBECLASS() class Hidden { LIBEGBODY() }; }", "Hidden.h"));
         Assert.Contains("anonymous namespaces", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
-    [InlineData("LCLASS() class MissingBody { };", "exactly one LGBODY")]
-    [InlineData("LCLASS() class DuplicateBody { LGBODY() LGBODY() };", "exactly one LGBODY")]
-    [InlineData("LCLASS() class ForwardOnly;", "forward declarations")]
-    [InlineData("template<class T> LCLASS() class Generic { LGBODY() };", "Template reflected classes")]
-    [InlineData("LCLASS() class Multiple : public A, public B { LGBODY() };", "Multiple direct base")]
+    [InlineData("LIBECLASS() class MissingBody { };", "exactly one LIBEGBODY")]
+    [InlineData("LIBECLASS() class DuplicateBody { LIBEGBODY() LIBEGBODY() };", "exactly one LIBEGBODY")]
+    [InlineData("LIBECLASS() class ForwardOnly;", "forward declarations")]
+    [InlineData("template<class T> LIBECLASS() class Generic { LIBEGBODY() };", "Template reflected classes")]
+    [InlineData("LIBECLASS() class Multiple : public A, public B { LIBEGBODY() };", "Multiple direct base")]
     public void RejectsUnsupportedOrMalformedReflectedDeclarations(string source, string expectedMessage)
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
@@ -133,10 +133,10 @@ public sealed class MetadataGeneratorTests
         fixture.Write("Source/Runtime/Engine/Public/Actor.h", """
             namespace libe
             {
-                LCLASS()
+                LIBECLASS()
                 class Actor : Object
                 {
-                    LGBODY()
+                    LIBEGBODY()
                 };
             }
             """);

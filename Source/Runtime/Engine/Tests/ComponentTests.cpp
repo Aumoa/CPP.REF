@@ -445,6 +445,22 @@ namespace
         };
         const auto handle = owner.AddComponent<CameraComponent>(optics);
         auto* camera = owner.FindComponent<CameraComponent>(handle);
+        const Type* type = Component::StaticType();
+        Require(type->GetBaseType() == Object::StaticType(), "Component reflection identifies its Object base.");
+        Require(camera->GetType() == CameraComponent::StaticType() &&
+            camera->GetType()->GetBaseType() == type &&
+            camera->GetType()->GetFullName().View() == u"libe::CameraComponent",
+            "CameraComponent reports its own reflected type and Component base.");
+        Require(type->GetNamespace().View() == u"libe" && type->GetName().View() == u"Component" &&
+            type->GetFullName().View() == u"libe::Component", "Component reflection names are correct.");
+        const auto* assembly = type->GetAssembly();
+        bool registered = false;
+        for (const Type* member : assembly->GetTypes())
+        {
+            registered |= member == type;
+        }
+        Require(assembly->GetName().View() == u"libe.Engine" && registered,
+            "Engine assembly contains Component metadata.");
         const RhiViewport viewport
         {
             .Width = 800,

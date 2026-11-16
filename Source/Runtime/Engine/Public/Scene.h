@@ -8,12 +8,16 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "Scene.generated.h"
 
 namespace libe
 {
     // Single-threaded native owner. No serialization or hierarchy yet.
+    LIBECLASS()
     class Scene final : public Object
     {
+        LIBEGBODY()
+
         struct State;
 
     public:

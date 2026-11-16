@@ -8,10 +8,10 @@ libeEngine uses short macro markers for declarations consumed by HeaderTool:
 
 namespace libe
 {
-    LCLASS()
+    LIBECLASS()
     class Actor : public Object
     {
-        LGBODY()
+        LIBEGBODY()
 
     public:
         Actor() noexcept;
@@ -19,7 +19,7 @@ namespace libe
 }
 ```
 
-`LCLASS` marks a class or struct for type metadata. `LGBODY` marks the generated-code insertion point. By convention, put `LGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. `LPROPERTY` and `LFUNCTION` are reserved markers whose metadata is not generated yet.
+`LIBECLASS` marks a class or struct for type metadata. `LIBEGBODY` marks the generated-code insertion point. By convention, put `LIBEGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. By convention, every engine-managed class derived from a managed class is marked for reflection; this is not enforced by the compiler or parser. `LIBEPROPERTY` and `LIBEFUNCTION` are reserved markers whose metadata is not generated yet.
 
 Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The module must directly or transitively depend on `libe.CoreObject`; CoreObject itself bootstraps reflection. Core contains String and does not depend on the object system. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
 
@@ -27,7 +27,7 @@ Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The mo
 Artifacts/Generated/Reflection/<target>/<platform>/<architecture>/<configuration>/<module-id>/
 ```
 
-Include the matching generated header as the **last include** in the authored header, without a blank line before it. It selects the file-specific `LGBODY()` definitions; the line number selects the class. Moving the marker triggers regeneration. The body declares `StaticType()` and the virtual `GetType()`; their definitions are in the generated source. Both return the same immutable `const Type*` for the reflected class. `Type::GetNamespace()`, `GetName()`, and `GetFullName()` return `const String&` values with owned UTF-16 names; C++ namespace separators remain `::`, and a global namespace is an empty string. The metadata and its strings live for the program lifetime. `Object` provides its own hand-written metadata without generated files.
+Include the matching generated header as the **last include** in the authored header, without a blank line before it. It selects the file-specific `LIBEGBODY()` definitions; the line number selects the class. Moving the marker triggers regeneration. The body declares `StaticType()` and the virtual `GetType()`; their definitions are in the generated source. Both return the same immutable `const Type*` for the reflected class. `Type::GetNamespace()`, `GetName()`, and `GetFullName()` return `const String&` values with owned UTF-16 names; C++ namespace separators remain `::`, and a global namespace is an empty string. The metadata and its strings live for the program lifetime. `Object` provides its own hand-written metadata without generated files.
 
 `Type::GetBaseType()` returns the direct base type metadata, or `nullptr` for a type without a base. The base must provide `StaticType()`; if an unreflected base inherits that method, it reports the nearest reflected ancestor instead. Base names are resolved by the C++ compiler in the derived class context.
 
@@ -75,6 +75,6 @@ dotnet run --project Source/Tools/HeaderTool/HeaderTool.csproj --configuration D
 
 The standalone command writes C++ files under `Artifacts/Generated/Reflection/Standalone/<module-id>/`.
 
-This bootstrap parser reads headers in configured public and private include paths and handles ordinary non-template class and struct declarations, one direct base type, named nested namespaces, export macros ending in `_API`, and exactly one top-level `LGBODY()` per `LCLASS()` declaration. Anonymous namespaces are rejected because they do not provide stable qualified names. It skips preprocessor directive lines but does not evaluate conditional compilation or interpret property/function options. Runtime registration, property access, function invocation, serialization and managed bindings remain future work. All generated output remains under ignored `Artifacts/`.
+This bootstrap parser reads headers in configured public and private include paths and handles ordinary non-template class and struct declarations, one direct base type, named nested namespaces, export macros ending in `_API`, and exactly one top-level `LIBEGBODY()` per `LIBECLASS()` declaration. Anonymous namespaces are rejected because they do not provide stable qualified names. It skips preprocessor directive lines but does not evaluate conditional compilation or interpret property/function options. Runtime registration, property access, function invocation, serialization and managed bindings remain future work. All generated output remains under ignored `Artifacts/`.
 
 Type and Assembly own their names as `String` values; returned references borrow the metadata objects. Generated metadata initializes these strings on first use. Existing `noexcept` metadata accessors terminate if allocation fails during that initialization.

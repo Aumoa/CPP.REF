@@ -29,10 +29,10 @@ public sealed class ReflectionTests
             #pragma once
             #include "ReflectionMacros.h"
             #include "Entry.generated.h"
-            LCLASS()
+            LIBECLASS()
             struct EntryType
             {
-                LGBODY()
+                LIBEGBODY()
             };
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
@@ -53,10 +53,10 @@ public sealed class ReflectionTests
 
             namespace libe
             {
-                LCLASS()
+                LIBECLASS()
                 struct CoreExtra
                 {
-                    LGBODY()
+                    LIBEGBODY()
                 };
             }
             """);
@@ -74,26 +74,26 @@ public sealed class ReflectionTests
 
             namespace sample::nested
             {
-                LCLASS()
+                LIBECLASS()
                 class Widget : public libe::Object
                 {
-                    LGBODY()
+                    LIBEGBODY()
 
                 public:
                     Widget() = default;
                 };
             }
 
-            LCLASS()
+            LIBECLASS()
             class Child : public sample::nested::Widget
             {
-                LGBODY()
+                LIBEGBODY()
             };
 
-            LCLASS()
+            LIBECLASS()
             struct GlobalValue
             {
-                LGBODY()
+                LIBEGBODY()
             };
             """);
         var extraHeader = Path.Combine(module, "Private", "Extra.h");
@@ -102,10 +102,10 @@ public sealed class ReflectionTests
             #include "ReflectionMacros.h"
             #include "Extra.generated.h"
 
-            LCLASS()
+            LIBECLASS()
             struct 색상
             {
-                LGBODY()
+                LIBEGBODY()
             };
             """);
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
