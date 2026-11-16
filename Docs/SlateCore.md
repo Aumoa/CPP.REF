@@ -1,0 +1,5 @@
+# SlateCore widget foundation
+
+SlateCore is an engine-independent native UI module. Widget is polymorphic, noncopyable and nonmovable; it does not derive from Object. Panel owns its ordered children exclusively. A detached tree may be owned by a caller, and AddChild transfers a detached widget into a panel. RemoveChild transfers ownership back, or returns null if the widget is not a direct child. Parent and child pointers are borrowed; they do not extend lifetime. Const panels expose const children. Children are detached before their destruction by ClearChildren or the Panel destructor. AddChild rejects null widgets, already parented widgets and ancestors, and preserves the caller¡¯s `unique_ptr` argument when it fails.
+
+Widget trees and borrowed pointers are confined to the owning UI thread. Callers must not delete borrowed children or mutate a panel from a child destructor. Removal invalidates borrowed references when the returned owner is destroyed. External weak handles, event routing, layout, rendering, styling, focus, lifecycle callbacks and declarative builders are not yet implemented.

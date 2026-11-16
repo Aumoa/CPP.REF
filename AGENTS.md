@@ -156,6 +156,11 @@
 - The static editor redraws on initial display and window events and blocks while idle. Its diagnostic color changes from blue to cyan below 1000 client pixels so GUI tests can distinguish fresh resized output from compositor scaling. Pending events must not be consumed before an indefinite wait without triggering a redraw.
 - Validate the transformed RGB triangle, interpolation and background through actual window pixels before/after resize and suspend/restore, saving PNGs under Artifacts/Tests/EditorSmokeTest. The probe must treat validation errors from either stdout or stderr as failures. WSL llvmpipe validates software Vulkan correctness, not hardware acceleration. See Docs/Graphics.md for prerequisites, tests and limits.
 
+## SlateCore
+
+- SlateCore is a standalone native UI foundation, independent of managed Object and Engine. Panel owns ordered children with unique ownership; parent and child pointers are borrowed, and detached widgets can be transferred between panels. Reject cycles and detach children before destruction. Keep widget trees on their owning UI thread. See `Docs/SlateCore.md` for lifetime and current scope.
+- Widget layout, Flexbox, input routing, paint, rendering, styling, weak handles and declarative construction are future work. Do not expose placeholder APIs for unimplemented behavior.
+
 ## Tool Tests
 
 - Write C# tool tests in C# using xUnit and the Visual Studio test adapter. Use `ProjectReference` to the tool under test; do not add Python test runners for .NET tools.

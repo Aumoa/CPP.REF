@@ -11,6 +11,6 @@ public sealed class EditorEngine : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Editor,
-        PrivateDependencies = ["libe.Launch"],
+        PrivateDependencies = ["libe.Launch", "libe.SlateCore"],
     };
 }
