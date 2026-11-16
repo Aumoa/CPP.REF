@@ -1,6 +1,6 @@
 # RHI triangle rendering and swapchain bootstrap
 
-Engine owns one RhiDevice and one RhiSwapchain. Module rules select D3d12Rhi on Windows and VulkanRhi on Linux. The intended default for future non-Windows platforms is Vulkan; Android/macOS/iOS build and window backends are not implemented yet.
+RenderCore owns one RhiDevice and one RhiSwapchain. Its module rules select D3d12Rhi on Windows and VulkanRhi on Linux. Engine provides the diagnostic geometry and per-frame scene values to RenderCore; RenderCore owns the shaders and translates frame data into RHI commands. The intended default for future non-Windows platforms is Vulkan; Android/macOS/iOS build and window backends are not implemented yet.
 
 ```text
 EditorEngine -> Launch -> Engine -> Platform + selected OS backend
@@ -12,7 +12,7 @@ Rhi exposes GraphicsApi, RhiDeviceInfo and RhiDevice through API-neutral headers
 
 Initialize creates a device and one graphics queue, rejects double initialization, and commits state only after success. Local RAII state releases partial initialization on exceptions. Shutdown is idempotent, and a device can be initialized again afterward. GetInfo requires an initialized device and reports the API, UTF-8 adapter name and software-device flag. Initialization, shutdown and access are main-thread operations, not a concurrent device service. These infrastructure objects use native RAII independently of the future managed Object/bindings lifetime model.
 
-Engine opens its window, obtains a borrowed WindowSurface through PlatformApplication, then initializes a window-backed device and swapchain. WindowSurface contains a window-system tag, opaque native handles and the current drawable extent; no Win32/Xlib header is exposed in RHI contracts. Zero extent suspends presentation. Initialization failure releases the swapchain/device and closes the window. Explicit shutdown and reverse member destruction release swapchain GPU resources before the device, surface and window.
+Engine opens its window, obtains a borrowed WindowSurface through PlatformApplication, then initializes RenderCore with the window surface and diagnostic vertices. RenderCore initializes the window-backed device and swapchain. WindowSurface contains a window-system tag, opaque native handles and the current drawable extent; no Win32/Xlib header is exposed in RHI contracts. Zero extent suspends presentation. Initialization failure releases the swapchain/device and closes the window. Explicit shutdown and reverse member destruction release swapchain GPU resources before the device, surface and window.
 
 Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A headless or uninitialized device cannot create a presentation swapchain. Window-backed Vulkan initialization enables surface/swapchain extensions and selects a graphics queue that can also present to that surface; separate graphics/present queue families are not implemented in this bootstrap.
 

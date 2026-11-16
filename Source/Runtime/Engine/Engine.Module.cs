@@ -12,16 +12,11 @@ public sealed class Engine : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.Rhi"],
-        Shaders =
-        [
-            new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),
-            new("../../../Assets/Shaders/Triangle.hlsl", "PixelMain", "ps_6_0", "TrianglePixel"),
-        ],
+        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore"],
         PrivateDependencies = context.Platform switch
         {
-            "Windows" => ["libe.WindowsPlatform", "libe.D3d12Rhi"],
-            "Linux" => ["libe.LinuxPlatform", "libe.VulkanRhi"],
+            "Windows" => ["libe.WindowsPlatform"],
+            "Linux" => ["libe.LinuxPlatform"],
             _ => throw new NotSupportedException($"Unsupported engine platform: {context.Platform}"),
         },
     };

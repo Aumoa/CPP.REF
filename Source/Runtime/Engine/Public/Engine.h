@@ -4,8 +4,7 @@
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
-#include "RhiDevice.h"
-#include "RhiSwapchain.h"
+#include "Renderer.h"
 #include <functional>
 #include <span>
 #include <vector>
@@ -28,8 +27,7 @@ namespace libe
 
     private:
         PlatformApplication m_application;
-        RhiDevice m_graphicsDevice;
-        RhiSwapchain m_swapchain;
+        Renderer m_renderer;
         Scene m_scene;
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;
