@@ -1,6 +1,6 @@
 #pragma once
 
-#include <InputState.h>
+#include "InputState.h"
 #include <array>
 
 namespace libe

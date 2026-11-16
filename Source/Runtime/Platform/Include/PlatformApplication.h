@@ -1,8 +1,8 @@
 #pragma once
 
-#include <PlatformEvent.h>
-#include <WindowDesc.h>
-#include <WindowSurface.h>
+#include "PlatformEvent.h"
+#include "WindowDesc.h"
+#include "WindowSurface.h"
 #include <memory>
 #include <vector>
 

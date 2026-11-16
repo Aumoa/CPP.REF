@@ -1,5 +1,5 @@
-#include <CameraComponent.h>
-#include <Scene.h>
+#include "CameraComponent.h"
+#include "Scene.h"
 
 #include <array>
 #include <iostream>

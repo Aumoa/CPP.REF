@@ -61,10 +61,10 @@ public sealed class NativeBuildTests
         var extra = Path.Combine(leaf, "Private", "Nested", "Leaf.cpp");
         Directory.CreateDirectory(Path.GetDirectoryName(extra)!);
         File.WriteAllText(header, "#pragma once\nconstexpr int kValue = 1;\nint GetValue();\n");
-        File.WriteAllText(source, "#include <Leaf.h>\nint GetValue()\n{\n    return kValue;\n}\n");
+        File.WriteAllText(source, "#include \"Leaf.h\"\nint GetValue()\n{\n    return kValue;\n}\n");
         File.WriteAllText(extra, "int OtherValue()\n{\n    return 7;\n}\n");
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"),
-            "#include <Leaf.h>\nint main()\n{\n    return GetValue() == kValue ? 0 : 1;\n}\n");
+            "#include \"Leaf.h\"\nint main()\n{\n    return GetValue() == kValue ? 0 : 1;\n}\n");
         (await fixture.GenerateAsync()).AssertSuccess();
         var intDir = fixture.Project("Entry").Descendants(GenerationFixture.Ns + "PropertyGroup")
             .Single(group => group.Element(GenerationFixture.Ns + "IntDir") is not null &&

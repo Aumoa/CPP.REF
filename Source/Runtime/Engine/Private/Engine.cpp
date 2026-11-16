@@ -1,8 +1,8 @@
-#include <Engine.h>
-#include <CameraComponent.h>
-#include <DebugCameraMovementComponent.h>
-#include <TriangleVertex.h>
-#include <TrianglePixel.h>
+#include "Engine.h"
+#include "CameraComponent.h"
+#include "DebugCameraMovementComponent.h"
+#include "TriangleVertex.h"
+#include "TrianglePixel.h"
 #include <chrono>
 #include <thread>
 

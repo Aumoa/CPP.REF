@@ -7,7 +7,7 @@ int main()
     return 1;
 }
 #else
-#include <Matrix.h>
+#include "Matrix.h"
 #include <DirectXMath.h>
 #include <Windows.h>
 

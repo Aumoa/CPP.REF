@@ -33,7 +33,7 @@ public static partial class MetadataGenerator
             }
 
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module + "/" + relative)))[..16];
-            var header = new StringBuilder("#pragma once\n#include <ReflectionMacros.h>\n#include <Type.h>\n");
+            var header = new StringBuilder("#pragma once\n#include \"ReflectionMacros.h\"\n#include \"Type.h\"\n");
             header.Append("#undef LIBE_REFLECTION_FILE_ID\n#define LIBE_REFLECTION_FILE_ID LIBE_REFLECTION_").Append(id).Append('\n');
 
             foreach (var type in group)
@@ -46,7 +46,7 @@ public static partial class MetadataGenerator
             }
 
             var source = new StringBuilder();
-            source.Append("#include <").Append(relative).Append(">\n\n")
+            source.Append("#include \"").Append(relative).Append("\"\n\n")
                 .Append("namespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
                 .Append("() noexcept;\n}\n\n");
             foreach (var type in group)
@@ -81,16 +81,16 @@ public static partial class MetadataGenerator
                 throw new InvalidOperationException($"Reflection output collision: {assemblyPath}");
             }
 
-            var assembly = new StringBuilder("#include <Assembly.h>\n#include <Type.h>\n");
+            var assembly = new StringBuilder("#include \"Assembly.h\"\n#include \"Type.h\"\n");
             if (isCoreModule)
             {
-                assembly.Append("#include <Object.h>\n");
+                assembly.Append("#include \"Object.h\"\n");
             }
 
             foreach (var sourcePath in result.Metadata.Types.Select(type => type.Source).Distinct(StringComparer.Ordinal))
             {
                 var relative = sourcePath.StartsWith("Include/", StringComparison.Ordinal) ? sourcePath[8..] : sourcePath;
-                assembly.Append("#include <").Append(relative).Append(">\n");
+                assembly.Append("#include \"").Append(relative).Append("\"\n");
             }
 
             assembly.Append("\nnamespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)

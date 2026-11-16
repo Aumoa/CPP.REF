@@ -63,7 +63,7 @@ public sealed class MetadataGeneratorTests
     public void IgnoresPreprocessorDirectivesBeforeReflectedDeclarations()
     {
         const string source = """
-            #include <Something.generated.h>
+            #include "Something.generated.h"
             #define IGNORE_ME \
                 LCLASS() class NotADeclaration {};
             LCLASS()

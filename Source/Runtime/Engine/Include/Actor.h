@@ -1,10 +1,10 @@
 #pragma once
 
-#include <ActorHandle.h>
-#include <Component.h>
-#include <Object.h>
-#include <ReflectionMacros.h>
-#include <Transform.h>
+#include "ActorHandle.h"
+#include "Component.h"
+#include "Object.h"
+#include "ReflectionMacros.h"
+#include "Transform.h"
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
-#include <Actor.generated.h>
+#include "Actor.generated.h"
 
 namespace libe
 {

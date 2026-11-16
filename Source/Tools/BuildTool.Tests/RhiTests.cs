@@ -39,8 +39,8 @@ public sealed class RhiTests(ITestOutputHelper output)
         fixture.Module("Entry", $"PrivateDependencies = [\"libe.Rhi\", \"{backend}\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
-            #include <RhiDevice.h>
-            #include <RhiSwapchain.h>
+            #include "RhiDevice.h"
+            #include "RhiSwapchain.h"
             #include <iostream>
             #include <stdexcept>
 

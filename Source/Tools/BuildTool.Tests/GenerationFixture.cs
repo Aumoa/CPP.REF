@@ -88,7 +88,7 @@ internal sealed class GenerationFixture : IDisposable
         Directory.CreateDirectory(Path.Combine(directory, "Include"));
         Directory.CreateDirectory(Path.Combine(directory, "Private"));
         File.WriteAllText(Path.Combine(directory, "Include", name + ".h"), "#pragma once\n");
-        File.WriteAllText(Path.Combine(directory, "Private", name + ".cpp"), $"#include <{name}.h>\n");
+        File.WriteAllText(Path.Combine(directory, "Private", name + ".cpp"), $"#include \"{name}.h\"\n");
         var rule = Path.Combine(directory, name + ".Module.cs");
         File.WriteAllText(rule, $$"""
             using BuildTool.Rules;

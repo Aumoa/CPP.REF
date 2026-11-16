@@ -13,7 +13,7 @@
 ## Repository Structure and Build Policy
 
 - The repository root is the engine root. Use `Source/` directly; do not add an `Engine/Source/` wrapper.
-- `Source/Runtime/<Module>/` contains C++ runtime modules. Put public headers in `Include/`, implementation files and internal headers in `Private/`, and focused module tests in `Tests/`. Do not add a `libe/<Module>/` wrapper beneath `Include/`; include headers relative to the module include root, such as `<Object.h>`. Organize subsystem subdirectories only as needed.
+- `Source/Runtime/<Module>/` contains C++ runtime modules. Put public headers in `Include/`, implementation files and internal headers in `Private/`, and focused module tests in `Tests/`. Do not add a `libe/<Module>/` wrapper beneath `Include/`; include headers relative to the module include root, such as `"Object.h"`. Organize subsystem subdirectories only as needed.
 - `Source/Tools/<Tool>/` contains development tools, including BuildTool and the future HeaderTool. Tools may use C# or C++. Put C# tool test projects in sibling `Source/Tools/<Tool>.Tests/` directories.
 - `Source/Editor/` is reserved for editor source. Do not create placeholder projects or empty directories before they are needed.
 - `ThirdParty/` holds external dependency definitions, patches, licenses, and deliberately vendored source. Download caches and compiled dependencies belong under `Artifacts/`.
@@ -52,6 +52,7 @@
 - Compile rule sources directly with Roslyn inside BuildTool (C# 13, Release, nullable enabled, .NET 11 host framework references plus the BuildTool API). Preserve framework implicit usings and host framework preprocessor symbols. Do not launch `dotnet build`, generate a temporary rules `.csproj`, or require an SDK for rules compilation.
 - Read and parse rule sources asynchronously with bounded parallelism; enable Roslyn concurrent compilation and propagate cancellation. Emit DLL and portable PDB images in memory. Load each compilation in an isolated collectible AssemblyLoadContext sharing the host Rules API, and dispose it after evaluation. Keep the evaluated model free of rule instances and reflection types.
 - The version 3 manifest, version 1 target files, and module evaluator are implemented in BuildTool. Discover `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj` in ordinal path order, excluding Artifacts/bin/obj/.git/.vs, reparse points, and nested project roots. Match each `<RuleName>.Module.cs` to one public concrete parameterless `ModuleRules` class named `<RuleName>`; rule class names must be unique within the project. The evaluated module `Id` remains independent of the file and class name. Rule compilation has no shared disk outputs, so concurrent compilations do not contend for a rules output directory.
+- When changes affect generated solution or project contents, including adding, removing, renaming, or moving source files, regenerate the affected editing solution and projects with BuildTool after completing the changes. Use the appropriate owning project and target; report any regeneration failure or environment limitation rather than treating it as complete.
 - Use `BuildTool generate --project <directory|libe.project.json> --target <name>` to regenerate the editing solution. Current backends support Windows/Linux x64 and Debug/Release. `StaticLibrary`, `Executable` (console), and `WindowedExecutable` targets select one entry module and its dependency closure. Only executable entries become applications; compiled dependencies remain static libraries. Header-only modules have editing projects and no archive; they may export public settings but cannot declare private dependencies, private definitions, system libraries, or whole-archive linking. `SystemLibraries` contains plain system library names. Bindings, packaging, and cross-project engine resolution remain future work.
 
 ### Visual Studio Solution Layout
@@ -87,6 +88,10 @@
 - Preserve Object identity by deleting copy and move construction and assignment. Keep its constructor protected and its destructor virtual and noexcept.
 - Object provides hand-written root type metadata and virtual GetType(). Factories, native reference ownership, and C# GC-handle integration remain unimplemented; do not expose placeholder APIs for them.
 - Core is defined by `Source/Runtime/Core/Core.Module.cs` and the bootstrap `Targets/Core.Target.json` discovered beneath the project root. BuildTool directly compiles and archives Core from evaluated rules with the C++23 baseline. There is no separate handwritten Core.props source list. This temporary per-module library layout does not establish final product binary layout.
+
+## Strings
+
+- Use `libe::String` from `"String_.h"` as the default owning immutable engine string. Its storage is UTF-16 `char16_t` code units, with ordinal comparisons and explicit lengths; preserve embedded nulls and unpaired surrogates. Borrowed views and platform/encoding boundaries require explicit lifetime and conversion handling. Do not replace established APIs mechanically; see `Docs/String.md`.
 
 ## Actor and Numerics
 
@@ -151,6 +156,8 @@
 - Keep test binaries, intermediates, temporary fixtures, and test results under `Artifacts/`. Isolate fixtures and validate their paths before recursive cleanup.
 
 ## Code Formatting and Readability
+
+- Include project-owned headers with double quotes (`"..."`) and external headers, including standard library, OS SDK and third-party headers, with angle brackets (`<...>`). Project-owned includes cover all engine and game modules regardless of the including module, as well as generated project headers. Apply this to generated C++ and code examples too.
 
 - Apply these rules to project-owned C++ and C# code, including module rules, code templates, and documentation examples. Preserve third-party formatting; use the native block syntax in languages such as Python.
 - Always use braces for control-flow bodies, including `if`, `else`, `for`, `foreach`, `while`, and `do`, even when the body contains only one statement. Never omit an outer loop's braces around a nested loop.
@@ -236,3 +243,4 @@ namespace libe::render
 - `Type` is immutable metadata exposed by a stable `const Type*`; `GetType()` uses virtual dispatch and `StaticType()` returns the same per-type instance. Names use C++ `::` qualification. Unreflected subclasses report their nearest reflected ancestor.
 - Reflection Assembly corresponds to one module ID, not necessarily a binary. Type exposes its immutable owning Assembly; Assembly exposes the module reflected types through a read-only span. HeaderTool generates an explicitly referenced module table so static archive linking retains otherwise-unused reflected types. The Core table includes hand-written Object. Initialize lazily without a global registration side effect; do not promise enumeration order.
 - The bootstrap parser does not preprocess headers; a global Assembly registry, properties, functions, serialization, and bindings are not implemented. See `Docs/Reflection.md`.
+

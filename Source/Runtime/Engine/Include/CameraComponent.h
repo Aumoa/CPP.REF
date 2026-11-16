@@ -1,7 +1,7 @@
 #pragma once
 
-#include <Camera.h>
-#include <Component.h>
+#include "Camera.h"
+#include "Component.h"
 
 namespace libe
 {

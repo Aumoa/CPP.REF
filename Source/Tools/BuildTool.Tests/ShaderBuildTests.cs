@@ -48,7 +48,7 @@ public sealed class ShaderBuildTests
             """;
         File.WriteAllText(shader, validShader);
         File.WriteAllText(Path.Combine(directory, "Entry.cpp"), """
-            #include <TestVertex.h>
+            #include "TestVertex.h"
             static_assert(sizeof(libe::shaders::kTestVertex) > 0);
             int GetShaderSize()
             {

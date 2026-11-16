@@ -15,8 +15,8 @@ public sealed class ReflectionTests
         fixture.CopyEngineRuntime();
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Core", "Include", "CoreExtra.h"), """
             #pragma once
-            #include <ReflectionMacros.h>
-            #include <CoreExtra.generated.h>
+            #include "ReflectionMacros.h"
+            #include "CoreExtra.generated.h"
 
             namespace libe
             {
@@ -35,9 +35,9 @@ public sealed class ReflectionTests
         File.Delete(Path.Combine(module, "Private", "Types.cpp"));
         File.WriteAllText(Path.Combine(module, "Include", "Types.h"), """
             #pragma once
-            #include <Object.h>
-            #include <ReflectionMacros.h>
-            #include <Types.generated.h>
+            #include "Object.h"
+            #include "ReflectionMacros.h"
+            #include "Types.generated.h"
 
             namespace sample::nested
             {
@@ -66,8 +66,8 @@ public sealed class ReflectionTests
         var extraHeader = Path.Combine(module, "Include", "Extra.h");
         File.WriteAllText(extraHeader, """
             #pragma once
-            #include <ReflectionMacros.h>
-            #include <Extra.generated.h>
+            #include "ReflectionMacros.h"
+            #include "Extra.generated.h"
 
             LCLASS()
             struct Extra
@@ -76,7 +76,7 @@ public sealed class ReflectionTests
             };
             """);
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
-            #include <Types.h>
+            #include "Types.h"
             #include <stdexcept>
 
             class Derived : public sample::nested::Widget

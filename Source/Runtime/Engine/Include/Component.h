@@ -1,7 +1,7 @@
 #pragma once
 
-#include <ComponentHandle.h>
-#include <Object.h>
+#include "ComponentHandle.h"
+#include "Object.h"
 
 namespace libe
 {
