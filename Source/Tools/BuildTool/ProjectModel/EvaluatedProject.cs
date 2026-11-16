@@ -203,6 +203,25 @@ internal sealed record EvaluatedProject(
                 Visit(id);
             }
 
+            foreach (var module in all.Values.Where(m => m.Definition.GenerateReflection))
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool DependsOnCoreObject(string id)
+                {
+                    if (!seen.Add(id))
+                    {
+                        return false;
+                    }
+                    return id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase) ||
+                        all[id].Dependencies.Any(DependsOnCoreObject);
+                }
+
+                if (!DependsOnCoreObject(module.Id))
+                {
+                    throw new InvalidOperationException($"{module.Id} enables reflection but does not depend on libe.CoreObject.");
+                }
+            }
+
             foreach (var runtime in all.Values.Where(m => m.Definition.Role == ModuleRole.Runtime))
             {
                 var reachable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

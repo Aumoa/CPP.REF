@@ -29,6 +29,13 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions)
             Visit(id);
         }
 
+        // A reflected module needs the object metadata API even when CoreObject is reached
+        // through a private edge; this does not export that dependency to its consumers.
+        if (module.Definition.GenerateReflection && !module.Id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase))
+        {
+            Visit("libe.CoreObject");
+        }
+
         return new(
             module.PublicIncludes.Concat(module.PrivateIncludes)
                 .Concat(exports.SelectMany(value => value.PublicIncludes)).Distinct(StringComparer.Ordinal).ToArray(),

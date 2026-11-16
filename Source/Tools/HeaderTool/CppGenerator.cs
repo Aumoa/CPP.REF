@@ -32,8 +32,8 @@ public static partial class MetadataGenerator
         }
         var sources = ImmutableArray.CreateBuilder<string>();
         var moduleId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module)))[..32];
-        var isCoreModule = string.Equals(module, "libe.Core", StringComparison.Ordinal);
-        var assemblyFunction = isCoreModule ? "GetCoreAssembly" : "GetAssembly_" + moduleId;
+        var isCoreObjectModule = string.Equals(module, "libe.CoreObject", StringComparison.Ordinal);
+        var assemblyFunction = isCoreObjectModule ? "GetCoreObjectAssembly" : "GetAssembly_" + moduleId;
         var outputs = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var group in result.Metadata.Types.GroupBy(type => type.Source, StringComparer.Ordinal))
         {
@@ -89,7 +89,7 @@ public static partial class MetadataGenerator
             sources.Add(sourcePath);
         }
 
-        if (isCoreModule || !result.Metadata.Types.IsEmpty)
+        if (isCoreObjectModule || !result.Metadata.Types.IsEmpty)
         {
             var assemblyPath = Path.Combine(outputDirectory, "Module." + moduleId + ".gen.cpp");
             if (!outputs.Add(Path.GetFullPath(assemblyPath)))
@@ -98,7 +98,7 @@ public static partial class MetadataGenerator
             }
 
             var assembly = new StringBuilder("#include \"Assembly.h\"\n#include \"Type.h\"\n");
-            if (isCoreModule)
+            if (isCoreObjectModule)
             {
                 assembly.Append("#include \"Object.h\"\n");
             }
@@ -111,7 +111,7 @@ public static partial class MetadataGenerator
 
             assembly.Append("\nnamespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
                 .Append("() noexcept\n    {\n        static const Type* const types[]\n        {\n");
-            if (isCoreModule)
+            if (isCoreObjectModule)
             {
                 assembly.Append("            ::libe::Object::StaticType(),\n");
             }

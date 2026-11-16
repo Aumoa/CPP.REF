@@ -9,11 +9,44 @@ namespace BuildTool.Tests;
 public sealed class ReflectionTests
 {
     [Fact]
+    public async Task ReflectionRequiresCoreObjectDependency()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.Core\"],");
+        (await fixture.GenerateAsync()).AssertFailure("does not depend on libe.CoreObject");
+    }
+
+    [Fact]
+    public async Task ReflectionAcceptsTransitiveCoreObjectDependency()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Bridge", "PrivateDependencies = [\"libe.CoreObject\"],");
+        fixture.Module("Entry", "GenerateReflection = true, PrivateDependencies = [\"test.Bridge\"],");
+        var header = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h");
+        File.WriteAllText(header, """
+            #pragma once
+            #include "ReflectionMacros.h"
+            #include "Entry.generated.h"
+            LCLASS()
+            struct EntryType
+            {
+                LGBODY()
+            };
+            """);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task GeneratedTypeMetadataSupportsNamespacesAndVirtualDispatch()
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Core", "Public", "CoreExtra.h"), """
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "CoreObject", "Public", "CoreExtra.h"), """
             #pragma once
             #include "ReflectionMacros.h"
             #include "CoreExtra.generated.h"
@@ -27,7 +60,7 @@ public sealed class ReflectionTests
                 };
             }
             """);
-        fixture.Module("Types", "GenerateReflection = true, PublicDependencies = [\"libe.Core\"],");
+        fixture.Module("Types", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
         fixture.Module("Entry", "PrivateDependencies = [\"test.Types\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
 
@@ -130,7 +163,7 @@ public sealed class ReflectionTests
 
                 const auto* coreAssembly = libe::Object::StaticType()->GetAssembly();
                 const auto coreTypes = coreAssembly->GetTypes();
-                if (coreAssembly->GetName() != "libe.Core" || coreTypes.size() != 2 ||
+                if (coreAssembly->GetName() != "libe.CoreObject" || coreTypes.size() != 2 ||
                     coreTypes[0] != libe::Object::StaticType() ||
                     coreTypes[1]->GetFullName() != "libe::CoreExtra" ||
                     coreTypes[1]->GetAssembly() != coreAssembly)

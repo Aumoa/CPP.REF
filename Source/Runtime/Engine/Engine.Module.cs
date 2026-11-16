@@ -12,7 +12,7 @@ public sealed class Engine : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PublicDependencies = ["libe.Core", "libe.Numerics", "libe.Platform", "libe.Rhi"],
+        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.Rhi"],
         Shaders =
         [
             new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),

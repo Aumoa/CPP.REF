@@ -125,7 +125,7 @@ and Release through BuildTool:
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~SceneTests
 ```
 
-Native probes link Core/Object.cpp, Engine/Actor.cpp, Engine/Scene.cpp and
+Native probes link CoreObject/Object.cpp, Engine/Actor.cpp, Engine/Scene.cpp and
 Engine/Component.cpp;
 no window or GPU initialization is required. Runtime captures and sanitizer
 binaries stay under ignored Artifacts/Tests/.

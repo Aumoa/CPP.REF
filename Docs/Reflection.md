@@ -21,7 +21,7 @@ namespace libe
 
 `LCLASS` marks a class or struct for type metadata. `LGBODY` marks the generated-code insertion point. By convention, put `LGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. `LPROPERTY` and `LFUNCTION` are reserved markers whose metadata is not generated yet.
 
-Set `GenerateReflection = true` in a module's rules to enable HeaderTool. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
+Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The module must directly or transitively depend on `libe.CoreObject`; CoreObject itself bootstraps reflection. Core contains String and does not depend on the object system. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
 
 ```text
 Artifacts/Generated/Reflection/<target>/<platform>/<architecture>/<configuration>/<module-id>/
@@ -51,7 +51,7 @@ for (const libe::Type* type : assembly->GetTypes())
 
 `GetTypes()` returns a read-only `std::span<const Type* const>` of the module's reflected types. The Assembly, its array, and its Type objects live for the program lifetime. Do not rely on enumeration order. Unannotated C++ types are excluded.
 
-HeaderTool generates a module-level source that references each reflected `StaticType()`. A Type holds a function pointer to its module's Assembly, so accessing a linked type pulls the module table and otherwise-unreferenced reflected types out of static archives. Function-local initialization avoids static initialization order dependencies. The Core table also includes the hand-written `Object` metadata; Object itself does not need a generated header. Adding a reflected Core type adds it to that same table.
+HeaderTool generates a module-level source that references each reflected `StaticType()`. A Type holds a function pointer to its module's Assembly, so accessing a linked type pulls the module table and otherwise-unreferenced reflected types out of static archives. Function-local initialization avoids static initialization order dependencies. The CoreObject table also includes the hand-written `Object` metadata; Object itself does not need a generated header. Adding a reflected CoreObject type adds it to that same table.
 
 An Assembly is accessible from its reflected types; enumerating every Assembly or loading/unloading dynamic modules remains future work. Conditional declarations remain subject to the parser limitations below.
 

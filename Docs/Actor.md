@@ -67,4 +67,4 @@ remain future work.
 xUnit integration test that builds and runs `Engine/Tests/ActorTests.cpp` using
 BuildTool. It checks float/double math, noncommuting rotations, inverse transforms,
 invalid input and Actor identity/defaults. Standalone Actor probes now also link Engine/Scene.cpp and Engine/Component.cpp
-alongside Core/Object.cpp and Engine/Actor.cpp for native lifetime helpers.
+alongside CoreObject/Object.cpp and Engine/Actor.cpp for native lifetime helpers.
