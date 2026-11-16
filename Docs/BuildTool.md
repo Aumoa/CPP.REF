@@ -95,6 +95,9 @@ public sealed class Core : ModuleRules
     {
         Id = "libe.Core",
         Role = ModuleRole.Runtime,
+        PublicIncludePaths = ["Public"],
+        PrivateIncludePaths = ["Private"],
+        TestPaths = ["Tests"],
         GenerateBindings = false,
     };
 }
@@ -107,8 +110,9 @@ public sealed class Core : ModuleRules
 | `Id` | Required | Explicit qualified module identity |
 | `Role` | Required | Runtime, Editor, or Tool |
 | `SourceDirectories` | `["Private"]` | Recursively scan C++ sources: `.cpp`, `.cc`, `.cxx` |
-| `PublicIncludeDirectories` | `["Include"]` | Module and consumer include directories |
-| `PrivateIncludeDirectories` | `["Private"]` | Module-only include directories |
+| `PublicIncludePaths` | `[]` | Module and consumer include directories |
+| `PrivateIncludePaths` | `[]` | Module-only include directories |
+| `TestPaths` | `[]` | Test directories shown in IDE projects, not compiled by default |
 | `PublicDependencies` | `[]` | Dependencies whose public settings also reach consumers |
 | `PrivateDependencies` | `[]` | Dependencies whose public settings reach this module only |
 | `PublicDefinitions` | `[]` | Preprocessor definitions exported to consumers |
@@ -117,7 +121,7 @@ public sealed class Core : ModuleRules
 | `LinkWholeArchive` | `false` | Opt a compiled dependency archive into full inclusion when linking an executable; used by Launch for native entry points |
 | `GenerateBindings` | `false` | Explicitly rejected when true until binding generation exists |
 
-Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files. Modules with headers and no sources are header-only: Visual Studio represents them as Makefile editing projects without a native archive. They may export public dependencies and definitions, but cannot declare private dependencies, private definitions, system libraries, or whole-archive linking. Empty modules are rejected. Header-only status must remain stable across configurations. `.h`, `.hpp`, and `.inl` files in source/include directories appear in the IDE. `Tests/` is not scanned by default. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
+Directory paths are module-relative and must remain inside the owning project. Missing directories contribute no files. Modules with headers and no sources are header-only: Visual Studio represents them as Makefile editing projects without a native archive. They may export public dependencies and definitions, but cannot declare private dependencies, private definitions, system libraries, or whole-archive linking. Empty modules are rejected. Header-only status must remain stable across configurations. `.h`, `.hpp`, `.inl`, and `.inc` files in source/include directories appear in the IDE. Public C++ source and files under `TestPaths` are shown without adding them to native compilation unless selected by `SourceDirectories`. C++23 and common warning/runtime options are backend defaults, rather than duplicated Core settings. Definitions and directories can vary by configuration; selected module IDs and roles must stay stable across Debug and Release.
 
 The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Every dependency gets a native project reference for browsing; BuildTool owns build ordering. Windows executables explicitly link each selected compiled dependency and its system libraries once; header-only modules do not invent library inputs. Public/private dependency visibility is shared by generation and execution. Linux system library names become -l options; modules select platform sources through BuildContext.Platform, independently of the generator host OS. The finalized model is shared by the native executor and IDE generator.
 

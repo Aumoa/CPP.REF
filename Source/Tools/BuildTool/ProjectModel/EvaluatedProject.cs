@@ -7,7 +7,7 @@ namespace BuildTool.ProjectModel;
 internal sealed record EvaluatedModule(
     ModuleDefinition Definition, string Directory, string RulesPath,
     ImmutableArray<string> Sources, ImmutableArray<string> Headers,
-    ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> SolutionFiles)
+    ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> TestDirectories, ImmutableArray<string> SolutionFiles)
 {
     public string Id => Definition.Id;
     public bool IsThirdParty => RulesPath.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
@@ -96,8 +96,8 @@ internal sealed record EvaluatedProject(
                 var solutionFiles = rule is ThirdPartyRules
                     ? ResolveSolutionFiles(root, directory, compiled.FilePath, definition.SolutionDirectories, definition.SolutionFiles)
                     : ImmutableArray<string>.Empty;
-                var publicIncludes = ResolveDirectories(root, directory, definition.PublicIncludeDirectories);
-                var privateIncludes = ResolveDirectories(root, directory, definition.PrivateIncludeDirectories);
+                var publicIncludes = ResolveDirectories(root, directory, definition.PublicIncludePaths);
+                var privateIncludes = ResolveDirectories(root, directory, definition.PrivateIncludePaths);
                 if (definition.Shaders.IsDefault || definition.Shaders.Any(shader =>
                     shader is null || !Regex.IsMatch(shader.Name, @"^[A-Za-z][A-Za-z0-9]*$") ||
                     !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
@@ -128,9 +128,10 @@ internal sealed record EvaluatedProject(
                         platform, architecture, configuration.ToString(), definition.Id, "Shaders"));
                 }
 
+                var testDirectories = ResolveDirectories(root, directory, definition.TestPaths);
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
                 var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx"]);
-                var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl"]);
+                var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl", ".inc"]);
                 if (definition.GenerateReflection)
                 {
                     publicIncludes = publicIncludes.Add(Path.Combine(root, "Artifacts", "Generated", "Reflection",
@@ -151,7 +152,7 @@ internal sealed record EvaluatedProject(
                 if (!all.TryAdd(
                     definition.Id,
                     new(definition, directory, compiled.FilePath,
-                        sources, headers, publicIncludes, privateIncludes, solutionFiles)))
+                        sources, headers, publicIncludes, privateIncludes, testDirectories, solutionFiles)))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
                 }

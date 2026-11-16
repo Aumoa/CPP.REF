@@ -13,7 +13,7 @@ public sealed class ReflectionTests
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Core", "Include", "CoreExtra.h"), """
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Core", "Public", "CoreExtra.h"), """
             #pragma once
             #include "ReflectionMacros.h"
             #include "CoreExtra.generated.h"
@@ -33,7 +33,7 @@ public sealed class ReflectionTests
 
         var module = Path.Combine(fixture.Root, "Source", "Runtime", "Types");
         File.Delete(Path.Combine(module, "Private", "Types.cpp"));
-        File.WriteAllText(Path.Combine(module, "Include", "Types.h"), """
+        File.WriteAllText(Path.Combine(module, "Public", "Types.h"), """
             #pragma once
             #include "Object.h"
             #include "ReflectionMacros.h"
@@ -63,7 +63,7 @@ public sealed class ReflectionTests
                 LGBODY()
             };
             """);
-        var extraHeader = Path.Combine(module, "Include", "Extra.h");
+        var extraHeader = Path.Combine(module, "Private", "Extra.h");
         File.WriteAllText(extraHeader, """
             #pragma once
             #include "ReflectionMacros.h"
@@ -179,7 +179,7 @@ public sealed class ReflectionTests
         Assert.Equal(headerContents, await File.ReadAllTextAsync(generatedHeader));
         Assert.Equal(sourceContents, await File.ReadAllTextAsync(generatedSource));
 
-        var header = Path.Combine(module, "Include", "Types.h");
+        var header = Path.Combine(module, "Public", "Types.h");
         await File.WriteAllTextAsync(header, (await File.ReadAllTextAsync(header)).Replace(
             "sample::nested", "sample::renamed", StringComparison.Ordinal));
         var entry = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");

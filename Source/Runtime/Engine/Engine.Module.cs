@@ -7,6 +7,9 @@ public sealed class Engine : ModuleRules
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.Engine",
+        PublicIncludePaths = ["Public"],
+        PrivateIncludePaths = ["Private"],
+        TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
         PublicDependencies = ["libe.Core", "libe.Numerics", "libe.Platform", "libe.Rhi"],

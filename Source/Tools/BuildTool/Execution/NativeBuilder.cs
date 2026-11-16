@@ -75,7 +75,9 @@ internal static class NativeBuilder
             var generatedDirectory = Path.Combine(project.Root, "Artifacts", "Generated", "Reflection",
                 project.Target.Name, project.Platform, project.Architecture, configurationName.ToString(), module.Id);
             generatedSources[module.Id] = await HeaderTool.MetadataGenerator.GenerateCppAsync(
-                project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken);
+                project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken,
+                module.PublicIncludes.Concat(module.PrivateIncludes).Where(path => !Path.GetRelativePath(project.Root, path)
+                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray());
         }
 
         var shaders = await ShaderCompiler.PlanAsync(project, modules, configurationName, objectRoot, cancellationToken);

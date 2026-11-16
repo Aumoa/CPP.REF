@@ -7,6 +7,9 @@ public sealed class Launch : ModuleRules
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.Launch",
+        PublicIncludePaths = ["Public"],
+        PrivateIncludePaths = ["Private"],
+        TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
         PrivateDependencies = ["libe.Engine"],

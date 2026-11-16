@@ -72,8 +72,34 @@ internal static class VisualStudioGenerator
             string Filter(string path) =>
                 Win(Path.GetDirectoryName(Path.GetRelativePath(module.Directory, path)) ?? "");
 
-            return module.Sources.Select(path => new NativeItem("ClCompile", path, Filter(path)))
-                .Concat(module.Headers.Select(path => new NativeItem("ClInclude", path, Filter(path))))
+            var tests = module.TestDirectories.Where(Directory.Exists)
+                .SelectMany(testDirectory => Directory.EnumerateFiles(testDirectory, "*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                })).ToArray();
+            var testSources = tests.Where(path => new[]
+            {
+                ".cpp", ".cc", ".cxx",
+            }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
+            var testHeaders = tests.Where(path => new[]
+            {
+                ".h", ".hpp", ".inl", ".inc",
+            }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
+
+            var publicSources = module.PublicIncludes.Where(Directory.Exists)
+                .Where(path => !Path.GetRelativePath(project.Root, path).StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(path => Directory.EnumerateFiles(path, "*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                })).Where(path => new[]
+                {
+                    ".cpp", ".cc", ".cxx",
+                }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
+
+            return module.Sources.Concat(testSources).Concat(publicSources).Select(path => new NativeItem("ClCompile", path, Filter(path)))
+                .Concat(module.Headers.Concat(testHeaders).Select(path => new NativeItem("ClInclude", path, Filter(path))))
                 .Concat(module.Definition.Shaders.Select(shader => new NativeItem("None",
                     Path.GetFullPath(shader.Source, module.Directory), "Shaders")))
                 .Append(new("None", module.RulesPath, ""));
@@ -83,6 +109,12 @@ internal static class VisualStudioGenerator
             .Concat(project.Targets
                 .Where(target => string.Equals(target.EntryModule, id, StringComparison.OrdinalIgnoreCase))
                 .Select(target => new NativeItem("None", target.FilePath, "")))
+            .Where(item =>
+            {
+                var relative = Path.GetRelativePath(project.Root, item.Path);
+                return !relative.Equals("Artifacts", StringComparison.OrdinalIgnoreCase) &&
+                    !relative.StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+            })
             .DistinctBy(item => (item.Kind, item.Path))
             .OrderBy(item => item.Kind, StringComparer.Ordinal)
             .ThenBy(item => item.Path, StringComparer.Ordinal)

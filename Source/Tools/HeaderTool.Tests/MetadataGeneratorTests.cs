@@ -23,13 +23,13 @@ public sealed class MetadataGeneratorTests
             }
             """;
 
-        var types = MetadataGenerator.ParseHeader(source, "Include/SpriteActor.h");
+        var types = MetadataGenerator.ParseHeader(source, "Public/SpriteActor.h");
 
         var type = Assert.Single(types);
         Assert.Equal("SpriteActor", type.Name);
         Assert.Equal("libe::render::SpriteActor", type.QualifiedName);
         Assert.Equal("libe::render::Object", type.BaseType);
-        Assert.Equal("Include/SpriteActor.h", type.Source);
+        Assert.Equal("Public/SpriteActor.h", type.Source);
         Assert.Equal(4, type.Line);
     }
 
@@ -130,7 +130,7 @@ public sealed class MetadataGeneratorTests
     {
         using var fixture = new Fixture();
         fixture.Write("libe.project.json", "{}");
-        fixture.Write("Source/Runtime/Engine/Include/Actor.h", """
+        fixture.Write("Source/Runtime/Engine/Public/Actor.h", """
             namespace libe
             {
                 LCLASS()

@@ -89,7 +89,7 @@ public sealed class PlatformGenerationTests
         Assert.All(contracts.Descendants(Ns + "ConfigurationType"), type => Assert.Equal("Makefile", type.Value));
         Assert.Single(Items(contracts, "ClInclude"));
         Assert.DoesNotContain("test.Contracts.lib", fixture.Project("Entry").ToString());
-        Assert.Contains("Contracts\\Include", fixture.Project("Entry").ToString());
+        Assert.Contains("Contracts\\Public", fixture.Project("Entry").ToString());
 
         (await fixture.GenerateAsync("Test", "--platform", "Linux")).AssertSuccess();
         var plan = File.ReadAllText(PlanPath(fixture));

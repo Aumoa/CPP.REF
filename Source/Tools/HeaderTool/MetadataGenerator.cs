@@ -36,7 +36,8 @@ public static partial class MetadataGenerator
         string projectRoot,
         string module,
         string moduleDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? includePaths = null)
     {
         projectRoot = Path.GetFullPath(projectRoot);
         moduleDirectory = Path.GetFullPath(moduleDirectory);
@@ -48,8 +49,9 @@ public static partial class MetadataGenerator
             throw new InvalidOperationException($"No libe.project.json found in project root '{projectRoot}'.");
         }
 
-        var includeDirectory = Path.Combine(moduleDirectory, "Include");
-        var headers = EnumerateHeaders(includeDirectory).ToArray();
+        var includeDirectories = includePaths ?? [Path.Combine(moduleDirectory, "Public"), Path.Combine(moduleDirectory, "Private")];
+        var headers = includeDirectories.SelectMany(EnumerateHeaders)
+            .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         var discovered = new ConcurrentBag<ReflectedType>();
         var options = new ParallelOptions
         {

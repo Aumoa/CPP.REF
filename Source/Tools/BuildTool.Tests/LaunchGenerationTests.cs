@@ -31,7 +31,7 @@ public sealed class LaunchGenerationTests
             Assert.True(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!["LinkWholeArchive"]!.GetValue<bool>());
             Assert.False(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Engine")!["LinkWholeArchive"]!.GetValue<bool>());
             Assert.DoesNotContain("Editor", File.ReadAllText(fixture.SolutionPath));
-            Assert.DoesNotContain("Engine\\Include", fixture.Project("Entry").Descendants(Ns + "AdditionalIncludeDirectories").First().Value);
+            Assert.DoesNotContain("Engine\\Public", fixture.Project("Entry").Descendants(Ns + "AdditionalIncludeDirectories").First().Value);
         }
         else
         {

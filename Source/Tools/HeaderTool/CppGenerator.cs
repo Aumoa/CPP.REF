@@ -11,9 +11,25 @@ public static partial class MetadataGenerator
         string module,
         string moduleDirectory,
         string outputDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? includePaths = null)
     {
-        var result = await GenerateAsync(projectRoot, module, moduleDirectory, cancellationToken);
+        var includeDirectories = includePaths ?? [Path.Combine(moduleDirectory, "Public"), Path.Combine(moduleDirectory, "Private")];
+        var result = await GenerateAsync(projectRoot, module, moduleDirectory, cancellationToken, includeDirectories);
+        string IncludePath(string source)
+        {
+            var fullPath = Path.GetFullPath(source, moduleDirectory);
+            foreach (var directory in includeDirectories)
+            {
+                var relativePath = Path.GetRelativePath(directory, fullPath);
+                if (!Path.IsPathRooted(relativePath) && relativePath != ".." &&
+                    !relativePath.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                {
+                    return relativePath.Replace('\\', '/');
+                }
+            }
+            throw new InvalidOperationException($"Reflected header is outside configured include paths: {source}");
+        }
         var sources = ImmutableArray.CreateBuilder<string>();
         var moduleId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module)))[..32];
         var isCoreModule = string.Equals(module, "libe.Core", StringComparison.Ordinal);
@@ -21,7 +37,7 @@ public static partial class MetadataGenerator
         var outputs = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var group in result.Metadata.Types.GroupBy(type => type.Source, StringComparer.Ordinal))
         {
-            var relative = group.Key.StartsWith("Include/", StringComparison.Ordinal) ? group.Key[8..] : group.Key;
+            var relative = IncludePath(group.Key);
             var stem = Path.ChangeExtension(relative, null)!.Replace('/', Path.DirectorySeparatorChar);
             var headerPath = Path.Combine(outputDirectory, stem + ".generated.h");
             var sourcePath = Path.Combine(outputDirectory, stem + ".gen.cpp");
@@ -89,7 +105,7 @@ public static partial class MetadataGenerator
 
             foreach (var sourcePath in result.Metadata.Types.Select(type => type.Source).Distinct(StringComparer.Ordinal))
             {
-                var relative = sourcePath.StartsWith("Include/", StringComparison.Ordinal) ? sourcePath[8..] : sourcePath;
+                var relative = IncludePath(sourcePath);
                 assembly.Append("#include \"").Append(relative).Append("\"\n");
             }
 

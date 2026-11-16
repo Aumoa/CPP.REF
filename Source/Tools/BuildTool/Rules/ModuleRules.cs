@@ -83,17 +83,23 @@ public sealed record ModuleDefinition
         init;
     } = ["Private"];
 
-    public ImmutableArray<string> PublicIncludeDirectories
+    public ImmutableArray<string> PublicIncludePaths
     {
         get;
         init;
-    } = ["Include"];
+    } = [];
 
-    public ImmutableArray<string> PrivateIncludeDirectories
+    public ImmutableArray<string> PrivateIncludePaths
     {
         get;
         init;
-    } = ["Private"];
+    } = [];
+
+    public ImmutableArray<string> TestPaths
+    {
+        get;
+        init;
+    } = [];
 
     public ImmutableArray<string> PublicDependencies
     {
@@ -172,8 +178,8 @@ public abstract class ThirdPartyRules : ModuleRules
             SolutionFiles = definition.SolutionFiles,
             Role = ModuleRole.Runtime,
             SourceDirectories = definition.SourceDirectories,
-            PublicIncludeDirectories = definition.PublicIncludeDirectories,
-            PrivateIncludeDirectories = definition.PrivateIncludeDirectories,
+            PublicIncludePaths = definition.PublicIncludePaths,
+            PrivateIncludePaths = definition.PrivateIncludePaths,
             PublicDefinitions = definition.PublicDefinitions,
             PrivateDefinitions = definition.PrivateDefinitions,
             PublicDependencies = definition.PublicDependencies,
@@ -216,13 +222,13 @@ public sealed record ThirdPartyDefinition
         init;
     } = [];
 
-    public ImmutableArray<string> PublicIncludeDirectories
+    public ImmutableArray<string> PublicIncludePaths
     {
         get;
         init;
     } = [];
 
-    public ImmutableArray<string> PrivateIncludeDirectories
+    public ImmutableArray<string> PrivateIncludePaths
     {
         get;
         init;

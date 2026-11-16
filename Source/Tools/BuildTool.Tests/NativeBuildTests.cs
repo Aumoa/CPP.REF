@@ -56,7 +56,7 @@ public sealed class NativeBuildTests
         fixture.Module("Unused");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         var leaf = Path.GetDirectoryName(leafRule)!;
-        var header = Path.Combine(leaf, "Include", "Leaf.h");
+        var header = Path.Combine(leaf, "Public", "Leaf.h");
         var source = Path.Combine(leaf, "Private", "Leaf.cpp");
         var extra = Path.Combine(leaf, "Private", "Nested", "Leaf.cpp");
         Directory.CreateDirectory(Path.GetDirectoryName(extra)!);
@@ -121,7 +121,7 @@ public sealed class NativeBuildTests
         File.WriteAllText(header, File.ReadAllText(header).Replace("kValue = 1", "kValue = 2"));
         File.SetLastWriteTimeUtc(header, timestamp);
         Assert.Equal(new BuildResult(2, 1, 1), await Build());
-        File.AppendAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Unused", "Include", "Unused.h"), "// unrelated content\n");
+        File.AppendAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Unused", "Public", "Unused.h"), "// unrelated content\n");
         Assert.Equal(new BuildResult(0, 0, 0), await Build());
 
         File.WriteAllText(leafRule, File.ReadAllText(leafRule).Replace("Role = ModuleRole.Runtime,", "Role = ModuleRole.Runtime,\n        PrivateDefinitions = [\"CHANGED_FLAG\"],"));

@@ -11,6 +11,6 @@ public sealed class Fmt : ThirdPartyRules
         SolutionDirectories = ["include", "src"],
         SolutionFiles = ["LICENSE"],
         SourceDirectories = ["src"],
-        PublicIncludeDirectories = ["include"],
+        PublicIncludePaths = ["include"],
     };
 }

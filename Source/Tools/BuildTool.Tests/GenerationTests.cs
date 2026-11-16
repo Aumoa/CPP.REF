@@ -143,6 +143,76 @@ public sealed class GenerationTests
     }
 
     [Fact]
+    public async Task TestFilesAreVisibleAndGeneratedFilesNeverBecomeProjectItems()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry", """
+            Shaders = [new("Shader.hlsl", "Main", "vs_6_0", "Vertex")],
+            """);
+        var module = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
+        File.WriteAllText(Path.Combine(module, "Shader.hlsl"), "// shader fixture");
+        var tests = Path.Combine(module, "Tests", "Nested");
+        Directory.CreateDirectory(tests);
+        File.WriteAllText(Path.Combine(tests, "Check.cpp"), "int main()\n{\n    return 0;\n}\n");
+        File.WriteAllText(Path.Combine(tests, "Helper.h"), "#pragma once");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        var beforeProject = File.ReadAllText(fixture.ProjectPath("Entry"));
+        var beforeFilters = File.ReadAllText(fixture.ProjectPath("Entry") + ".filters");
+
+        foreach (var configuration in new[]
+        {
+            "Debug", "Release",
+        })
+        {
+            var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", "Windows", "x64", configuration, "test.Entry", "Shaders");
+            Directory.CreateDirectory(generated);
+            File.WriteAllText(Path.Combine(generated, "Vertex.h"), "// generated");
+        }
+        (await fixture.GenerateAsync()).AssertSuccess();
+        Assert.Equal(beforeProject, File.ReadAllText(fixture.ProjectPath("Entry")));
+        Assert.Equal(beforeFilters, File.ReadAllText(fixture.ProjectPath("Entry") + ".filters"));
+        var project = fixture.Project("Entry");
+        var test = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith("Check.cpp"));
+        var exclusions = test.Elements(Ns + "ExcludedFromBuild").ToArray();
+        Assert.Equal(2, exclusions.Length);
+        Assert.All(exclusions, exclusion => Assert.Equal("true", exclusion.Value));
+        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Helper.h"));
+        Assert.DoesNotContain("Vertex.h", beforeProject);
+        Assert.DoesNotContain("Vertex.h", beforeFilters);
+        Assert.Contains(Items(fixture.Filters("Entry"), "ClCompile"), item =>
+            ((string)item.Attribute("Include")!).EndsWith("Check.cpp") && item.Element(Ns + "Filter")!.Value == @"Tests\Nested");
+    }
+
+    [Fact]
+    public async Task ExplicitPathsControlIdeItemsAndPublicFilesAreNotCompiled()
+    {
+        using var fixture = new GenerationFixture();
+        var rule = fixture.Module("Entry");
+        var text = File.ReadAllText(rule)
+            .Replace("PublicIncludePaths = [\"Public\"]", "PublicIncludePaths = [\"Api\"]")
+            .Replace("TestPaths = [\"Tests\"]", "TestPaths = [\"Checks\"]");
+        File.WriteAllText(rule, text);
+        var module = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
+        Directory.CreateDirectory(Path.Combine(module, "Api"));
+        Directory.CreateDirectory(Path.Combine(module, "Checks"));
+        File.WriteAllText(Path.Combine(module, "Api", "Template.inc"), "// public include");
+        File.WriteAllText(Path.Combine(module, "Api", "Template.cpp"), "// public implementation include");
+        File.WriteAllText(Path.Combine(module, "Checks", "Check.cpp"), "// test source");
+        (await fixture.GenerateAsync()).AssertSuccess();
+        var project = fixture.Project("Entry");
+        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Template.inc"));
+        foreach (var name in new[]
+        {
+            "Template.cpp", "Check.cpp",
+        })
+        {
+            var item = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith(name));
+            Assert.Equal(2, item.Elements(Ns + "ExcludedFromBuild").Count());
+        }
+        Assert.Contains("Api", CompileSetting(project, "AdditionalIncludeDirectories"));
+    }
+
+    [Fact]
     public async Task TargetsAttachOnlyToTheirEntryModules()
     {
         using var fixture = new GenerationFixture();
@@ -233,7 +303,7 @@ public sealed class GenerationTests
         (await fixture.GenerateAsync()).AssertSuccess();
         var project = fixture.Project("Entry");
         Assert.DoesNotContain("LEAF_PUBLIC", CompileSetting(project, "PreprocessorDefinitions"));
-        Assert.DoesNotContain("Leaf\\Include", CompileSetting(project, "AdditionalIncludeDirectories"));
+        Assert.DoesNotContain("Leaf\\Public", CompileSetting(project, "AdditionalIncludeDirectories"));
         Assert.True(File.Exists(fixture.ProjectPath("Leaf")));
     }
 
