@@ -13,7 +13,7 @@ namespace libe
 
     const Type* Object::StaticType() noexcept
     {
-        static constexpr Type type("libe", "Object", "libe::Object", &reflection::GetCoreObjectAssembly);
+        static const Type type(String(u"libe"), String(u"Object"), String(u"libe::Object"), &reflection::GetCoreObjectAssembly);
         return &type;
     }
 

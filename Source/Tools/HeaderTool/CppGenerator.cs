@@ -74,9 +74,9 @@ public static partial class MetadataGenerator
                 }
 
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::StaticType() noexcept\n{\n")
-                    .Append("    static constexpr ::libe::Type type(\"").Append(namespaceName).Append("\", \"")
-                    .Append(type.Name).Append("\", \"").Append(type.QualifiedName)
-                    .Append("\", &::libe::reflection::").Append(assemblyFunction)
+                    .Append("    static const ::libe::Type type(::libe::String(u\"").Append(namespaceName).Append("\"), ::libe::String(u\"")
+                    .Append(type.Name).Append("\"), ::libe::String(u\"").Append(type.QualifiedName)
+                    .Append("\"), &::libe::reflection::").Append(assemblyFunction)
                     .Append(type.BaseTypeSpelling is null ? "" : ", &" + type.BaseTypeSpelling + "::StaticType")
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
@@ -121,8 +121,8 @@ public static partial class MetadataGenerator
                 assembly.Append("            ::").Append(type.QualifiedName).Append("::StaticType(),\n");
             }
 
-            assembly.Append("        };\n        static const Assembly assembly(\"").Append(module)
-                .Append("\", types);\n        return &assembly;\n    }\n}\n");
+            assembly.Append("        };\n        static const Assembly assembly(String(u\"").Append(module)
+                .Append("\"), types);\n        return &assembly;\n    }\n}\n");
             await WriteIfChangedAsync(assemblyPath, Encoding.UTF8.GetBytes(assembly.ToString()), cancellationToken);
             sources.Add(assemblyPath);
         }

@@ -1,31 +1,34 @@
 #pragma once
 
 #include "Assembly.h"
-#include <string_view>
+#include "String_.h"
+
+#include <utility>
 
 namespace libe
 {
-    // Immutable metadata whose string views refer to static storage.
+    // Immutable metadata with owned UTF-16 names.
     class Type final
     {
     public:
-        constexpr Type(std::string_view namespaceName, std::string_view name, std::string_view fullName,
+        Type(String namespaceName, String name, String fullName,
             const Assembly* (*getAssembly)() noexcept, const Type* (*getBaseType)() noexcept = nullptr) noexcept
-            : m_namespace(namespaceName), m_name(name), m_fullName(fullName), m_getAssembly(getAssembly), m_getBaseType(getBaseType)
+            : m_namespace(std::move(namespaceName)), m_name(std::move(name)), m_fullName(std::move(fullName)),
+              m_getAssembly(getAssembly), m_getBaseType(getBaseType)
         {
         }
 
-        constexpr std::string_view GetNamespace() const noexcept
+        const String& GetNamespace() const noexcept
         {
             return m_namespace;
         }
 
-        constexpr std::string_view GetName() const noexcept
+        const String& GetName() const noexcept
         {
             return m_name;
         }
 
-        constexpr std::string_view GetFullName() const noexcept
+        const String& GetFullName() const noexcept
         {
             return m_fullName;
         }
@@ -41,9 +44,9 @@ namespace libe
         }
 
     private:
-        std::string_view m_namespace;
-        std::string_view m_name;
-        std::string_view m_fullName;
+        String m_namespace;
+        String m_name;
+        String m_fullName;
         const Assembly* (*m_getAssembly)() noexcept;
         const Type* (*m_getBaseType)() noexcept;
     };

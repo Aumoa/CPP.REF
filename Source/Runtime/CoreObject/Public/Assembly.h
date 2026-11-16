@@ -1,33 +1,35 @@
 #pragma once
 
+#include "String_.h"
+
 #include <span>
-#include <string_view>
+#include <utility>
 
 namespace libe
 {
     class Type;
 
-    // Immutable module metadata. The supplied name and type array must outlive the Assembly.
+    // Immutable module metadata. The supplied type array must outlive the Assembly.
     class Assembly final
     {
     public:
-        constexpr Assembly(std::string_view name, std::span<const Type* const> types) noexcept
-            : m_name(name), m_types(types)
+        Assembly(String name, std::span<const Type* const> types) noexcept
+            : m_name(std::move(name)), m_types(types)
         {
         }
 
-        constexpr std::string_view GetName() const noexcept
+        const String& GetName() const noexcept
         {
             return m_name;
         }
 
-        constexpr std::span<const Type* const> GetTypes() const noexcept
+        std::span<const Type* const> GetTypes() const noexcept
         {
             return m_types;
         }
 
     private:
-        std::string_view m_name;
+        String m_name;
         std::span<const Type* const> m_types;
     };
 }

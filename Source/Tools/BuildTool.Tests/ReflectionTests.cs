@@ -103,7 +103,7 @@ public sealed class ReflectionTests
             #include "Extra.generated.h"
 
             LCLASS()
-            struct Extra
+            struct 색상
             {
                 LGBODY()
             };
@@ -111,6 +111,11 @@ public sealed class ReflectionTests
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
             #include "Types.h"
             #include <stdexcept>
+            #include <type_traits>
+            #include <utility>
+
+            static_assert(std::is_same_v<decltype(std::declval<const libe::Type&>().GetName()), const libe::String&>);
+            static_assert(std::is_same_v<decltype(std::declval<const libe::Assembly&>().GetName()), const libe::String&>);
 
             class Derived : public sample::nested::Widget
             {
@@ -122,9 +127,9 @@ public sealed class ReflectionTests
                 const libe::Object& object = widget;
                 const auto* type = object.GetType();
                 if (type != sample::nested::Widget::StaticType() ||
-                    type->GetNamespace() != "sample::nested" ||
-                    type->GetName() != "Widget" ||
-                    type->GetFullName() != "sample::nested::Widget")
+                    type->GetNamespace().View() != u"sample::nested" ||
+                    type->GetName().View() != u"Widget" ||
+                    type->GetFullName().View() != u"sample::nested::Widget")
                 {
                     throw std::runtime_error("Incorrect generated type metadata.");
                 }
@@ -152,10 +157,10 @@ public sealed class ReflectionTests
 
                     hasWidget |= member == type;
                     hasGlobal |= member == GlobalValue::StaticType();
-                    hasExtra |= member->GetFullName() == "Extra";
+                    hasExtra |= member->GetFullName().View() == u"색상";
                 }
 
-                if (assembly->GetName() != "test.Types" || assembly != type->GetAssembly() ||
+                if (assembly->GetName().View() != u"test.Types" || assembly != type->GetAssembly() ||
                     !hasWidget || !hasGlobal || hasExtra != expectExtra || types.size() != (expectExtra ? 4u : 3u))
                 {
                     throw std::runtime_error("Incomplete assembly type list.");
@@ -163,18 +168,18 @@ public sealed class ReflectionTests
 
                 const auto* coreAssembly = libe::Object::StaticType()->GetAssembly();
                 const auto coreTypes = coreAssembly->GetTypes();
-                if (coreAssembly->GetName() != "libe.CoreObject" || coreTypes.size() != 2 ||
+                if (coreAssembly->GetName().View() != u"libe.CoreObject" || coreTypes.size() != 2 ||
                     coreTypes[0] != libe::Object::StaticType() ||
-                    coreTypes[1]->GetFullName() != "libe::CoreExtra" ||
+                    coreTypes[1]->GetFullName().View() != u"libe::CoreExtra" ||
                     coreTypes[1]->GetAssembly() != coreAssembly)
                 {
                     throw std::runtime_error("Incorrect root assembly.");
                 }
 
                 Derived derived;
-                if (derived.GetType() != type || libe::Object::StaticType()->GetFullName() != "libe::Object" ||
-                    GlobalValue().GetType()->GetNamespace() != "" ||
-                    GlobalValue::StaticType()->GetFullName() != "GlobalValue")
+                if (derived.GetType() != type || libe::Object::StaticType()->GetFullName().View() != u"libe::Object" ||
+                    GlobalValue().GetType()->GetNamespace().View() != u"" ||
+                    GlobalValue::StaticType()->GetFullName().View() != u"GlobalValue")
                 {
                     throw std::runtime_error("Incorrect root or inherited type metadata.");
                 }

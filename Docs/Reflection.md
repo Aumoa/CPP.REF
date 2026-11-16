@@ -27,7 +27,7 @@ Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The mo
 Artifacts/Generated/Reflection/<target>/<platform>/<architecture>/<configuration>/<module-id>/
 ```
 
-Include the matching generated header as the **last include** in the authored header, without a blank line before it. It selects the file-specific `LGBODY()` definitions; the line number selects the class. Moving the marker triggers regeneration. The body declares `StaticType()` and the virtual `GetType()`; their definitions are in the generated source. Both return the same immutable `const Type*` for the reflected class. `Type::GetNamespace()`, `GetName()`, and `GetFullName()` return `std::string_view` values; C++ namespace separators remain `::`, and a global namespace is an empty string. The metadata and its strings live for the program lifetime. `Object` provides its own hand-written metadata without generated files.
+Include the matching generated header as the **last include** in the authored header, without a blank line before it. It selects the file-specific `LGBODY()` definitions; the line number selects the class. Moving the marker triggers regeneration. The body declares `StaticType()` and the virtual `GetType()`; their definitions are in the generated source. Both return the same immutable `const Type*` for the reflected class. `Type::GetNamespace()`, `GetName()`, and `GetFullName()` return `const String&` values with owned UTF-16 names; C++ namespace separators remain `::`, and a global namespace is an empty string. The metadata and its strings live for the program lifetime. `Object` provides its own hand-written metadata without generated files.
 
 `Type::GetBaseType()` returns the direct base type metadata, or `nullptr` for a type without a base. The base must provide `StaticType()`; if an unreflected base inherits that method, it reports the nearest reflected ancestor instead. Base names are resolved by the C++ compiler in the derived class context.
 
@@ -41,7 +41,7 @@ BuildTool references HeaderTool directly and runs it for selected reflection-ena
 
 ```cpp
 const libe::Assembly* assembly = actor.GetType()->GetAssembly();
-std::string_view name = assembly->GetName();
+const libe::String& name = assembly->GetName();
 
 for (const libe::Type* type : assembly->GetTypes())
 {
@@ -76,3 +76,5 @@ dotnet run --project Source/Tools/HeaderTool/HeaderTool.csproj --configuration D
 The standalone command writes C++ files under `Artifacts/Generated/Reflection/Standalone/<module-id>/`.
 
 This bootstrap parser reads headers in configured public and private include paths and handles ordinary non-template class and struct declarations, one direct base type, named nested namespaces, export macros ending in `_API`, and exactly one top-level `LGBODY()` per `LCLASS()` declaration. Anonymous namespaces are rejected because they do not provide stable qualified names. It skips preprocessor directive lines but does not evaluate conditional compilation or interpret property/function options. Runtime registration, property access, function invocation, serialization and managed bindings remain future work. All generated output remains under ignored `Artifacts/`.
+
+Type and Assembly own their names as `String` values; returned references borrow the metadata objects. Generated metadata initializes these strings on first use. Existing `noexcept` metadata accessors terminate if allocation fails during that initialization.
