@@ -1,0 +1,36 @@
+#include "ColorBlock.h"
+#include <cmath>
+#include <stdexcept>
+
+namespace libe
+{
+    ColorBlock::ColorBlock(uint32_t width, uint32_t height, const std::array<float, 4>& color)
+        : m_width(width)
+        , m_height(height)
+        , m_color(color)
+    {
+        if (width == 0 || height == 0)
+        {
+            throw std::invalid_argument("ColorBlock requires nonzero size.");
+        }
+        for (const auto channel : color)
+        {
+            if (!std::isfinite(channel) || channel < 0.0f || channel > 1.0f)
+            {
+                throw std::invalid_argument("ColorBlock color must be finite and in [0, 1].");
+            }
+        }
+    }
+
+    SlateColorRect ColorBlock::Paint(uint32_t x, uint32_t y) const noexcept
+    {
+        return SlateColorRect
+        {
+            .X = x,
+            .Y = y,
+            .Width = m_width,
+            .Height = m_height,
+            .Color = m_color,
+        };
+    }
+}

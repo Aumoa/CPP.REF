@@ -1,3 +1,4 @@
+#include "ColorBlock.h"
 #include "Panel.h"
 #include <iostream>
 #include <memory>
@@ -37,6 +38,30 @@ int main()
     static_assert(!std::is_copy_constructible_v<libe::Widget>);
     static_assert(!std::is_move_constructible_v<libe::Panel>);
     static_assert(std::is_same_v<decltype(std::declval<const libe::Panel&>().GetChild(0)), const libe::Widget*>);
+
+    const libe::ColorBlock block(12, 16, std::array<float, 4>
+    {
+        0.25f, 0.5f, 1.0f, 1.0f,
+    });
+    const auto rectangle = block.Paint(4, 8);
+    Require(rectangle.X == 4 && rectangle.Y == 8 && rectangle.Width == 12 && rectangle.Height == 16);
+    Require(rectangle.Color[0] == 0.25f && rectangle.Color[3] == 1.0f);
+    const libe::ColorBlock translucent(1, 1, std::array<float, 4>
+    {
+        1.0f, 0.0f, 0.0f, 0.5f,
+    });
+    Require(translucent.Paint(0, 0).Color[3] == 0.5f);
+    try
+    {
+        libe::ColorBlock invalid(0, 1, std::array<float, 4>
+        {
+            1.0f, 1.0f, 1.0f, 0.5f,
+        });
+        throw std::runtime_error("Zero-sized block accepted.");
+    }
+    catch (const std::invalid_argument&)
+    {
+    }
 
     bool destroyedDetached = false;
     libe::Panel root;

@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstring>
+#include <limits>
 #include <d3d12sdklayers.h>
 #include <vector>
 #include <sstream>
@@ -40,12 +41,16 @@ namespace libe
         uint32_t Width = 0;
         uint32_t Height = 0;
         UINT RtvStride = 0;
-        ComPtr<ID3D12RootSignature> RootSignature;
-        ComPtr<ID3D12PipelineState> Pipeline;
-        ComPtr<ID3D12Resource> VertexBuffer;
-        D3D12_VERTEX_BUFFER_VIEW VertexView
+        struct PipelineData
         {
+            ComPtr<ID3D12RootSignature> RootSignature;
+            ComPtr<ID3D12PipelineState> Pipeline;
+            ComPtr<ID3D12Resource> VertexBuffer;
+            D3D12_VERTEX_BUFFER_VIEW VertexView
+            {
+            };
         };
+        std::vector<PipelineData> Pipelines;
 
         void WaitIdle()
         {
@@ -165,7 +170,7 @@ namespace libe
 
     void RhiSwapchain::Initialize(RhiDevice& device)
     {
-        if (m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Win32)
+        if (m_retired || m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Win32)
         {
             throw std::logic_error("A fresh swapchain and a window-backed device are required.");
         }
@@ -194,7 +199,7 @@ namespace libe
         m_state = std::move(state);
     }
 
-    void RhiSwapchain::CreateGraphics(const RhiGraphicsDesc& desc)
+    void RhiSwapchain::CreateNativePipeline(const RhiPipelineDesc& desc)
     {
         if (!m_state)
         {
@@ -237,11 +242,12 @@ namespace libe
         static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
         const D3D12_RENDER_TARGET_BLEND_DESC blend
         {
-            .SrcBlend = D3D12_BLEND_ONE,
-            .DestBlend = D3D12_BLEND_ZERO,
+            .BlendEnable = desc.AlphaBlend ? TRUE : FALSE,
+            .SrcBlend = desc.AlphaBlend ? D3D12_BLEND_SRC_ALPHA : D3D12_BLEND_ONE,
+            .DestBlend = desc.AlphaBlend ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ZERO,
             .BlendOp = D3D12_BLEND_OP_ADD,
             .SrcBlendAlpha = D3D12_BLEND_ONE,
-            .DestBlendAlpha = D3D12_BLEND_ZERO,
+            .DestBlendAlpha = desc.AlphaBlend ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ZERO,
             .BlendOpAlpha = D3D12_BLEND_OP_ADD,
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
@@ -278,8 +284,8 @@ namespace libe
             },
             .InputLayout =
             {
-                .pInputElementDescs = elements,
-                .NumElements = 2,
+                .pInputElementDescs = desc.Vertices.empty() ? nullptr : elements,
+                .NumElements = desc.Vertices.empty() ? 0u : 2u,
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             .NumRenderTargets = 1,
@@ -295,48 +301,53 @@ namespace libe
         ComPtr<ID3D12PipelineState> pipeline;
         Check(native->CreateGraphicsPipelineState(&pipelineDesc, IID_PPV_ARGS(&pipeline)), "Create graphics pipeline");
 
-        const D3D12_HEAP_PROPERTIES heap
+        State::PipelineData result;
+        result.RootSignature = std::move(root);
+        result.Pipeline = std::move(pipeline);
+        if (!desc.Vertices.empty())
         {
-            .Type = D3D12_HEAP_TYPE_UPLOAD,
-        };
-        const D3D12_RESOURCE_DESC bufferDesc
-        {
-            .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
-            .Width = desc.Vertices.size_bytes(),
-            .Height = 1,
-            .DepthOrArraySize = 1,
-            .MipLevels = 1,
-            .SampleDesc =
+            ComPtr<ID3D12Resource> buffer;
+            const D3D12_HEAP_PROPERTIES heap
             {
-                .Count = 1,
-            },
-            .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-        };
-        ComPtr<ID3D12Resource> buffer;
-        Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
-            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
-        void* mapped = nullptr;
-        const D3D12_RANGE readRange
-        {
-            0, 0,
-        };
-        Check(buffer->Map(0, &readRange, &mapped), "Map vertex buffer");
-        std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
-        buffer->Unmap(0, nullptr);
+                .Type = D3D12_HEAP_TYPE_UPLOAD,
+            };
+            const D3D12_RESOURCE_DESC bufferDesc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                .Width = desc.Vertices.size_bytes(),
+                .Height = 1,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            };
 
-        m_state->VertexView = D3D12_VERTEX_BUFFER_VIEW
-        {
-            .BufferLocation = buffer->GetGPUVirtualAddress(),
-            .SizeInBytes = static_cast<UINT>(desc.Vertices.size_bytes()),
-            .StrideInBytes = sizeof(RhiVertex),
-        };
-        m_state->RootSignature = std::move(root);
-        m_state->Pipeline = std::move(pipeline);
-        m_state->VertexBuffer = std::move(buffer);
+            Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
+                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
+            void* mapped = nullptr;
+            const D3D12_RANGE readRange
+            {
+                0, 0,
+            };
+            Check(buffer->Map(0, &readRange, &mapped), "Map vertex buffer");
+            std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
+            buffer->Unmap(0, nullptr);
+            result.VertexView = D3D12_VERTEX_BUFFER_VIEW
+            {
+                .BufferLocation = buffer->GetGPUVirtualAddress(),
+                .SizeInBytes = static_cast<UINT>(desc.Vertices.size_bytes()),
+                .StrideInBytes = sizeof(RhiVertex),
+            };
+            result.VertexBuffer = std::move(buffer);
+        }
+        m_state->Pipelines.push_back(std::move(result));
     }
 
-    void RhiSwapchain::Present(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, const RhiDrawCommand* draw)
+    void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
     {
         if (!m_state)
         {
@@ -372,38 +383,45 @@ namespace libe
         auto target = state.RtvHeap->GetCPUDescriptorHandleForHeapStart();
         target.ptr += static_cast<SIZE_T>(index) * state.RtvStride;
         state.Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
-        if (draw != nullptr)
+        for (const auto& draw : commands)
         {
+            const auto& pipeline = state.Pipelines[draw.Pipeline.Index];
             const D3D12_VIEWPORT viewport
             {
-                static_cast<float>(draw->Viewport.X), static_cast<float>(draw->Viewport.Y),
-                static_cast<float>(draw->Viewport.Width), static_cast<float>(draw->Viewport.Height), 0.0f, 1.0f,
+                static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
+                static_cast<float>(draw.Viewport.Width), static_cast<float>(draw.Viewport.Height), 0.0f, 1.0f,
             };
             const D3D12_RECT scissor
             {
-                static_cast<LONG>(draw->Viewport.X), static_cast<LONG>(draw->Viewport.Y),
-                static_cast<LONG>(draw->Viewport.X + draw->Viewport.Width),
-                static_cast<LONG>(draw->Viewport.Y + draw->Viewport.Height),
+                static_cast<LONG>(draw.Viewport.X), static_cast<LONG>(draw.Viewport.Y),
+                static_cast<LONG>(draw.Viewport.X + draw.Viewport.Width),
+                static_cast<LONG>(draw.Viewport.Y + draw.Viewport.Height),
             };
-            state.Commands->SetPipelineState(state.Pipeline.Get());
-            state.Commands->SetGraphicsRootSignature(state.RootSignature.Get());
-            state.Commands->SetGraphicsRoot32BitConstants(0, 16, draw->LocalToClip.data(), 0);
+            state.Commands->SetPipelineState(pipeline.Pipeline.Get());
+            state.Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
+            if (draw.ConstantCount != 0)
+            {
+                state.Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
+            }
             state.Commands->RSSetViewports(1, &viewport);
             state.Commands->RSSetScissorRects(1, &scissor);
             state.Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
             state.Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            state.Commands->IASetVertexBuffers(0, 1, &state.VertexView);
-            state.Commands->DrawInstanced(draw->VertexCount, 1, draw->FirstVertex, 0);
+            if (pipeline.VertexBuffer)
+            {
+                state.Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
+            }
+            state.Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         state.Commands->ResourceBarrier(1, &barrier);
         Check(state.Commands->Close(), "Close presentation command list");
-        ID3D12CommandList* commands[]
+        ID3D12CommandList* commandLists[]
         {
             state.Commands.Get(),
         };
-        state.Device->GraphicsQueue->ExecuteCommandLists(1, commands);
+        state.Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
         const auto result = state.Swapchain->Present(1, 0);
         // Serialize this bootstrap's single allocator/list before reuse or resize.
         state.WaitIdle();
@@ -412,7 +430,20 @@ namespace libe
 
     void RhiSwapchain::Shutdown() noexcept
     {
+        if (m_state)
+        {
+            if (m_generation == std::numeric_limits<uint64_t>::max())
+            {
+                m_retired = true;
+            }
+            else
+            {
+                ++m_generation;
+            }
+        }
         m_state.reset();
-        m_vertexCount = 0;
+        m_vertexCounts.clear();
+        m_commands.clear();
+        m_recording = false;
     }
 }

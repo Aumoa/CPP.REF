@@ -22,6 +22,24 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
+        // The opaque yellow Slate block overlaps the triangle and follows the drawable size.
+        var blockX = Width / 2 + 10;
+        var blockY = Math.Max(0, Height / 2 - 60) + 10;
+        var blockIndex = (blockY * Width + blockX) * 3;
+        if (Pixels[blockIndex] < 220 || Pixels[blockIndex + 1] < 220 || Pixels[blockIndex + 2] > 32)
+        {
+            return false;
+        }
+
+        // Straight-alpha red over the size-dependent blue/cyan clear color.
+        var blended = (10 * Width + 10) * 3;
+        var expectedGreen = Width < 1000 ? 128 : 0;
+        if (Math.Abs(Pixels[blended] - 128) > 8 ||
+            Math.Abs(Pixels[blended + 1] - expectedGreen) > 8 || Math.Abs(Pixels[blended + 2] - 128) > 8)
+        {
+            return false;
+        }
+
         // Camera at (0.2,0.1,1), vertical FOV 90 degrees, looking down -Z.
         // Independent analytic projection checks model * view * projection and resize aspect.
         var aspect = (double)Width / Height;

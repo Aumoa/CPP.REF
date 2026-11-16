@@ -1,69 +1,86 @@
 #include "RhiSwapchain.h"
-
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
 namespace libe
 {
-    void RhiSwapchain::InitializeGraphics(const RhiGraphicsDesc& desc)
+    RhiPipelineId RhiSwapchain::CreatePipeline(const RhiPipelineDesc& desc)
     {
-        if (m_vertexCount != 0)
-        {
-            throw std::logic_error("Graphics resources are already initialized.");
-        }
-
-        if (desc.Vertices.empty() || desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
+        if (m_recording || desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
+            m_vertexCounts.size() >= std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() ||
             desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
             desc.VertexEntryPoint.empty() || desc.PixelEntryPoint.empty() ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
             desc.PixelEntryPoint.find('\0') != std::string_view::npos)
         {
-            throw std::invalid_argument("Valid vertices and compiled vertex/pixel shaders are required.");
+            throw std::invalid_argument("Invalid graphics pipeline description.");
         }
-
-        CreateGraphics(desc);
-        m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
+        m_vertexCounts.reserve(m_vertexCounts.size() + 1);
+        CreateNativePipeline(desc);
+        const auto index = static_cast<uint32_t>(m_vertexCounts.size());
+        m_vertexCounts.push_back(static_cast<uint32_t>(desc.Vertices.size()));
+        return RhiPipelineId
+        {
+            .Owner = this,
+            .Generation = m_generation,
+            .Index = index,
+        };
     }
 
-    void RhiSwapchain::DrawAndPresent(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, const RhiDrawCommand& draw)
+    void RhiSwapchain::BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor)
     {
-        if (m_vertexCount == 0)
+        if (!m_state || m_recording || width == 0 || height == 0)
         {
-            throw std::logic_error("Graphics resources are not initialized.");
+            throw std::logic_error("A fresh nonempty frame and initialized swapchain are required.");
         }
+        m_commands.clear();
+        m_width = width;
+        m_height = height;
+        m_clearColor = clearColor;
+        m_recording = true;
+    }
 
-        if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.FirstVertex > m_vertexCount ||
-            draw.VertexCount > m_vertexCount - draw.FirstVertex)
+    void RhiSwapchain::Draw(const RhiDrawCommand& draw)
+    {
+        if (!m_recording || draw.Pipeline.Owner != this || draw.Pipeline.Generation != m_generation ||
+            draw.Pipeline.Index >= m_vertexCounts.size())
         {
-            throw std::invalid_argument("Triangle-list draw is outside the vertex buffer.");
+            throw std::logic_error("Draw requires an active frame and a valid pipeline.");
         }
-
-        for (auto value : draw.LocalToClip)
+        const auto count = m_vertexCounts[draw.Pipeline.Index];
+        if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
+            (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
+            !draw.Viewport.Fits(m_width, m_height) ||
+            draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+            draw.Viewport.Y + draw.Viewport.Height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
         {
-            if (!std::isfinite(value))
+            throw std::invalid_argument("Invalid triangle draw or viewport.");
+        }
+        for (uint32_t i = 0; i < draw.ConstantCount; ++i)
+        {
+            if (!std::isfinite(draw.Constants[i]))
             {
-                throw std::invalid_argument("Draw matrix must be finite.");
+                throw std::invalid_argument("Draw constants must be finite.");
             }
         }
-
-        if (width == 0 || height == 0)
-        {
-            return;
-        }
-
-        if (!draw.Viewport.Fits(width, height))
-        {
-            throw std::invalid_argument("Draw viewport is empty or outside the render target.");
-        }
-
-        Present(width, height, color, &draw);
+        m_commands.push_back(draw);
     }
 
-    void RhiSwapchain::ClearAndPresent(uint32_t width, uint32_t height, const std::array<float, 4>& color)
+    void RhiSwapchain::Present()
     {
-        Present(width, height, color, nullptr);
+        if (!m_recording)
+        {
+            throw std::logic_error("Present requires an active frame.");
+        }
+        m_recording = false;
+        PresentNative(m_width, m_height, m_clearColor, m_commands);
+    }
+
+    void RhiSwapchain::CancelFrame() noexcept
+    {
+        m_commands.clear();
+        m_recording = false;
     }
 }

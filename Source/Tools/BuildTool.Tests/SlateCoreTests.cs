@@ -8,6 +8,31 @@ namespace BuildTool.Tests;
 
 public sealed class SlateCoreTests
 {
+    [Fact]
+    public async Task RenderModulesOwnTheirShadersWithoutRenderCoreDependingOnSlate()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.RenderCore\", \"libe.SlateCore\"],");
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        foreach (var configuration in project.Configurations)
+        {
+            var modules = configuration.Modules;
+            Assert.Equal(new[]
+            {
+                "TriangleVertex", "TrianglePixel",
+            }, modules["libe.RenderCore"].Definition.Shaders.Select(shader => shader.Name));
+            Assert.Equal(new[]
+            {
+                "SlateColorVertex", "SlateColorPixel",
+            }, modules["libe.SlateCore"].Definition.Shaders.Select(shader => shader.Name));
+            Assert.DoesNotContain("libe.SlateCore", modules["libe.RenderCore"].Dependencies);
+            Assert.Contains("libe.RenderCore", modules["libe.SlateCore"].Dependencies);
+        }
+    }
+
     [Theory]
     [InlineData(BuildConfiguration.Debug)]
     [InlineData(BuildConfiguration.Release)]

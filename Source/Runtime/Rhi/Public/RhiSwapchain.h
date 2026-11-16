@@ -7,37 +7,50 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace libe
 {
     class RhiDevice;
 
-    // Initial graphics contract: float3 position/color, triangle list, no depth/blend.
     struct RhiVertex
     {
         std::array<float, 3> Position;
         std::array<float, 3> Color;
     };
 
-    struct RhiGraphicsDesc
+    // Bootstrap pipeline: optional float3 position/color input and straight-alpha blending.
+    struct RhiPipelineDesc
     {
         std::span<const RhiVertex> Vertices;
         std::span<const std::byte> VertexShader;
         std::span<const std::byte> PixelShader;
+        bool AlphaBlend = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };
 
+    class RhiSwapchain;
+
+    struct RhiPipelineId
+    {
+        const RhiSwapchain* Owner = nullptr;
+        uint64_t Generation = 0;
+        uint32_t Index = 0;
+    };
+
     struct RhiDrawCommand
     {
-        // Row-major, row vectors. Uploaded verbatim to the vertex shader.
-        std::array<float, 16> LocalToClip;
+        RhiPipelineId Pipeline;
+        std::array<float, 16> Constants;
+        uint32_t ConstantCount;
         uint32_t FirstVertex = 0;
-        uint32_t VertexCount = 0;
+        uint32_t VertexCount;
         RhiViewport Viewport;
     };
 
-    // Main-thread presentation bootstrap. The device and its window must outlive this object.
+    // Main-thread frame bootstrap. Device and window outlive the swapchain.
+    // Pipeline handles remain valid until Shutdown; frame commands own their constants.
     class RhiSwapchain final
     {
     public:
@@ -49,21 +62,27 @@ namespace libe
         RhiSwapchain& operator=(RhiSwapchain&&) = delete;
 
         void Initialize(RhiDevice& device);
-
-        // Copies immutable vertex/shader data; caller spans need only survive this call.
-        void InitializeGraphics(const RhiGraphicsDesc& desc);
-        void DrawAndPresent(uint32_t width, uint32_t height, const std::array<float, 4>& color,
-            const RhiDrawCommand& draw);
-        void ClearAndPresent(uint32_t width, uint32_t height, const std::array<float, 4>& color);
+        RhiPipelineId CreatePipeline(const RhiPipelineDesc& desc);
+        void BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor);
+        void Draw(const RhiDrawCommand& draw);
+        void Present();
+        void CancelFrame() noexcept;
         void Shutdown() noexcept;
 
     private:
-        void CreateGraphics(const RhiGraphicsDesc& desc);
-        void Present(uint32_t width, uint32_t height, const std::array<float, 4>& color,
-            const RhiDrawCommand* draw);
+        void CreateNativePipeline(const RhiPipelineDesc& desc);
+        void PresentNative(uint32_t width, uint32_t height, const std::array<float, 4>& color,
+            std::span<const RhiDrawCommand> commands);
 
         struct State;
         std::unique_ptr<State> m_state;
-        uint32_t m_vertexCount = 0;
+        std::vector<uint32_t> m_vertexCounts;
+        std::vector<RhiDrawCommand> m_commands;
+        std::array<float, 4> m_clearColor;
+        uint32_t m_width = 0;
+        uint32_t m_height = 0;
+        bool m_recording = false;
+        uint64_t m_generation = 1;
+        bool m_retired = false;
     };
 }

@@ -1,10 +1,13 @@
 #pragma once
 
+#include "ColorBlock.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
-#include "Renderer.h"
+#include "RenderContext.h"
+#include "SimpleRenderer.h"
+#include "SlateRenderer.h"
 #include <functional>
 #include <span>
 #include <vector>
@@ -27,7 +30,23 @@ namespace libe
 
     private:
         PlatformApplication m_application;
-        Renderer m_renderer;
+        RenderContext m_renderContext;
+        SimpleRenderer m_simpleRenderer;
+        SlateRenderer m_slateRenderer;
+        ColorBlock m_diagnosticBlock
+        {
+            72, 32,
+            {
+                1.0f, 1.0f, 0.0f, 1.0f,
+            },
+        };
+        ColorBlock m_translucentBlock
+        {
+            32, 24,
+            {
+                1.0f, 0.0f, 0.0f, 0.5f,
+            },
+        };
         Scene m_scene;
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;

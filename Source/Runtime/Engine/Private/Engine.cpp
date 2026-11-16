@@ -41,7 +41,10 @@ namespace libe
                     },
                 },
             };
-            m_renderer.Initialize(m_application.GetWindowSurface(), vertices);
+            m_renderContext.Initialize(m_application.GetWindowSurface());
+            auto& target = m_renderContext.GetSwapchain();
+            m_simpleRenderer.Initialize(target, vertices);
+            m_slateRenderer.Initialize(target);
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
             {
@@ -72,7 +75,7 @@ namespace libe
             m_cameraActor = ActorHandle();
             m_cameraComponent = ComponentHandle();
             m_cameraMovement = ComponentHandle();
-            m_renderer.Shutdown();
+            m_renderContext.Shutdown();
             m_application.CloseWindow();
             throw;
         }
@@ -126,42 +129,39 @@ namespace libe
             0.0f, surface.Width < 1000 ? 1.0f : 0.0f, 1.0f, 1.0f,
         };
 
-        RenderFrame frame
-        {
-            .Width = surface.Width,
-            .Height = surface.Height,
-            .ClearColor = color,
-            .Triangle = std::nullopt,
-        };
-        const auto* triangle = m_scene.FindActor(m_triangleActor);
-        if (triangle == nullptr)
-        {
-            m_renderer.Render(frame);
-            return true;
-        }
+        auto& target = m_renderContext.GetSwapchain();
+        target.BeginFrame(surface.Width, surface.Height, color);
 
+        const auto* triangle = m_scene.FindActor(m_triangleActor);
         const auto* cameraActor = m_scene.FindActor(m_cameraActor);
         const auto* camera = cameraActor == nullptr ? nullptr
             : cameraActor->FindComponent<CameraComponent>(m_cameraComponent);
-        if (camera == nullptr)
+        if (triangle != nullptr && camera != nullptr)
         {
-            m_renderer.Render(frame);
-            return true;
+            const RhiViewport viewport
+            {
+                .Width = surface.Width,
+                .Height = surface.Height,
+            };
+            const auto view = camera->CreateRenderView(viewport);
+            const RenderTriangle scene
+            {
+                .LocalToWorld = triangle->GetTransform().GetMatrix(),
+                .ViewProjection = view.GetViewProjectionMatrix(),
+                .Viewport = view.GetViewport(),
+            };
+            m_simpleRenderer.Record(target, scene);
         }
 
-        const RhiViewport viewport
+        const uint32_t blockX = surface.Width / 2;
+        const uint32_t blockY = surface.Height / 2 > 60 ? surface.Height / 2 - 60 : 0;
+        const std::array<SlateColorRect, 2> rectangles
         {
-            .Width = surface.Width,
-            .Height = surface.Height,
+            m_diagnosticBlock.Paint(blockX, blockY),
+            m_translucentBlock.Paint(0, 0),
         };
-        const auto view = camera->CreateRenderView(viewport);
-        frame.Triangle = RenderTriangle
-        {
-            .LocalToWorld = triangle->GetTransform().GetMatrix(),
-            .ViewProjection = view.GetViewProjectionMatrix(),
-            .Viewport = view.GetViewport(),
-        };
-        m_renderer.Render(frame);
+        m_slateRenderer.Record(target, surface.Width, surface.Height, rectangles);
+        target.Present();
         return true;
     }
 
@@ -197,7 +197,7 @@ namespace libe
         m_cameraActor = ActorHandle();
         m_cameraComponent = ComponentHandle();
         m_cameraMovement = ComponentHandle();
-        m_renderer.Shutdown();
+        m_renderContext.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();
         m_inputRouter = InputRouter();

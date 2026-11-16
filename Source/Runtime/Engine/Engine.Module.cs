@@ -12,7 +12,7 @@ public sealed class Engine : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore"],
+        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore", "libe.SlateCore"],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.WindowsPlatform"],

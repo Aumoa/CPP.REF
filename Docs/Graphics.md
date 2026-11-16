@@ -1,18 +1,12 @@
 # RHI triangle rendering and swapchain bootstrap
 
-RenderCore owns one RhiDevice and one RhiSwapchain. Its module rules select D3d12Rhi on Windows and VulkanRhi on Linux. Engine provides the diagnostic geometry and per-frame scene values to RenderCore; RenderCore owns the shaders and translates frame data into RHI commands. The intended default for future non-Windows platforms is Vulkan; Android/macOS/iOS build and window backends are not implemented yet.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows or VulkanRhi on Linux. Engine composes independent SimpleRenderer and SlateRenderer operations in order, then presents once. SimpleRenderer in RenderCore owns the diagnostic triangle shaders; SlateRenderer in SlateCore owns the UI shaders. Neither renderer depends on the other. Android/macOS/iOS integration remains future work.
 
-```text
-EditorEngine -> Launch -> Engine -> Platform + selected OS backend
-                           |
-                           +-> Rhi + selected D3d12Rhi / VulkanRhi
-```
-
-Rhi exposes GraphicsApi, RhiDeviceInfo and RhiDevice through API-neutral headers. API types remain private to their backend. The common module implements device state queries, while exactly one backend supplies device and swapchain lifecycle/presentation symbols. Selection happens at link time with no per-call virtual dispatch or runtime API switch. The current rendering boundary supports an immutable position/color vertex buffer, compiled shaders, one graphics pipeline and one triangle-list draw per frame. Resource creation and command recording remain backend-private; a general resource/command API is future work.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. Pipeline handles belong to one swapchain generation and become invalid on shutdown. Pipeline resources currently live until swapchain shutdown. This is a window-target bootstrap, not a render graph or offscreen rendering API.
 
 Initialize creates a device and one graphics queue, rejects double initialization, and commits state only after success. Local RAII state releases partial initialization on exceptions. Shutdown is idempotent, and a device can be initialized again afterward. GetInfo requires an initialized device and reports the API, UTF-8 adapter name and software-device flag. Initialization, shutdown and access are main-thread operations, not a concurrent device service. These infrastructure objects use native RAII independently of the future managed Object/bindings lifetime model.
 
-Engine opens its window, obtains a borrowed WindowSurface through PlatformApplication, then initializes RenderCore with the window surface and diagnostic vertices. RenderCore initializes the window-backed device and swapchain. WindowSurface contains a window-system tag, opaque native handles and the current drawable extent; no Win32/Xlib header is exposed in RHI contracts. Zero extent suspends presentation. Initialization failure releases the swapchain/device and closes the window. Explicit shutdown and reverse member destruction release swapchain GPU resources before the device, surface and window.
+Engine opens its window, obtains a borrowed WindowSurface through PlatformApplication, then initializes RenderContext with the window surface. SimpleRenderer and SlateRenderer independently register their pipelines on its swapchain. WindowSurface contains a window-system tag, opaque native handles and the current drawable extent; no Win32/Xlib header is exposed in RHI contracts. Zero extent suspends presentation. Initialization failure releases the swapchain/device and closes the window. Explicit shutdown and reverse member destruction release swapchain GPU resources before the device, surface and window.
 
 Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A headless or uninitialized device cannot create a presentation swapchain. Window-backed Vulkan initialization enables surface/swapchain extensions and selects a graphics queue that can also present to that surface; separate graphics/present queue families are not implemented in this bootstrap.
 
@@ -26,31 +20,11 @@ When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instan
 
 ## Triangle data and RHI contract
 
-Engine provides three RhiVertex values (float3 Position followed by float3 Color),
-compiled vertex/pixel shader spans and a TransformF-derived row-major matrix.
-The backends contain no triangle coordinates or product-specific shader source.
-RhiGraphicsDesc spans are copied/consumed during InitializeGraphics and need not
-outlive that call. The swapchain owns its immutable GPU buffer/pipeline resources;
-the device and window must outlive the swapchain. Duplicate graphics initialization,
-invalid draw ranges and non-finite draw matrices are rejected. Shutdown resets
-both presentation and graphics state and permits reinitialization.
-
-This is deliberately a narrow bootstrap contract: one position/color layout,
-triangle-list topology, no culling/depth/blending, one pipeline and one draw per
-frame. It does not establish a final mesh, material or render-command abstraction.
-The buffer is in D3D12 upload memory or coherent host-visible Vulkan memory.
-The 64-byte row-major LocalToClip value is passed through D3D12 root constants
-or Vulkan vertex-stage push constants. Engine combines its model transform with
-Camera's View/Projection through a RenderView snapshot. The model Transform now
-comes from the diagnostic Actor owned by Engine's Scene, resolved by ActorHandle.
-The view comes from a separately selected Actor and CameraComponent handle. Its viewport supplies
-both dynamic viewport and scissor; the whole target is cleared. See
-[Camera.md](Camera.md) for coordinates, projection and snapshot contracts.
-There is no continuously animated scene or depth buffer yet.
+Engine provides three RhiVertex values and scene/camera snapshots. SimpleRenderer owns its triangle shaders and constructs a row-major LocalToClip draw. SlateRenderer transforms UI rectangles into its own procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the swapchain owns the resulting resources. Draw commands copy their constants and refer to a pipeline owned by the target swapchain. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with no depth or textures. It is not a general mesh, render-pass or command-buffer API. The diagnostic Actor and CameraComponent supply the model and view; see [Camera.md](Camera.md).
 
 ## Shader build
 
-Authored HLSL lives in `Assets/Shaders/Triangle.hlsl`. Engine.Module.cs declares
+Authored HLSL lives in `Assets/Shaders/`. RenderCore.Module.cs and SlateCore.Module.cs declare
 ShaderDefinition entries (module-relative Source, EntryPoint, Profile, Name).
 BuildTool accepts vertex/pixel Shader Model 6.0 profiles in this bootstrap and
 compiles the selected modules' shaders before native translation units. Rules
@@ -90,7 +64,7 @@ configuration, compute stages or separate runtime asset packaging yet.
 
 ## Presentation and synchronization
 
-RhiSwapchain.DrawAndPresent takes an extent, RGBA clear color and RhiDrawCommand. ClearAndPresent remains available for a clear-only frame. The engine submits a diagnostic blue frame at widths >=1000 and cyan below 1000. The color change ensures that a resize test observes fresh output rather than an old image stretched by the compositor. This path contains real command submission, not a window background brush. It does not stand in for a future scene renderer or render graph.
+Engine calls BeginFrame, records the 3D and Slate renderer commands, and calls Present once. A clear-only frame records no draws; either renderer can be omitted. The engine submits a diagnostic blue frame at widths >=1000 and cyan below 1000 so resize tests detect stale output. This is actual GPU submission but not a render graph.
 
 D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, one direct command allocator/list, and a fence/event. It transitions PRESENT -> RENDER_TARGET, clears the current backbuffer, binds the graphics pipeline/vertex buffer and records DrawInstanced when requested, then transitions back to PRESENT and calls Present(1, 0). Fence waits serialize the one reusable command list and protect ResizeBuffers and teardown; this favors a simple correctness baseline over frames in flight. Device status and HRESULT failures are reported. GPU fence waits have a ten-second timeout. Minimized zero extents do not submit or resize.
 
@@ -100,7 +74,7 @@ The static editor is event-driven: it draws initially and after exposure, resize
 
 ## Validation and current limits
 
-Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks five background locations, three barycentric RGB samples and the interpolated triangle center using an independent camera-projection reference, resizes three times across the diagnostic-color threshold, checks output after every resize, minimizes/restores on Windows or unmaps/remaps on X11, checks idle CPU and protocol-driven close/exit, and saves actual RGB PNG captures. This requires a visible desktop/WSLg session. Captures go to Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/. The optional second EditorSmokeTest argument overrides that capture directory.
+Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks five background locations, three barycentric RGB samples and the interpolated triangle center using an independent camera-projection reference, plus an opaque yellow Slate block over the triangle and a translucent red block blended over the background, resizes three times across the diagnostic-color threshold, checks output after every resize, minimizes/restores on Windows or unmaps/remaps on X11, checks idle CPU and protocol-driven close/exit, and saves actual RGB PNG captures. This requires a visible desktop/WSLg session. Captures go to Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/. The optional second EditorSmokeTest argument overrides that capture directory.
 
 C# ShaderBuildTests verify no-op builds, HLSL include content changes even with preserved timestamps, deleted generated headers, invalid output names and compiler failure/recovery. C# RhiTests verify platform graphs and compile/run a native host lifecycle probe, including rejection of swapchains on headless/uninitialized devices. The host graphics test has Category=Graphics and requires a compatible device/software driver. Use dotnet test with --filter Category=Graphics to run it alone, or --filter Category!=Graphics when explicitly validating only non-graphics tests. A skipped category is not a graphics pass.
 
