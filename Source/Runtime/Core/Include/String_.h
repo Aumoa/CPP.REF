@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fmt/xchar.h>
+
 #include <compare>
 #include <cstddef>
 #include <concepts>
@@ -9,6 +11,7 @@
 #include <vector>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 namespace libe
@@ -218,6 +221,14 @@ namespace libe
         [[nodiscard]] std::vector<String> Split(std::u16string_view separator, StringSplitOptions options = StringSplitOptions::None) const;
         [[nodiscard]] std::vector<String> SplitAny(std::u16string_view separators, StringSplitOptions options = StringSplitOptions::None) const;
 
+        template<typename... Args>
+        [[nodiscard]] static String Format(std::u16string_view format, Args&&... args)
+        {
+            auto result = fmt::format(fmt::basic_string_view<char16_t>(format.data(), format.size()),
+                FormatArgument(std::forward<Args>(args))...);
+            return String(std::move(result), std::in_place);
+        }
+
         [[nodiscard]] static String Concat(std::span<const String> values);
         [[nodiscard]] static String Join(std::u16string_view separator, std::span<const String> values);
         [[nodiscard]] static String GetEmpty() noexcept
@@ -226,6 +237,18 @@ namespace libe
         }
 
     private:
+        static std::u16string_view FormatArgument(const String& value) noexcept
+        {
+            return value.View();
+        }
+
+        template<typename T>
+            requires (!std::same_as<std::remove_cvref_t<T>, String>)
+        static decltype(auto) FormatArgument(T&& value) noexcept
+        {
+            return std::forward<T>(value);
+        }
+
         [[nodiscard]] std::vector<String> SplitImpl(std::u16string_view separators, bool any, StringSplitOptions options) const;
 
         String(std::u16string&& value, std::in_place_t)

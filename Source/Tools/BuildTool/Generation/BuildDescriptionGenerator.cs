@@ -17,6 +17,7 @@ internal static class BuildDescriptionGenerator
             {
                 module.Id,
                 module.Definition.Role,
+                module.Definition.ThirdPartyVersion,
                 Sources = module.Sources.Select(Relative),
                 Headers = module.Headers.Select(Relative),
                 Includes = ModuleSettings.For(configuration, module).Includes.Select(Relative),

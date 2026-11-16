@@ -46,7 +46,9 @@ internal static class RuleCompiler
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var name = Path.GetFileName(source)[..^".Module.cs".Length];
+            var thirdParty = source.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
+            var suffix = thirdParty ? ".ThirdParty.cs" : ".Module.cs";
+            var name = Path.GetFileName(source)[..^suffix.Length];
             var candidates = types.Where(type => type.Name == name).ToArray();
             if (candidates.Length != 1)
             {
@@ -54,6 +56,10 @@ internal static class RuleCompiler
             }
 
             var type = candidates[0];
+            if (typeof(ThirdPartyRules).IsAssignableFrom(type) != thirdParty)
+            {
+                throw new InvalidOperationException($"Rule file {source} must use the matching rule base type.");
+            }
             if (!type.IsVisible || type.ContainsGenericParameters || type.GetConstructor(Type.EmptyTypes) is null)
             {
                 throw new InvalidOperationException($"Rule type '{type.FullName}' must be public, non-generic, and have a public parameterless constructor.");
@@ -65,7 +71,7 @@ internal static class RuleCompiler
         if (rules.Select(rule => rule.Type).Distinct().Count() != types.Length ||
             rules.Select(rule => rule.Type).Distinct().Count() != rules.Count)
         {
-            throw new InvalidOperationException("Each concrete ModuleRules type must correspond to exactly one matching *.Module.cs file; use unique rule class names within the project.");
+            throw new InvalidOperationException("Each concrete rule type must correspond to one matching *.Module.cs or *.ThirdParty.cs file; use unique rule class names within the project.");
         }
 
         return rules.ToImmutable();

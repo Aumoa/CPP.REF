@@ -7,9 +7,10 @@ namespace BuildTool.ProjectModel;
 internal sealed record EvaluatedModule(
     ModuleDefinition Definition, string Directory, string RulesPath,
     ImmutableArray<string> Sources, ImmutableArray<string> Headers,
-    ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes)
+    ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> SolutionFiles)
 {
     public string Id => Definition.Id;
+    public bool IsThirdParty => RulesPath.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
     public IEnumerable<string> Dependencies => Definition.PublicDependencies.Concat(Definition.PrivateDependencies);
 }
 
@@ -50,6 +51,10 @@ internal sealed record EvaluatedProject(
                 var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration, target.OutputKind))
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 Manifest.ValidateName(definition.Id);
+                if (rule is ThirdPartyRules && !definition.Id.StartsWith("ThirdParty.", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"Third-party rule {type.FullName} must use a ThirdParty-prefixed ID.");
+                }
                 if (!Enum.IsDefined(definition.Role))
                 {
                     throw new InvalidOperationException($"Invalid role in {definition.Id}.");
@@ -88,6 +93,9 @@ internal sealed record EvaluatedProject(
                     Manifest.ValidateName(dependency);
                 }
 
+                var solutionFiles = rule is ThirdPartyRules
+                    ? ResolveSolutionFiles(root, directory, compiled.FilePath, definition.SolutionDirectories, definition.SolutionFiles)
+                    : ImmutableArray<string>.Empty;
                 var publicIncludes = ResolveDirectories(root, directory, definition.PublicIncludeDirectories);
                 var privateIncludes = ResolveDirectories(root, directory, definition.PrivateIncludeDirectories);
                 if (definition.Shaders.IsDefault || definition.Shaders.Any(shader =>
@@ -143,7 +151,7 @@ internal sealed record EvaluatedProject(
                 if (!all.TryAdd(
                     definition.Id,
                     new(definition, directory, compiled.FilePath,
-                        sources, headers, publicIncludes, privateIncludes)))
+                        sources, headers, publicIncludes, privateIncludes, solutionFiles)))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
                 }
@@ -251,6 +259,10 @@ internal sealed record EvaluatedProject(
                 }
             }
 
+            if (all[target.EntryModule].IsThirdParty)
+            {
+                throw new InvalidOperationException("A third-party dependency cannot be a target entry module.");
+            }
             Select(target.EntryModule);
             if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Sources.IsEmpty)
             {
@@ -277,6 +289,60 @@ internal sealed record EvaluatedProject(
         }
 
         return new(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets);
+    }
+
+    private static ImmutableArray<string> ResolveSolutionFiles(string root, string directory, string rulesPath,
+        ImmutableArray<string> directories, ImmutableArray<string> files)
+    {
+        if (directories.IsDefault || files.IsDefault)
+        {
+            throw new InvalidOperationException("Solution display collections must not be default.");
+        }
+
+        string Resolve(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || Path.IsPathRooted(path))
+            {
+                throw new InvalidOperationException($"Expected a third-party-relative solution path: {path}");
+            }
+            var full = Manifest.InputPath(root, Path.GetRelativePath(root, Path.GetFullPath(path, directory)));
+            var relative = Path.GetRelativePath(directory, full);
+            if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar) || Path.IsPathRooted(relative))
+            {
+                throw new InvalidOperationException($"Solution path escapes its third-party directory: {path}");
+            }
+            return full;
+        }
+
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            rulesPath,
+        };
+        foreach (var path in files.Select(Resolve))
+        {
+            if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException($"Solution file is missing or a reparse point: {path}");
+            }
+            result.Add(path);
+        }
+        foreach (var path in directories.Select(Resolve))
+        {
+            if (!System.IO.Directory.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException($"Solution directory is missing or a reparse point: {path}");
+            }
+            var options = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            };
+            foreach (var file in System.IO.Directory.EnumerateFiles(path, "*", options))
+            {
+                result.Add(file);
+            }
+        }
+        return result.Order(StringComparer.Ordinal).ToImmutableArray();
     }
 
     private static ImmutableArray<string> ResolveDirectories(string root, string moduleDirectory, ImmutableArray<string> paths)

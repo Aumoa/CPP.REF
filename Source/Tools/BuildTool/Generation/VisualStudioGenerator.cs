@@ -39,7 +39,7 @@ internal static class VisualStudioGenerator
     {
         // Prepare everything before replacing IDE files. Invalid graphs leave the previous solution intact.
         var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var module in project.Configurations[0].Modules.Values.OrderBy(m => m.Id, StringComparer.Ordinal))
+        foreach (var module in project.Configurations[0].Modules.Values.Where(m => !m.IsThirdParty).OrderBy(m => m.Id, StringComparer.Ordinal))
         {
             var path = ProjectPath(project, module.Id);
             outputs.Add(path, NativeProject(project, module.Id));
@@ -249,6 +249,7 @@ internal static class VisualStudioGenerator
         Folder(owner).Add(new XElement("File", new XAttribute("Path", "libe.project.json")));
         var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
         foreach (var module in project.Configurations[0].Modules.Values
+            .Where(module => !module.IsThirdParty)
             .OrderBy(module => string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .ThenBy(module => module.Id, StringComparer.Ordinal))
         {
@@ -270,6 +271,25 @@ internal static class VisualStudioGenerator
             }
 
             Folder(folder).Add(element);
+        }
+
+        foreach (var module in project.Configurations.SelectMany(configuration => configuration.Modules.Values)
+            .Where(module => module.IsThirdParty)
+            .GroupBy(module => module.Id, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var directory = module.First().Directory;
+            foreach (var file in module.SelectMany(value => value.SolutionFiles)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
+            {
+                var relativeDirectory = Path.GetDirectoryName(Path.GetRelativePath(directory, file));
+                var folder = "ThirdParty/" + module.Key;
+                if (!string.IsNullOrEmpty(relativeDirectory))
+                {
+                    folder += "/" + relativeDirectory.Replace('\\', '/');
+                }
+                Folder(folder).Add(new XElement("File", new XAttribute("Path", SolutionPath(file))));
+            }
         }
 
         foreach (var tool in project.Tools.Order(StringComparer.Ordinal))

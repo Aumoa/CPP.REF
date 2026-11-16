@@ -119,6 +119,14 @@ internal sealed class GenerationFixture : IDisposable
             File.Copy(shader, Path.Combine(shaderDestination, Path.GetFileName(shader)), overwrite: true);
         }
 
+        var thirdParty = Path.Combine(repositoryRoot, "ThirdParty");
+        foreach (var file in Directory.EnumerateFiles(thirdParty, "*", SearchOption.AllDirectories))
+        {
+            var path = Path.Combine(Root, "ThirdParty", Path.GetRelativePath(thirdParty, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(file, path);
+        }
+
         var source = Path.Combine(repositoryRoot, "Source", "Runtime");
         var destination = Path.Combine(Root, "Source", "Runtime");
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))

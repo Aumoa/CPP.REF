@@ -47,6 +47,24 @@ public sealed record ShaderDefinition(string Source, string EntryPoint, string P
 
 public sealed record ModuleDefinition
 {
+    public ImmutableArray<string> SolutionDirectories
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> SolutionFiles
+    {
+        get;
+        init;
+    } = [];
+
+    public string? ThirdPartyVersion
+    {
+        get;
+        init;
+    }
+
     public required string Id
     {
         get;
@@ -130,4 +148,113 @@ public sealed record ModuleDefinition
         get;
         init;
     }
+}
+
+// Third-party rules describe external build inputs without executing work during evaluation.
+public abstract class ThirdPartyRules : ModuleRules
+{
+    public abstract ThirdPartyDefinition EvaluateThirdParty(BuildContext context);
+
+    public sealed override ModuleDefinition Evaluate(BuildContext context)
+    {
+        var definition = EvaluateThirdParty(context)
+            ?? throw new InvalidOperationException("Third-party rule returned null.");
+        if (string.IsNullOrWhiteSpace(definition.Version))
+        {
+            throw new InvalidOperationException("Third-party version is required.");
+        }
+
+        return new ModuleDefinition
+        {
+            Id = definition.Id,
+            ThirdPartyVersion = definition.Version,
+            SolutionDirectories = definition.SolutionDirectories,
+            SolutionFiles = definition.SolutionFiles,
+            Role = ModuleRole.Runtime,
+            SourceDirectories = definition.SourceDirectories,
+            PublicIncludeDirectories = definition.PublicIncludeDirectories,
+            PrivateIncludeDirectories = definition.PrivateIncludeDirectories,
+            PublicDefinitions = definition.PublicDefinitions,
+            PrivateDefinitions = definition.PrivateDefinitions,
+            PublicDependencies = definition.PublicDependencies,
+            PrivateDependencies = definition.PrivateDependencies,
+            SystemLibraries = definition.SystemLibraries,
+        };
+    }
+}
+
+public sealed record ThirdPartyDefinition
+{
+    // Paths relative to the rules directory; only affect solution browsing.
+    public ImmutableArray<string> SolutionDirectories
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> SolutionFiles
+    {
+        get;
+        init;
+    } = [];
+
+    public required string Id
+    {
+        get;
+        init;
+    }
+
+    public required string Version
+    {
+        get;
+        init;
+    }
+
+    public ImmutableArray<string> SourceDirectories
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PublicIncludeDirectories
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PrivateIncludeDirectories
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PublicDefinitions
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PrivateDefinitions
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PublicDependencies
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> PrivateDependencies
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> SystemLibraries
+    {
+        get;
+        init;
+    } = [];
 }

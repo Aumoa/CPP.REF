@@ -9,7 +9,9 @@ internal sealed record ProjectDiscovery(
 {
     public static ProjectDiscovery Scan(string root)
     {
-        var modules = Find(Path.Combine(root, "Source"), ".Module.cs");
+        var modules = Find(Path.Combine(root, "Source"), ".Module.cs")
+            .Concat(Find(Path.Combine(root, "ThirdParty"), ".ThirdParty.cs"))
+            .Order(StringComparer.Ordinal).ToImmutableArray();
         var targetFiles = Find(Path.Combine(root, "Targets"), ".Target.json");
         var tools = Find(Path.Combine(root, "Source", "Tools"), ".csproj");
         if (modules.IsEmpty || targetFiles.IsEmpty)

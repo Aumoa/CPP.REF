@@ -40,6 +40,21 @@ int main()
         threw = true;
     }
     assert(threw);
+    assert(String::Format(u"{}: {:04}", value, 42).View() == u"Hello: 0042");
+    assert(String::Format(u"{}", binary).View() == binary.View());
+    const char16_t loneSurrogate[] = {0xd800};
+    const String invalid{loneSurrogate, 1};
+    assert(String::Format(u"{}", invalid).View() == invalid.View());
+    bool badFormat = false;
+    try
+    {
+        (void)String::Format(u"{", 42);
+    }
+    catch (const fmt::format_error&)
+    {
+        badFormat = true;
+    }
+    assert(badFormat);
     assert(value.Contains(u'e') && value.LastIndexOf(u'l') == 3);
     assert(value.IndexOfAny(u"zxol") == 2 && value.IsValidIndex(4) && !value.IsValidIndex(5));
     assert(value.CompareTo(moved) == 0 && value.Equals(moved));
