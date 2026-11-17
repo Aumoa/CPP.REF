@@ -1,0 +1,52 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string_view>
+
+namespace libe
+{
+    class RhiDevice;
+    class RhiSwapchain;
+
+    struct RhiVertex
+    {
+        std::array<float, 3> Position;
+        std::array<float, 3> Color;
+    };
+
+    // Bootstrap pipeline: optional float3 position/color input and straight-alpha blending.
+    struct RhiPipelineDesc
+    {
+        std::span<const RhiVertex> Vertices;
+        std::span<const std::byte> VertexShader;
+        std::span<const std::byte> PixelShader;
+        bool AlphaBlend = false;
+        std::string_view VertexEntryPoint = "VertexMain";
+        std::string_view PixelEntryPoint = "PixelMain";
+    };
+
+    // Native resources retain the device; recorded draw commands retain this object.
+    class RhiPipeline final
+    {
+    public:
+        RhiPipeline() noexcept;
+        ~RhiPipeline() noexcept;
+        RhiPipeline(const RhiPipeline&) = delete;
+        RhiPipeline& operator=(const RhiPipeline&) = delete;
+        RhiPipeline(RhiPipeline&&) = delete;
+        RhiPipeline& operator=(RhiPipeline&&) = delete;
+
+        void Initialize(RhiDevice& device, const RhiPipelineDesc& desc);
+
+    private:
+        friend class RhiSwapchain;
+        struct State;
+        std::unique_ptr<State> m_state;
+        const void* m_deviceIdentity = nullptr;
+        uint32_t m_vertexCount = 0;
+    };
+}

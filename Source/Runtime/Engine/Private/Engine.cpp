@@ -42,9 +42,9 @@ namespace libe
                 },
             };
             m_renderContext.Initialize(m_application.GetWindowSurface());
-            auto& target = m_renderContext.GetSwapchain();
-            m_simpleRenderer.Initialize(target, vertices);
-            m_slateRenderer.Initialize(target);
+            auto& device = m_renderContext.GetDevice();
+            m_simpleRenderer.Initialize(device, vertices);
+            m_slateRenderer.Initialize(device);
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
             {
@@ -77,8 +77,8 @@ namespace libe
             m_cameraMovement = ComponentHandle();
             auto& target = m_renderContext.GetSwapchain();
             target.CancelFrame();
-            m_slateRenderer.Shutdown(target);
-            m_simpleRenderer.Shutdown(target);
+            m_slateRenderer.Shutdown();
+            m_simpleRenderer.Shutdown();
             m_renderContext.Shutdown();
             m_application.CloseWindow();
             throw;
@@ -203,8 +203,8 @@ namespace libe
         m_cameraMovement = ComponentHandle();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
-        m_slateRenderer.Shutdown(target);
-        m_simpleRenderer.Shutdown(target);
+        m_slateRenderer.Shutdown();
+        m_simpleRenderer.Shutdown();
         m_renderContext.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();

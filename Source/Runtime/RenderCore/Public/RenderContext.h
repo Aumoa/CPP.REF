@@ -10,6 +10,7 @@ namespace libe
     {
     public:
         void Initialize(const WindowSurface& surface);
+        RhiDevice& GetDevice() noexcept;
         RhiSwapchain& GetSwapchain() noexcept;
         void Shutdown() noexcept;
 

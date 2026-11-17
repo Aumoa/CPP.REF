@@ -5,7 +5,7 @@
 
 namespace libe
 {
-    void SimpleRenderer::Initialize(RhiSwapchain& target, std::span<const RhiVertex> vertices)
+    void SimpleRenderer::Initialize(RhiDevice& device, std::span<const RhiVertex> vertices)
     {
         if (vertices.size() != 3)
         {
@@ -17,27 +17,18 @@ namespace libe
             .VertexShader = std::as_bytes(std::span(shaders::kTriangleVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
         };
-        if (m_pipeline.Owner != nullptr)
+        if (m_pipeline)
         {
             throw std::logic_error("Renderer is already initialized.");
         }
-        m_pipeline = target.CreatePipeline(desc);
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, desc);
+        m_pipeline = std::move(pipeline);
     }
 
-    void SimpleRenderer::Shutdown(RhiSwapchain& target) noexcept
+    void SimpleRenderer::Shutdown() noexcept
     {
-        if (m_pipeline.Owner != nullptr)
-        {
-            try
-            {
-                target.DestroyPipeline(m_pipeline);
-            }
-            catch (...)
-            {
-                // The swapchain retains any resource that could not be safely released.
-            }
-            m_pipeline = RhiPipelineId();
-        }
+        m_pipeline.reset();
     }
 
     void SimpleRenderer::Record(RhiSwapchain& target, const RenderTriangle& triangle) const

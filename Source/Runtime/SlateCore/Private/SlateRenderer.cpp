@@ -6,7 +6,7 @@
 
 namespace libe
 {
-    void SlateRenderer::Initialize(RhiSwapchain& target)
+    void SlateRenderer::Initialize(RhiDevice& device)
     {
         const RhiPipelineDesc desc
         {
@@ -15,27 +15,18 @@ namespace libe
             .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
             .AlphaBlend = true,
         };
-        if (m_pipeline.Owner != nullptr)
+        if (m_pipeline)
         {
             throw std::logic_error("Renderer is already initialized.");
         }
-        m_pipeline = target.CreatePipeline(desc);
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, desc);
+        m_pipeline = std::move(pipeline);
     }
 
-    void SlateRenderer::Shutdown(RhiSwapchain& target) noexcept
+    void SlateRenderer::Shutdown() noexcept
     {
-        if (m_pipeline.Owner != nullptr)
-        {
-            try
-            {
-                target.DestroyPipeline(m_pipeline);
-            }
-            catch (...)
-            {
-                // The swapchain retains any resource that could not be safely released.
-            }
-            m_pipeline = RhiPipelineId();
-        }
+        m_pipeline.reset();
     }
 
     void SlateRenderer::Record(RhiSwapchain& target, uint32_t width, uint32_t height,

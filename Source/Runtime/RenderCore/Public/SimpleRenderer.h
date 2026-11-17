@@ -15,11 +15,11 @@ namespace libe
     class SimpleRenderer final
     {
     public:
-        void Initialize(RhiSwapchain& target, std::span<const RhiVertex> vertices);
-        void Shutdown(RhiSwapchain& target) noexcept;
+        void Initialize(RhiDevice& device, std::span<const RhiVertex> vertices);
+        void Shutdown() noexcept;
         void Record(RhiSwapchain& target, const RenderTriangle& triangle) const;
 
     private:
-        RhiPipelineId m_pipeline;
+        std::shared_ptr<RhiPipeline> m_pipeline;
     };
 }

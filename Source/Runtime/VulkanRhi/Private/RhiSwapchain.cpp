@@ -1,5 +1,6 @@
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
+#include "RhiPipelineState.h"
 
 #include <algorithm>
 #include <cstring>
@@ -23,7 +24,7 @@ namespace libe
 
     struct RhiSwapchain::State
     {
-        RhiDevice::State* Device = nullptr;
+        std::shared_ptr<RhiDevice::State> Device;
         VkSwapchainKHR Swapchain = VK_NULL_HANDLE;
         VkCommandPool Pool = VK_NULL_HANDLE;
         VkCommandBuffer Commands = VK_NULL_HANDLE;
@@ -39,34 +40,11 @@ namespace libe
         {
         };
         VkRenderPass RenderPass = VK_NULL_HANDLE;
-        struct PipelineData
-        {
-            VkPipeline Pipeline = VK_NULL_HANDLE;
-            VkPipelineLayout Layout = VK_NULL_HANDLE;
-            VkShaderModule VertexShader = VK_NULL_HANDLE;
-            VkShaderModule PixelShader = VK_NULL_HANDLE;
-            VkBuffer VertexBuffer = VK_NULL_HANDLE;
-            VkDeviceMemory VertexMemory = VK_NULL_HANDLE;
-            std::string VertexEntry;
-            std::string PixelEntry;
-            bool HasVertices = false;
-            bool AlphaBlend = false;
-        };
-        std::vector<PipelineData> Pipelines;
+        VkFormat Format = VK_FORMAT_UNDEFINED;
         std::vector<VkImageView> Views;
         std::vector<VkFramebuffer> Framebuffers;
 
-        void DestroyGraphics(PipelineData& pipeline) noexcept
-        {
-            vkDestroyPipeline(Device->Device, pipeline.Pipeline, nullptr);
-            vkDestroyBuffer(Device->Device, pipeline.VertexBuffer, nullptr);
-            vkFreeMemory(Device->Device, pipeline.VertexMemory, nullptr);
-            vkDestroyShaderModule(Device->Device, pipeline.VertexShader, nullptr);
-            vkDestroyShaderModule(Device->Device, pipeline.PixelShader, nullptr);
-            vkDestroyPipelineLayout(Device->Device, pipeline.Layout, nullptr);
-        }
-
-        void CreatePipeline(PipelineData& pipeline)
+        void CreatePipeline(RhiPipeline::State& pipeline)
         {
             if (pipeline.VertexShader == VK_NULL_HANDLE)
             {
@@ -305,19 +283,11 @@ namespace libe
                 Framebuffers.push_back(frame);
             }
 
-            for (auto& pipeline : Pipelines)
-            {
-                CreatePipeline(pipeline);
-            }
+            Format = format;
         }
 
         void DestroySwapchain() noexcept
         {
-            for (auto& pipeline : Pipelines)
-            {
-                vkDestroyPipeline(Device->Device, pipeline.Pipeline, nullptr);
-                pipeline.Pipeline = VK_NULL_HANDLE;
-            }
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -351,10 +321,6 @@ namespace libe
         {
             vkDeviceWaitIdle(Device->Device);
             DestroySwapchain();
-            for (auto& pipeline : Pipelines)
-            {
-                DestroyGraphics(pipeline);
-            }
             vkDestroyFence(Device->Device, Fence, nullptr);
             vkDestroySemaphore(Device->Device, Acquired, nullptr);
             vkDestroyCommandPool(Device->Device, Pool, nullptr);
@@ -500,13 +466,13 @@ namespace libe
 
     void RhiSwapchain::Initialize(RhiDevice& device)
     {
-        if (m_retired || m_state || !device.IsInitialized() || device.m_state->Surface == VK_NULL_HANDLE)
+        if (m_state || !device.IsInitialized() || device.m_state->Surface == VK_NULL_HANDLE)
         {
             throw std::logic_error("A fresh swapchain and a window-backed device are required.");
         }
 
         auto state = std::make_unique<State>();
-        state->Device = device.m_state.get();
+        state->Device = device.m_state;
         const VkCommandPoolCreateInfo pool
         {
             .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -538,119 +504,8 @@ namespace libe
             .flags = VK_FENCE_CREATE_SIGNALED_BIT,
         };
         Check(vkCreateFence(state->Device->Device, &fence, nullptr, &state->Fence), "vkCreateFence");
+        m_deviceIdentity = device.m_state.get();
         m_state = std::move(state);
-    }
-
-    void RhiSwapchain::CreateNativePipeline(const RhiPipelineDesc& desc)
-    {
-        if (!m_state)
-        {
-            throw std::logic_error("Swapchain is not initialized.");
-        }
-
-        auto& state = *m_state;
-        const auto device = state.Device->Device;
-        Check(vkDeviceWaitIdle(device), "Wait before graphics initialization");
-        state.Pipelines.emplace_back();
-        auto& pipeline = state.Pipelines.back();
-        pipeline.HasVertices = !desc.Vertices.empty();
-        pipeline.AlphaBlend = desc.AlphaBlend;
-        try
-        {
-            if (pipeline.HasVertices)
-            {
-                const VkBufferCreateInfo buffer
-                {
-                    .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .size = desc.Vertices.size_bytes(),
-                    .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                    .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-                    .queueFamilyIndexCount = 0,
-                    .pQueueFamilyIndices = nullptr,
-                };
-                Check(vkCreateBuffer(device, &buffer, nullptr, &pipeline.VertexBuffer), "Create vertex buffer");
-                VkMemoryRequirements requirements;
-                vkGetBufferMemoryRequirements(device, pipeline.VertexBuffer, &requirements);
-                VkPhysicalDeviceMemoryProperties memory;
-                vkGetPhysicalDeviceMemoryProperties(state.Device->PhysicalDevice, &memory);
-                uint32_t type = memory.memoryTypeCount;
-                const auto flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-                for (uint32_t index = 0; index < memory.memoryTypeCount; ++index)
-                {
-                    if ((requirements.memoryTypeBits & (1u << index)) != 0 &&
-                        (memory.memoryTypes[index].propertyFlags & flags) == flags)
-                    {
-                        type = index;
-                        break;
-                    }
-                }
-
-                if (type == memory.memoryTypeCount)
-                {
-                    throw std::runtime_error("No coherent host-visible vertex memory is available.");
-                }
-
-                const VkMemoryAllocateInfo allocation
-                {
-                    .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-                    .pNext = nullptr,
-                    .allocationSize = requirements.size,
-                    .memoryTypeIndex = type,
-                };
-                Check(vkAllocateMemory(device, &allocation, nullptr, &pipeline.VertexMemory), "Allocate vertex memory");
-                Check(vkBindBufferMemory(device, pipeline.VertexBuffer, pipeline.VertexMemory, 0), "Bind vertex memory");
-                void* mapped = nullptr;
-                Check(vkMapMemory(device, pipeline.VertexMemory, 0, buffer.size, 0, &mapped), "Map vertex memory");
-                std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
-                vkUnmapMemory(device, pipeline.VertexMemory);
-            }
-
-            auto createShader = [&](std::span<const std::byte> code, VkShaderModule& shader)
-            {
-                std::vector<uint32_t> words(code.size_bytes() / sizeof(uint32_t));
-                std::memcpy(words.data(), code.data(), code.size_bytes());
-                const VkShaderModuleCreateInfo info
-                {
-                    .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                    .pNext = nullptr,
-                    .flags = 0,
-                    .codeSize = code.size_bytes(),
-                    .pCode = words.data(),
-                };
-                Check(vkCreateShaderModule(device, &info, nullptr, &shader), "Create shader module");
-            };
-            createShader(desc.VertexShader, pipeline.VertexShader);
-            createShader(desc.PixelShader, pipeline.PixelShader);
-            pipeline.VertexEntry = desc.VertexEntryPoint;
-            pipeline.PixelEntry = desc.PixelEntryPoint;
-            const VkPushConstantRange constants
-            {
-                VK_SHADER_STAGE_VERTEX_BIT, 0, 64,
-            };
-            const VkPipelineLayoutCreateInfo layout
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .setLayoutCount = 0,
-                .pSetLayouts = nullptr,
-                .pushConstantRangeCount = 1,
-                .pPushConstantRanges = &constants,
-            };
-            Check(vkCreatePipelineLayout(device, &layout, nullptr, &pipeline.Layout), "Create pipeline layout");
-            if (state.RenderPass != VK_NULL_HANDLE)
-            {
-                state.CreatePipeline(pipeline);
-            }
-        }
-        catch (...)
-        {
-            state.DestroyGraphics(pipeline);
-            state.Pipelines.pop_back();
-            throw;
-        }
     }
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
@@ -680,6 +535,15 @@ namespace libe
 
             for (const auto& draw : commands)
             {
+                auto& pipeline = *draw.Pipeline->m_state;
+                if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != state.Format)
+                {
+                    Check(vkDeviceWaitIdle(device), "Wait before pipeline update");
+                    vkDestroyPipeline(device, pipeline.Pipeline, nullptr);
+                    pipeline.Pipeline = VK_NULL_HANDLE;
+                    state.CreatePipeline(pipeline);
+                    pipeline.Format = state.Format;
+                }
                 if (!draw.Viewport.Fits(state.Extent.width, state.Extent.height))
                 {
                     throw std::invalid_argument("Draw viewport is outside the Vulkan surface extent.");
@@ -762,7 +626,7 @@ namespace libe
             vkCmdBeginRenderPass(state.Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
             for (const auto& draw : commands)
             {
-                const auto& pipeline = state.Pipelines[draw.Pipeline.Index];
+                const auto& pipeline = *draw.Pipeline->m_state;
                 const VkViewport viewport
                 {
                     static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
@@ -846,31 +710,11 @@ namespace libe
         throw std::runtime_error("Vulkan surface remained out of date after swapchain recreation.");
     }
 
-    void RhiSwapchain::DestroyNativePipeline(uint32_t index)
-    {
-        auto& state = *m_state;
-        Check(vkDeviceWaitIdle(state.Device->Device), "Wait before pipeline destruction");
-        auto& pipeline = state.Pipelines[index];
-        state.DestroyGraphics(pipeline);
-        pipeline = State::PipelineData();
-    }
-
     void RhiSwapchain::Shutdown() noexcept
     {
-        if (m_state)
-        {
-            if (m_generation == std::numeric_limits<uint64_t>::max())
-            {
-                m_retired = true;
-            }
-            else
-            {
-                ++m_generation;
-            }
-        }
-        m_state.reset();
-        m_vertexCounts.clear();
         m_commands.clear();
+        m_state.reset();
+        m_deviceIdentity = nullptr;
         m_recording = false;
     }
 }
