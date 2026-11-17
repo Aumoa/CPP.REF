@@ -2,6 +2,7 @@
 #include "SlateColorVertex.h"
 #include "SlateColorPixel.h"
 #include <algorithm>
+#include <stdexcept>
 
 namespace libe
 {
@@ -14,7 +15,27 @@ namespace libe
             .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
             .AlphaBlend = true,
         };
+        if (m_pipeline.Owner != nullptr)
+        {
+            throw std::logic_error("Renderer is already initialized.");
+        }
         m_pipeline = target.CreatePipeline(desc);
+    }
+
+    void SlateRenderer::Shutdown(RhiSwapchain& target) noexcept
+    {
+        if (m_pipeline.Owner != nullptr)
+        {
+            try
+            {
+                target.DestroyPipeline(m_pipeline);
+            }
+            catch (...)
+            {
+                // The swapchain retains any resource that could not be safely released.
+            }
+            m_pipeline = RhiPipelineId();
+        }
     }
 
     void SlateRenderer::Record(RhiSwapchain& target, uint32_t width, uint32_t height,

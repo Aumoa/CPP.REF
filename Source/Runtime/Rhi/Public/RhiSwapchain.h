@@ -50,7 +50,7 @@ namespace libe
     };
 
     // Main-thread frame bootstrap. Device and window outlive the swapchain.
-    // Pipeline handles remain valid until Shutdown; frame commands own their constants.
+    // Pipeline handles remain valid until explicitly destroyed or Shutdown; frame commands own their constants.
     class RhiSwapchain final
     {
     public:
@@ -63,6 +63,7 @@ namespace libe
 
         void Initialize(RhiDevice& device);
         RhiPipelineId CreatePipeline(const RhiPipelineDesc& desc);
+        void DestroyPipeline(RhiPipelineId pipeline);
         void BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor);
         void Draw(const RhiDrawCommand& draw);
         void Present();
@@ -71,6 +72,7 @@ namespace libe
 
     private:
         void CreateNativePipeline(const RhiPipelineDesc& desc);
+        void DestroyNativePipeline(uint32_t index);
         void PresentNative(uint32_t width, uint32_t height, const std::array<float, 4>& color,
             std::span<const RhiDrawCommand> commands);
 

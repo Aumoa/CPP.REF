@@ -29,6 +29,19 @@ namespace libe
         };
     }
 
+    void RhiSwapchain::DestroyPipeline(RhiPipelineId pipeline)
+    {
+        if (!m_state || m_recording || pipeline.Owner != this || pipeline.Generation != m_generation ||
+            pipeline.Index >= m_vertexCounts.size() ||
+            m_vertexCounts[pipeline.Index] == std::numeric_limits<uint32_t>::max())
+        {
+            throw std::logic_error("DestroyPipeline requires a live pipeline outside a frame.");
+        }
+
+        DestroyNativePipeline(pipeline.Index);
+        m_vertexCounts[pipeline.Index] = std::numeric_limits<uint32_t>::max();
+    }
+
     void RhiSwapchain::BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor)
     {
         if (!m_state || m_recording || width == 0 || height == 0)
@@ -45,7 +58,8 @@ namespace libe
     void RhiSwapchain::Draw(const RhiDrawCommand& draw)
     {
         if (!m_recording || draw.Pipeline.Owner != this || draw.Pipeline.Generation != m_generation ||
-            draw.Pipeline.Index >= m_vertexCounts.size())
+            draw.Pipeline.Index >= m_vertexCounts.size() ||
+            m_vertexCounts[draw.Pipeline.Index] == std::numeric_limits<uint32_t>::max())
         {
             throw std::logic_error("Draw requires an active frame and a valid pipeline.");
         }

@@ -846,6 +846,15 @@ namespace libe
         throw std::runtime_error("Vulkan surface remained out of date after swapchain recreation.");
     }
 
+    void RhiSwapchain::DestroyNativePipeline(uint32_t index)
+    {
+        auto& state = *m_state;
+        Check(vkDeviceWaitIdle(state.Device->Device), "Wait before pipeline destruction");
+        auto& pipeline = state.Pipelines[index];
+        state.DestroyGraphics(pipeline);
+        pipeline = State::PipelineData();
+    }
+
     void RhiSwapchain::Shutdown() noexcept
     {
         if (m_state)

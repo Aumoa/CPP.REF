@@ -428,6 +428,12 @@ namespace libe
         Check(result, "Present");
     }
 
+    void RhiSwapchain::DestroyNativePipeline(uint32_t index)
+    {
+        m_state->WaitIdle();
+        m_state->Pipelines[index] = State::PipelineData();
+    }
+
     void RhiSwapchain::Shutdown() noexcept
     {
         if (m_state)

@@ -9,6 +9,7 @@ namespace libe
     {
     public:
         void Initialize(RhiSwapchain& target);
+        void Shutdown(RhiSwapchain& target) noexcept;
         void Record(RhiSwapchain& target, uint32_t width, uint32_t height,
             std::span<const SlateColorRect> rectangles) const;
 

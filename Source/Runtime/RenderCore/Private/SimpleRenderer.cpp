@@ -17,7 +17,27 @@ namespace libe
             .VertexShader = std::as_bytes(std::span(shaders::kTriangleVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
         };
+        if (m_pipeline.Owner != nullptr)
+        {
+            throw std::logic_error("Renderer is already initialized.");
+        }
         m_pipeline = target.CreatePipeline(desc);
+    }
+
+    void SimpleRenderer::Shutdown(RhiSwapchain& target) noexcept
+    {
+        if (m_pipeline.Owner != nullptr)
+        {
+            try
+            {
+                target.DestroyPipeline(m_pipeline);
+            }
+            catch (...)
+            {
+                // The swapchain retains any resource that could not be safely released.
+            }
+            m_pipeline = RhiPipelineId();
+        }
     }
 
     void SimpleRenderer::Record(RhiSwapchain& target, const RenderTriangle& triangle) const

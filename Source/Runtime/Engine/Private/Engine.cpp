@@ -75,6 +75,10 @@ namespace libe
             m_cameraActor = ActorHandle();
             m_cameraComponent = ComponentHandle();
             m_cameraMovement = ComponentHandle();
+            auto& target = m_renderContext.GetSwapchain();
+            target.CancelFrame();
+            m_slateRenderer.Shutdown(target);
+            m_simpleRenderer.Shutdown(target);
             m_renderContext.Shutdown();
             m_application.CloseWindow();
             throw;
@@ -197,6 +201,10 @@ namespace libe
         m_cameraActor = ActorHandle();
         m_cameraComponent = ComponentHandle();
         m_cameraMovement = ComponentHandle();
+        auto& target = m_renderContext.GetSwapchain();
+        target.CancelFrame();
+        m_slateRenderer.Shutdown(target);
+        m_simpleRenderer.Shutdown(target);
         m_renderContext.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();
