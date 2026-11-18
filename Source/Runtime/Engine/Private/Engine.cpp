@@ -164,7 +164,7 @@ namespace libe
             m_diagnosticBlock.Paint(blockX, blockY),
             m_translucentBlock.Paint(0, 0),
         };
-        m_slateRenderer.Record(target, surface.Width, surface.Height, rectangles);
+        m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
         target.Present();
         return true;
     }

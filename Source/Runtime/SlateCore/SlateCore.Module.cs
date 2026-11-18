@@ -12,10 +12,5 @@ public sealed class SlateCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.RenderCore"],
-        Shaders =
-        [
-            new("../../../Assets/Shaders/SlateColor.hlsl", "VertexMain", "vs_6_0", "SlateColorVertex"),
-            new("../../../Assets/Shaders/SlateColor.hlsl", "PixelMain", "ps_6_0", "SlateColorPixel"),
-        ],
     };
 }

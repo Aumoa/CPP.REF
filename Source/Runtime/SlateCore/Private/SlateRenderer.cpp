@@ -1,52 +1,44 @@
 #include "SlateRenderer.h"
-#include "SlateColorVertex.h"
-#include "SlateColorPixel.h"
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace libe
 {
-    void SlateRenderer::Initialize(RhiDevice& device)
+    std::vector<SlatePreparedDraw> SlateRenderer::Prepare(uint32_t width, uint32_t height,
+        std::span<const SlateColorRect> rectangles)
     {
-        const RhiPipelineDesc desc
-        {
-            .Vertices = std::span<const RhiVertex>(),
-            .VertexShader = std::as_bytes(std::span(shaders::kSlateColorVertex)),
-            .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
-            .AlphaBlend = true,
-        };
-        if (m_pipeline)
-        {
-            throw std::logic_error("Renderer is already initialized.");
-        }
-        auto pipeline = std::make_shared<RhiPipeline>();
-        pipeline->Initialize(device, desc);
-        m_pipeline = std::move(pipeline);
-    }
-
-    void SlateRenderer::Shutdown() noexcept
-    {
-        m_pipeline.reset();
-    }
-
-    void SlateRenderer::Record(RhiSwapchain& target, uint32_t width, uint32_t height,
-        std::span<const SlateColorRect> rectangles) const
-    {
+        std::vector<SlatePreparedDraw> draws;
         if (width == 0 || height == 0)
         {
-            return;
+            return draws;
         }
+
+        draws.reserve(rectangles.size());
         for (const auto& rect : rectangles)
         {
             if (rect.X >= width || rect.Y >= height || rect.Width == 0 || rect.Height == 0)
             {
                 continue;
             }
+            if (width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
+                height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+            {
+                throw std::invalid_argument("Slate viewport exceeds the supported range.");
+            }
+            for (const float channel : rect.Color)
+            {
+                if (!std::isfinite(channel))
+                {
+                    throw std::invalid_argument("Slate draw colors must be finite.");
+                }
+            }
+
             const auto right = rect.X + std::min(rect.Width, width - rect.X);
             const auto bottom = rect.Y + std::min(rect.Height, height - rect.Y);
-            RhiDrawCommand draw
+            draws.push_back(SlatePreparedDraw
             {
-                .Pipeline = m_pipeline,
                 .Constants =
                 {
                     2.0f * static_cast<float>(rect.X) / static_cast<float>(width) - 1.0f,
@@ -55,15 +47,8 @@ namespace libe
                     1.0f - 2.0f * static_cast<float>(bottom) / static_cast<float>(height),
                     rect.Color[0], rect.Color[1], rect.Color[2], rect.Color[3],
                 },
-                .ConstantCount = 8,
-                .VertexCount = 6,
-                .Viewport =
-                {
-                    .Width = width,
-                    .Height = height,
-                },
-            };
-            target.Draw(draw);
+            });
         }
+        return draws;
     }
 }

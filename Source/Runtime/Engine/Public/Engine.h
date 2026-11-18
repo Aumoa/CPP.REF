@@ -7,7 +7,7 @@
 #include "Scene.h"
 #include "RenderContext.h"
 #include "SimpleRenderer.h"
-#include "SlateRenderer.h"
+#include "SlateRhiRenderer.h"
 #include <functional>
 #include <span>
 #include <vector>
@@ -32,7 +32,7 @@ namespace libe
         PlatformApplication m_application;
         RenderContext m_renderContext;
         SimpleRenderer m_simpleRenderer;
-        SlateRenderer m_slateRenderer;
+        SlateRhiRenderer m_slateRenderer;
         ColorBlock m_diagnosticBlock
         {
             72, 32,

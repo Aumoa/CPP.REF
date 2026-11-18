@@ -1,0 +1,63 @@
+#include "SlateRhiRenderer.h"
+#include "RhiSwapchain.h"
+#include "SlateColorVertex.h"
+#include "SlateColorPixel.h"
+#include <algorithm>
+#include <stdexcept>
+
+namespace libe
+{
+    void SlateRhiRenderer::Initialize(RhiDevice& device)
+    {
+        if (m_pipeline)
+        {
+            throw std::logic_error("Renderer is already initialized.");
+        }
+
+        const RhiPipelineDesc desc
+        {
+            .Vertices = std::span<const RhiVertex>(),
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateColorVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
+            .AlphaBlend = true,
+        };
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, desc);
+        m_pipeline = std::move(pipeline);
+    }
+
+    void SlateRhiRenderer::Shutdown() noexcept
+    {
+        m_pipeline.reset();
+    }
+
+    void SlateRhiRenderer::Record(RhiSwapchain* target, uint32_t width, uint32_t height,
+        std::span<const SlateColorRect> rectangles)
+    {
+        if (target == nullptr || !m_pipeline)
+        {
+            throw std::logic_error("Slate rendering requires a target and an initialized renderer.");
+        }
+
+        const auto draws = Prepare(width, height, rectangles);
+        for (const auto& prepared : draws)
+        {
+            RhiDrawCommand draw
+            {
+                .Pipeline = m_pipeline,
+                .Constants =
+                {
+                },
+                .ConstantCount = 8,
+                .VertexCount = 6,
+                .Viewport =
+                {
+                    .Width = width,
+                    .Height = height,
+                },
+            };
+            std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
+            target->Draw(draw);
+        }
+    }
+}

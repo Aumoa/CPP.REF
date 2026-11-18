@@ -13,7 +13,7 @@ public sealed class SlateCoreTests
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        fixture.Module("Entry", "PrivateDependencies = [\"libe.RenderCore\", \"libe.SlateCore\"],");
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.RenderCore\", \"libe.SlateRhiRenderer\", \"libe.SlateNullRenderer\", \"libe.Slate\"],");
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
         var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
@@ -27,9 +27,13 @@ public sealed class SlateCoreTests
             Assert.Equal(new[]
             {
                 "SlateColorVertex", "SlateColorPixel",
-            }, modules["libe.SlateCore"].Definition.Shaders.Select(shader => shader.Name));
+            }, modules["libe.SlateRhiRenderer"].Definition.Shaders.Select(shader => shader.Name));
             Assert.DoesNotContain("libe.SlateCore", modules["libe.RenderCore"].Dependencies);
             Assert.Contains("libe.RenderCore", modules["libe.SlateCore"].Dependencies);
+            Assert.Empty(modules["libe.SlateCore"].Definition.Shaders);
+            Assert.Contains("libe.SlateCore", modules["libe.SlateRhiRenderer"].Dependencies);
+            Assert.Contains("libe.SlateCore", modules["libe.SlateNullRenderer"].Dependencies);
+            Assert.Contains("libe.SlateCore", modules["libe.Slate"].Dependencies);
         }
     }
 
@@ -40,9 +44,9 @@ public sealed class SlateCoreTests
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        fixture.Module("Entry", "PrivateDependencies = [\"libe.SlateCore\"],");
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.Slate\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
-        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "SlateCore", "Tests", "WidgetTests.cpp"),
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Slate", "Tests", "WidgetTests.cpp"),
             Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), overwrite: true);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
@@ -54,4 +58,24 @@ public sealed class SlateCoreTests
         var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
         Assert.Contains("Widget tree checks passed.", diagnostics);
     }
+    [Fact]
+    public async Task NullRendererPreparesDrawsWithoutAGpu()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.SlateNullRenderer\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "SlateNullRenderer", "Tests", "SlateNullRendererTests.cpp"),
+            Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), overwrite: true);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+        var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", "Debug", "test.Entry",
+            installation.BinaryName("test.Entry", true));
+        var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+        Assert.Contains("Slate null renderer checks passed.", diagnostics);
+    }
+
 }
