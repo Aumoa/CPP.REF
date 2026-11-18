@@ -4,7 +4,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
-#include <sstream>
+#include <format>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -19,9 +19,8 @@ namespace libe
         {
             if (FAILED(result))
             {
-                std::ostringstream message;
-                message << operation << " failed (HRESULT 0x" << std::hex << static_cast<unsigned long>(result) << ").";
-                throw std::runtime_error(message.str());
+                throw std::runtime_error(std::format("{} failed (HRESULT 0x{:x}).",
+                    operation, static_cast<unsigned long>(result)));
             }
         }
 

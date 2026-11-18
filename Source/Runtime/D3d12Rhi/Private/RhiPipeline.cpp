@@ -1,7 +1,7 @@
 #include "RhiPipelineState.h"
 #include <cstring>
 #include <limits>
-#include <sstream>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -13,9 +13,8 @@ namespace libe
         {
             if (FAILED(result))
             {
-                std::ostringstream message;
-                message << operation << " failed (HRESULT 0x" << std::hex << static_cast<unsigned long>(result) << ").";
-                throw std::runtime_error(message.str());
+                throw std::runtime_error(std::format("{} failed (HRESULT 0x{:x}).",
+                    operation, static_cast<unsigned long>(result)));
             }
         }
     }
