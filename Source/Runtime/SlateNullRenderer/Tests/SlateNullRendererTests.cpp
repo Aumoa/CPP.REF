@@ -52,6 +52,9 @@ int main()
     contract.Record(nullptr, 100, 50, rectangles);
     const auto draws = renderer.GetPreparedDraws();
     Require(draws.size() == 2);
+    Require(draws[0].Constants[8] == 0.0f && draws[0].Constants[9] == 0.0f);
+    Require(std::abs(draws[0].Constants[10] - 0.625f) < 0.0001f);
+    Require(std::abs(draws[0].Constants[11] - 0.25f) < 0.0001f);
     Require(draws[0].Constants[0] == 0.0f && draws[0].Constants[1] == 0.0f);
     Require(draws[0].Constants[2] == 1.0f && draws[0].Constants[3] == -1.0f);
     Require(draws[0].Constants[7] == 0.5f && draws[1].Constants[5] == 1.0f);

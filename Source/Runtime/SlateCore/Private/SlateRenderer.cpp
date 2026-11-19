@@ -46,7 +46,10 @@ namespace libe
                     2.0f * static_cast<float>(right) / static_cast<float>(width) - 1.0f,
                     1.0f - 2.0f * static_cast<float>(bottom) / static_cast<float>(height),
                     rect.Color[0], rect.Color[1], rect.Color[2], rect.Color[3],
+                    0.0f, 0.0f, static_cast<float>(right - rect.X) / rect.Width,
+                    static_cast<float>(bottom - rect.Y) / rect.Height,
                 },
+                .Texture = rect.Texture,
             });
         }
         return draws;

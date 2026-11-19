@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "RhiTexture.h"
 #include "CameraComponent.h"
 #include "DebugCameraMovementComponent.h"
 #include <chrono>
@@ -45,6 +46,19 @@ namespace libe
             auto& device = m_renderContext.GetDevice();
             m_simpleRenderer.Initialize(device, vertices);
             m_slateRenderer.Initialize(device);
+            const std::array<uint8_t, 16> imagePixels
+            {
+                255, 0, 0, 255, 0, 255, 0, 255,
+                0, 0, 255, 255, 255, 255, 255, 255,
+            };
+            auto imageTexture = std::make_shared<RhiTexture>();
+            imageTexture->Initialize(device, RhiTextureDesc
+            {
+                .Width = 2,
+                .Height = 2,
+                .Pixels = std::as_bytes(std::span(imagePixels)),
+            });
+            m_imageWidget = std::make_unique<ImageWidget>(imageTexture, 96, 96);
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
             {
@@ -77,6 +91,7 @@ namespace libe
             m_cameraMovement = ComponentHandle();
             auto& target = m_renderContext.GetSwapchain();
             target.CancelFrame();
+            m_imageWidget.reset();
             m_slateRenderer.Shutdown();
             m_simpleRenderer.Shutdown();
             m_renderContext.Shutdown();
@@ -159,10 +174,11 @@ namespace libe
 
         const uint32_t blockX = surface.Width / 2;
         const uint32_t blockY = surface.Height / 2 > 60 ? surface.Height / 2 - 60 : 0;
-        const std::array<SlateColorRect, 2> rectangles
+        const std::array<SlateColorRect, 3> rectangles
         {
             m_diagnosticBlock.Paint(blockX, blockY),
             m_translucentBlock.Paint(0, 0),
+            m_imageWidget->Paint(32, 120),
         };
         m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
         target.Present();
@@ -203,6 +219,7 @@ namespace libe
         m_cameraMovement = ComponentHandle();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
+        m_imageWidget.reset();
         m_slateRenderer.Shutdown();
         m_simpleRenderer.Shutdown();
         m_renderContext.Shutdown();

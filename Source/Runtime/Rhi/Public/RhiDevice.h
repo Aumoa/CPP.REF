@@ -41,6 +41,7 @@ namespace libe
     private:
         friend class RhiSwapchain;
         friend class RhiPipeline;
+        friend class RhiTexture;
         struct State;
         std::shared_ptr<State> m_state;
         RhiDeviceInfo m_info;

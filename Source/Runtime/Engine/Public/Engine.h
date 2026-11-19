@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ColorBlock.h"
+#include "ImageWidget.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
@@ -33,6 +34,7 @@ namespace libe
         RenderContext m_renderContext;
         SimpleRenderer m_simpleRenderer;
         SlateRhiRenderer m_slateRenderer;
+        std::unique_ptr<ImageWidget> m_imageWidget;
         ColorBlock m_diagnosticBlock
         {
             72, 32,

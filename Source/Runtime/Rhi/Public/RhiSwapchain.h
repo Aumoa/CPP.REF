@@ -22,6 +22,7 @@ namespace libe
         uint32_t FirstVertex = 0;
         uint32_t VertexCount;
         RhiViewport Viewport;
+        std::shared_ptr<class RhiTexture> Texture = nullptr;
     };
 
     // Main-thread frame bootstrap. Device and window outlive the swapchain.

@@ -19,8 +19,8 @@ public sealed class RenderCore : ModuleRules
         ],
         PrivateDependencies = context.Platform switch
         {
-            "Windows" => ["libe.D3d12Rhi"],
-            "Linux" => ["libe.VulkanRhi"],
+            "Windows" => ["libe.D3d12Rhi", "libe.Image"],
+            "Linux" => ["libe.VulkanRhi", "libe.Image"],
             _ => throw new NotSupportedException($"Unsupported render platform: {context.Platform}"),
         },
     };

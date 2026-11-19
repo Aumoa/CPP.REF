@@ -1,4 +1,5 @@
 #include "RhiSwapchain.h"
+#include "RhiTexture.h"
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -24,6 +25,14 @@ namespace libe
             draw.Pipeline->m_deviceIdentity != m_deviceIdentity)
         {
             throw std::logic_error("Draw requires an active frame and a compatible pipeline.");
+        }
+        if (draw.Pipeline->m_samplesTexture != static_cast<bool>(draw.Texture))
+        {
+            throw std::logic_error("Texture binding does not match the pipeline contract.");
+        }
+        if (draw.Texture && (!draw.Texture->IsInitialized() || draw.Texture->m_deviceIdentity != m_deviceIdentity))
+        {
+            throw std::logic_error("Draw texture must belong to the same device.");
         }
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||

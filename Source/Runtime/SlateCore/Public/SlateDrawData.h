@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
 namespace libe
 {
@@ -12,10 +13,12 @@ namespace libe
         uint32_t Width;
         uint32_t Height;
         std::array<float, 4> Color;
+        std::shared_ptr<class RhiTexture> Texture = nullptr;
     };
 
     struct SlatePreparedDraw
     {
-        std::array<float, 8> Constants;
+        std::array<float, 12> Constants;
+        std::shared_ptr<class RhiTexture> Texture = nullptr;
     };
 }

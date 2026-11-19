@@ -114,17 +114,36 @@ namespace libe
         {
             VK_SHADER_STAGE_VERTEX_BIT, 0, 64,
         };
+        const VkDescriptorSetLayoutBinding bindings[]
+        {
+            {
+                0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+            {
+                1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+        };
+        const VkDescriptorSetLayoutCreateInfo setInfo
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .bindingCount = 2,
+            .pBindings = bindings,
+        };
+        Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
         const VkPipelineLayoutCreateInfo layout
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = 0,
-            .pSetLayouts = nullptr,
+            .setLayoutCount = 1,
+            .pSetLayouts = &pipeline.TextureLayout,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,
         };
         Check(vkCreatePipelineLayout(native, &layout, nullptr, &pipeline.Layout), "Create pipeline layout");
+        m_samplesTexture = desc.SamplesTexture;
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);

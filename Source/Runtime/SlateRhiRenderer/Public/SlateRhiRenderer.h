@@ -18,5 +18,6 @@ namespace libe
 
     private:
         std::shared_ptr<RhiPipeline> m_pipeline;
+        std::shared_ptr<RhiPipeline> m_imagePipeline;
     };
 }

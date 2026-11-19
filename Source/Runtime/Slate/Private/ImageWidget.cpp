@@ -1,0 +1,30 @@
+#include "ImageWidget.h"
+#include "RhiTexture.h"
+#include <stdexcept>
+#include <utility>
+namespace libe
+{
+    ImageWidget::ImageWidget(std::shared_ptr<RhiTexture> texture, uint32_t width, uint32_t height)
+        : m_texture(std::move(texture)), m_width(width), m_height(height)
+    {
+        if (!m_texture || !m_texture->IsInitialized())
+        {
+            throw std::invalid_argument("ImageWidget requires an initialized texture.");
+        }
+    }
+    SlateColorRect ImageWidget::Paint(uint32_t x, uint32_t y) const noexcept
+    {
+        return SlateColorRect
+        {
+            .X = x,
+            .Y = y,
+            .Width = m_width,
+            .Height = m_height,
+            .Color =
+            {
+                1, 1, 1, 1,
+            },
+            .Texture = m_texture,
+        };
+    }
+}

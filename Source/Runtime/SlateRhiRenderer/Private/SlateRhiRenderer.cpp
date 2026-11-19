@@ -2,6 +2,8 @@
 #include "RhiSwapchain.h"
 #include "SlateColorVertex.h"
 #include "SlateColorPixel.h"
+#include "SlateImageVertex.h"
+#include "SlateImagePixel.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -23,12 +25,23 @@ namespace libe
         };
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, desc);
+        auto imagePipeline = std::make_shared<RhiPipeline>();
+        imagePipeline->Initialize(device, RhiPipelineDesc
+        {
+            .Vertices = std::span<const RhiVertex>(),
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateImageVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateImagePixel)),
+            .AlphaBlend = true,
+            .SamplesTexture = true,
+        });
         m_pipeline = std::move(pipeline);
+        m_imagePipeline = std::move(imagePipeline);
     }
 
     void SlateRhiRenderer::Shutdown() noexcept
     {
         m_pipeline.reset();
+        m_imagePipeline.reset();
     }
 
     void SlateRhiRenderer::Record(RhiSwapchain* target, uint32_t width, uint32_t height,
@@ -44,17 +57,18 @@ namespace libe
         {
             RhiDrawCommand draw
             {
-                .Pipeline = m_pipeline,
+                .Pipeline = prepared.Texture ? m_imagePipeline : m_pipeline,
                 .Constants =
                 {
                 },
-                .ConstantCount = 8,
+                .ConstantCount = 12,
                 .VertexCount = 6,
                 .Viewport =
                 {
                     .Width = width,
                     .Height = height,
                 },
+                .Texture = prepared.Texture,
             };
             std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
             target->Draw(draw);

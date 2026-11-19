@@ -25,6 +25,7 @@ namespace libe
         std::span<const std::byte> VertexShader;
         std::span<const std::byte> PixelShader;
         bool AlphaBlend = false;
+        bool SamplesTexture = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };
@@ -48,5 +49,6 @@ namespace libe
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
+        bool m_samplesTexture = false;
     };
 }

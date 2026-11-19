@@ -14,6 +14,8 @@ public sealed class SlateRhiRenderer : ModuleRules
         PublicDependencies = ["libe.SlateCore"],
         Shaders =
         [
+            new("../../../Assets/Shaders/SlateImage.hlsl", "VertexMain", "vs_6_0", "SlateImageVertex"),
+            new("../../../Assets/Shaders/SlateImage.hlsl", "PixelMain", "ps_6_0", "SlateImagePixel"),
             new("../../../Assets/Shaders/SlateColor.hlsl", "VertexMain", "vs_6_0", "SlateColorVertex"),
             new("../../../Assets/Shaders/SlateColor.hlsl", "PixelMain", "ps_6_0", "SlateColorPixel"),
         ],
