@@ -108,7 +108,7 @@ internal sealed class VisualStudioInstallation : Installation
         new(Tools[1], ["/NOLOGO", "/OUT:" + output, .. objects], root, Environment);
 
     public override NativeCommand Link(string root, string output, string[] objects,
-        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries,
+        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries, string[] frameworks,
         TargetOutputKind kind, BuildConfiguration configuration) => new(Tools[2],
             ["/NOLOGO", "/MACHINE:X64", "/INCREMENTAL:NO", "/DEBUG:FULL", "/OUT:" + output,
                 "/PDB:" + Path.ChangeExtension(output, ".pdb"),
@@ -117,7 +117,7 @@ internal sealed class VisualStudioInstallation : Installation
                 .. libraries.Where(library => library.WholeArchive).Select(library => "/WHOLEARCHIVE:" + library.Path),
                 "kernel32.lib", .. systemLibraries], root, Environment);
 
-    public override Task<string[]> LinkInputsAsync(string[] systemLibraries, BuildConfiguration configuration, CancellationToken cancellationToken)
+    public override Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken)
     {
         // Include implicit CRT archives as well as explicit system libraries.
         var suffix = configuration == BuildConfiguration.Debug ? "d" : "";

@@ -1,0 +1,564 @@
+#include "PlatformApplication.h"
+
+#import <Cocoa/Cocoa.h>
+#include <algorithm>
+#include <exception>
+#include <stdexcept>
+#include <utility>
+
+namespace
+{
+    struct WindowState
+    {
+        NSWindow* Window = nil;
+        NSView* View = nil;
+        id Delegate = nil;
+        bool Closing = false;
+        bool WaitingForEvent = false;
+        std::vector<libe::PlatformEvent> Events;
+        libe::KeyboardState Keyboard;
+        std::exception_ptr Error;
+
+        template<typename T>
+        void Push(T&& event) noexcept
+        {
+            if (Error)
+            {
+                return;
+            }
+
+            try
+            {
+                Events.emplace_back(std::forward<T>(event));
+            }
+            catch (...)
+            {
+                Error = std::current_exception();
+            }
+
+            // Native callbacks can enqueue engine events while nextEvent is running its run loop.
+            // Wake that wait once, including when event allocation failed.
+            if (std::exchange(WaitingForEvent, false))
+            {
+                NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                    modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+                [NSApp postEvent:wake atStart:NO];
+            }
+        }
+
+        void RethrowError()
+        {
+            if (Error)
+            {
+                std::rethrow_exception(std::exchange(Error, nullptr));
+            }
+        }
+    };
+
+    libe::Key TranslateKey(NSEvent* event)
+    {
+        using libe::Key;
+        switch ([event keyCode])
+        {
+        case 36: case 76: return Key::Enter;
+        case 48: return Key::Tab;
+        case 49: return Key::Space;
+        case 51: return Key::Backspace;
+        case 53: return Key::Escape;
+        case 56: return Key::LeftShift;
+        case 60: return Key::RightShift;
+        case 59: return Key::LeftControl;
+        case 62: return Key::RightControl;
+        case 58: return Key::LeftAlt;
+        case 61: return Key::RightAlt;
+        case 117: return Key::Delete;
+        case 115: return Key::Home;
+        case 119: return Key::End;
+        case 116: return Key::PageUp;
+        case 121: return Key::PageDown;
+        case 123: return Key::Left;
+        case 124: return Key::Right;
+        case 125: return Key::Down;
+        case 126: return Key::Up;
+        case 122: return Key::F1;
+        case 120: return Key::F2;
+        case 99: return Key::F3;
+        case 118: return Key::F4;
+        case 96: return Key::F5;
+        case 97: return Key::F6;
+        case 98: return Key::F7;
+        case 100: return Key::F8;
+        case 101: return Key::F9;
+        case 109: return Key::F10;
+        case 103: return Key::F11;
+        case 111: return Key::F12;
+        default: break;
+        }
+
+        NSString* characters = [event charactersIgnoringModifiers];
+        if ([characters length] == 0)
+        {
+            return Key::Count;
+        }
+
+        const unichar value = [characters characterAtIndex:0];
+        if (value >= 'a' && value <= 'z')
+        {
+            return static_cast<Key>(static_cast<int>(Key::A) + value - 'a');
+        }
+        if (value >= 'A' && value <= 'Z')
+        {
+            return static_cast<Key>(static_cast<int>(Key::A) + value - 'A');
+        }
+        if (value >= '0' && value <= '9')
+        {
+            return static_cast<Key>(static_cast<int>(Key::Digit0) + value - '0');
+        }
+        switch (value)
+        {
+        case '-': return Key::Minus;
+        case '=': return Key::Equals;
+        case '[': return Key::LeftBracket;
+        case ']': return Key::RightBracket;
+        case '\\': return Key::Backslash;
+        case ';': return Key::Semicolon;
+        case '\'': return Key::Apostrophe;
+        case ',': return Key::Comma;
+        case '.': return Key::Period;
+        case '/': return Key::Slash;
+        case '`': return Key::Grave;
+        default: return Key::Count;
+        }
+    }
+
+    void AppendText(WindowState* state, NSString* text)
+    {
+        for (NSUInteger i = 0; i < [text length]; ++i)
+        {
+            char32_t code = [text characterAtIndex:i];
+            if (code >= 0xd800 && code <= 0xdbff && i + 1 < [text length])
+            {
+                const char32_t low = [text characterAtIndex:i + 1];
+                if (low >= 0xdc00 && low <= 0xdfff)
+                {
+                    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+                    ++i;
+                }
+            }
+            if (code >= 0x20 && code != 0x7f && !(code >= 0xd800 && code <= 0xdfff) &&
+                !(code >= 0xf700 && code <= 0xf8ff))
+            {
+                state->Push(libe::TextInputEvent{code});
+            }
+        }
+    }
+}
+
+@interface LibeWindowDelegate : NSObject <NSWindowDelegate>
+{
+@public
+    WindowState* State;
+}
+@end
+
+@implementation LibeWindowDelegate
+- (BOOL)windowShouldClose:(id)sender
+{
+    (void)sender;
+    if (!State->Closing)
+    {
+        State->Push(libe::WindowCloseEvent{});
+        State->Closing = true;
+    }
+    return NO;
+}
+- (void)windowDidResize:(NSNotification*)notification
+{
+    (void)notification;
+    NSRect rect = [State->View convertRectToBacking:[State->View bounds]];
+    State->Push(libe::WindowResizeEvent{
+        static_cast<uint32_t>(std::max(0.0, rect.size.width)),
+        static_cast<uint32_t>(std::max(0.0, rect.size.height))});
+}
+- (void)windowDidChangeBackingProperties:(NSNotification*)notification
+{
+    [self windowDidResize:notification];
+}
+- (void)windowDidMiniaturize:(NSNotification*)notification
+{
+    (void)notification;
+    State->Push(libe::WindowResizeEvent{0, 0});
+}
+- (void)windowDidDeminiaturize:(NSNotification*)notification
+{
+    [self windowDidResize:notification];
+}
+- (void)windowDidBecomeKey:(NSNotification*)notification
+{
+    (void)notification;
+    State->Push(libe::FocusEvent{true});
+}
+- (void)windowDidResignKey:(NSNotification*)notification
+{
+    (void)notification;
+    State->Keyboard.Clear();
+    State->Push(libe::FocusEvent{false});
+}
+@end
+
+@interface LibeWindowView : NSView <NSTextInputClient>
+{
+@public
+    WindowState* State;
+    NSMutableAttributedString* MarkedText;
+}
+@end
+
+@implementation LibeWindowView
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+- (BOOL)isFlipped
+{
+    return YES;
+}
+- (void)dealloc
+{
+    [MarkedText release];
+    [super dealloc];
+}
+- (void)keyDown:(NSEvent*)event
+{
+    const libe::Key key = TranslateKey(event);
+    if (key != libe::Key::Count)
+    {
+        State->Keyboard.SetDown(key, true);
+        State->Push(libe::KeyEvent{key, true, static_cast<bool>([event isARepeat])});
+    }
+    [self interpretKeyEvents:@[event]];
+}
+- (void)keyUp:(NSEvent*)event
+{
+    const libe::Key key = TranslateKey(event);
+    if (key != libe::Key::Count)
+    {
+        State->Keyboard.SetDown(key, false);
+        State->Push(libe::KeyEvent{key, false, false});
+    }
+}
+- (void)flagsChanged:(NSEvent*)event
+{
+    const libe::Key key = TranslateKey(event);
+    NSEventModifierFlags flag = 0;
+    switch (key)
+    {
+    case libe::Key::LeftShift: case libe::Key::RightShift: flag = NSEventModifierFlagShift; break;
+    case libe::Key::LeftControl: case libe::Key::RightControl: flag = NSEventModifierFlagControl; break;
+    case libe::Key::LeftAlt: case libe::Key::RightAlt: flag = NSEventModifierFlagOption; break;
+    default: return;
+    }
+    const bool down = ([event modifierFlags] & flag) != 0 && !State->Keyboard.IsDown(key);
+    State->Keyboard.SetDown(key, down);
+    State->Push(libe::KeyEvent{key, down, false});
+}
+- (void)insertText:(id)text replacementRange:(NSRange)range
+{
+    (void)range;
+    NSString* string = [text isKindOfClass:[NSAttributedString class]] ? [text string] : text;
+    AppendText(State, string);
+    [MarkedText setAttributedString:[[[NSAttributedString alloc] initWithString:@""] autorelease]];
+}
+- (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement
+{
+    (void)selection;
+    (void)replacement;
+    NSAttributedString* value = [text isKindOfClass:[NSAttributedString class]] ? text :
+        [[[NSAttributedString alloc] initWithString:text] autorelease];
+    if (MarkedText == nil)
+    {
+        MarkedText = [[NSMutableAttributedString alloc] init];
+    }
+    [MarkedText setAttributedString:value];
+}
+- (void)unmarkText
+{
+    [MarkedText deleteCharactersInRange:NSMakeRange(0, [MarkedText length])];
+}
+- (BOOL)hasMarkedText
+{
+    return [MarkedText length] != 0;
+}
+- (NSRange)markedRange
+{
+    return [self hasMarkedText] ? NSMakeRange(0, [MarkedText length]) : NSMakeRange(NSNotFound, 0);
+}
+- (NSRange)selectedRange
+{
+    return NSMakeRange(NSNotFound, 0);
+}
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
+{
+    return @[];
+}
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual
+{
+    (void)range;
+    if (actual != nullptr)
+    {
+        *actual = NSMakeRange(NSNotFound, 0);
+    }
+    return nil;
+}
+- (NSUInteger)characterIndexForPoint:(NSPoint)point
+{
+    (void)point;
+    return NSNotFound;
+}
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual
+{
+    (void)range;
+    if (actual != nullptr)
+    {
+        *actual = NSMakeRange(NSNotFound, 0);
+    }
+    return [[self window] convertRectToScreen:[self convertRect:[self bounds] toView:nil]];
+}
+- (void)doCommandBySelector:(SEL)selector
+{
+    (void)selector;
+}
+- (void)mouseMoved:(NSEvent*)event
+{
+    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    point = [self convertPointToBacking:point];
+    State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x), static_cast<int32_t>(point.y)});
+}
+- (void)mouseDragged:(NSEvent*)event
+{
+    [self mouseMoved:event];
+}
+- (void)rightMouseDragged:(NSEvent*)event
+{
+    [self mouseMoved:event];
+}
+- (void)otherMouseDragged:(NSEvent*)event
+{
+    [self mouseMoved:event];
+}
+- (void)sendButton:(NSEvent*)event down:(bool)down
+{
+    libe::MouseButton button = libe::MouseButton::Count;
+    switch ([event buttonNumber])
+    {
+    case 0: button = libe::MouseButton::Left; break;
+    case 1: button = libe::MouseButton::Right; break;
+    case 2: button = libe::MouseButton::Middle; break;
+    case 3: button = libe::MouseButton::X1; break;
+    case 4: button = libe::MouseButton::X2; break;
+    }
+    if (button != libe::MouseButton::Count)
+    {
+        State->Push(libe::MouseButtonEvent{button, down});
+    }
+}
+- (void)mouseDown:(NSEvent*)event
+{
+    [self sendButton:event down:true];
+}
+- (void)mouseUp:(NSEvent*)event
+{
+    [self sendButton:event down:false];
+}
+- (void)rightMouseDown:(NSEvent*)event
+{
+    [self sendButton:event down:true];
+}
+- (void)rightMouseUp:(NSEvent*)event
+{
+    [self sendButton:event down:false];
+}
+- (void)otherMouseDown:(NSEvent*)event
+{
+    [self sendButton:event down:true];
+}
+- (void)otherMouseUp:(NSEvent*)event
+{
+    [self sendButton:event down:false];
+}
+- (void)scrollWheel:(NSEvent*)event
+{
+    State->Push(libe::MouseWheelEvent{static_cast<float>([event scrollingDeltaX]),
+        static_cast<float>([event scrollingDeltaY])});
+}
+@end
+
+namespace libe
+{
+    struct PlatformApplication::State : WindowState
+    {
+        ~State() noexcept
+        {
+            [Window setDelegate:nil];
+            [Window orderOut:nil];
+            [Window close];
+            [Window release];
+            [View release];
+            [Delegate release];
+        }
+    };
+
+    PlatformApplication::PlatformApplication() noexcept = default;
+    PlatformApplication::~PlatformApplication() noexcept = default;
+
+    void PlatformApplication::OpenWindow(const WindowDesc& desc)
+    {
+        if (m_state)
+        {
+            throw std::logic_error("A window already exists.");
+        }
+        if (![NSThread isMainThread])
+        {
+            throw std::logic_error("Cocoa requires the main thread.");
+        }
+        if (desc.Width == 0 || desc.Height == 0 || desc.Width > 16384 || desc.Height > 16384 ||
+            desc.Title.empty() || desc.Title.find('\0') != std::string::npos)
+        {
+            throw std::invalid_argument("Invalid window description.");
+        }
+
+        @autoreleasepool
+        {
+            NSString* title = [[[NSString alloc] initWithBytes:desc.Title.data() length:desc.Title.size()
+                encoding:NSUTF8StringEncoding] autorelease];
+            if (title == nil)
+            {
+                throw std::invalid_argument("Window title must be UTF-8.");
+            }
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+            auto state = std::make_unique<State>();
+            state->Window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, desc.Width, desc.Height)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                    NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+            if (state->Window == nil)
+            {
+                throw std::runtime_error("Failed to create Cocoa window.");
+            }
+            [state->Window setReleasedWhenClosed:NO];
+            LibeWindowView* view = [[LibeWindowView alloc] initWithFrame:NSMakeRect(0, 0, desc.Width, desc.Height)];
+            if (view == nil)
+            {
+                throw std::runtime_error("Failed to create Cocoa content view.");
+            }
+            view->State = state.get();
+            state->View = view;
+            LibeWindowDelegate* delegate = [[LibeWindowDelegate alloc] init];
+            if (delegate == nil)
+            {
+                throw std::runtime_error("Failed to create Cocoa window delegate.");
+            }
+            delegate->State = state.get();
+            state->Delegate = delegate;
+            [state->Window setDelegate:delegate];
+            [state->Window setContentView:view];
+            [state->Window setTitle:title];
+            [state->Window setAcceptsMouseMovedEvents:YES];
+            [state->Window center];
+            [state->Window makeKeyAndOrderFront:nil];
+            [state->Window makeFirstResponder:view];
+            [NSApp activateIgnoringOtherApps:YES];
+            state->RethrowError();
+            m_state = std::move(state);
+        }
+    }
+
+    void PlatformApplication::CloseWindow() noexcept
+    {
+        m_state.reset();
+    }
+
+    WindowSurface PlatformApplication::GetWindowSurface() const
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("No window exists.");
+        }
+        const NSRect bounds = [m_state->View convertRectToBacking:[m_state->View bounds]];
+        const bool visible = [m_state->Window isVisible] && ![m_state->Window isMiniaturized];
+        return WindowSurface{.System = WindowSystem::Cocoa, .DisplayHandle = nullptr,
+            .WindowHandle = reinterpret_cast<uintptr_t>(m_state->View),
+            .Width = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.width)) : 0,
+            .Height = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.height)) : 0};
+    }
+
+    std::vector<PlatformEvent> PlatformApplication::TakeEvents()
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("No window exists.");
+        }
+        m_state->RethrowError();
+        std::vector<PlatformEvent> events;
+        events.swap(m_state->Events);
+        return events;
+    }
+
+    bool PlatformApplication::PollEvents()
+    {
+        if (!m_state || m_state->Closing)
+        {
+            if (m_state)
+            {
+                m_state->RethrowError();
+            }
+            return false;
+        }
+        m_state->RethrowError();
+        @autoreleasepool
+        {
+            for (;;)
+            {
+                NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
+                    inMode:NSDefaultRunLoopMode dequeue:YES];
+                if (event == nil)
+                {
+                    break;
+                }
+                [NSApp sendEvent:event];
+                m_state->RethrowError();
+            }
+        }
+        return !m_state->Closing;
+    }
+
+    bool PlatformApplication::WaitForEvents()
+    {
+        if (!m_state || m_state->Closing)
+        {
+            if (m_state)
+            {
+                m_state->RethrowError();
+            }
+            return false;
+        }
+        m_state->RethrowError();
+        if (!m_state->Events.empty())
+        {
+            return PollEvents();
+        }
+        @autoreleasepool
+        {
+            m_state->WaitingForEvent = true;
+            NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantFuture]
+                inMode:NSDefaultRunLoopMode dequeue:YES];
+            m_state->WaitingForEvent = false;
+            if (event != nil)
+            {
+                [NSApp sendEvent:event];
+                m_state->RethrowError();
+            }
+        }
+        return PollEvents();
+    }
+}

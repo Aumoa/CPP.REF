@@ -25,6 +25,7 @@ internal static class BuildDescriptionGenerator
                 module.Definition.PublicDependencies,
                 module.Definition.PrivateDependencies,
                 module.Definition.SystemLibraries,
+                module.Definition.Frameworks,
                 module.Definition.LinkWholeArchive,
                 Shaders = module.Definition.Shaders.Select(shader => new
                 {

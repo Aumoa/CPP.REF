@@ -11,7 +11,7 @@ internal static class Program
     {
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
-            Console.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux] [--architecture x64]");
+            Console.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
             Console.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
             return args.Length == 0 ? 1 : 0;
         }
@@ -61,7 +61,8 @@ internal static class Program
             }
 
             var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
-                options.GetValueOrDefault("--platform", OperatingSystem.IsWindows() ? "Windows" : "Linux"), options.GetValueOrDefault("--architecture", "x64"),
+                options.GetValueOrDefault("--platform", OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux"),
+                options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
                 cancellation.Token);
             if (args[0] != "generate")
             {

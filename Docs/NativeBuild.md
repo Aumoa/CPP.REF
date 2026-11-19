@@ -22,7 +22,7 @@ BuildTool rebuild --project . --target EditorEngine --configuration Release
 BuildTool clean --project . --target EditorEngine --configuration Debug
 ```
 
-Platform defaults to the host OS. Only matching Windows/Linux x64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
+Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry closure. A clean removes the entire target/platform/architecture/configuration output partition; module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Debug and Release outputs and state are independent. Compiler selection within a configuration uses the same output paths; changing installation invalidates actions instead of creating separate compiler-specific products.
 
@@ -71,7 +71,7 @@ Include-search file membership is fingerprinted conservatively across selected i
 
 Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
 
-Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, generated-header task graph, shared-library pipeline, remote cache/execution, packaging or cross-project engine resolution. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple toolchain installation classes will be added with macOS/iOS execution support.
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, generated-header task graph, shared-library pipeline, remote cache/execution, packaging or cross-project engine resolution. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ on macOS and links declared SDK frameworks; macOS outputs are bare Mach-O executables, not .app bundles. iOS execution support is not implemented.
 
 ## Validation
 

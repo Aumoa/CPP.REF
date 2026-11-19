@@ -28,7 +28,10 @@ namespace libe
         RhiTexture& operator=(RhiTexture&&) = delete;
 
         void Initialize(RhiDevice& device, const RhiTextureDesc& desc);
-        bool IsInitialized() const noexcept;
+        bool IsInitialized() const noexcept
+        {
+            return m_state != nullptr;
+        }
 
     private:
         friend class RhiSwapchain;

@@ -24,11 +24,6 @@ namespace libe
     RhiTexture::RhiTexture() noexcept = default;
     RhiTexture::~RhiTexture() noexcept = default;
 
-    bool RhiTexture::IsInitialized() const noexcept
-    {
-        return m_state != nullptr;
-    }
-
     void RhiTexture::Initialize(RhiDevice& device, const RhiTextureDesc& desc)
     {
         if (m_state || !device.IsInitialized())

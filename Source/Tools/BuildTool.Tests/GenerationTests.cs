@@ -8,6 +8,37 @@ namespace BuildTool.Tests;
 public sealed class GenerationTests
 {
     [Fact]
+    public async Task UnsupportedMacModuleIsAllowedOnlyOutsideSelectedGraph()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        var unavailable = fixture.Module("Unavailable");
+        var rules = File.ReadAllText(unavailable);
+        rules = rules.Replace("    public override ModuleDefinition Evaluate", """
+                public override IReadOnlyDictionary<string, string> UnsupportedPlatforms =>
+                    new Dictionary<string, string> { ["MacOS"] = "test.Unavailable" };
+
+                public override ModuleDefinition Evaluate
+            """);
+        File.WriteAllText(unavailable, rules);
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Unavailable\"],");
+        var result = await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("test.Unavailable", result.Output);
+        Assert.Contains("does not support platform", result.Output);
+    }
+
+    [Fact]
+    public async Task FrameworkNamesAreValidated()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry", "Frameworks = [\"../Invalid\"],");
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64"))
+            .AssertFailure("invalid framework name");
+    }
+
+    [Fact]
     public async Task GenerationIsStableAndUsesConfigurationContext()
     {
         using var fixture = new GenerationFixture();

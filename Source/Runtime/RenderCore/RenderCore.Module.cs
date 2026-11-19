@@ -4,6 +4,11 @@ namespace LibeModules;
 
 public sealed class RenderCore : ModuleRules
 {
+    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
+    {
+        ["MacOS"] = "libe.RenderCore",
+    };
+
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.RenderCore",

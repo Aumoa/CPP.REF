@@ -34,8 +34,9 @@ public sealed class RhiTests(ITestOutputHelper output)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        var backend = OperatingSystem.IsWindows() ? "libe.D3d12Rhi" : "libe.VulkanRhi";
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var backend = OperatingSystem.IsWindows() ? "libe.D3d12Rhi" : OperatingSystem.IsMacOS() ? "libe.MetalRhi" : "libe.VulkanRhi";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         fixture.Module("Entry", $"PrivateDependencies = [\"libe.Rhi\", \"{backend}\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
@@ -106,6 +107,8 @@ public sealed class RhiTests(ITestOutputHelper output)
                         Require(rejectedSwapchain); // A headless device has no presentation surface.
             #if defined(_WIN32)
                         Require(info.Api == libe::GraphicsApi::Direct3D12);
+            #elif defined(__APPLE__)
+                        Require(info.Api == libe::GraphicsApi::Metal);
             #else
                         Require(info.Api == libe::GraphicsApi::Vulkan);
             #endif
@@ -138,11 +141,11 @@ public sealed class RhiTests(ITestOutputHelper output)
                 }
             }
             """);
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", "Debug", "test.Entry",
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug", "test.Entry",
             installation.BinaryName("test.Entry", true));
         var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
         Assert.False(string.IsNullOrWhiteSpace(diagnostics));
