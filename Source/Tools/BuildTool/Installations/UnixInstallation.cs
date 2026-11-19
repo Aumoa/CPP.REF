@@ -24,6 +24,8 @@ internal abstract class UnixInstallation : Installation
         this.version = version;
     }
 
+    protected void SetEnvironment(string name, string value) => environment[name] = value;
+
     public override string Name => version.Split('\n')[0];
     public override string Compiler => compiler;
     public override string[] Tools => [compiler, archiver, .. extraTools];
@@ -121,7 +123,7 @@ internal abstract class UnixInstallation : Installation
         new(archiver, ["rcs", output, .. objects], root, Environment);
 
     public override NativeCommand Link(string root, string output, string[] objects,
-        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries,
+        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries, string[] frameworks,
         TargetOutputKind kind, BuildConfiguration configuration) => new(compiler,
             ["-o", output, .. objects, "-Wl,--start-group",
                 .. libraries.SelectMany(library => library.WholeArchive
@@ -136,7 +138,7 @@ internal abstract class UnixInstallation : Installation
                     }),
                 "-Wl,--end-group", .. systemLibraries.Select(library => "-l" + library)], root, Environment);
 
-    public override async Task<string[]> LinkInputsAsync(string[] systemLibraries, BuildConfiguration configuration, CancellationToken cancellationToken)
+    public override async Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken)
     {
         var names = systemLibraries.Select(value => "lib" + value + ".so")
             .Concat(new[]

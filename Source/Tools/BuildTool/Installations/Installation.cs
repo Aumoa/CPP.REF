@@ -40,9 +40,9 @@ internal abstract class Installation
         ModuleSettings settings, BuildConfiguration configuration);
     public abstract NativeCommand Archive(string root, string output, string[] objects);
     public abstract NativeCommand Link(string root, string output, string[] objects,
-        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries,
+        (string Path, bool WholeArchive)[] libraries, string[] systemLibraries, string[] frameworks,
         TargetOutputKind kind, BuildConfiguration configuration);
-    public abstract Task<string[]> LinkInputsAsync(string[] systemLibraries, BuildConfiguration configuration, CancellationToken cancellationToken);
+    public abstract Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken);
     public abstract Task<string[]> ReadDependenciesAsync(string path, CancellationToken cancellationToken);
 
     public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken)
@@ -57,6 +57,11 @@ internal abstract class Installation
             return UnixInstallation.DiscoverAsync(compiler, cancellationToken);
         }
 
-        throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 host. Run Linux builds inside WSL/Linux; Windows supports the default MSVC installation.");
+        if (platform == "MacOS" && OperatingSystem.IsMacOS())
+        {
+            return AppleClangInstallation.DiscoverAsync(compiler, cancellationToken);
+        }
+
+        throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
     }
 }

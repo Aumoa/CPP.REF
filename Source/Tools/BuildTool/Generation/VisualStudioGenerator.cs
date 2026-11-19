@@ -80,7 +80,7 @@ internal static class VisualStudioGenerator
                 })).ToArray();
             var testSources = tests.Where(path => new[]
             {
-                ".cpp", ".cc", ".cxx",
+                ".cpp", ".cc", ".cxx", ".mm",
             }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
             var testHeaders = tests.Where(path => new[]
             {
@@ -95,7 +95,7 @@ internal static class VisualStudioGenerator
                     AttributesToSkip = FileAttributes.ReparsePoint,
                 })).Where(path => new[]
                 {
-                    ".cpp", ".cc", ".cxx",
+                    ".cpp", ".cc", ".cxx", ".mm",
                 }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
 
             return module.Sources.Concat(testSources).Concat(publicSources).Select(path => new NativeItem("ClCompile", path, Filter(path)))

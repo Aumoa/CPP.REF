@@ -16,14 +16,21 @@ internal static class NativeBuilder
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
-        if (RuntimeInformation.OSArchitecture != Architecture.X64 ||
-            (project.Platform == "Windows") != OperatingSystem.IsWindows() ||
-            (project.Platform == "Linux") != OperatingSystem.IsLinux())
+        if (!((project.Platform == "Windows" && OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
+            (project.Platform == "Linux" && OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
+            (project.Platform == "MacOS" && OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)))
         {
-            throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 host. Use WSL for Linux builds.");
+            throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
+        if (project.Platform != "MacOS" && configuration.Modules.Values.Any(module =>
+            !module.Definition.Frameworks.IsEmpty || module.Sources.Any(source =>
+                Path.GetExtension(source).Equals(".mm", StringComparison.OrdinalIgnoreCase))))
+        {
+            throw new NotSupportedException("Objective-C++ sources and Apple frameworks require a MacOS target.");
+        }
+
         if (moduleId is not null && !configuration.Modules.ContainsKey(moduleId))
         {
             throw new InvalidOperationException($"Module '{moduleId}' is not in target '{project.Target.Name}'.");
@@ -157,8 +164,9 @@ internal static class NativeBuilder
             var libraries = modules.Where(module => HasObjects(module) && module.Id != entry.Id)
                 .Select(module => (Path: Binary(module), WholeArchive: module.Definition.LinkWholeArchive)).ToArray();
             var systemLibraries = modules.SelectMany(module => module.Definition.SystemLibraries).Distinct(StringComparer.Ordinal).ToArray();
-            var linkInputs = await installation.LinkInputsAsync(systemLibraries, configurationName, cancellationToken);
-            var command = installation.Link(project.Root, Binary(entry), objects, libraries, systemLibraries, project.Target.OutputKind, configurationName);
+            var frameworks = modules.SelectMany(module => module.Definition.Frameworks).Distinct(StringComparer.Ordinal).ToArray();
+            var linkInputs = await installation.LinkInputsAsync(systemLibraries, frameworks, configurationName, cancellationToken);
+            var command = installation.Link(project.Root, Binary(entry), objects, libraries, systemLibraries, frameworks, project.Target.OutputKind, configurationName);
             link = await PlanOutputAsync(command, Binary(entry),
                 objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
         }

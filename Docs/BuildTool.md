@@ -109,7 +109,7 @@ public sealed class Core : ModuleRules
 | --- | --- | --- |
 | `Id` | Required | Explicit qualified module identity |
 | `Role` | Required | Runtime, Editor, or Tool |
-| `SourceDirectories` | `["Private"]` | Recursively scan C++ sources: `.cpp`, `.cc`, `.cxx` |
+| `SourceDirectories` | `["Private"]` | Recursively scan C++ sources `.cpp`, `.cc`, `.cxx` and macOS Objective-C++ `.mm` |
 | `PublicIncludePaths` | `[]` | Module and consumer include directories |
 | `PrivateIncludePaths` | `[]` | Module-only include directories |
 | `TestPaths` | `[]` | Test directories shown in IDE projects, not compiled by default |
@@ -118,6 +118,7 @@ public sealed class Core : ModuleRules
 | `PublicDefinitions` | `[]` | Preprocessor definitions exported to consumers |
 | `PrivateDefinitions` | `[]` | Preprocessor definitions for this module only |
 | `SystemLibraries` | `[]` | Platform system library names (e.g. `user32.lib`, `X11`); no paths or build expressions |
+| `Frameworks` | `[]` | Apple SDK framework names (e.g. `Foundation`, `Cocoa`); supported only on macOS |
 | `LinkWholeArchive` | `false` | Opt a compiled dependency archive into full inclusion when linking an executable; used by Launch for native entry points |
 | `GenerateBindings` | `false` | Explicitly rejected when true until binding generation exists |
 

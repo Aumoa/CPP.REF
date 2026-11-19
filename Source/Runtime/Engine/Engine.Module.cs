@@ -4,6 +4,11 @@ namespace LibeModules;
 
 public sealed class Engine : ModuleRules
 {
+    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
+    {
+        ["MacOS"] = "libe.Engine",
+    };
+
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.Engine",

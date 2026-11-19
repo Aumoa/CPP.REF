@@ -40,6 +40,10 @@ public sealed record BuildContext(
 // Rules return data only. No compilation or generation during evaluation.
 public abstract class ModuleRules
 {
+    // Explicit IDs of modules unavailable on particular platforms.
+    public virtual IReadOnlyDictionary<string, string> UnsupportedPlatforms =>
+        ImmutableDictionary<string, string>.Empty;
+
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
@@ -131,6 +135,13 @@ public sealed record ModuleDefinition
         init;
     } = [];
 
+    // Apple SDK frameworks, linked only for selected Apple targets.
+    public ImmutableArray<string> Frameworks
+    {
+        get;
+        init;
+    } = [];
+
     public ImmutableArray<ShaderDefinition> Shaders
     {
         get;
@@ -185,6 +196,7 @@ public abstract class ThirdPartyRules : ModuleRules
             PublicDependencies = definition.PublicDependencies,
             PrivateDependencies = definition.PrivateDependencies,
             SystemLibraries = definition.SystemLibraries,
+            Frameworks = definition.Frameworks,
         };
     }
 }
@@ -253,6 +265,12 @@ public sealed record ThirdPartyDefinition
     } = [];
 
     public ImmutableArray<string> PrivateDependencies
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<string> Frameworks
     {
         get;
         init;

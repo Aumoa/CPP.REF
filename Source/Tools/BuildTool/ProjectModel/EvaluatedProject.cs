@@ -25,9 +25,9 @@ internal sealed record EvaluatedProject(
         string path, string targetName, string platform, string architecture,
         CancellationToken cancellationToken = default)
     {
-        if (platform is not ("Windows" or "Linux") || architecture != "x64")
+        if (!((platform is "Windows" or "Linux" && architecture == "x64") || (platform == "MacOS" && architecture == "arm64")))
         {
-            throw new InvalidOperationException("BuildTool currently supports only Windows/Linux with --architecture x64.");
+            throw new InvalidOperationException("BuildTool supports only Windows/Linux x64 and MacOS arm64.");
         }
 
         var root = Path.GetDirectoryName(path)!;
@@ -42,12 +42,22 @@ internal sealed record EvaluatedProject(
         foreach (var configuration in Enum.GetValues<BuildConfiguration>())
         {
             var all = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
+            var unsupported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var compiled in rules.Rules)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var directory = Path.GetDirectoryName(compiled.FilePath)!;
                 var type = compiled.Type;
                 var rule = (ModuleRules)Activator.CreateInstance(type)!;
+                if (rule.UnsupportedPlatforms.TryGetValue(platform, out var unsupportedId))
+                {
+                    Manifest.ValidateName(unsupportedId);
+                    if (!unsupported.Add(unsupportedId))
+                    {
+                        throw new InvalidOperationException($"Duplicate unsupported module ID: {unsupportedId}");
+                    }
+                    continue;
+                }
                 var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration, target.OutputKind))
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 Manifest.ValidateName(definition.Id);
@@ -72,6 +82,7 @@ internal sealed record EvaluatedProject(
                     definition.PublicDefinitions,
                     definition.PrivateDefinitions,
                     definition.SystemLibraries,
+                    definition.Frameworks,
                 })
                 {
                     if (values.IsDefault || values.Any(string.IsNullOrWhiteSpace))
@@ -85,6 +96,14 @@ internal sealed record EvaluatedProject(
                     if (!Regex.IsMatch(library, @"^[A-Za-z][A-Za-z0-9_.+\-]*$"))
                     {
                         throw new InvalidOperationException($"{definition.Id}: invalid system library name '{library}'.");
+                    }
+                }
+
+                foreach (var framework in definition.Frameworks)
+                {
+                    if (!Regex.IsMatch(framework, @"^[A-Za-z][A-Za-z0-9_]*$"))
+                    {
+                        throw new InvalidOperationException($"{definition.Id}: invalid framework name '{framework}'.");
                     }
                 }
 
@@ -130,7 +149,7 @@ internal sealed record EvaluatedProject(
 
                 var testDirectories = ResolveDirectories(root, directory, definition.TestPaths);
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
-                var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx"]);
+                var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx", ".mm"]);
                 var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl", ".inc"]);
                 if (definition.GenerateReflection)
                 {
@@ -144,7 +163,7 @@ internal sealed record EvaluatedProject(
                 }
 
                 if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.PrivateDefinitions.IsEmpty ||
-                    !definition.SystemLibraries.IsEmpty || !definition.Shaders.IsEmpty || definition.LinkWholeArchive))
+                    !definition.SystemLibraries.IsEmpty || !definition.Frameworks.IsEmpty || !definition.Shaders.IsEmpty || definition.LinkWholeArchive))
                 {
                     throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, system libraries, or whole-archive linking.");
                 }
@@ -158,12 +177,24 @@ internal sealed record EvaluatedProject(
                 }
             }
 
-            // Validate the entire discovered graph, including unused modules.
+            foreach (var id in unsupported)
+            {
+                if (all.ContainsKey(id))
+                {
+                    throw new InvalidOperationException($"Duplicate module ID: {id}");
+                }
+            }
+
+            // Validate available modules, including those outside the selected graph.
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             void Visit(string id)
             {
+                if (unsupported.Contains(id))
+                {
+                    return;
+                }
                 if (!all.TryGetValue(id, out var module))
                 {
                     throw new InvalidOperationException($"Unknown module dependency or target entry: {id}");
@@ -182,6 +213,10 @@ internal sealed record EvaluatedProject(
                 active.Add(id);
                 foreach (var dependency in module.Dependencies)
                 {
+                    if (unsupported.Contains(dependency))
+                    {
+                        continue;
+                    }
                     if (!all.TryGetValue(dependency, out var other))
                     {
                         throw new InvalidOperationException($"{id}: unknown dependency {dependency}.");
@@ -213,7 +248,7 @@ internal sealed record EvaluatedProject(
                         return false;
                     }
                     return id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase) ||
-                        all[id].Dependencies.Any(DependsOnCoreObject);
+                        (all.TryGetValue(id, out var dependency) && dependency.Dependencies.Any(DependsOnCoreObject));
                 }
 
                 if (!DependsOnCoreObject(module.Id))
@@ -233,6 +268,10 @@ internal sealed record EvaluatedProject(
                         return;
                     }
 
+                    if (unsupported.Contains(id))
+                    {
+                        return;
+                    }
                     var dependency = all[id];
                     if (dependency.Definition.Role == ModuleRole.Editor)
                     {
@@ -255,6 +294,10 @@ internal sealed record EvaluatedProject(
 
             void Select(string id)
             {
+                if (unsupported.Contains(id))
+                {
+                    throw new InvalidOperationException($"Module '{id}' does not support platform '{platform}'.");
+                }
                 if (!all.TryGetValue(id, out var module))
                 {
                     throw new InvalidOperationException($"Unknown target entry: {id}");
@@ -273,12 +316,16 @@ internal sealed record EvaluatedProject(
 
             foreach (var registered in targets)
             {
-                if (!all.ContainsKey(registered.EntryModule))
+                if (!all.ContainsKey(registered.EntryModule) && !unsupported.Contains(registered.EntryModule))
                 {
                     throw new InvalidOperationException($"Unknown target entry: {registered.EntryModule} in {registered.FilePath}");
                 }
             }
 
+            if (unsupported.Contains(target.EntryModule))
+            {
+                throw new InvalidOperationException($"Module '{target.EntryModule}' does not support platform '{platform}'.");
+            }
             if (all[target.EntryModule].IsThirdParty)
             {
                 throw new InvalidOperationException("A third-party dependency cannot be a target entry module.");
