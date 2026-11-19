@@ -1,0 +1,165 @@
+using BuildTool.Execution;
+using Xunit;
+
+namespace BuildTool.Tests;
+
+public sealed class NativeActionSchedulerTests
+{
+    [Fact]
+    public async Task ArchivesOverlapUnrelatedCompilationAndLinkWaitsForAllInputs()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var archiveFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowFinished = false;
+        var secondArchiveFinished = false;
+        var linked = false;
+        NativeBuildAction[] actions =
+        [
+            new("fast.obj", [], async token =>
+            {
+                await slowStarted.Task.WaitAsync(token);
+            }),
+            new("slow.obj", [], async token =>
+            {
+                slowStarted.SetResult();
+                // A compile-all barrier would deadlock this test until its timeout.
+                await archiveFinished.Task.WaitAsync(token);
+                slowFinished = true;
+            }),
+            new("fast.lib", ["fast.obj", "cached.obj"], token =>
+            {
+                Assert.False(slowFinished);
+                archiveFinished.SetResult();
+                return Task.CompletedTask;
+            }),
+            new("slow.lib", ["slow.obj"], token =>
+            {
+                Assert.True(slowFinished);
+                secondArchiveFinished = true;
+                return Task.CompletedTask;
+            }),
+            new("app.exe", ["fast.lib", "slow.lib", "cached.lib"], token =>
+            {
+                Assert.True(archiveFinished.Task.IsCompletedSuccessfully);
+                Assert.True(secondArchiveFinished);
+                linked = true;
+                return Task.CompletedTask;
+            }),
+        ];
+
+        await NativeActionScheduler.ExecuteAsync(actions, 2, timeout.Token);
+        Assert.True(linked);
+    }
+
+    [Fact]
+    public async Task ReadyOutputsRunBeforeQueuedCompilationsWithOneJob()
+    {
+        var order = new List<string>();
+        NativeBuildAction Action(string name, params string[] inputs) => new(name, inputs, token =>
+        {
+            order.Add(name);
+            return Task.CompletedTask;
+        });
+        await NativeActionScheduler.ExecuteAsync(
+        [
+            Action("cached.lib", "cached.obj"),
+            Action("first.obj"), Action("unrelated.obj"), Action("first.lib", "first.obj"),
+        ], 1, CancellationToken.None);
+        Assert.Equal(new[]
+        {
+            "cached.lib", "first.obj", "first.lib", "unrelated.obj",
+        }, order);
+    }
+
+    [Fact]
+    public async Task ActionsShareOneParallelismLimit()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var full = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var completed = 0;
+        var actions = Enumerable.Range(0, 8).Select(index => new NativeBuildAction(index.ToString(), [], async token =>
+        {
+            var count = Interlocked.Increment(ref active);
+            Assert.InRange(count, 1, 2);
+            if (count == 2)
+            {
+                full.TrySetResult();
+            }
+            await release.Task.WaitAsync(token);
+            Interlocked.Decrement(ref active);
+            Interlocked.Increment(ref completed);
+        })).ToArray();
+        var execution = NativeActionScheduler.ExecuteAsync(actions, 2, timeout.Token);
+        await full.Task.WaitAsync(timeout.Token);
+        Assert.Equal(2, Volatile.Read(ref active));
+        release.SetResult();
+        await execution;
+        Assert.Equal(8, completed);
+    }
+
+    [Fact]
+    public async Task FailureCancelsAndDrainsRunningActionsWithoutStartingConsumers()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = false;
+        var consumerStarted = false;
+        var failure = new InvalidOperationException("compile failed");
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => NativeActionScheduler.ExecuteAsync(
+        [
+            new("broken.obj", [], async token =>
+            {
+                await started.Task.WaitAsync(token);
+                throw failure;
+            }),
+            new("running.obj", [], async token =>
+            {
+                started.SetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                finally
+                {
+                    stopped = true;
+                }
+            }),
+            new("broken.lib", ["broken.obj"], token =>
+            {
+                consumerStarted = true;
+                return Task.CompletedTask;
+            }),
+        ], 2, timeout.Token));
+        Assert.Same(failure, thrown);
+        Assert.True(stopped);
+        Assert.False(consumerStarted);
+    }
+
+    [Fact]
+    public async Task CancellationStopsRunningActionsAndLeavesConsumersUnstarted()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consumerStarted = false;
+        var execution = NativeActionScheduler.ExecuteAsync(
+        [
+            new("input.obj", [], async token =>
+            {
+                started.SetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            }),
+            new("output.lib", ["input.obj"], token =>
+            {
+                consumerStarted = true;
+                return Task.CompletedTask;
+            }),
+        ], 1, cancellation.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(consumerStarted);
+    }
+}
