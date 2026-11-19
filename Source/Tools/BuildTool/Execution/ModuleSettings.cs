@@ -2,7 +2,7 @@ using BuildTool.ProjectModel;
 
 namespace BuildTool.Execution;
 
-internal sealed record ModuleSettings(string[] Includes, string[] Definitions)
+internal sealed record ModuleSettings(string[] Includes, string[] Definitions, string[] DisabledWarnings)
 {
     public static ModuleSettings For(EvaluatedConfiguration configuration, EvaluatedModule module)
     {
@@ -40,6 +40,7 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions)
             module.PublicIncludes.Concat(module.PrivateIncludes)
                 .Concat(exports.SelectMany(value => value.PublicIncludes)).Distinct(StringComparer.Ordinal).ToArray(),
             module.Definition.PublicDefinitions.Concat(module.Definition.PrivateDefinitions)
-                .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray());
+                .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray(),
+            module.Definition.DisabledWarnings.ToArray());
     }
 }

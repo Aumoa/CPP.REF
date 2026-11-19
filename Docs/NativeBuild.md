@@ -78,3 +78,7 @@ Source/rule/toolchain changes during a running build are currently unsupported; 
 C# NativeBuildTests use the installed host toolchain to build and run a small real executable in a path containing spaces and Korean characters for Debug and Release. They check no-op builds, same-timestamp header changes, private flags, object collisions/corruption, failure recovery, removed archive members, missing outputs, corrupt state, module builds, concurrent requests, process cancellation and clean/rebuild. Generation/Roslyn tests remain separate from GUI checks. Scripts/BuildEditor.ps1 -SmokeTest validates the actual Windows/Linux editor window through EditorSmokeTest.
 
 Dependency format references: [MSVC /sourceDependencies](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies), [GCC preprocessor dependency options](https://gcc.gnu.org/onlinedocs/gcc/Preprocessor-Options.html).
+
+## Native language and external warnings
+
+Native source discovery includes .c as well as C++ extensions. Explicit SourceFiles lists allow importing upstream source membership without scanning entire directories. C inputs use C17; project C++ stays C++23. DisabledWarnings applies only to the owning compilation and is never inherited by consumers. See [CMakeImport.md](CMakeImport.md) for the shared native model and static CMake source-list importer; CMake/Make/Ninja are still not build executors.

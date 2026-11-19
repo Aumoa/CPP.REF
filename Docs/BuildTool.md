@@ -115,7 +115,9 @@ public sealed class Core : ModuleRules
 | --- | --- | --- |
 | `Id` | Required | Explicit qualified module identity |
 | `Role` | Required | Runtime, Editor, or Tool |
-| `SourceDirectories` | `["Private"]` | Recursively scan C++ sources `.cpp`, `.cc`, `.cxx` and macOS Objective-C++ `.mm` |
+| `SourceDirectories` | `["Private"]` | Recursively scan native sources: `.c`, `.cpp`, `.cc`, `.cxx`, and macOS Objective-C++ `.mm` |
+| `SourceFiles` | `[]` | Explicit native files, merged and deduplicated with directory discovery |
+| `DisabledWarnings` | `[]` | Local warning exclusions; numeric MSVC codes or Linux warning names |
 | `PublicIncludePaths` | `[]` | Module and consumer include directories |
 | `PrivateIncludePaths` | `[]` | Module-only include directories |
 | `TestPaths` | `[]` | Test directories shown in IDE projects, not compiled by default |
@@ -170,3 +172,13 @@ The generation tests exercise the actual CLI, including rule compilation without
 Building the solution compiles the test project; running tests is a separate action. BuildTool has no dependency on xUnit or the test project.
 
 Linux generation tests also verify portable paths, stable output, per-configuration rules, backend/source selection, header-only modules, and executable plans. Generation tests inspect generated files and do not need an X server.
+
+## Third-party source imports
+
+ThirdPartyRules and ModuleRules use the same native graph and common NativeDefinition settings. Third-party identity adds pinned versions and solution browsing policy. `ThirdPartyRules.FromCMake` can import an explicitly selected source-list variable from one CMake file, then record overrides supply include/feature settings and local warning exclusions. It never runs CMake. See [CMakeImport.md](CMakeImport.md) for the supported subset and its explicit limitations.
+
+### Third-party editing projects
+
+ThirdParty dependencies with native sources appear as NMake projects under `ThirdParty`. Their display names omit the `ThirdParty.` prefix (for example `fmt`, `FreeType`, `stb`); full IDs remain authoritative for project paths, GUIDs, native outputs and `--module` arguments. Individual builds delegate to BuildTool. They are excluded from default solution builds and emit no native ProjectReference items, so the selected entry still requests the target once. Include paths, definitions and local warning exclusions are available from the same evaluated native settings.
+
+Header/resource-only dependencies, such as Abel, remain solution folders/items under `ThirdParty/<name>/`. The files selected by SolutionDirectories and SolutionFiles remain visible in either representation, including licenses and CMakeLists.txt. Project filters preserve relative source directories. Source files shown only for browsing receive ExcludedFromBuild metadata for each configuration; their presence in a project never changes BuildTool source membership. Generated files under Artifacts remain excluded.

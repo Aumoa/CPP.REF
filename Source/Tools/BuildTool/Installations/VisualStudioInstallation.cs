@@ -96,12 +96,22 @@ internal sealed class VisualStudioInstallation : Installation
         ModuleSettings settings, BuildConfiguration configuration)
     {
         var debug = configuration == BuildConfiguration.Debug;
+        var language = Path.GetExtension(source).Equals(".c", StringComparison.OrdinalIgnoreCase)
+            ? new[]
+            {
+                "/TC", "/std:c17",
+            }
+            : new[]
+            {
+                "/TP", standard, "/permissive-", "/Zc:__cplusplus", "/EHsc",
+            };
         return new(Compiler,
-            ["/nologo", "/c", standard, "/permissive-", "/Zc:__cplusplus", "/utf-8", "/EHsc", "/W4", "/Z7", "/DUNICODE", "/D_UNICODE",
+            ["/nologo", "/c", .. language, "/utf-8", "/W4", "/Z7", "/DUNICODE", "/D_UNICODE",
                 debug ? "/Od" : "/O2", debug ? "/MDd" : "/MD", debug ? "/D_DEBUG" : "/DNDEBUG",
                 "/Fo" + output, "/sourceDependencies", dependencies,
                 .. settings.Includes.Select(path => "/I" + path),
-                .. settings.Definitions.Select(value => "/D" + value), source], root, Environment);
+                .. settings.Definitions.Select(value => "/D" + value),
+                .. settings.DisabledWarnings.Select(value => "/wd" + value), source], root, Environment);
     }
 
     public override NativeCommand Archive(string root, string output, string[] objects) =>
