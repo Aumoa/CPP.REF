@@ -10,6 +10,7 @@ namespace libe
     {
         Direct3D12,
         Vulkan,
+        Metal,
     };
 
     struct RhiDeviceInfo

@@ -35,14 +35,9 @@ public sealed class StringTests
         await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
     }
 
-    [Fact]
+    [MacOSFact]
     public async Task AppleLinkerIncludesWholeArchiveWithoutReferencedSymbols()
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         using var fixture = new GenerationFixture();
         fixture.Module("Entry", "PrivateDependencies = [\"test.Registration\"],");
         fixture.Module("Registration", "LinkWholeArchive = true,");

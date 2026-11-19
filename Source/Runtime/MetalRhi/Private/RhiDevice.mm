@@ -1,0 +1,61 @@
+#include "RhiDeviceState.h"
+
+#include <stdexcept>
+#include <utility>
+
+namespace libe
+{
+    RhiDevice::RhiDevice() noexcept = default;
+    RhiDevice::~RhiDevice() noexcept = default;
+
+    void RhiDevice::Initialize(const WindowSurface& surface)
+    {
+        if (IsInitialized())
+        {
+            throw std::logic_error("RHI device is already initialized.");
+        }
+
+        if (surface.System != WindowSystem::Unknown &&
+            (surface.System != WindowSystem::Cocoa || surface.WindowHandle == 0))
+        {
+            throw std::invalid_argument("Metal requires a Cocoa window surface.");
+        }
+
+        @autoreleasepool
+        {
+            auto state = std::make_shared<State>();
+            state->Surface = surface;
+            // Create/new APIs return owned references; State releases both without ARC.
+            state->Device = MTLCreateSystemDefaultDevice();
+            if (state->Device == nil)
+            {
+                throw std::runtime_error("MTLCreateSystemDefaultDevice found no Metal device.");
+            }
+
+            state->GraphicsQueue = [state->Device newCommandQueue];
+            if (state->GraphicsQueue == nil)
+            {
+                throw std::runtime_error("Metal newCommandQueue failed.");
+            }
+
+            const char* adapterName = [[state->Device name] UTF8String];
+            if (adapterName == nullptr)
+            {
+                throw std::runtime_error("Cannot encode Metal adapter name as UTF-8.");
+            }
+
+            m_info = RhiDeviceInfo
+            {
+                .Api = GraphicsApi::Metal,
+                .AdapterName = adapterName,
+                .IsSoftwareAdapter = false,
+            };
+            m_state = std::move(state);
+        }
+    }
+
+    void RhiDevice::Shutdown() noexcept
+    {
+        m_state.reset();
+    }
+}

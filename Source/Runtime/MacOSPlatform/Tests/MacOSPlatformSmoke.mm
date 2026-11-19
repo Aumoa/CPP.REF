@@ -96,9 +96,6 @@ int main()
         [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:NO block:^(NSTimer*)
         {
             [window performClose:nil];
-            NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
-                modifierFlags:0 timestamp:0 windowNumber:[window windowNumber] context:nil subtype:0 data1:0 data2:0];
-            [NSApp postEvent:wake atStart:NO];
         }];
         while (app.WaitForEvents())
         {

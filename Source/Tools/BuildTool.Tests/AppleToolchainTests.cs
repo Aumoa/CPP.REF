@@ -3,19 +3,94 @@ using BuildTool.Installations;
 using BuildTool.ProjectModel;
 using BuildTool.Rules;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace BuildTool.Tests;
 
-public sealed class AppleToolchainTests
+public sealed class AppleToolchainTests(ITestOutputHelper output)
 {
-    [Fact]
+    [MacOSTheory(requireGui: true)]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    [Trait("Category", "Graphics")]
+    public async Task MetalSwapchainClearsResizesAndRestores(BuildConfiguration configuration)
+    {
+        await RunMetalSwapchainAsync(configuration, capturePixels: false);
+    }
+
+    [MacOSTheory(requireGui: true, requirePixels: true)]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    [Trait("Category", "Graphics")]
+    public async Task MetalSwapchainDisplaysExpectedPixels(BuildConfiguration configuration)
+    {
+        await RunMetalSwapchainAsync(configuration, capturePixels: true);
+    }
+
+    private async Task RunMetalSwapchainAsync(BuildConfiguration configuration, bool capturePixels)
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.MetalRhi\", \"libe.MacOSPlatform\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private");
+        File.Delete(Path.Combine(destination, "Entry.cpp"));
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalSwapchainSmoke.mm"),
+            Path.Combine(destination, "Main.mm"));
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
+        var captures = Path.Combine(AppContext.BaseDirectory, "MetalSwapchainCaptures", configuration.ToString());
+        var result = await new NativeCommand(binary, capturePixels ? [captures] : [], fixture.Root, new Dictionary<string, string>
+        {
+            ["MTL_DEBUG_LAYER"] = "1",
+        }).RunAsync(timeout.Token);
+        output.WriteLine(result);
+        Assert.Contains("METAL_SWAPCHAIN_PASS", result);
+        if (capturePixels)
+        {
+            Assert.Equal(3, result.Split("PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        }
+        Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [MacOSTheory]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    [Trait("Category", "Graphics")]
+    public async Task MetalDeviceSupportsLifecycle(BuildConfiguration configuration)
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.MetalRhi\", \"libe.MacOSPlatform\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalDeviceSmoke.cpp"),
+            destination, overwrite: true);
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
+        var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
+        Assert.Equal(0, current.Compiled);
+        Assert.Equal(0, current.Linked);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
+        var result = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(timeout.Token);
+        Assert.Contains("METAL_DEVICE_PASS", result);
+        if (Environment.GetEnvironmentVariable("LIBE_MACOS_GUI_TEST") == "1")
+        {
+            var windowResult = await new NativeCommand(binary, ["--window"], fixture.Root,
+                new Dictionary<string, string>()).RunAsync(timeout.Token);
+            Assert.Contains("METAL_DEVICE_PASS", windowResult);
+        }
+    }
+
+    [MacOSFact(requireGui: true)]
     public async Task MacOSPlatformOpensWindowAndProcessesEvents()
     {
-        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("LIBE_MACOS_GUI_TEST") != "1")
-        {
-            return;
-        }
-
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.MacOSPlatform\"],");
@@ -54,18 +129,13 @@ public sealed class AppleToolchainTests
         }
     }
 
-    [Theory]
+    [MacOSTheory]
     [InlineData(BuildConfiguration.Debug, TargetOutputKind.Executable)]
     [InlineData(BuildConfiguration.Release, TargetOutputKind.Executable)]
     [InlineData(BuildConfiguration.Debug, TargetOutputKind.WindowedExecutable)]
     public async Task ObjectiveCppCompilesLinksFoundationAndRebuildsIncrementally(
         BuildConfiguration configuration, TargetOutputKind outputKind)
     {
-        if (!OperatingSystem.IsMacOS())
-        {
-            return;
-        }
-
         using var fixture = new GenerationFixture();
         fixture.Module("Entry", "Frameworks = [\"Foundation\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = outputKind.ToString();

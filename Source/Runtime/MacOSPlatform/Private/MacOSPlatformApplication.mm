@@ -14,6 +14,7 @@ namespace
         NSView* View = nil;
         id Delegate = nil;
         bool Closing = false;
+        bool WaitingForEvent = false;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
         std::exception_ptr Error;
@@ -33,6 +34,15 @@ namespace
             catch (...)
             {
                 Error = std::current_exception();
+            }
+
+            // Native callbacks can enqueue engine events while nextEvent is running its run loop.
+            // Wake that wait once, including when event allocation failed.
+            if (std::exchange(WaitingForEvent, false))
+            {
+                NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+                    modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+                [NSApp postEvent:wake atStart:NO];
             }
         }
 
@@ -539,8 +549,10 @@ namespace libe
         }
         @autoreleasepool
         {
+            m_state->WaitingForEvent = true;
             NSEvent* event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantFuture]
                 inMode:NSDefaultRunLoopMode dequeue:YES];
+            m_state->WaitingForEvent = false;
             if (event != nil)
             {
                 [NSApp sendEvent:event];
