@@ -8,6 +8,31 @@ namespace BuildTool.Tests;
 
 public sealed class AppleToolchainTests
 {
+    [Fact]
+    public async Task MacOSPlatformOpensWindowAndProcessesEvents()
+    {
+        if (!OperatingSystem.IsMacOS() || Environment.GetEnvironmentVariable("LIBE_MACOS_GUI_TEST") != "1")
+        {
+            return;
+        }
+
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.MacOSPlatform\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private");
+        File.Delete(Path.Combine(destination, "Entry.cpp"));
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MacOSPlatform", "Tests", "MacOSPlatformSmoke.mm"),
+            Path.Combine(destination, "Main.mm"));
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, timeout.Token);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", "Debug", "test.Entry", "test.Entry");
+        var result = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(timeout.Token);
+        Assert.Contains("PLATFORM_SMOKE_PASS", result);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

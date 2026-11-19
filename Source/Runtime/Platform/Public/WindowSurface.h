@@ -9,9 +9,11 @@ namespace libe
         Unknown,
         Win32,
         Xlib,
+        Cocoa,
     };
 
     // Borrowed native handles. Valid only while their PlatformApplication window is alive.
+    // Cocoa WindowHandle is the content NSView; dimensions are drawable backing pixels.
     // Zero extent means that presentation must be suspended (for example while minimized).
     struct WindowSurface
     {
