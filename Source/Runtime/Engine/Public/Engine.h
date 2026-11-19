@@ -35,6 +35,7 @@ namespace libe
         SimpleRenderer m_simpleRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<ImageWidget> m_imageWidget;
+        std::unique_ptr<ImageWidget> m_glyphWidget;
         ColorBlock m_diagnosticBlock
         {
             72, 32,

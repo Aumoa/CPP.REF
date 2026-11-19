@@ -16,7 +16,17 @@ namespace libe
         std::span<const std::byte> Pixels;
     };
 
-    // Immutable RGBA8 UNORM texture. Initialize synchronously consumes tightly packed pixels.
+    struct RhiTextureRegion
+    {
+        uint32_t X = 0;
+        uint32_t Y = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        std::span<const std::byte> Pixels;
+    };
+
+    // Single-mip RGBA8 UNORM texture. Uploads consume tightly packed pixels synchronously.
+    // Main-thread only; queued draws observe the latest pixels at submission, not a snapshot.
     class RhiTexture final
     {
     public:
@@ -28,10 +38,12 @@ namespace libe
         RhiTexture& operator=(RhiTexture&&) = delete;
 
         void Initialize(RhiDevice& device, const RhiTextureDesc& desc);
+        void Update(const RhiTextureRegion& region);
         bool IsInitialized() const noexcept
         {
             return m_state != nullptr;
         }
+
 
     private:
         friend class RhiSwapchain;

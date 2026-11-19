@@ -1,0 +1,43 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace libe
+{
+    struct GlyphBitmap
+    {
+        uint32_t GlyphIndex = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        int32_t BearingX = 0;
+        int32_t BearingY = 0;
+        float AdvanceX = 0;
+        // Top-to-bottom tightly packed 8-bit coverage. Spaces may have no pixels.
+        std::vector<std::byte> Coverage;
+    };
+
+    // CPU-only Unicode outline font face. Owns its encoded font data; UI-thread confined.
+    class FontFace final
+    {
+    public:
+        explicit FontFace(std::span<const std::byte> data);
+        explicit FontFace(const std::filesystem::path& path);
+        ~FontFace() noexcept;
+        FontFace(const FontFace&) = delete;
+        FontFace& operator=(const FontFace&) = delete;
+        FontFace(FontFace&&) = delete;
+        FontFace& operator=(FontFace&&) = delete;
+
+        // Missing code points throw; no fallback or shaping is performed.
+        GlyphBitmap Rasterize(char32_t codePoint, uint32_t pixelHeight);
+
+    private:
+        struct State;
+        std::unique_ptr<State> m_state;
+    };
+}

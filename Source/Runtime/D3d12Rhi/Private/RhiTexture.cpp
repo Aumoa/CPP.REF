@@ -61,6 +61,42 @@ namespace libe
         Check(native->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
 
+        result->Width = desc.Width;
+        result->Height = desc.Height;
+        result->Upload(RhiTextureRegion
+        {
+            .Width = desc.Width,
+            .Height = desc.Height,
+            .Pixels = desc.Pixels,
+        }, true);
+        const D3D12_DESCRIPTOR_HEAP_DESC heapDesc
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            .NumDescriptors = 1,
+            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        };
+        Check(native->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&result->Heap)), "Create texture descriptor heap");
+        const D3D12_SHADER_RESOURCE_VIEW_DESC view
+        {
+            .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .Texture2D =
+            {
+                .MipLevels = 1,
+            },
+        };
+        native->CreateShaderResourceView(result->Texture.Get(), &view, result->Heap->GetCPUDescriptorHandleForHeapStart());
+        m_deviceIdentity = device.m_state.get();
+        m_state = std::move(result);
+    }
+
+    void RhiTexture::State::Upload(const RhiTextureRegion& region, bool initial)
+    {
+        auto* native = Device->Device.Get();
+        auto textureDesc = Texture->GetDesc();
+        textureDesc.Width = region.Width;
+        textureDesc.Height = region.Height;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         UINT rows = 0;
         UINT64 rowSize = 0;
@@ -95,7 +131,7 @@ namespace libe
         for (UINT row = 0; row < rows; ++row)
         {
             std::memcpy(static_cast<std::byte*>(mapped) + footprint.Offset + row * footprint.Footprint.RowPitch,
-                desc.Pixels.data() + row * rowSize, static_cast<size_t>(rowSize));
+                region.Pixels.data() + row * rowSize, static_cast<size_t>(rowSize));
         }
         upload->Unmap(0, nullptr);
 
@@ -107,7 +143,7 @@ namespace libe
             IID_PPV_ARGS(&commands)), "Create texture command list");
         const D3D12_TEXTURE_COPY_LOCATION destination
         {
-            .pResource = result->Texture.Get(),
+            .pResource = Texture.Get(),
             .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
             .SubresourceIndex = 0,
         };
@@ -117,13 +153,28 @@ namespace libe
             .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
             .PlacedFootprint = footprint,
         };
-        commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+        if (!initial)
+        {
+            const D3D12_RESOURCE_BARRIER before
+            {
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                .Transition =
+                {
+                    .pResource = Texture.Get(),
+                    .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    .StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    .StateAfter = D3D12_RESOURCE_STATE_COPY_DEST,
+                },
+            };
+            commands->ResourceBarrier(1, &before);
+        }
+        commands->CopyTextureRegion(&destination, region.X, region.Y, 0, &source, nullptr);
         const D3D12_RESOURCE_BARRIER barrier
         {
             .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
             .Transition =
             {
-                .pResource = result->Texture.Get(),
+                .pResource = Texture.Get(),
                 .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
                 .StateBefore = D3D12_RESOURCE_STATE_COPY_DEST,
                 .StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -137,8 +188,8 @@ namespace libe
         {
             commands.Get(),
         };
-        result->Device->GraphicsQueue->ExecuteCommandLists(1, lists);
-        Check(result->Device->GraphicsQueue->Signal(fence.Get(), 1), "Signal texture upload fence");
+        Device->GraphicsQueue->ExecuteCommandLists(1, lists);
+        Check(Device->GraphicsQueue->Signal(fence.Get(), 1), "Signal texture upload fence");
         for (;;)
         {
             const auto completed = fence->GetCompletedValue();
@@ -152,25 +203,24 @@ namespace libe
             }
             Sleep(1);
         }
-        const D3D12_DESCRIPTOR_HEAP_DESC heapDesc
-        {
-            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = 1,
-            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-        };
-        Check(native->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&result->Heap)), "Create texture descriptor heap");
-        const D3D12_SHADER_RESOURCE_VIEW_DESC view
-        {
-            .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
-            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
-            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            .Texture2D =
-            {
-                .MipLevels = 1,
-            },
-        };
-        native->CreateShaderResourceView(result->Texture.Get(), &view, result->Heap->GetCPUDescriptorHandleForHeapStart());
-        m_deviceIdentity = device.m_state.get();
-        m_state = std::move(result);
     }
+
+    void RhiTexture::Update(const RhiTextureRegion& region)
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("Texture update requires an initialized texture.");
+        }
+        if (region.Width == 0 || region.Height == 0 ||
+            region.X >= m_state->Width || region.Y >= m_state->Height ||
+            region.Width > m_state->Width - region.X || region.Height > m_state->Height - region.Y ||
+            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / 4 ||
+            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * 4)
+        {
+            throw std::invalid_argument("Invalid RGBA8 texture update region.");
+        }
+
+        m_state->Upload(region, false);
+    }
+
 }

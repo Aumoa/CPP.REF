@@ -40,6 +40,38 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
+        // A white anti-aliased A at (32,256), uploaded inside a transparent border.
+        // Check coverage and empty pixels so an opaque quad, a missing glyph or flipped channels fails.
+        var solidGlyphPixels = 0;
+        var edgeGlyphPixels = 0;
+        var clearGlyphPixels = 0;
+        for (var y = 256; y < 304; ++y)
+        {
+            for (var x = 32; x < 64; ++x)
+            {
+                var pixel = (y * Width + x) * 3;
+                var red = Pixels[pixel];
+                var green = Pixels[pixel + 1];
+                var blue = Pixels[pixel + 2];
+                if (red >= 240 && green >= 240 && blue >= 240)
+                {
+                    ++solidGlyphPixels;
+                }
+                else if (red > 16 && red < 239 && blue >= 240)
+                {
+                    ++edgeGlyphPixels;
+                }
+                else if (red <= 8 && blue >= 240 && (Width < 1000 ? green >= 240 : green <= 8))
+                {
+                    ++clearGlyphPixels;
+                }
+            }
+        }
+        if (solidGlyphPixels < 50 || edgeGlyphPixels < 10 || clearGlyphPixels < 300)
+        {
+            return false;
+        }
+
         // The opaque yellow Slate block overlaps the triangle and follows the drawable size.
         var blockX = Width / 2 + 10;
         var blockY = Math.Max(0, Height / 2 - 60) + 10;

@@ -88,150 +88,14 @@ namespace libe
         Check(vkAllocateMemory(native, &imageMemory, nullptr, &result->Memory), "Allocate texture memory");
         Check(vkBindImageMemory(native, result->Texture, result->Memory, 0), "Bind texture memory");
 
-        struct Upload final
+        result->Width = desc.Width;
+        result->Height = desc.Height;
+        result->Upload(RhiTextureRegion
         {
-            VkDevice Device = VK_NULL_HANDLE;
-            VkBuffer Buffer = VK_NULL_HANDLE;
-            VkDeviceMemory Memory = VK_NULL_HANDLE;
-            VkCommandPool Pool = VK_NULL_HANDLE;
-
-            ~Upload() noexcept
-            {
-                if (Device != VK_NULL_HANDLE)
-                {
-                    vkDeviceWaitIdle(Device);
-                    vkDestroyCommandPool(Device, Pool, nullptr);
-                    vkDestroyBuffer(Device, Buffer, nullptr);
-                    vkFreeMemory(Device, Memory, nullptr);
-                }
-            }
-        } upload
-        {
-            .Device = native,
-        };
-        const VkBufferCreateInfo bufferInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .size = desc.Pixels.size(),
-            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-            .queueFamilyIndexCount = 0,
-            .pQueueFamilyIndices = nullptr,
-        };
-        Check(vkCreateBuffer(native, &bufferInfo, nullptr, &upload.Buffer), "Create texture upload buffer");
-        vkGetBufferMemoryRequirements(native, upload.Buffer, &requirements);
-        const VkMemoryAllocateInfo bufferMemory
-        {
-            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .pNext = nullptr,
-            .allocationSize = requirements.size,
-            .memoryTypeIndex = FindMemoryType(result->Device->PhysicalDevice, requirements.memoryTypeBits,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
-        };
-        Check(vkAllocateMemory(native, &bufferMemory, nullptr, &upload.Memory), "Allocate texture upload memory");
-        Check(vkBindBufferMemory(native, upload.Buffer, upload.Memory, 0), "Bind texture upload memory");
-        void* mapped = nullptr;
-        Check(vkMapMemory(native, upload.Memory, 0, desc.Pixels.size(), 0, &mapped), "Map texture upload memory");
-        std::memcpy(mapped, desc.Pixels.data(), desc.Pixels.size());
-        vkUnmapMemory(native, upload.Memory);
-
-        const VkCommandPoolCreateInfo poolInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
-            .queueFamilyIndex = result->Device->GraphicsFamily,
-        };
-        Check(vkCreateCommandPool(native, &poolInfo, nullptr, &upload.Pool), "Create texture command pool");
-        const VkCommandBufferAllocateInfo commandInfo
-        {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .pNext = nullptr,
-            .commandPool = upload.Pool,
-            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        };
-        VkCommandBuffer commands = VK_NULL_HANDLE;
-        Check(vkAllocateCommandBuffers(native, &commandInfo, &commands), "Allocate texture command buffer");
-        const VkCommandBufferBeginInfo begin
-        {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-            .pNext = nullptr,
-            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-            .pInheritanceInfo = nullptr,
-        };
-        Check(vkBeginCommandBuffer(commands, &begin), "Begin texture command buffer");
-        VkImageMemoryBarrier barrier
-        {
-            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-            .pNext = nullptr,
-            .srcAccessMask = 0,
-            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = result->Texture,
-            .subresourceRange =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .baseMipLevel = 0,
-                .levelCount = 1,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-        };
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            0, 0, nullptr, 0, nullptr, 1, &barrier);
-        const VkBufferImageCopy copy
-        {
-            .bufferOffset = 0,
-            .bufferRowLength = 0,
-            .bufferImageHeight = 0,
-            .imageSubresource =
-            {
-                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-                .mipLevel = 0,
-                .baseArrayLayer = 0,
-                .layerCount = 1,
-            },
-            .imageOffset =
-            {
-                .x = 0,
-                .y = 0,
-                .z = 0,
-            },
-            .imageExtent =
-            {
-                .width = desc.Width,
-                .height = desc.Height,
-                .depth = 1,
-            },
-        };
-        vkCmdCopyBufferToImage(commands, upload.Buffer, result->Texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-            0, 0, nullptr, 0, nullptr, 1, &barrier);
-        Check(vkEndCommandBuffer(commands), "End texture command buffer");
-        const VkSubmitInfo submit
-        {
-            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
-            .pNext = nullptr,
-            .waitSemaphoreCount = 0,
-            .pWaitSemaphores = nullptr,
-            .pWaitDstStageMask = nullptr,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &commands,
-            .signalSemaphoreCount = 0,
-            .pSignalSemaphores = nullptr,
-        };
-        Check(vkQueueSubmit(result->Device->GraphicsQueue, 1, &submit, VK_NULL_HANDLE), "Submit texture upload");
-        Check(vkQueueWaitIdle(result->Device->GraphicsQueue), "Wait for texture upload");
+            .Width = desc.Width,
+            .Height = desc.Height,
+            .Pixels = desc.Pixels,
+        }, true);
         const VkDescriptorSetLayoutBinding bindings[]
         {
             {
@@ -348,4 +212,174 @@ namespace libe
         m_deviceIdentity = device.m_state.get();
         m_state = std::move(result);
     }
+
+    void RhiTexture::State::Upload(const RhiTextureRegion& region, bool initial)
+    {
+        const auto native = Device->Device;
+        VkMemoryRequirements requirements{};
+        struct Upload final
+        {
+            VkDevice Device = VK_NULL_HANDLE;
+            VkBuffer Buffer = VK_NULL_HANDLE;
+            VkDeviceMemory Memory = VK_NULL_HANDLE;
+            VkCommandPool Pool = VK_NULL_HANDLE;
+
+            ~Upload() noexcept
+            {
+                if (Device != VK_NULL_HANDLE)
+                {
+                    vkDeviceWaitIdle(Device);
+                    vkDestroyCommandPool(Device, Pool, nullptr);
+                    vkDestroyBuffer(Device, Buffer, nullptr);
+                    vkFreeMemory(Device, Memory, nullptr);
+                }
+            }
+        } upload
+        {
+            .Device = native,
+        };
+        const VkBufferCreateInfo bufferInfo
+        {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .size = region.Pixels.size(),
+            .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+        };
+        Check(vkCreateBuffer(native, &bufferInfo, nullptr, &upload.Buffer), "Create texture upload buffer");
+        vkGetBufferMemoryRequirements(native, upload.Buffer, &requirements);
+        const VkMemoryAllocateInfo bufferMemory
+        {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .allocationSize = requirements.size,
+            .memoryTypeIndex = FindMemoryType(Device->PhysicalDevice, requirements.memoryTypeBits,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+        };
+        Check(vkAllocateMemory(native, &bufferMemory, nullptr, &upload.Memory), "Allocate texture upload memory");
+        Check(vkBindBufferMemory(native, upload.Buffer, upload.Memory, 0), "Bind texture upload memory");
+        void* mapped = nullptr;
+        Check(vkMapMemory(native, upload.Memory, 0, region.Pixels.size(), 0, &mapped), "Map texture upload memory");
+        std::memcpy(mapped, region.Pixels.data(), region.Pixels.size());
+        vkUnmapMemory(native, upload.Memory);
+
+        const VkCommandPoolCreateInfo poolInfo
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT,
+            .queueFamilyIndex = Device->GraphicsFamily,
+        };
+        Check(vkCreateCommandPool(native, &poolInfo, nullptr, &upload.Pool), "Create texture command pool");
+        const VkCommandBufferAllocateInfo commandInfo
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .commandPool = upload.Pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        };
+        VkCommandBuffer commands = VK_NULL_HANDLE;
+        Check(vkAllocateCommandBuffers(native, &commandInfo, &commands), "Allocate texture command buffer");
+        const VkCommandBufferBeginInfo begin
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            .pInheritanceInfo = nullptr,
+        };
+        Check(vkBeginCommandBuffer(commands, &begin), "Begin texture command buffer");
+        VkImageMemoryBarrier barrier
+        {
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = initial ? VkAccessFlags(0) : VkAccessFlags(VK_ACCESS_SHADER_READ_BIT),
+            .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = initial ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = Texture,
+            .subresourceRange =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .baseMipLevel = 0,
+                .levelCount = 1,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+        };
+        vkCmdPipelineBarrier(commands,
+            initial ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            0, 0, nullptr, 0, nullptr, 1, &barrier);
+        const VkBufferImageCopy copy
+        {
+            .bufferOffset = 0,
+            .bufferRowLength = 0,
+            .bufferImageHeight = 0,
+            .imageSubresource =
+            {
+                .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                .mipLevel = 0,
+                .baseArrayLayer = 0,
+                .layerCount = 1,
+            },
+            .imageOffset =
+            {
+                .x = static_cast<int32_t>(region.X),
+                .y = static_cast<int32_t>(region.Y),
+                .z = 0,
+            },
+            .imageExtent =
+            {
+                .width = region.Width,
+                .height = region.Height,
+                .depth = 1,
+            },
+        };
+        vkCmdCopyBufferToImage(commands, upload.Buffer, Texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            0, 0, nullptr, 0, nullptr, 1, &barrier);
+        Check(vkEndCommandBuffer(commands), "End texture command buffer");
+        const VkSubmitInfo submit
+        {
+            .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+            .pNext = nullptr,
+            .waitSemaphoreCount = 0,
+            .pWaitSemaphores = nullptr,
+            .pWaitDstStageMask = nullptr,
+            .commandBufferCount = 1,
+            .pCommandBuffers = &commands,
+            .signalSemaphoreCount = 0,
+            .pSignalSemaphores = nullptr,
+        };
+        Check(vkQueueSubmit(Device->GraphicsQueue, 1, &submit, VK_NULL_HANDLE), "Submit texture upload");
+        Check(vkQueueWaitIdle(Device->GraphicsQueue), "Wait for texture upload");
+    }
+
+    void RhiTexture::Update(const RhiTextureRegion& region)
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("Texture update requires an initialized texture.");
+        }
+        if (region.Width == 0 || region.Height == 0 ||
+            region.X >= m_state->Width || region.Y >= m_state->Height ||
+            region.Width > m_state->Width - region.X || region.Height > m_state->Height - region.Y ||
+            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / 4 ||
+            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * 4)
+        {
+            throw std::invalid_argument("Invalid RGBA8 texture update region.");
+        }
+
+        m_state->Upload(region, false);
+    }
+
 }
