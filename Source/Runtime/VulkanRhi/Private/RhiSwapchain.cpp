@@ -1,6 +1,7 @@
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
+#include "RhiTextureState.h"
 
 #include <algorithm>
 #include <cstring>
@@ -642,6 +643,11 @@ namespace libe
                     },
                 };
                 vkCmdBindPipeline(state.Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Pipeline);
+                if (draw.Texture)
+                {
+                    vkCmdBindDescriptorSets(state.Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                        0, 1, &draw.Texture->m_state->Set, 0, nullptr);
+                }
                 vkCmdSetViewport(state.Commands, 0, 1, &viewport);
                 vkCmdSetScissor(state.Commands, 0, 1, &scissor);
                 if (pipeline.HasVertices)

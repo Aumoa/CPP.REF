@@ -10,6 +10,7 @@ namespace libe
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
+        VkDescriptorSetLayout TextureLayout = VK_NULL_HANDLE;
         VkFormat Format = VK_FORMAT_UNDEFINED;
 
         ~State() noexcept
@@ -23,6 +24,7 @@ namespace libe
                 vkDestroyShaderModule(Device->Device, VertexShader, nullptr);
                 vkDestroyShaderModule(Device->Device, PixelShader, nullptr);
                 vkDestroyPipelineLayout(Device->Device, Layout, nullptr);
+                vkDestroyDescriptorSetLayout(Device->Device, TextureLayout, nullptr);
             }
         }
 

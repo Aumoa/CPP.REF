@@ -1,0 +1,17 @@
+#pragma once
+#include "Widget.h"
+#include "SlateDrawData.h"
+#include <memory>
+namespace libe
+{
+    class ImageWidget final : public Widget
+    {
+    public:
+        ImageWidget(std::shared_ptr<RhiTexture> texture, uint32_t width, uint32_t height);
+        SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
+    private:
+        std::shared_ptr<RhiTexture> m_texture;
+        uint32_t m_width;
+        uint32_t m_height;
+    };
+}

@@ -1,5 +1,11 @@
 # BuildTool project generation
 
+## Bootstrap script
+
+From a fresh checkout, run `./Scripts/GenerateProjects.ps1` in PowerShell to restore/build BuildTool from its tracked `.csproj` and generate the Windows `EditorEngine` solution. Only PowerShell and the .NET 11 SDK are needed for generation; the first tool restore needs NuGet feed access or a populated package cache. No generated solution, C++ compiler or shader compiler is required. The script resolves the engine root relative to itself and restores the caller's working directory on success or failure.
+
+Use `-Target Core` for another target, or `-Platform Linux` to generate diagnostic plans while preserving the Windows solution. It does not build native modules. Direct BuildTool invocation remains available below.
+
 ## Command
 
 ```powershell

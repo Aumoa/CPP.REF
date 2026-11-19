@@ -1,21 +1,12 @@
 #pragma once
 
+#include "SlateDrawData.h"
 #include "Widget.h"
 #include <array>
 #include <cstdint>
 
 namespace libe
 {
-    // Color and fixed pixel dimensions for the initial UI bootstrap.
-    struct SlateColorRect
-    {
-        uint32_t X;
-        uint32_t Y;
-        uint32_t Width;
-        uint32_t Height;
-        std::array<float, 4> Color;
-    };
-
     class ColorBlock final : public Widget
     {
     public:

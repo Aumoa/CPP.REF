@@ -22,6 +22,24 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
+        // Four image texels enlarged with point sampling; detects channel order and UV flips.
+        foreach (var sample in new[]
+        {
+            (X: 56, Y: 144, R: 255, G: 0, B: 0),
+            (X: 104, Y: 144, R: 0, G: 255, B: 0),
+            (X: 56, Y: 192, R: 0, G: 0, B: 255),
+            (X: 104, Y: 192, R: 255, G: 255, B: 255),
+        })
+        {
+            var pixel = (sample.Y * Width + sample.X) * 3;
+            if (Math.Abs(Pixels[pixel] - sample.R) > 8 ||
+                Math.Abs(Pixels[pixel + 1] - sample.G) > 8 ||
+                Math.Abs(Pixels[pixel + 2] - sample.B) > 8)
+            {
+                return false;
+            }
+        }
+
         // The opaque yellow Slate block overlaps the triangle and follows the drawable size.
         var blockX = Width / 2 + 10;
         var blockY = Math.Max(0, Height / 2 - 60) + 10;

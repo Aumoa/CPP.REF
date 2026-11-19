@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Matrix.h"
+#include "Renderer.h"
 #include "RhiSwapchain.h"
 
 namespace libe
@@ -12,11 +13,11 @@ namespace libe
         RhiViewport Viewport;
     };
 
-    class SimpleRenderer final
+    class SimpleRenderer final : public Renderer
     {
     public:
         void Initialize(RhiDevice& device, std::span<const RhiVertex> vertices);
-        void Shutdown() noexcept;
+        void Shutdown() noexcept override;
         void Record(RhiSwapchain& target, const RenderTriangle& triangle) const;
 
     private:

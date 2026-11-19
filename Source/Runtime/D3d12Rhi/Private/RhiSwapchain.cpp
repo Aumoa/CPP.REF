@@ -1,13 +1,14 @@
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
+#include "RhiTextureState.h"
 
 #include <array>
 #include <cstring>
 #include <limits>
 #include <d3d12sdklayers.h>
 #include <vector>
-#include <sstream>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -21,9 +22,8 @@ namespace libe
         {
             if (FAILED(result))
             {
-                std::ostringstream message;
-                message << operation << " failed (HRESULT 0x" << std::hex << static_cast<unsigned long>(result) << ").";
-                throw std::runtime_error(message.str());
+                throw std::runtime_error(std::format("{} failed (HRESULT 0x{:x}).",
+                    operation, static_cast<unsigned long>(result)));
             }
         }
     }
@@ -254,6 +254,16 @@ namespace libe
             if (pipeline.VertexBuffer)
             {
                 state.Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
+            }
+            if (draw.Texture)
+            {
+                auto& texture = *draw.Texture->m_state;
+                ID3D12DescriptorHeap* heaps[]
+                {
+                    texture.Heap.Get(),
+                };
+                state.Commands->SetDescriptorHeaps(1, heaps);
+                state.Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
             }
             state.Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
         }

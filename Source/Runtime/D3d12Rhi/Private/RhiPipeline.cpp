@@ -1,7 +1,7 @@
 #include "RhiPipelineState.h"
 #include <cstring>
 #include <limits>
-#include <sstream>
+#include <format>
 #include <stdexcept>
 #include <utility>
 
@@ -13,9 +13,8 @@ namespace libe
         {
             if (FAILED(result))
             {
-                std::ostringstream message;
-                message << operation << " failed (HRESULT 0x" << std::hex << static_cast<unsigned long>(result) << ").";
-                throw std::runtime_error(message.str());
+                throw std::runtime_error(std::format("{} failed (HRESULT 0x{:x}).",
+                    operation, static_cast<unsigned long>(result)));
             }
         }
     }
@@ -49,10 +48,41 @@ namespace libe
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX,
         };
+        const D3D12_DESCRIPTOR_RANGE range
+        {
+            .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+            .NumDescriptors = 1,
+            .BaseShaderRegister = 0,
+        };
+        const D3D12_ROOT_PARAMETER parameters[]
+        {
+            parameter,
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                .DescriptorTable =
+                {
+                    .NumDescriptorRanges = 1,
+                    .pDescriptorRanges = &range,
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
+        };
+        const D3D12_STATIC_SAMPLER_DESC sampler
+        {
+            .Filter = D3D12_FILTER_MIN_MAG_MIP_POINT,
+            .AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            .AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            .AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+            .ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS,
+            .MaxLOD = D3D12_FLOAT32_MAX,
+            .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+        };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = 1,
-            .pParameters = &parameter,
+            .NumParameters = 2,
+            .pParameters = parameters,
+            .NumStaticSamplers = 1,
+            .pStaticSamplers = &sampler,
             .Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
         };
         ComPtr<ID3DBlob> signature;
@@ -182,6 +212,7 @@ namespace libe
             };
             result->VertexBuffer = std::move(buffer);
         }
+        m_samplesTexture = desc.SamplesTexture;
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);

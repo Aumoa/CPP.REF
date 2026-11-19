@@ -29,18 +29,22 @@ See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [
 
 ## Project Generation
 
-Generate the Windows editor solution independently of building it:
+After cloning, install the .NET 11 SDK and run the following from PowerShell. No solution or previously built tools are required; the script restores NuGet packages and builds BuildTool from its tracked `.csproj` before generating the Windows editor solution. The first run needs access to the configured NuGet feeds (or cached packages). Visual Studio, the native compiler and DXC are not required for generation alone.
+
+Generate the editing projects independently of a native build:
 
 ```powershell
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine
+./Scripts/GenerateProjects.ps1
 ```
+
+The script resolves the repository from its own location, so it can also be invoked by its full path from another working directory. Use `-Target Core` to select the bootstrap library target; the default is `EditorEngine`. Run it again whenever editing projects need regeneration.
 
 `libeEngine.slnx` remains in the repository root. Native IDE projects are generated under `Artifacts/Projects/EditorEngine/`. The solution groups modules under `Engine/Runtime` and `Engine/Editor`, with C# tools and tests under `Tools`. Select EditorEngine as the Visual Studio startup project to debug it.
 
 Inspect the evaluated Linux build plan with the same module rules:
 
 ```powershell
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --platform Linux
+./Scripts/GenerateProjects.ps1 -Platform Linux
 ```
 
 Linux generation preserves the Windows solution. The existing `Core` static-library target is also available. Generated solutions, native projects, diagnostic plans, bindings, and build outputs are ignored by Git. Authored C# tool/test `.csproj` files remain tracked.
