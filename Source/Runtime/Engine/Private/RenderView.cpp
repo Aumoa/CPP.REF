@@ -5,7 +5,7 @@
 
 namespace libe
 {
-    RenderView::RenderView(const Vector3F& position, const Matrix4x4F& view, const Matrix4x4F& projection,
+    RenderView::RenderView(const Vector3f& position, const Matrix4x4f& view, const Matrix4x4f& projection,
         const RhiViewport& viewport)
         : m_position(position)
         , m_view(view)
@@ -25,22 +25,22 @@ namespace libe
         }
     }
 
-    const Vector3F& RenderView::GetPosition() const noexcept
+    const Vector3f& RenderView::GetPosition() const noexcept
     {
         return m_position;
     }
 
-    const Matrix4x4F& RenderView::GetViewMatrix() const noexcept
+    const Matrix4x4f& RenderView::GetViewMatrix() const noexcept
     {
         return m_view;
     }
 
-    const Matrix4x4F& RenderView::GetProjectionMatrix() const noexcept
+    const Matrix4x4f& RenderView::GetProjectionMatrix() const noexcept
     {
         return m_projection;
     }
 
-    const Matrix4x4F& RenderView::GetViewProjectionMatrix() const noexcept
+    const Matrix4x4f& RenderView::GetViewProjectionMatrix() const noexcept
     {
         return m_viewProjection;
     }
@@ -50,7 +50,7 @@ namespace libe
         return m_viewport;
     }
 
-    Matrix4x4F RenderView::GetLocalToClip(const Matrix4x4F& localToWorld) const noexcept
+    Matrix4x4f RenderView::GetLocalToClip(const Matrix4x4f& localToWorld) const noexcept
     {
         return localToWorld * m_viewProjection;
     }

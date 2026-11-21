@@ -15,11 +15,11 @@ libe::Scene scene;
 const auto handle = scene.CreateActor<libe::Actor>();
 if (auto* actor = scene.FindActor(handle))
 {
-    actor->SetTransform(libe::TransformF
+    actor->SetTransform(libe::Transformf
     {
-        .Position = libe::Vector3F(1.0f, 2.0f, 3.0f),
-        .Rotation = libe::QuaternionF::Identity(),
-        .Scale = libe::Vector3F(1.0f),
+        .Position = libe::Vector3f(1.0f, 2.0f, 3.0f),
+        .Rotation = libe::Quaternionf::Identity(),
+        .Scale = libe::Vector3f(1.0f),
     });
 }
 

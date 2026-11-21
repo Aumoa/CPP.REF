@@ -414,8 +414,8 @@ namespace libe
     template<std::floating_point T = float>
     using Matrix4x4 = Matrix<T, 4, 4>;
 
-    using Matrix2x2F = Matrix2x2<float>;
-    using Matrix3x2F = Matrix3x2<float>;
-    using Matrix3x3F = Matrix3x3<float>;
-    using Matrix4x4F = Matrix4x4<float>;
+    using Matrix2x2f = Matrix2x2<float>;
+    using Matrix3x2f = Matrix3x2<float>;
+    using Matrix3x3f = Matrix3x3<float>;
+    using Matrix4x4f = Matrix4x4<float>;
 }

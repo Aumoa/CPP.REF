@@ -19,10 +19,10 @@ const libe::Camera camera
     .NearPlane = 0.1f,
     .FarPlane = 1000.0f,
 };
-const libe::TransformF cameraPose
+const libe::Transformf cameraPose
 {
-    .Position = libe::Vector3F(0.0f, 0.0f, 3.0f),
-    .Rotation = libe::QuaternionF::Identity(),
+    .Position = libe::Vector3f(0.0f, 0.0f, 3.0f),
+    .Rotation = libe::Quaternionf::Identity(),
 };
 const libe::RhiViewport viewport
 {
@@ -33,7 +33,7 @@ const auto view = camera.CreateRenderView(cameraPose, viewport);
 const auto localToClip = view.GetLocalToClip(model.GetMatrix());
 ```
 
-Include Camera.h and provide a TransformF named model for the example's last
+Include Camera.h and provide a Transformf named model for the example's last
 line. Camera defaults to perspective, 60-degree vertical FOV, near 0.1 and far
 1000. Orthographic mode uses OrthographicHeight (default 10); width follows
 viewport aspect. GetProjectionMatrix(aspectRatio) is also available independently

@@ -139,11 +139,11 @@ namespace
     {
         using namespace libe;
         Camera camera;
-        const TransformF pose
+        const Transformf pose
         {
-            .Position = Vector3F(1, 2, 3),
-            .Rotation = QuaternionF::FromAxisAngle(Vector3F(0, 1, 0), 0.4f),
-            .Scale = Vector3F(0, std::numeric_limits<float>::quiet_NaN(), -3),
+            .Position = Vector3f(1, 2, 3),
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 1, 0), 0.4f),
+            .Scale = Vector3f(0, std::numeric_limits<float>::quiet_NaN(), -3),
         };
         const RhiViewport viewport
         {
@@ -157,11 +157,11 @@ namespace
             snapshot.GetViewport().Width == 800 && snapshot.GetViewport().Height == 400,
             "Snapshot preserves the selected viewport.");
         Require(snapshot.GetPosition() == pose.Position, "Snapshot owns the camera position.");
-        const auto identityScalePose = TransformF
+        const auto identityScalePose = Transformf
         {
             .Position = pose.Position,
             .Rotation = pose.Rotation,
-            .Scale = Vector3F(1),
+            .Scale = Vector3f(1),
         };
         Require(snapshot.GetViewMatrix().NearlyEquals(camera.CreateRenderView(identityScalePose, viewport).GetViewMatrix()),
             "Camera ignores all scale values.");
@@ -174,20 +174,20 @@ namespace
         auto copy = snapshot;
         copy = changed;
         Require(copy.GetViewProjectionMatrix() == changed.GetViewProjectionMatrix(), "Snapshots support ordinary value copying.");
-        const auto model = TransformF
+        const auto model = Transformf
         {
-            .Position = Vector3F(-3, 1, 0),
-            .Rotation = QuaternionF::FromAxisAngle(Vector3F(0, 0, 1), 0.3f),
-            .Scale = Vector3F(2),
+            .Position = Vector3f(-3, 1, 0),
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 0, 1), 0.3f),
+            .Scale = Vector3f(2),
         }.GetMatrix();
-        const Vector4F point(1, 2, 3, 1);
+        const Vector4f point(1, 2, 3, 1);
         Require(snapshot.GetLocalToClip(model).TransformVector(point).NearlyEquals(
             snapshot.GetProjectionMatrix().TransformVector(snapshot.GetViewMatrix().TransformVector(model.TransformVector(point)))),
             "Local-to-clip composes model, view, projection.");
         camera.Projection = CameraProjection::Orthographic;
         camera.OrthographicHeight = 4;
         const auto ortho = camera.CreateRenderView(pose, viewport);
-        Require(ortho.GetProjectionMatrix().NearlyEquals(Matrix4x4F::OrthographicRightHanded(8, 4, 0.1f, 1000)),
+        Require(ortho.GetProjectionMatrix().NearlyEquals(Matrix4x4f::OrthographicRightHanded(8, 4, 0.1f, 1000)),
             "Orthographic height and viewport aspect.");
         Reject([&]()
         {
@@ -214,7 +214,7 @@ int main()
 {
     static_assert(std::is_copy_constructible_v<libe::RenderView>);
     static_assert(!std::is_default_constructible_v<libe::RenderView>);
-    static_assert(std::is_same_v<decltype(std::declval<libe::RenderView&>().GetViewMatrix()), const libe::Matrix4x4F&>);
+    static_assert(std::is_same_v<decltype(std::declval<libe::RenderView&>().GetViewMatrix()), const libe::Matrix4x4f&>);
     static_assert(!libe::RhiViewport().Fits(100, 100));
     static_assert(libe::RhiViewport
     {

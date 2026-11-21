@@ -313,7 +313,7 @@ namespace libe
     template<std::floating_point T = float>
     using Vector4 = Vector<T, 4>;
 
-    using Vector2F = Vector2<float>;
-    using Vector3F = Vector3<float>;
-    using Vector4F = Vector4<float>;
+    using Vector2f = Vector2<float>;
+    using Vector3f = Vector3<float>;
+    using Vector4f = Vector4<float>;
 }

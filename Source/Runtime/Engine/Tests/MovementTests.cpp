@@ -55,20 +55,20 @@ int main()
         input.SetDown(libe::Key::Left, true);
         movement->SetInput(input);
         scene.Tick(1.0f);
-        const auto forward = actor->GetTransform().Rotation.RotateVector(libe::Vector3F(0.0f, 0.0f, -1.0f));
+        const auto forward = actor->GetTransform().Rotation.RotateVector(libe::Vector3f(0.0f, 0.0f, -1.0f));
         Require(Near(forward[0], -1.0f) && Near(forward[2], 0.0f), "Yaw rotates the camera around world up.");
 
         input.Clear();
         movement->SetInput(input);
         Require(!movement->IsTickEnabled() && !scene.HasTickableObjects(), "Released keys stop ticking.");
-        movement->MoveWorld(libe::Vector3F(1.0f, 2.0f, 3.0f));
+        movement->MoveWorld(libe::Vector3f(1.0f, 2.0f, 3.0f));
         Require(Near(actor->GetTransform().Position[1], 2.0f), "Base movement applies world displacement.");
 
         libe::DebugCameraMovementComponent detached;
         bool rejected = false;
         try
         {
-            detached.MoveWorld(libe::Vector3F(1.0f, 0.0f, 0.0f));
+            detached.MoveWorld(libe::Vector3f(1.0f, 0.0f, 0.0f));
         }
         catch (const std::logic_error&)
         {

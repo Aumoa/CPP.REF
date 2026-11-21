@@ -60,18 +60,18 @@ namespace libe
                 });
 
             m_triangleActor = m_scene.CreateActor();
-            m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
+            m_scene.FindActor(m_triangleActor)->SetTransform(Transformf
             {
-                .Position = Vector3F(0.1f, 0.05f, 0.0f),
-                .Rotation = QuaternionF::Identity(),
-                .Scale = Vector3F(0.8f, 0.8f, 1.0f),
+                .Position = Vector3f(0.1f, 0.05f, 0.0f),
+                .Rotation = Quaternionf::Identity(),
+                .Scale = Vector3f(0.8f, 0.8f, 1.0f),
             });
             m_cameraActor = m_scene.CreateActor();
             auto* cameraActor = m_scene.FindActor(m_cameraActor);
-            cameraActor->SetTransform(TransformF
+            cameraActor->SetTransform(Transformf
             {
-                .Position = Vector3F(0.2f, 0.1f, 1.0f),
-                .Rotation = QuaternionF::Identity(),
+                .Position = Vector3f(0.2f, 0.1f, 1.0f),
+                .Rotation = Quaternionf::Identity(),
             });
             m_cameraComponent = cameraActor->AddComponent<CameraComponent>(Camera
             {

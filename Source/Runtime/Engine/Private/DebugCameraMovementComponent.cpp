@@ -14,10 +14,10 @@ namespace libe
         {
             return static_cast<float>(keyboard.IsDown(positive)) - static_cast<float>(keyboard.IsDown(negative));
         };
-        m_direction = Vector3F(axis(Key::D, Key::A), axis(Key::E, Key::Q), axis(Key::S, Key::W));
+        m_direction = Vector3f(axis(Key::D, Key::A), axis(Key::E, Key::Q), axis(Key::S, Key::W));
         m_yawInput = axis(Key::Left, Key::Right);
         m_pitchInput = axis(Key::Up, Key::Down);
-        SetTickEnabled(m_direction != Vector3F() || m_yawInput != 0.0f || m_pitchInput != 0.0f);
+        SetTickEnabled(m_direction != Vector3f() || m_yawInput != 0.0f || m_pitchInput != 0.0f);
     }
 
     void DebugCameraMovementComponent::Tick(float deltaTime)
@@ -39,13 +39,13 @@ namespace libe
         auto& transform = owner->GetTransform();
         const float pitch = std::clamp(m_pitchRadians + m_pitchInput * kTurnSpeed * deltaTime,
             -kPitchLimit, kPitchLimit);
-        const auto yaw = QuaternionF::FromAxisAngle(Vector3F(0.0f, 1.0f, 0.0f),
+        const auto yaw = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
             m_yawInput * kTurnSpeed * deltaTime);
-        const auto pitchRotation = QuaternionF::FromAxisAngle(Vector3F(1.0f, 0.0f, 0.0f), pitch - m_pitchRadians);
+        const auto pitchRotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), pitch - m_pitchRadians);
         transform.Rotation = (yaw * transform.Rotation * pitchRotation).Normalized();
         m_pitchRadians = pitch;
 
-        if (m_direction != Vector3F())
+        if (m_direction != Vector3f())
         {
             MoveWorld(transform.Rotation.RotateVector(m_direction.Normalized()) * (kSpeed * deltaTime));
         }

@@ -1,7 +1,7 @@
 # Actor and spatial values
 
 `libe::Actor` (`Source/Runtime/Engine`) derives directly from `Object` and owns a
-`TransformF` value. `GetTransform()` provides mutable/const access;
+`Transformf` value. `GetTransform()` provides mutable/const access;
 `SetTransform()` replaces that value. Object identity remains noncopyable and
 nonmovable. Scene can own actors, exposing borrowed GetScene() and value GetHandle()
 metadata; detached actors remain supported. See [Scene.md](Scene.md) for ownership,
@@ -22,14 +22,14 @@ see [NumericsOptimization.md](NumericsOptimization.md) for scope and results.
 
 - `Vector<T, N>` stores floating-point components in `Values`, accessed with
   `operator[]`. `Vector2<T>`, `Vector3<T>`, `Vector4<T>` default to float;
-  `Vector2F`, `Vector3F`, `Vector4F` are explicit float aliases.
-- `Quaternion<T>` stores xyz in `Imaginary` and w in `W`. `QuaternionF` is float.
+  `Vector2f`, `Vector3f`, `Vector4f` are explicit float aliases.
+- `Quaternion<T>` stores xyz in `Imaginary` and w in `W`. `Quaternionf` is float.
   The default is identity. `FromAxisAngle(axis, angleRadians)` normalizes the axis.
   Positive angles follow the right-hand rule (positive Z rotates +X toward +Y).
   `(left * right).RotateVector(v)` applies right then left. Rotation accepts
   nonunit quaternions by normalizing them. This does not select a renderer's
   camera/projection convention.
-- `Transform<T>` / `TransformF` store `Position`, `Rotation`, `Scale`.
+- `Transform<T>` / `Transformf` store `Position`, `Rotation`, `Scale`.
   Defaults are zero, identity, one. Points use rotation(scale * point) + position;
   vectors omit translation. Inverse operations undo translation, rotation, scale
   in reverse order, including nonuniform/negative scale. Zero scale is allowed

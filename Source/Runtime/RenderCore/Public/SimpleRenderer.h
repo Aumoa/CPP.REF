@@ -8,8 +8,8 @@ namespace libe
 {
     struct RenderTriangle
     {
-        Matrix4x4F LocalToWorld;
-        Matrix4x4F ViewProjection;
+        Matrix4x4f LocalToWorld;
+        Matrix4x4f ViewProjection;
         RhiViewport Viewport;
     };
 

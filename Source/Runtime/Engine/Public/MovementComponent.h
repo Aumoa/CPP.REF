@@ -13,6 +13,6 @@ namespace libe
         LIBEGBODY()
 
     public:
-        void MoveWorld(const Vector3F& displacement);
+        void MoveWorld(const Vector3f& displacement);
     };
 }

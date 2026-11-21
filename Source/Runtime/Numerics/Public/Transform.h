@@ -58,5 +58,5 @@ namespace libe
         }
     };
 
-    using TransformF = Transform<float>;
+    using Transformf = Transform<float>;
 }

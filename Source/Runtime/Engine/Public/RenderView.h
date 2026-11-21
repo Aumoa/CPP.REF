@@ -11,22 +11,22 @@ namespace libe
     class RenderView final
     {
     public:
-        const Vector3F& GetPosition() const noexcept;
-        const Matrix4x4F& GetViewMatrix() const noexcept;
-        const Matrix4x4F& GetProjectionMatrix() const noexcept;
-        const Matrix4x4F& GetViewProjectionMatrix() const noexcept;
+        const Vector3f& GetPosition() const noexcept;
+        const Matrix4x4f& GetViewMatrix() const noexcept;
+        const Matrix4x4f& GetProjectionMatrix() const noexcept;
+        const Matrix4x4f& GetViewProjectionMatrix() const noexcept;
         const RhiViewport& GetViewport() const noexcept;
-        Matrix4x4F GetLocalToClip(const Matrix4x4F& localToWorld) const noexcept;
+        Matrix4x4f GetLocalToClip(const Matrix4x4f& localToWorld) const noexcept;
 
     private:
         friend class Camera;
-        RenderView(const Vector3F& position, const Matrix4x4F& view, const Matrix4x4F& projection,
+        RenderView(const Vector3f& position, const Matrix4x4f& view, const Matrix4x4f& projection,
             const RhiViewport& viewport);
 
-        Vector3F m_position;
-        Matrix4x4F m_view;
-        Matrix4x4F m_projection;
-        Matrix4x4F m_viewProjection;
+        Vector3f m_position;
+        Matrix4x4f m_view;
+        Matrix4x4f m_projection;
+        Matrix4x4f m_viewProjection;
         RhiViewport m_viewport;
     };
 }

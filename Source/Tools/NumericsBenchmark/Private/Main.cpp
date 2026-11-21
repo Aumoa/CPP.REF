@@ -53,18 +53,18 @@ namespace
 
     struct Data
     {
-        std::vector<libe::Vector4F> A;
-        std::vector<libe::Vector4F> B;
-        std::vector<libe::QuaternionF> Rotations;
-        std::vector<libe::Matrix4x4F> MatricesA;
-        std::vector<libe::Matrix4x4F> MatricesB;
+        std::vector<libe::Vector4f> A;
+        std::vector<libe::Vector4f> B;
+        std::vector<libe::Quaternionf> Rotations;
+        std::vector<libe::Matrix4x4f> MatricesA;
+        std::vector<libe::Matrix4x4f> MatricesB;
         std::vector<XMFLOAT4> DxA;
         std::vector<XMFLOAT4> DxB;
         std::vector<XMFLOAT4> DxRotations;
         std::vector<XMFLOAT4X4> DxMatricesA;
         std::vector<XMFLOAT4X4> DxMatricesB;
-        std::vector<libe::Matrix4x4F> Conditioned;
-        std::vector<libe::Matrix3x3F> Conditioned3;
+        std::vector<libe::Matrix4x4f> Conditioned;
+        std::vector<libe::Matrix3x3f> Conditioned3;
         std::vector<XMFLOAT4X4> DxConditioned;
         std::vector<XMFLOAT3X3> DxConditioned3;
     };
@@ -97,11 +97,11 @@ namespace
         std::uniform_real_distribution<float> distribution(0.25f, 4.0f);
         for (std::size_t index = 0; index < count; ++index)
         {
-            const libe::Vector4F a(distribution(random), distribution(random), distribution(random), distribution(random));
-            const libe::Vector4F b(distribution(random), distribution(random), distribution(random), distribution(random));
-            const auto rotation = libe::QuaternionF::FromAxisAngle(libe::Vector3F(a[0], a[1], a[2]), b[0]);
-            libe::Matrix4x4F matrixA;
-            libe::Matrix4x4F matrixB;
+            const libe::Vector4f a(distribution(random), distribution(random), distribution(random), distribution(random));
+            const libe::Vector4f b(distribution(random), distribution(random), distribution(random), distribution(random));
+            const auto rotation = libe::Quaternionf::FromAxisAngle(libe::Vector3f(a[0], a[1], a[2]), b[0]);
+            libe::Matrix4x4f matrixA;
+            libe::Matrix4x4f matrixB;
             XMFLOAT4X4 dxMatrixA;
             XMFLOAT4X4 dxMatrixB;
             for (std::size_t row = 0; row < 4; ++row)
@@ -116,7 +116,7 @@ namespace
             }
 
             auto conditioned = matrixA;
-            libe::Matrix3x3F conditioned3;
+            libe::Matrix3x3f conditioned3;
             for (std::size_t row = 0; row < 4; ++row)
             {
                 conditioned[row][row] += 8.0f;
@@ -161,10 +161,10 @@ namespace
                 }
                 else
                 {
-                    const libe::Vector3F position(data.A[index][0], data.A[index][1], data.A[index][2]);
-                    const libe::Vector3F scale(data.B[index][0], data.B[index][1], data.B[index][2]);
+                    const libe::Vector3f position(data.A[index][0], data.A[index][1], data.A[index][2]);
+                    const libe::Vector3f scale(data.B[index][0], data.B[index][1], data.B[index][2]);
                     output.Matrices[index] = std::bit_cast<XMFLOAT4X4>(
-                        libe::Matrix4x4F::AffineTransformation(position, scale, data.Rotations[index]));
+                        libe::Matrix4x4f::AffineTransformation(position, scale, data.Rotations[index]));
                 }
             }
             else if constexpr (Operation == Case::Inverse3)
@@ -185,13 +185,13 @@ namespace
             else if constexpr (Operation == Case::QuaternionMultiply)
             {
                 const auto& b = data.B[index];
-                const auto result = data.Rotations[index] * libe::QuaternionF(b[0], b[1], b[2], b[3]);
+                const auto result = data.Rotations[index] * libe::Quaternionf(b[0], b[1], b[2], b[3]);
                 output.Vectors[index] = XMFLOAT4(result.Imaginary[0], result.Imaginary[1], result.Imaginary[2], result.W);
             }
             else if constexpr (Operation == Case::Length3 || Operation == Case::Length4)
             {
                 const auto& a = data.A[index];
-                const float length = Operation == Case::Length3 ? libe::Vector3F(a[0], a[1], a[2]).Length() : a.Length();
+                const float length = Operation == Case::Length3 ? libe::Vector3f(a[0], a[1], a[2]).Length() : a.Length();
                 output.Vectors[index] = XMFLOAT4(length, 0, 0, 0);
             }
             else if constexpr (Operation == Case::Multiply4x4)
@@ -222,16 +222,16 @@ namespace
             }
             else
             {
-                const libe::Vector3F a(data.A[index][0], data.A[index][1], data.A[index][2]);
-                const libe::Vector3F b(data.B[index][0], data.B[index][1], data.B[index][2]);
-                libe::Vector3F result;
+                const libe::Vector3f a(data.A[index][0], data.A[index][1], data.A[index][2]);
+                const libe::Vector3f b(data.B[index][0], data.B[index][1], data.B[index][2]);
+                libe::Vector3f result;
                 if constexpr (Operation == Case::AddScale3)
                 {
                     result = a + b * 0.75f;
                 }
                 else if constexpr (Operation == Case::Dot3)
                 {
-                    result[0] = libe::Vector3F::Dot(a, b);
+                    result[0] = libe::Vector3f::Dot(a, b);
                 }
                 else if constexpr (Operation == Case::Normalize3)
                 {

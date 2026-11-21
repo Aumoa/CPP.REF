@@ -432,11 +432,11 @@ namespace
     {
         using namespace libe;
         Actor owner;
-        const TransformF pose
+        const Transformf pose
         {
-            .Position = Vector3F(1, 2, 3),
-            .Rotation = QuaternionF::FromAxisAngle(Vector3F(0, 1, 0), 0.4f),
-            .Scale = Vector3F(0, std::numeric_limits<float>::quiet_NaN(), -2),
+            .Position = Vector3f(1, 2, 3),
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 1, 0), 0.4f),
+            .Scale = Vector3f(0, std::numeric_limits<float>::quiet_NaN(), -2),
         };
         owner.SetTransform(pose);
         const Camera optics
@@ -473,7 +473,7 @@ namespace
         camera->GetCamera().Projection = CameraProjection::Orthographic;
         camera->GetCamera().OrthographicHeight = 4;
         Require(camera->CreateRenderView(viewport).GetProjectionMatrix().NearlyEquals(
-            Matrix4x4F::OrthographicRightHanded(8, 4, 0.1f, 1000)), "Camera settings remain editable.");
+            Matrix4x4f::OrthographicRightHanded(8, 4, 0.1f, 1000)), "Camera settings remain editable.");
         bool removedCameraRejected = false;
         owner.ForEachComponent([&](Component& component)
         {

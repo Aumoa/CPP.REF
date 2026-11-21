@@ -22,8 +22,8 @@ namespace libe
         float NearPlane = 0.1f;
         float FarPlane = 1000.0f;
 
-        Matrix4x4F GetProjectionMatrix(float aspectRatio) const;
+        Matrix4x4f GetProjectionMatrix(float aspectRatio) const;
         // Ignores pose.Scale. Requires a nonempty, representable pixel rectangle.
-        RenderView CreateRenderView(const TransformF& pose, const RhiViewport& viewport) const;
+        RenderView CreateRenderView(const Transformf& pose, const RhiViewport& viewport) const;
     };
 }

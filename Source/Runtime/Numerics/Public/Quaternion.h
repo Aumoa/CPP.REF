@@ -81,5 +81,5 @@ namespace libe
         }
     };
 
-    using QuaternionF = Quaternion<float>;
+    using Quaternionf = Quaternion<float>;
 }

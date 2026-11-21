@@ -168,7 +168,7 @@ namespace
                 Require(scene.DestroyActor(first) && scene.DestroyActor(second), "Delete self and a later actor.");
                 Require(!scene.IsAlive(first) && !scene.IsAlive(second) && counters.Destroyed == 0,
                     "Logical invalidation precedes physical destruction.");
-                actor.GetTransform().Position = Vector3F(1, 2, 3);
+                actor.GetTransform().Position = Vector3f(1, 2, 3);
                 spawned = scene.CreateActor<TrackedActor>(counters);
                 const Scene& readOnly = scene;
                 readOnly.ForEachActor([&](const Actor& nested)
@@ -182,7 +182,7 @@ namespace
                     }
                 });
                 Require(counters.Destroyed == 0, "Nested iteration does not flush the outer borrowed actor.");
-                Require(actor.GetTransform().Position == Vector3F(1, 2, 3), "Self-deleted actor survives its callback.");
+                Require(actor.GetTransform().Position == Vector3f(1, 2, 3), "Self-deleted actor survives its callback.");
             }
         });
         Require(visits == 1 && nestedVisits == 2, "Skip deleted actors and exclude new actors from the outer snapshot.");
@@ -218,7 +218,7 @@ namespace
                 }
 
                 Require(&actor == firstPointer, "Storage growth preserves the active callback's actor.");
-                actor.GetTransform().Position = Vector3F(3, 2, 1);
+                actor.GetTransform().Position = Vector3f(3, 2, 1);
             }
             else
             {

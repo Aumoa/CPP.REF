@@ -97,17 +97,17 @@ namespace libe
         return m_handle;
     }
 
-    TransformF& Actor::GetTransform() noexcept
+    Transformf& Actor::GetTransform() noexcept
     {
         return m_transform;
     }
 
-    const TransformF& Actor::GetTransform() const noexcept
+    const Transformf& Actor::GetTransform() const noexcept
     {
         return m_transform;
     }
 
-    void Actor::SetTransform(const TransformF& transform) noexcept
+    void Actor::SetTransform(const Transformf& transform) noexcept
     {
         m_transform = transform;
     }

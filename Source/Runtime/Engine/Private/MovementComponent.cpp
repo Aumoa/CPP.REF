@@ -5,7 +5,7 @@
 
 namespace libe
 {
-    void MovementComponent::MoveWorld(const Vector3F& displacement)
+    void MovementComponent::MoveWorld(const Vector3f& displacement)
     {
         auto* owner = GetOwner();
         if (owner == nullptr || !owner->IsComponentAlive(GetHandle()))

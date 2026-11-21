@@ -17,7 +17,7 @@ namespace libe
         void Tick(float deltaTime) override;
 
     private:
-        Vector3F m_direction;
+        Vector3f m_direction;
         float m_yawInput = 0.0f;
         float m_pitchInput = 0.0f;
         float m_pitchRadians = 0.0f;

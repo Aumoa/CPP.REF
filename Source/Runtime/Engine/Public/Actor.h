@@ -37,9 +37,9 @@ namespace libe
         const Scene* GetScene() const noexcept;
         ActorHandle GetHandle() const noexcept;
 
-        TransformF& GetTransform() noexcept;
-        const TransformF& GetTransform() const noexcept;
-        void SetTransform(const TransformF& transform) noexcept;
+        Transformf& GetTransform() noexcept;
+        const Transformf& GetTransform() const noexcept;
+        void SetTransform(const Transformf& transform) noexcept;
 
         template<class ComponentType, class... Arguments>
             requires std::derived_from<ComponentType, Component> && std::constructible_from<ComponentType, Arguments...>
@@ -170,6 +170,6 @@ namespace libe
         bool m_isDestroying = false;
         Scene* m_scene = nullptr;
         ActorHandle m_handle;
-        TransformF m_transform;
+        Transformf m_transform;
     };
 }

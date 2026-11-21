@@ -315,18 +315,18 @@ int main()
     static_assert(!std::is_copy_constructible_v<libe::Actor>);
     static_assert(!std::is_move_constructible_v<libe::Actor>);
     static_assert(std::has_virtual_destructor_v<libe::Actor>);
-    constexpr auto identity = libe::Matrix4x4F::Identity();
+    constexpr auto identity = libe::Matrix4x4f::Identity();
     static_assert((identity * identity)[2][2] == 1);
     static_assert(libe::Matrix<float, 2, 3>(1, 2, 3, 4, 5, 6).Transposed()[2][1] == 6);
-    constexpr libe::Vector3F vector(1, 2, 3);
-    static_assert(libe::Vector3F::Dot(vector, vector) == 14);
+    constexpr libe::Vector3f vector(1, 2, 3);
+    static_assert(libe::Vector3f::Dot(vector, vector) == 14);
     static_assert((vector * 2.0f + vector)[2] == 9);
     static_assert(identity.Transposed()[3][3] == 1);
-    static_assert(identity.TransformVector(libe::Vector4F(1, 2, 3, 4))[3] == 4);
-    static_assert(sizeof(libe::Vector3F) == 12);
-    static_assert(sizeof(libe::Vector4F) == 16);
-    static_assert(sizeof(libe::Matrix3x3F) == 36);
-    static_assert(sizeof(libe::Matrix4x4F) == 64);
+    static_assert(identity.TransformVector(libe::Vector4f(1, 2, 3, 4))[3] == 4);
+    static_assert(sizeof(libe::Vector3f) == 12);
+    static_assert(sizeof(libe::Vector4f) == 16);
+    static_assert(sizeof(libe::Matrix3x3f) == 36);
+    static_assert(sizeof(libe::Matrix4x4f) == 64);
 
     try
     {
@@ -340,20 +340,20 @@ int main()
         struct EmbeddedMath
         {
             float Prefix = 0;
-            libe::Matrix4x4F Value = libe::Matrix4x4F::Identity();
+            libe::Matrix4x4f Value = libe::Matrix4x4f::Identity();
         };
         alignas(16) EmbeddedMath embedded;
         Require(embedded.Value.Transposed().NearlyEquals(embedded.Value), "Naturally embedded matrix alignment.");
         Require((embedded.Value * embedded.Value).NearlyEquals(embedded.Value), "Unaligned matrix multiplication.");
         libe::Actor actor;
-        Require(actor.GetTransform().Position == libe::Vector3F(), "Default actor position.");
-        Require(actor.GetTransform().Rotation == libe::QuaternionF::Identity(), "Default actor rotation.");
-        Require(actor.GetTransform().Scale == libe::Vector3F(1), "Default actor scale.");
-        actor.GetTransform().Position = libe::Vector3F(1, 2, 3);
+        Require(actor.GetTransform().Position == libe::Vector3f(), "Default actor position.");
+        Require(actor.GetTransform().Rotation == libe::Quaternionf::Identity(), "Default actor rotation.");
+        Require(actor.GetTransform().Scale == libe::Vector3f(1), "Default actor scale.");
+        actor.GetTransform().Position = libe::Vector3f(1, 2, 3);
         const libe::Actor& constActor = actor;
-        Require(constActor.GetTransform().Position == libe::Vector3F(1, 2, 3), "Mutable transform access.");
-        actor.SetTransform(libe::TransformF::Identity());
-        Require(constActor.GetTransform().Position == libe::Vector3F(), "Transform assignment.");
+        Require(constActor.GetTransform().Position == libe::Vector3f(1, 2, 3), "Mutable transform access.");
+        actor.SetTransform(libe::Transformf::Identity());
+        Require(constActor.GetTransform().Position == libe::Vector3f(), "Transform assignment.");
         libe::Object* root = new libe::Actor();
         delete root;
         std::cout << "Actor and Numerics checks passed.\n";
