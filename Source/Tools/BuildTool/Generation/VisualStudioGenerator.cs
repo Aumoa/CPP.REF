@@ -317,6 +317,7 @@ internal static class VisualStudioGenerator
             var element = new XElement("Project",
                 new XAttribute("Path", SolutionPath(ProjectPath(project, module.Id))),
                 new XAttribute("DisplayName", name),
+                entry ? new XAttribute("DefaultStartup", "true") : null,
                 new XElement("Platform", new XAttribute("Project", "x64")));
             if (!entry)
             {

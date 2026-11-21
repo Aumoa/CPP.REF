@@ -7,6 +7,40 @@ namespace BuildTool.Tests;
 
 public sealed class GenerationTests
 {
+    [Theory]
+    [InlineData("Engine", "Runtime")]
+    [InlineData("Engine", "Editor")]
+    [InlineData("Game", "Runtime")]
+    [InlineData("Game", "Editor")]
+    public async Task NativeTargetEntryIsTheDefaultStartupInsteadOfItsScriptPair(string owner, string role)
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Manifest["owner"] = owner;
+        var core = fixture.Module("CoreObject");
+        File.WriteAllText(core, File.ReadAllText(core).Replace("test.CoreObject", "libe.CoreObject"));
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],", role);
+        fixture.Module("Other", "PublicDependencies = [\"test.Entry\"],", role);
+        fixture.Targets["Targets/Alternate.Target.json"] = Target("Alternate", "test.Other");
+
+        async Task CheckAsync(string target, string module)
+        {
+            (await fixture.GenerateAsync(target)).AssertSuccess();
+            var solution = XDocument.Load(fixture.SolutionPath);
+            var startup = Assert.Single(solution.Descendants("Project"),
+                project => (string?)project.Attribute("DefaultStartup") == "true");
+            Assert.EndsWith($"test.{module}.vcxproj", (string?)startup.Attribute("Path"));
+            Assert.Equal($"/{owner}/{role}/", (string?)startup.Parent!.Attribute("Name"));
+            Assert.Same(startup, startup.Parent.Elements("Project").First());
+            var script = solution.Descendants("Project").Single(project =>
+                ((string?)project.Attribute("Path"))?.EndsWith($"test.{module}.Script.csproj", StringComparison.Ordinal) == true);
+            Assert.Null(script.Attribute("DefaultStartup"));
+            Assert.Equal("false", (string?)script.Element("Build")?.Attribute("Project"));
+        }
+
+        await CheckAsync("Test", "Entry");
+        await CheckAsync("Alternate", "Other");
+    }
+
     [Fact]
     public async Task UnsupportedMacModuleIsAllowedOnlyOutsideSelectedGraph()
     {
