@@ -60,7 +60,7 @@ namespace libe
         CheckThread();
         if (--m_strongCount == 0)
         {
-            m_isAlive = false;
+            Invalidate();
         }
 
         DestroyUnborrowed();
@@ -95,15 +95,30 @@ namespace libe
     {
         CheckThread();
         const bool wasAlive = m_isAlive;
-        m_isAlive = false;
+        Invalidate();
         DestroyUnborrowed();
         DeleteIfUnused();
         return wasAlive;
     }
 
+    void ObjectReferencer::Invalidate() noexcept
+    {
+        if (!m_isAlive)
+        {
+            return;
+        }
+
+        m_isAlive = false;
+        // OnDestroy may release the owning registry entry or recursively Destroy.
+        // Keep both object and block alive through notification.
+        m_isDeleting = true;
+        m_object->OnDestroy();
+        m_isDeleting = false;
+    }
+
     void ObjectReferencer::DestroyUnborrowed() noexcept
     {
-        if (!m_isAlive && m_object != nullptr && m_borrowCount == 0)
+        if (!m_isAlive && m_object != nullptr && m_borrowCount == 0 && !m_isDeleting)
         {
             // Destructors can release other handles to this block. Keep it pinned
             // until every derived/base/member destructor has returned.

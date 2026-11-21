@@ -1,13 +1,13 @@
 #pragma once
 
-#include "Object.h"
+#include "SharedPtr.h"
 #include "Widget.generated.h"
 
 namespace libe
 {
     class Panel;
 
-    // Managed identity with explicit single-owner widget tree lifetime.
+    // Managed identity with shared ownership and one non-owning tree parent.
     LIBECLASS()
     class Widget : public Object
     {
@@ -15,7 +15,7 @@ namespace libe
 
     public:
         Widget() noexcept = default;
-        ~Widget() noexcept override = default;
+        virtual ~Widget() noexcept override = default;
         Widget(const Widget&) = delete;
         Widget& operator=(const Widget&) = delete;
         Widget(Widget&&) = delete;
@@ -26,6 +26,9 @@ namespace libe
 
     private:
         friend class Panel;
+        virtual void OnDestroy() noexcept final;
+        // Infrastructure hook. Panels seal subtree cleanup; user lifecycle hooks are separate.
+        virtual void DestroyChildren() noexcept;
         Panel* m_parent = nullptr;
     };
 }

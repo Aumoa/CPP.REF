@@ -13,7 +13,7 @@ namespace libe
 
     public:
         explicit CameraComponent(const Camera& camera = Camera()) noexcept;
-        ~CameraComponent() noexcept override;
+        virtual ~CameraComponent() noexcept override;
 
         Camera& GetCamera() noexcept;
         const Camera& GetCamera() const noexcept;

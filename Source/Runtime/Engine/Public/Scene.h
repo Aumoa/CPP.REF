@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Actor.h"
+#include "SharedPtr.h"
 #include <concepts>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -22,7 +24,7 @@ namespace libe
 
     public:
         Scene();
-        ~Scene() noexcept override;
+        virtual ~Scene() noexcept override;
         Scene(const Scene&) = delete;
         Scene& operator=(const Scene&) = delete;
         Scene(Scene&&) = delete;
@@ -32,8 +34,9 @@ namespace libe
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
         ActorHandle CreateActor(Arguments&&... arguments)
         {
+            const auto lifetime = BorrowLifetime();
             EnsureCanCreate();
-            return AddActor(std::make_unique<ActorType>(std::forward<Arguments>(arguments)...));
+            return AddActor(MakeShared<ActorType>(std::forward<Arguments>(arguments)...));
         }
 
         template<class Self>
@@ -50,6 +53,8 @@ namespace libe
                 return actor;
             }
         }
+        SharedPtr<Actor> GetActorReference(ActorHandle handle) noexcept;
+        SharedPtr<const Actor> GetActorReference(ActorHandle handle) const noexcept;
         bool IsAlive(ActorHandle handle) const noexcept;
         std::size_t GetActorCount() const noexcept;
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
@@ -92,6 +97,7 @@ namespace libe
     private:
         static Actor* FindActorInState(const State* state, ActorHandle handle) noexcept;
         friend class Actor;
+        bool InvalidateActor(ActorHandle handle) noexcept;
         bool TryBeginActorBorrow(ActorHandle handle) const noexcept;
         void EndActorBorrow() const noexcept;
 
@@ -105,10 +111,12 @@ namespace libe
 
         private:
             const Scene& m_scene;
+            std::optional<ObjectBorrow<const Object>> m_lifetime;
         };
 
         void EnsureCanCreate() const;
-        ActorHandle AddActor(std::unique_ptr<Actor> actor);
+        virtual void OnDestroy() noexcept override;
+        ActorHandle AddActor(SharedPtr<Actor> actor);
         std::vector<ActorHandle> SnapshotActors() const;
         void FlushPending() const noexcept;
 

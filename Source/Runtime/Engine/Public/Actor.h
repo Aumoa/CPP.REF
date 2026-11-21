@@ -5,10 +5,12 @@
 #include "Object.h"
 #include "ReflectionMacros.h"
 #include "Transform.h"
+#include "SharedPtr.h"
 #include <concepts>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -26,7 +28,7 @@ namespace libe
 
     public:
         Actor() noexcept;
-        ~Actor() noexcept override;
+        virtual ~Actor() noexcept override;
 
         // Tick is disabled by default and receives elapsed seconds.
         virtual void Tick(float deltaTime);
@@ -51,7 +53,7 @@ namespace libe
                 throw std::logic_error("Cannot add components to an unavailable or cleaning Actor.");
             }
 
-            return InsertComponent(std::make_unique<ComponentType>(std::forward<Arguments>(arguments)...));
+            return InsertComponent(MakeShared<ComponentType>(std::forward<Arguments>(arguments)...));
         }
 
         Component* FindComponent(ComponentHandle handle) noexcept;
@@ -87,6 +89,8 @@ namespace libe
             }));
         }
 
+        SharedPtr<Component> GetComponentReference(ComponentHandle handle) noexcept;
+        SharedPtr<const Component> GetComponentReference(ComponentHandle handle) const noexcept;
         bool IsComponentAlive(ComponentHandle handle) const noexcept;
         std::size_t GetComponentCount() const noexcept;
         bool RemoveComponent(ComponentHandle handle) noexcept;
@@ -135,6 +139,8 @@ namespace libe
     private:
         bool m_isTickEnabled = false;
         friend class Scene;
+        friend class Component;
+        bool InvalidateComponent(ComponentHandle handle) noexcept;
         class ComponentScope final
         {
         public:
@@ -152,10 +158,13 @@ namespace libe
             const Actor& m_owner;
             Scene* m_scene = nullptr;
             bool m_isActive = false;
+            std::optional<ObjectBorrow<const Object>> m_sceneLifetime;
+            std::optional<ObjectBorrow<const Object>> m_ownerLifetime;
         };
 
         bool CanAccessComponents() const noexcept;
-        ComponentHandle InsertComponent(std::unique_ptr<Component> component);
+        virtual void OnDestroy() noexcept final;
+        ComponentHandle InsertComponent(SharedPtr<Component> component);
         void* FindComponentMatching(void* (*match)(Component&) noexcept) noexcept;
         const void* FindComponentMatching(const void* (*match)(const Component&) noexcept) const noexcept;
         std::vector<ComponentHandle> SnapshotComponents() const;

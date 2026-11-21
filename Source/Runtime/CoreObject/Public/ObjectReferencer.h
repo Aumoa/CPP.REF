@@ -81,6 +81,7 @@ namespace libe
         [[noreturn]] static void ThrowDestroyed();
         void FinishBorrow() noexcept;
         bool Destroy() noexcept;
+        void Invalidate() noexcept;
         void DestroyUnborrowed() noexcept;
         void ObjectDestroyed() noexcept;
         void DeleteIfUnused() noexcept;

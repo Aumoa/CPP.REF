@@ -1,5 +1,6 @@
 #include "CameraComponent.h"
 #include "Scene.h"
+#include "WeakPtr.h"
 
 #include <array>
 #include <iostream>
@@ -37,7 +38,7 @@ namespace
             ++counts.Components;
         }
 
-        ~Tracked() noexcept override
+        virtual ~Tracked() noexcept override
         {
             --m_counts.Components;
             ++m_counts.Destroyed;
@@ -73,7 +74,7 @@ namespace
         {
         }
 
-        ~CountedActor() noexcept override
+        virtual ~CountedActor() noexcept override
         {
             ++m_counts.ActorsDestroyed;
             m_counts.ComponentsGoneBeforeActor &= GetComponentCount() == 0 && m_counts.Components == 0;
@@ -111,7 +112,7 @@ namespace
         {
         }
 
-        ~DeleteOwnerOnRemoval() noexcept override
+        virtual ~DeleteOwnerOnRemoval() noexcept override
         {
             m_removed = m_scene.DestroyActor(m_owner);
         }
@@ -140,7 +141,7 @@ namespace
         {
         }
 
-        ~ReentrantCleanup() noexcept override
+        virtual ~ReentrantCleanup() noexcept override
         {
             try
             {
@@ -172,6 +173,116 @@ namespace
         Counts& m_counts;
         CleanupResult& m_result;
     };
+
+    class DestroySiblingOnRemoval final : public libe::Component
+    {
+    public:
+        explicit DestroySiblingOnRemoval(libe::SharedPtr<libe::Component>& sibling) noexcept
+            : m_sibling(sibling)
+        {
+        }
+
+        virtual ~DestroySiblingOnRemoval() noexcept override
+        {
+            m_sibling.Destroy();
+        }
+
+    private:
+        libe::SharedPtr<libe::Component>& m_sibling;
+    };
+
+    class DestroySceneOnRemoval final : public libe::Component
+    {
+    public:
+        explicit DestroySceneOnRemoval(libe::SharedPtr<libe::Scene>& scene) noexcept
+            : m_scene(scene)
+        {
+        }
+
+        virtual ~DestroySceneOnRemoval() noexcept override
+        {
+            m_scene.Destroy();
+        }
+
+    private:
+        libe::SharedPtr<libe::Scene>& m_scene;
+    };
+
+    void CheckSharedCleanup()
+    {
+        using namespace libe;
+        auto scene = MakeShared<Scene>();
+        Counts counts;
+        const auto actorHandle = scene->CreateActor<CountedActor>(counts);
+        auto actor = scene->GetActorReference(actorHandle);
+        const auto siblingHandle = actor->AddComponent<Tracked>(counts);
+        auto sibling = actor->GetComponentReference(siblingHandle);
+        const auto trigger = actor->AddComponent<DestroySiblingOnRemoval>(sibling);
+        Require(actor->RemoveComponent(trigger) && !sibling && actor->GetComponentCount() == 0 && counts.Components == 0,
+            "Direct sibling Destroy during component cleanup cannot leak a pinned slot.");
+        const auto parentTrigger = actor->AddComponent<DestroySceneOnRemoval>(scene);
+        (void)actor->AddComponent<Tracked>(counts);
+        const bool removed = actor->RemoveComponent(parentTrigger);
+        Require(removed && !scene && !actor && counts.Components == 0 && counts.ActorsDestroyed == 1,
+            "A removal destructor can invalidate the entire shared parent chain safely.");
+    }
+
+    void CheckSharedComponentOwnership()
+    {
+        using namespace libe;
+        Counts counts;
+        auto scene = MakeShared<Scene>();
+        const auto handle = scene->CreateActor<CountedActor>(counts);
+        auto actor = scene->GetActorReference(handle);
+        const auto componentHandle = actor->AddComponent<MultiComponent>(counts);
+        auto component = actor->GetComponentReference(componentHandle);
+        const auto readOnly = std::as_const(*actor).GetComponentReference(componentHandle);
+        WeakPtr<Component> weak = component;
+        Require(component.Get() == actor->FindComponent(componentHandle) && readOnly.Get() == component.Get(),
+            "Component references retain the same adjusted native object.");
+        actor->ForEachComponent([&](Component& current)
+        {
+            Require(current.Destroy(), "Direct Object.Destroy notifies the component registry.");
+            Require(!component && !readOnly && weak.IsExpired() && !weak.Lock() &&
+                !actor->FindComponent(componentHandle) && actor->GetComponentCount() == 0 && counts.Components == 1,
+                "Direct component destruction invalidates references while the visitor is pinned.");
+        });
+        Require(counts.Components == 0 && counts.Detached && !actor->RemoveComponent(componentHandle),
+            "Removed components detach and die despite retained strong references.");
+
+        const auto childHandle = actor->AddComponent<Tracked>(counts);
+        auto child = actor->GetComponentReference(childHandle);
+        {
+            auto childCall = child.Borrow();
+            scene.Destroy();
+            Require(!scene && !actor && !child && counts.ActorsDestroyed == 1 && counts.Components == 1 &&
+                childCall->GetOwner() == nullptr && childCall->GetHandle().IsNull(),
+                "A borrowed child can finish after both parents die without dangling attachment metadata.");
+        }
+        Require(counts.Components == 0 && counts.Detached, "Final active child borrow releases the component.");
+
+        auto detached = MakeShared<Actor>();
+        const auto detachedChildHandle = detached->AddComponent<Tracked>(counts);
+        auto detachedChild = detached->GetComponentReference(detachedChildHandle);
+        detached.Get()->ForEachComponent([&](Component& current)
+        {
+            detached.Reset();
+            Require(!detachedChild && counts.Components == 1 && current.GetOwner() != nullptr,
+                "Detached shared Actor operations pin the owner and child through final release.");
+        });
+        Require(counts.Components == 0 && counts.Detached, "Detached operation cleanup releases the invalid child.");
+
+        scene = MakeShared<Scene>();
+        const auto callbackOwner = scene->CreateActor<CountedActor>(counts);
+        actor = scene->GetActorReference(callbackOwner);
+        (void)actor->AddComponent<Tracked>(counts);
+        actor.Get()->ForEachComponent([&](Component&)
+        {
+            scene.Reset();
+            Require(!actor && counts.Components == 1, "Component callbacks also pin the Scene during its final release.");
+        });
+        Require(counts.Components == 0 && counts.Detached, "Component operation finishes safely after Scene release.");
+    }
 
     void CheckOwnershipAndTypes()
     {
@@ -513,6 +624,8 @@ int main()
     static_assert(std::is_same_v<decltype(std::declval<const libe::Actor&>().GetComponent<Tracked>()), const Tracked*>);
     try
     {
+        CheckSharedCleanup();
+        CheckSharedComponentOwnership();
         CheckOwnershipAndTypes();
         CheckIterationAndExceptions();
         CheckOwnerDeletion();

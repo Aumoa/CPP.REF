@@ -1,6 +1,6 @@
 # Components and CameraComponent
 
-Component derives from Object. Actor exclusively owns its attached components;
+Component derives from Object. Actor strongly owns its MakeShared-created components through SharedPtr;
 Component and its engine-managed subclasses have generated reflection type metadata and support opt-in ticking. It has no Transform, scene ownership, serialization, activation or attach/detach callback API. Actor keeps the spatial Transform.
 Component constructors run detached; Actor attaches ownership metadata only after
 successful construction. Component's constructor is protected and its destructor
@@ -10,8 +10,8 @@ native objects, but Actor-dependent behavior requires live attachment.
 ## Add, query and remove
 
 ```cpp
-const auto actorHandle = scene.CreateActor();
-auto* actor = scene.FindActor(actorHandle);
+const auto actorHandle = scene->CreateActor();
+auto actor = scene->GetActorReference(actorHandle);
 const auto cameraHandle = actor->AddComponent<libe::CameraComponent>(libe::Camera
 {
     .VerticalFovRadians = std::numbers::pi_v<float> / 3.0f,
@@ -24,7 +24,7 @@ if (auto* camera = actor->FindComponent<libe::CameraComponent>(cameraHandle))
 actor->RemoveComponent(cameraHandle);
 ```
 
-Include Scene.h and CameraComponent.h and supply a live Scene named scene.
+Include Scene.h and CameraComponent.h and supply a live SharedPtr<Scene> named scene.
 AddComponent<T>(arguments...) forwards arguments to a concrete public Component
 derivative and returns a ComponentHandle. FindComponent(handle) returns Component*
 (or const Component*). FindComponent<T>(handle) additionally checks native type.
@@ -48,7 +48,16 @@ resolve through a live Actor or call IsComponentAlive. Handles hold no owning
 reference and contain no Actor/Scene pointer. Resolve ActorHandle first when the
 Actor itself may have been deleted.
 
-GetOwner()/GetHandle() expose attachment metadata. Metadata is cleared before the
+GetComponentReference(handle) returns another SharedPtr<Component>, or
+SharedPtr<const Component> from const Actor. Missing/stale/wrong-owner handles
+return empty. Keep WeakPtr for non-owning relationships. RemoveComponent,
+ClearComponents, direct Object.Destroy, Actor removal and parent destruction
+invalidate all retained child references immediately. External strong references
+cannot prevent removal; existing call borrows can postpone physical destruction.
+An active child call may therefore outlive its parent physically, with its owner
+and handle already cleared before the registry releases its lifetime pin.
+
+GetOwner()/GetHandle() expose non-owning attachment metadata. Metadata is cleared before the
 derived Component destructor runs. Component addresses remain stable while alive,
 including across slot-vector growth. Lookup pointers/references are borrowed: do
 not delete them or retain them across operations that can remove them. Actor
@@ -65,7 +74,9 @@ removes the then-live population; additions after it returns survive. Exceptions
 unwind guards and flush removal at the outermost boundary; prior successful
 mutations are not rolled back.
 
-The guarantees cover references held by component callbacks, not arbitrary raw
+Operation scopes also pin MakeShared-owned Actors and Scenes during callbacks,
+construction and cleanup. Stack/unique-owned parents still require the caller
+to keep them alive. The guarantees cover references held by component callbacks, not arbitrary raw
 pointers retained by callers. An enclosing Scene iteration protects Actor lifetime;
 it does not, by itself, retain every Component previously queried from that Actor.
 
@@ -75,7 +86,7 @@ requests Actor deletion, Scene invalidates the Actor and all component lookups
 immediately, but retains memory until the active component operations and any
 outer Scene iteration finish. Failed construction cannot publish a component
 into a logically deleted Actor. A handle returned after user cleanup side effects
-is still identity only; resolve it before use. User code must keep detached Actors
+is still identity only; resolve it before use. User code must keep stack/unique-owned Actors
 and Scenes alive for the duration of operations on them.
 
 During component-storage cleanup, reentrant AddComponent/ForEachComponent reject
@@ -86,19 +97,22 @@ makes that deletion safe. During Scene cleanup, Scene's existing rejection rules
 still apply. Native destructors are not gameplay lifecycle hooks.
 
 Scene prepares an Actor for destruction before invoking its derived destructor:
-all owned components are first detached and destroyed, and attachment is closed.
-For detached Actors, normal C++ ordering runs the derived Actor destructor before
-the Actor base destructor performs component cleanup. Do not depend on derived
+all owned components are first invalidated and detached, and attachment is closed.
+Components with an independently active call borrow may finish after the derived
+Actor destructor; otherwise their destruction precedes it. MakeShared-owned
+detached Actors also invalidate children through their destruction notification.
+For legacy stack/unique-owned detached Actors, normal C++ ordering runs the derived
+Actor destructor before the Actor base destructor performs component cleanup. Do not depend on derived
 Actor state or virtual dispatch from component destructors. Component ownership
 also works without a Scene. No parent-child transform or cross-owner transfer is
 implemented.
 
 All Actor component and Scene access is serialized on the owner thread. Internal
 Scene borrowing is a lifetime fence, not a mutex or cross-thread reference model.
-Storage uses one lazy registry allocation, one allocation per Component and a
-slot vector. Snapshot visits temporarily allocate 16 bytes per live Component;
+Storage uses one lazy registry allocation, one object allocation and one control-block allocation per Component, and a
+slot vector with one physical-lifetime pin per occupied slot. Snapshot visits temporarily allocate 16 bytes per live Component;
 clear/typed search scan slot capacity. Intrusive free/pending lists make cleanup
-allocation-free. No shared_ptr/weak_ptr or std::function allocation is used.
+allocation-free. No std::shared_ptr/std::weak_ptr or std::function allocation is used.
 
 ## CameraComponent
 
@@ -142,3 +156,9 @@ and GCC AddressSanitizer + UndefinedBehaviorSanitizer. Windows D3D12 and WSLg
 Vulkan Debug window probes passed with the explicitly selected CameraComponent,
 including resize/restore, idle wait and normal teardown. WSL is software Vulkan;
 no rendering-performance claim follows from these lifetime checks.
+
+Shared ownership regression probes also retain const/mutable/weak Component views,
+force direct destruction during iteration, release a detached shared Actor during
+its callback, release a shared Scene during component callbacks, and keep a child
+borrow beyond both parents' physical destruction. Existing registry identity,
+snapshot, constructor failure and cleanup-reentry checks remain applicable.

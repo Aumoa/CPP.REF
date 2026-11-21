@@ -17,10 +17,11 @@ namespace libe
     class Engine final
     {
     public:
+        ~Engine() noexcept;
         void Initialize(const WindowDesc& desc);
         bool Tick();
-        Scene& GetScene() noexcept;
-        const Scene& GetScene() const noexcept;
+        SharedPtr<Scene> GetScene() noexcept;
+        SharedPtr<const Scene> GetScene() const noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
         using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;
         void SetInputHandler(InputHandler handler);
@@ -34,10 +35,10 @@ namespace libe
         SimpleRenderer m_simpleRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::shared_ptr<class FontFace> m_uiFont;
-        std::unique_ptr<TextBlock> m_fpsText;
+        SharedPtr<TextBlock> m_fpsText;
         std::chrono::steady_clock::time_point m_fpsSampleStart;
         uint32_t m_presentedFrames = 0;
-        Scene m_scene;
+        SharedPtr<Scene> m_scene = MakeShared<Scene>();
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;
         ComponentHandle m_cameraComponent;

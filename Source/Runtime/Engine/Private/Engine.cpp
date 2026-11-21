@@ -8,11 +8,21 @@
 
 namespace libe
 {
+    Engine::~Engine() noexcept
+    {
+        Shutdown();
+    }
+
     void Engine::Initialize(const WindowDesc& desc)
     {
         m_application.OpenWindow(desc);
         try
         {
+            if (!m_scene)
+            {
+                m_scene = MakeShared<Scene>();
+            }
+
             const std::array<RhiVertex, 3> vertices
             {
                 RhiVertex
@@ -53,21 +63,21 @@ namespace libe
 #include <AbelRegular.inc>
             };
             m_uiFont = std::make_shared<FontFace>(std::as_bytes(std::span(kDiagnosticFont)));
-            m_fpsText = std::make_unique<TextBlock>(String(u"FPS: --"), m_uiFont, 16.0f,
+            m_fpsText = MakeShared<TextBlock>(String(u"FPS: --"), m_uiFont, 16.0f,
                 std::array<float, 4>
                 {
                     1, 1, 1, 1,
                 });
 
-            m_triangleActor = m_scene.CreateActor();
-            m_scene.FindActor(m_triangleActor)->SetTransform(Transformf
+            m_triangleActor = m_scene->CreateActor();
+            m_scene->FindActor(m_triangleActor)->SetTransform(Transformf
             {
                 .Position = Vector3f(0.1f, 0.05f, 0.0f),
                 .Rotation = Quaternionf::Identity(),
                 .Scale = Vector3f(0.8f, 0.8f, 1.0f),
             });
-            m_cameraActor = m_scene.CreateActor();
-            auto* cameraActor = m_scene.FindActor(m_cameraActor);
+            m_cameraActor = m_scene->CreateActor();
+            auto* cameraActor = m_scene->FindActor(m_cameraActor);
             cameraActor->SetTransform(Transformf
             {
                 .Position = Vector3f(0.2f, 0.1f, 1.0f),
@@ -86,19 +96,7 @@ namespace libe
         }
         catch (...)
         {
-            m_scene.Clear();
-            m_triangleActor = ActorHandle();
-            m_cameraActor = ActorHandle();
-            m_cameraComponent = ComponentHandle();
-            m_cameraMovement = ComponentHandle();
-            auto& target = m_renderContext.GetSwapchain();
-            target.CancelFrame();
-            m_fpsText.reset();
-            m_uiFont.reset();
-            m_slateRenderer.Shutdown();
-            m_simpleRenderer.Shutdown();
-            m_renderContext.Shutdown();
-            m_application.CloseWindow();
+            Shutdown();
             throw;
         }
     }
@@ -112,7 +110,7 @@ namespace libe
         m_inputState.Apply(events);
         const InputCapture capture = m_inputHandler ? m_inputHandler(events, m_inputState) : InputCapture();
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
-        if (!isOpen)
+        if (!isOpen || !m_scene)
         {
             return false;
         }
@@ -126,7 +124,7 @@ namespace libe
         }
 
         const float deltaTime = m_frameTimer.Advance();
-        auto* inputActor = m_scene.FindActor(m_cameraActor);
+        auto* inputActor = m_scene->FindActor(m_cameraActor);
         auto* movement = inputActor == nullptr ? nullptr
             : inputActor->FindComponent<DebugCameraMovementComponent>(m_cameraMovement);
         if (movement != nullptr)
@@ -134,7 +132,12 @@ namespace libe
             movement->SetInput(m_routedInput.Keyboard);
         }
 
-        m_scene.Tick(deltaTime);
+        m_scene->Tick(deltaTime);
+        if (!m_scene)
+        {
+            return false;
+        }
+
         m_waitForEvents = false;
         const auto surface = m_application.GetWindowSurface();
 
@@ -152,8 +155,8 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.BeginFrame(surface.Width, surface.Height, color);
 
-        const auto* triangle = m_scene.FindActor(m_triangleActor);
-        const auto* cameraActor = m_scene.FindActor(m_cameraActor);
+        const auto* triangle = m_scene->FindActor(m_triangleActor);
+        const auto* cameraActor = m_scene->FindActor(m_cameraActor);
         const auto* camera = cameraActor == nullptr ? nullptr
             : cameraActor->FindComponent<CameraComponent>(m_cameraComponent);
         if (triangle != nullptr && camera != nullptr)
@@ -194,12 +197,12 @@ namespace libe
         return true;
     }
 
-    Scene& Engine::GetScene() noexcept
+    SharedPtr<Scene> Engine::GetScene() noexcept
     {
         return m_scene;
     }
 
-    const Scene& Engine::GetScene() const noexcept
+    SharedPtr<const Scene> Engine::GetScene() const noexcept
     {
         return m_scene;
     }
@@ -221,14 +224,16 @@ namespace libe
 
     void Engine::Shutdown() noexcept
     {
-        m_scene.Clear();
+        m_scene.Destroy();
+        m_scene.Reset();
         m_triangleActor = ActorHandle();
         m_cameraActor = ActorHandle();
         m_cameraComponent = ComponentHandle();
         m_cameraMovement = ComponentHandle();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
-        m_fpsText.reset();
+        m_fpsText.Destroy();
+        m_fpsText.Reset();
         m_uiFont.reset();
         m_slateRenderer.Shutdown();
         m_simpleRenderer.Shutdown();

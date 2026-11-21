@@ -4,9 +4,10 @@
 `Transformf` value. `GetTransform()` provides mutable/const access;
 `SetTransform()` replaces that value. Object identity remains noncopyable and
 nonmovable. Scene can own actors, exposing borrowed GetScene() and value GetHandle()
-metadata; detached actors remain supported. See [Scene.md](Scene.md) for ownership,
-stale-handle detection and iteration rules. There are no serialized properties,
-generated headers, parent/child relationships or lifecycle callbacks yet.
+metadata; detached actors use MakeShared/SharedPtr as the default owning form. See [Scene.md](Scene.md) for ownership,
+stale-handle detection and iteration rules. Generated type metadata is implemented;
+serialized properties, Actor parent/child relationships and gameplay lifecycle
+callbacks remain future work.
 Actor now owns Components through handles; see [Components.md](Components.md).
 
 ## Numerics

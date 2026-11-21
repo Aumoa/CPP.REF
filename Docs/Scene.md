@@ -1,8 +1,8 @@
 # Scene ownership and Actor handles
 
-Scene derives from Object and owns Actors through native RAII. It is noncopyable
-and nonmovable. It has no serialization/generated headers, parent-child
-hierarchy, update callbacks, reflection factory or GC integration. Actors now own
+Scene derives from Object and strongly owns MakeShared-created Actors through SharedPtr. It is noncopyable
+and nonmovable. It has generated type metadata and supports ticking, but has no serialization,
+Actor hierarchy, reflection factory or GC integration. Actors now own
 [Components](Components.md); Scene retains ownership of the Actors. Detached Actors
 remain constructible for existing native code/tests. The editor's diagnostic
 triangle now gets its model transform from a Scene-owned Actor; this is not a
@@ -11,9 +11,9 @@ general scene renderer or mesh registration system.
 ## Create, resolve and destroy
 
 ```cpp
-libe::Scene scene;
-const auto handle = scene.CreateActor<libe::Actor>();
-if (auto* actor = scene.FindActor(handle))
+const auto scene = libe::MakeShared<libe::Scene>();
+const auto handle = scene->CreateActor<libe::Actor>();
+if (auto* actor = scene->FindActor(handle))
 {
     actor->SetTransform(libe::Transformf
     {
@@ -23,8 +23,8 @@ if (auto* actor = scene.FindActor(handle))
     });
 }
 
-scene.DestroyActor(handle);
-// scene.IsAlive(handle) is now false; scene.FindActor(handle) returns nullptr.
+scene->DestroyActor(handle);
+// scene->IsAlive(handle) is now false; scene->FindActor(handle) returns nullptr.
 ```
 
 CreateActor<T>(arguments...) supports concrete publicly derived Actor types and
@@ -35,7 +35,13 @@ GetScene()/GetHandle() metadata. Failed construction does not publish an actor.
 User constructor side effects are not rolled back. Detached actors report nullptr
 and a null handle. The API does not adopt externally allocated or stack actors.
 
-Scene is the exclusive native owner. Lookup pointers, callback references and
+Scene keeps one strong reference per registered Actor. GetActorReference(handle)
+returns an additional SharedPtr<Actor>, or SharedPtr<const Actor> for const Scene;
+invalid/wrong-scene/stale handles return empty. WeakPtr can be constructed from
+these references. DestroyActor, Clear, direct Object.Destroy and Scene destruction
+invalidate all retained child references regardless of their strong count.
+A SharedPtr arrow or Borrow can finish an already-started call after invalidation;
+physical destruction then waits for that borrow too. Lookup pointers, callback references and
 Actor.GetScene() are borrowed: never delete them or retain an Actor pointer across
 an operation that can destroy it. Keep ActorHandle for longer-lived references
 and resolve again through a live Scene. Actor addresses remain stable while alive,
@@ -62,7 +68,13 @@ reinitialize slot generations.
 
 All Scene operations, including const lookups/iteration, require serialized access
 on one owning thread. Atomic Scene-ID allocation does not make registries thread
-safe. The Scene must outlive its callbacks and all operations on it.
+safe. MakeShared-owned Scenes are physically pinned through registry operations, including
+creation, iteration, Tick and cleanup, so forced destruction or last release from
+a callback safely unwinds that operation. Stack/unique-owned Scenes must still
+outlive their callbacks. Engine keeps its root Scene in a SharedPtr and GetScene returns retained const/mutable
+views. Shutdown, failed initialization and Engine destruction explicitly destroy
+that Scene and invalidate children despite external references. GetScene returns
+empty after shutdown; initialization recreates a missing/invalid root.
 
 ForEachActor takes a callable receiving Actor&; the const overload supplies
 const Actor&. Both snapshot entry handles and resolve each immediately before
@@ -76,10 +88,16 @@ calling the visitor. Iteration order is not a gameplay contract.
 | Clear | Invalidates all currently live actors | Immediate outside iteration; deferred inside |
 | Create during iteration | Newly created actor is live and resolvable | Excluded from that already-started snapshot |
 
+The physical-lifetime entries above assume no independent active SharedPtr call
+or Borrow; such a call may finish before the destructor runs even after registry
+cleanup has detached the object. Strong reference counts alone cannot delay it.
+
 Nested iterations make their own snapshots and can see actors created before
 they start. They cannot flush an outer callback's borrowed Actor. Pending actors
-remain attached for the current callback; GetScene/GetHandle are cleared just
-before the derived destructor executes. GetActorCount counts only logically live
+remain attached for the current callback; GetScene/GetHandle are cleared when
+registry cleanup releases its slot pin, before the derived destructor executes.
+An independently borrowed invalid Actor can therefore finish with null attachment
+metadata after its Scene is physically gone. GetActorCount counts only logically live
 actors, excluding pending destruction.
 
 Actors created **after** Clear returns inside a visitor survive that Clear.
@@ -90,7 +108,7 @@ Successful creations/deletions remain in effect; this
 is not a transaction. The same rules apply when const iteration observes a Scene
 that is mutated through a separate mutable owner reference.
 
-Native destructors are cleanup only. During Scene-owned physical destruction, CreateActor and
+Native destructors are cleanup only. During Scene registry cleanup, CreateActor and
 ForEachActor throw std::logic_error, DestroyActor returns false and reentrant
 Clear is a no-op. Do not initiate gameplay/registry changes from destructors.
 These guards prevent reentry into partially cleaned storage; future lifecycle
@@ -98,15 +116,19 @@ callbacks require a separate contract. Actor destructors remain noexcept.
 
 ## Costs and engine lifetime
 
-Scene uses one private-state allocation, a growable slot vector and one allocation
-per Actor. Handles do not use weak_ptr/shared_ptr reference counts. Lookup and
-single deletion are O(1), creation is amortized O(1) plus allocation/construction.
-Snapshot iteration scans slot capacity and temporarily stores 16 bytes per live
-actor; Clear scans capacity. Nested visits allocate separate snapshots. These are
+Scene uses one private-state allocation, a growable slot vector, and an object
+allocation plus a reference-control-block allocation per Actor. Each occupied slot
+also keeps one physical-lifetime borrow until cleanup. Identity handles do not use
+reference counts; owning SharedPtr views do. Lookup and adding a pending Actor
+slot are O(1), creation is amortized O(1) plus allocation/construction. Invalidating
+an Actor also scans its Component slots to invalidate children, with physical
+cleanup at the documented boundaries. Snapshot iteration scans slot capacity and
+temporarily stores 16 bytes per live Actor; Clear scans Actor capacity and removes
+their children. Nested visits allocate separate snapshots. These are
 explicit bootstrap costs, not a claim of free iteration. Intrusive free/pending
 slot lists allow destruction/guard unwinding without allocating memory.
 
-Engine clears its Scene before graphics/window shutdown. Member order also keeps
+Engine destroys its Scene before graphics/window shutdown. Member order also keeps
 Scene destruction ahead of GPU/window teardown if normal C++ destruction performs
 cleanup. Component ownership and CameraComponent are implemented; gameplay camera
 selection policy, hierarchy, tick scheduling and cross-scene transfer remain future work. Camera/RenderView stay
@@ -114,7 +136,9 @@ scene-independent; see [Camera.md](Camera.md).
 
 ## Validation
 
-SceneTests.cpp covers exclusive ownership and virtual destruction, detached
+SceneTests.cpp covers strong child ownership, external retained/weak references,
+direct Object.Destroy, shared Scene release during mutable/const callbacks and
+exception unwinding, borrowed children surviving parent destruction and virtual destruction, detached
 metadata, failed construction, default/stale/wrong-scene handles, slot reuse,
 Scene address reuse, slot growth while visiting, nested mutable/const visits,
 self/next deletion, Clear followed by creation, visitor exceptions, destruction

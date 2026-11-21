@@ -1,4 +1,6 @@
 #include "Scene.h"
+#include "Engine.h"
+#include "WeakPtr.h"
 
 #include <array>
 #include <iostream>
@@ -33,7 +35,7 @@ namespace
             ++m_counters.Alive;
         }
 
-        ~TrackedActor() noexcept override
+        virtual ~TrackedActor() noexcept override
         {
             --m_counters.Alive;
             ++m_counters.Destroyed;
@@ -70,7 +72,7 @@ namespace
         {
         }
 
-        ~CleanupActor() noexcept override
+        virtual ~CleanupActor() noexcept override
         {
             try
             {
@@ -101,6 +103,27 @@ namespace
         libe::ActorHandle m_other;
         CleanupResult& m_result;
     };
+
+    void CheckEngineOwnership()
+    {
+        using namespace libe;
+        SharedPtr<Scene> retained;
+        SharedPtr<Actor> child;
+        {
+            Engine engine;
+            retained = engine.GetScene();
+            const auto handle = retained->CreateActor();
+            child = retained->GetActorReference(handle);
+            const auto readOnly = std::as_const(engine).GetScene();
+            Require(readOnly.Get() == retained.Get(), "Engine exposes retained const/mutable Scene views.");
+        }
+        Require(!retained && !child, "Engine destruction invalidates its Scene and children despite external owners.");
+        Engine engine;
+        retained = engine.GetScene();
+        engine.Shutdown();
+        engine.Shutdown();
+        Require(!retained && !engine.GetScene(), "Explicit shutdown is repeatable and invalidates the root Scene.");
+    }
 
     void CheckOwnershipAndIdentity()
     {
@@ -295,6 +318,135 @@ namespace
         });
     }
 
+    class DestroySceneOnRemoval final : public libe::Actor
+    {
+    public:
+        explicit DestroySceneOnRemoval(libe::SharedPtr<libe::Scene>& scene) noexcept
+            : m_scene(scene)
+        {
+        }
+
+        virtual ~DestroySceneOnRemoval() noexcept override
+        {
+            m_scene.Destroy();
+        }
+
+    private:
+        libe::SharedPtr<libe::Scene>& m_scene;
+    };
+
+    class DestroySiblingOnRemoval final : public libe::Actor
+    {
+    public:
+        explicit DestroySiblingOnRemoval(libe::SharedPtr<libe::Actor>& sibling) noexcept
+            : m_sibling(sibling)
+        {
+        }
+
+        virtual ~DestroySiblingOnRemoval() noexcept override
+        {
+            m_sibling.Destroy();
+        }
+
+    private:
+        libe::SharedPtr<libe::Actor>& m_sibling;
+    };
+
+    void CheckDestructionDuringCleanup()
+    {
+        using namespace libe;
+        auto scene = MakeShared<Scene>();
+        Counters counters;
+        const auto rawHandle = scene->CreateActor<TrackedActor>(counters);
+        Require(scene->FindActor(rawHandle)->Destroy() && counters.Alive == 0 && scene->GetActorCount() == 0,
+            "Direct raw Destroy can release its only registry reference during notification.");
+        const auto siblingHandle = scene->CreateActor<TrackedActor>(counters);
+        auto sibling = scene->GetActorReference(siblingHandle);
+        const auto trigger = scene->CreateActor<DestroySiblingOnRemoval>(sibling);
+        Require(scene->DestroyActor(trigger) && !sibling && scene->GetActorCount() == 0 && counters.Alive == 0,
+            "Direct sibling Destroy during cleanup still drains its registry slot.");
+
+        (void)scene->CreateActor<DestroySceneOnRemoval>(scene);
+        (void)scene->CreateActor<TrackedActor>(counters);
+        scene.Get()->Clear();
+        Require(!scene && counters.Alive == 0,
+            "Raw Clear pins a shared Scene if child cleanup destroys the Scene itself.");
+    }
+
+    void CheckSharedOwnership()
+    {
+        using namespace libe;
+        Counters counters;
+        auto scene = MakeShared<Scene>();
+        const auto handle = scene->CreateActor<TrackedActor>(counters);
+        auto retained = scene->GetActorReference(handle);
+        WeakPtr<Actor> weak = retained;
+        const auto readOnly = std::as_const(*scene).GetActorReference(handle);
+        Require(readOnly.Get() == retained.Get() && retained.GetStrongCount() == 3,
+            "Registry and external const/mutable references share one control block.");
+        scene->ForEachActor([&](Actor& actor)
+        {
+            Require(retained.Destroy(), "External Destroy removes the registered Actor.");
+            Require(!retained && weak.IsExpired() && !weak.Lock() && !scene->IsAlive(handle) &&
+                scene->GetActorCount() == 0 && !scene->GetActorReference(handle),
+                "Direct destruction invalidates every owning/identity view immediately.");
+            Require(counters.Alive == 1 && actor.GetHandle() == handle,
+                "Current iteration retains physical lifetime and attachment metadata.");
+        });
+        Require(counters.Destroyed == 1 && counters.WasDetached && !readOnly,
+            "External references cannot prolong an explicitly removed Actor.");
+        Require(!retained.Destroy() && !scene->DestroyActor(handle), "Repeated removal is harmless.");
+        bool rejected = false;
+        try
+        {
+            retained->Tick(0);
+        }
+        catch (const std::runtime_error&)
+        {
+            rejected = true;
+        }
+        Require(rejected, "Destroyed external references reject access.");
+
+        const auto next = scene->CreateActor<TrackedActor>(counters);
+        auto child = scene->GetActorReference(next);
+        {
+            auto call = child.Borrow();
+            scene.Reset();
+            Require(!child && counters.Alive == 1 && call->GetScene() == nullptr && call->GetHandle().IsNull(),
+                "Parent final release invalidates children and detaches surviving active calls.");
+        }
+        Require(counters.Alive == 0 && counters.Destroyed == 2, "Only an active call can delay physical destruction.");
+
+        scene = MakeShared<Scene>();
+        (void)scene->CreateActor<TrackedActor>(counters);
+        auto* rawScene = scene.Get();
+        rawScene->ForEachActor([&](Actor&)
+        {
+            scene.Reset();
+            Require(counters.Alive == 1 && rawScene->GetActorCount() == 0,
+                "A registry operation pins its shared Scene through a reentrant last release.");
+        });
+        Require(counters.Alive == 0, "Operation cleanup releases both Scene and Actor after the callback.");
+
+        scene = MakeShared<Scene>();
+        (void)scene->CreateActor<TrackedActor>(counters);
+        rawScene = scene.Get();
+        bool threw = false;
+        try
+        {
+            std::as_const(*rawScene).ForEachActor([&](const Actor&)
+            {
+                scene.Destroy();
+                throw std::runtime_error("Unwind a destroyed shared Scene.");
+            });
+        }
+        catch (const std::runtime_error&)
+        {
+            threw = true;
+        }
+        Require(threw && !scene && counters.Alive == 0, "Const iteration safely unwinds forced Scene destruction.");
+    }
+
     void CheckSceneDestructionAndCleanupReentry()
     {
         using namespace libe;
@@ -335,6 +487,9 @@ int main()
     static_assert(std::is_same_v<decltype(std::declval<const libe::Scene&>().FindActor(libe::ActorHandle())), const libe::Actor*>);
     try
     {
+        CheckDestructionDuringCleanup();
+        CheckEngineOwnership();
+        CheckSharedOwnership();
         CheckOwnershipAndIdentity();
         CheckIteration();
         CheckSnapshotGrowthAndNestedFailure();

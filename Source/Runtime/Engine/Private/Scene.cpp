@@ -34,7 +34,8 @@ namespace libe
     {
         struct Slot
         {
-            std::unique_ptr<Actor> Value;
+            SharedPtr<Actor> Value;
+            std::optional<ObjectBorrow<Actor>> Lifetime;
             uint32_t Generation = 1;
             uint32_t Next = kInvalidIndex;
             bool IsPendingDestroy = false;
@@ -62,6 +63,7 @@ namespace libe
             slot.Next = FirstPending;
             FirstPending = index;
             --ActorCount;
+            slot.Value.Destroy();
         }
     };
 
@@ -76,6 +78,24 @@ namespace libe
         Clear();
     }
 
+    void Scene::OnDestroy() noexcept
+    {
+        m_state->IsClosing = true;
+        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
+        {
+            const auto& slot = m_state->Slots[index];
+            if (slot.Value && !slot.IsPendingDestroy)
+            {
+                m_state->MarkForDestroy(static_cast<uint32_t>(index));
+            }
+        }
+
+        if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
+        {
+            FlushPending();
+        }
+    }
+
     void Scene::EnsureCanCreate() const
     {
         if (m_state->IsFlushing || m_state->IsClosing)
@@ -84,7 +104,7 @@ namespace libe
         }
     }
 
-    ActorHandle Scene::AddActor(std::unique_ptr<Actor> actor)
+    ActorHandle Scene::AddActor(SharedPtr<Actor> actor)
     {
         EnsureCanCreate();
         uint32_t index = m_state->FirstFree;
@@ -107,6 +127,7 @@ namespace libe
         const ActorHandle handle(m_state->Id, index, slot.Generation);
         actor->m_scene = this;
         actor->m_handle = handle;
+        slot.Lifetime.emplace(actor.Borrow());
         slot.Value = std::move(actor);
         slot.Next = kInvalidIndex;
         slot.IsPendingDestroy = false;
@@ -122,7 +143,17 @@ namespace libe
         }
 
         const auto& slot = state->Slots[handle.m_index];
-        return slot.Generation == handle.m_generation && !slot.IsPendingDestroy ? slot.Value.get() : nullptr;
+        return slot.Generation == handle.m_generation && !slot.IsPendingDestroy ? slot.Value.Get() : nullptr;
+    }
+
+    SharedPtr<Actor> Scene::GetActorReference(ActorHandle handle) noexcept
+    {
+        return IsAlive(handle) ? m_state->Slots[handle.m_index].Value : SharedPtr<Actor>();
+    }
+
+    SharedPtr<const Actor> Scene::GetActorReference(ActorHandle handle) const noexcept
+    {
+        return IsAlive(handle) ? SharedPtr<const Actor>(m_state->Slots[handle.m_index].Value) : SharedPtr<const Actor>();
     }
 
     bool Scene::IsAlive(ActorHandle handle) const noexcept
@@ -137,13 +168,26 @@ namespace libe
 
     bool Scene::DestroyActor(ActorHandle handle) noexcept
     {
-        if (m_state->IsFlushing || !IsAlive(handle))
+        return !m_state->IsFlushing && InvalidateActor(handle);
+    }
+
+    bool Scene::InvalidateActor(ActorHandle handle) noexcept
+    {
+        const auto lifetime = BorrowLifetime();
+        if (handle.m_sceneId != m_state->Id ||
+            handle.m_index >= m_state->Slots.size())
+        {
+            return false;
+        }
+
+        const auto& slot = m_state->Slots[handle.m_index];
+        if (slot.Generation != handle.m_generation || !slot.Lifetime || slot.IsPendingDestroy)
         {
             return false;
         }
 
         m_state->MarkForDestroy(handle.m_index);
-        if (m_state->IterationDepth == 0)
+        if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
         {
             FlushPending();
         }
@@ -153,6 +197,7 @@ namespace libe
 
     void Scene::Clear() noexcept
     {
+        const auto lifetime = BorrowLifetime();
         if (m_state->IsFlushing)
         {
             return;
@@ -268,7 +313,10 @@ namespace libe
             const auto index = m_state->FirstPending;
             auto& slot = m_state->Slots[index];
             m_state->FirstPending = slot.Next;
-            auto actor = std::move(slot.Value);
+            auto reference = std::move(slot.Value);
+            auto lifetime = std::move(slot.Lifetime);
+            slot.Lifetime.reset();
+            auto* actor = lifetime->operator->();
             slot.IsPendingDestroy = false;
             slot.Next = kInvalidIndex;
             // Retire exhausted slots rather than letting an old handle become valid again.
@@ -282,7 +330,8 @@ namespace libe
             actor->PrepareForDestroy();
             actor->m_scene = nullptr;
             actor->m_handle = ActorHandle();
-            actor.reset();
+            lifetime.reset();
+            reference.Reset();
         }
 
         m_state->IsFlushing = false;
@@ -290,6 +339,7 @@ namespace libe
 
     Scene::IterationScope::IterationScope(const Scene& scene)
         : m_scene(scene)
+        , m_lifetime(scene.BorrowLifetime())
     {
         if (scene.m_state->IsFlushing || scene.m_state->IsClosing)
         {

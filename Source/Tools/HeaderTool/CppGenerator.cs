@@ -57,7 +57,7 @@ public static partial class MetadataGenerator
                 header.Append("#define LIBE_REFLECTION_").Append(id).Append('_').Append(type.BodyLine)
                     .Append(" public: static const ::libe::Type* StaticType() noexcept; ")
                     .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
-                        "const ::libe::Type* GetType() const noexcept override; ")
+                        "virtual const ::libe::Type* GetType() const noexcept override; ")
                     .Append(type.BodyAccess).Append(':').Append('\n');
             }
 

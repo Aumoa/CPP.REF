@@ -15,7 +15,7 @@ namespace libe
         LIBEGBODY()
 
     public:
-        ~Component() noexcept override;
+        virtual ~Component() noexcept override;
 
         // Tick is disabled by default and receives elapsed seconds.
         virtual void Tick(float deltaTime);
@@ -29,6 +29,7 @@ namespace libe
         Component() noexcept;
 
     private:
+        virtual void OnDestroy() noexcept final;
         bool m_isTickEnabled = false;
         friend class Actor;
         Actor* m_owner = nullptr;

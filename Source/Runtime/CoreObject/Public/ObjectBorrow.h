@@ -63,6 +63,7 @@ namespace libe
         }
 
     private:
+        friend class Object;
         template<class Other> friend class SharedPtr;
 
         ObjectBorrow(ObjectReferencer* referencer, T* pointer)

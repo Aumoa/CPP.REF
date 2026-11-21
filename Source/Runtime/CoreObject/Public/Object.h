@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Type.h"
+#include <optional>
 
 namespace libe
 {
     class ObjectReferencer;
     template<class T> class SharedPtr;
+    template<class T> class ObjectBorrow;
 
     // Native root of all engine-managed classes. This bootstrap type is maintained
     // by hand and must not include or require Object.generated.h.
@@ -31,6 +33,10 @@ namespace libe
 
     protected:
         Object() noexcept;
+        // Internal lifetime bookkeeping, not a gameplay destruction callback.
+        virtual void OnDestroy() noexcept;
+        // Legacy stack/unique-owned objects return no pin. Invalid objects return none.
+        std::optional<ObjectBorrow<const Object>> BorrowLifetime() const noexcept;
 
     private:
         friend class ObjectReferencer;

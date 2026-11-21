@@ -1,5 +1,6 @@
 #include "Object.h"
 #include "ObjectReferencer.h"
+#include "ObjectBorrow.h"
 #include <stdexcept>
 
 namespace libe::reflection
@@ -17,6 +18,20 @@ namespace libe
         {
             m_referencer->ObjectDestroyed();
         }
+    }
+
+    void Object::OnDestroy() noexcept
+    {
+    }
+
+    std::optional<ObjectBorrow<const Object>> Object::BorrowLifetime() const noexcept
+    {
+        if (m_referencer == nullptr || !m_referencer->IsAlive())
+        {
+            return std::nullopt;
+        }
+
+        return ObjectBorrow<const Object>(m_referencer, this);
     }
 
     const ObjectReferencer* Object::GetReferencer() const noexcept

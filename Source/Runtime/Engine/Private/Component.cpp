@@ -1,9 +1,18 @@
 #include "Component.h"
+#include "Actor.h"
 
 namespace libe
 {
     Component::Component() noexcept = default;
     Component::~Component() noexcept = default;
+
+    void Component::OnDestroy() noexcept
+    {
+        if (m_owner != nullptr)
+        {
+            m_owner->InvalidateComponent(m_handle);
+        }
+    }
 
     void Component::Tick(float deltaTime)
     {

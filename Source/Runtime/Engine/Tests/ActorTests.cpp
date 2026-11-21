@@ -345,17 +345,17 @@ int main()
         alignas(16) EmbeddedMath embedded;
         Require(embedded.Value.Transposed().NearlyEquals(embedded.Value), "Naturally embedded matrix alignment.");
         Require((embedded.Value * embedded.Value).NearlyEquals(embedded.Value), "Unaligned matrix multiplication.");
-        libe::Actor actor;
-        Require(actor.GetTransform().Position == libe::Vector3f(), "Default actor position.");
-        Require(actor.GetTransform().Rotation == libe::Quaternionf::Identity(), "Default actor rotation.");
-        Require(actor.GetTransform().Scale == libe::Vector3f(1), "Default actor scale.");
-        actor.GetTransform().Position = libe::Vector3f(1, 2, 3);
-        const libe::Actor& constActor = actor;
-        Require(constActor.GetTransform().Position == libe::Vector3f(1, 2, 3), "Mutable transform access.");
-        actor.SetTransform(libe::Transformf::Identity());
-        Require(constActor.GetTransform().Position == libe::Vector3f(), "Transform assignment.");
-        libe::Object* root = new libe::Actor();
-        delete root;
+        const auto actor = libe::MakeShared<libe::Actor>();
+        Require(actor->GetTransform().Position == libe::Vector3f(), "Default actor position.");
+        Require(actor->GetTransform().Rotation == libe::Quaternionf::Identity(), "Default actor rotation.");
+        Require(actor->GetTransform().Scale == libe::Vector3f(1), "Default actor scale.");
+        actor->GetTransform().Position = libe::Vector3f(1, 2, 3);
+        const libe::SharedPtr<const libe::Actor> constActor = actor;
+        Require(constActor->GetTransform().Position == libe::Vector3f(1, 2, 3), "Mutable transform access.");
+        actor->SetTransform(libe::Transformf::Identity());
+        Require(constActor->GetTransform().Position == libe::Vector3f(), "Transform assignment.");
+        libe::SharedPtr<libe::Object> root = libe::MakeShared<libe::Actor>();
+        Require(root.Destroy() && !root, "Polymorphic root destruction invalidates the reference.");
         std::cout << "Actor and Numerics checks passed.\n";
         return 0;
     }

@@ -14,7 +14,7 @@ namespace libe
 
     public:
         void SetInput(const KeyboardState& keyboard) noexcept;
-        void Tick(float deltaTime) override;
+        virtual void Tick(float deltaTime) override;
 
     private:
         Vector3f m_direction;
