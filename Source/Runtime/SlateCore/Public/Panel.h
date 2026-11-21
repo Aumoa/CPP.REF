@@ -6,12 +6,16 @@
 #include <memory>
 #include <utility>
 #include <vector>
+#include "Panel.generated.h"
 
 namespace libe
 {
     // Owns ordered children. Borrowed pointers are invalidated by child destruction.
+    LIBECLASS()
     class Panel : public Widget
     {
+        LIBEGBODY()
+
     public:
         ~Panel() noexcept override;
 

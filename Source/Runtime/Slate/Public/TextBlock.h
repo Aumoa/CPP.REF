@@ -4,22 +4,30 @@
 #include "String_.h"
 #include "SlateDrawData.h"
 #include <vector>
+#include <unordered_map>
+#include <span>
+#include "TextBlock.generated.h"
 
 namespace libe
 {
     class FontFace;
 
-    // Immutable simple left-to-right text, laid out once in pixels on the owning UI thread.
-    // Retains outlines, not FontFace. No shaping, fallback or automatic wrapping yet.
+    // UI-thread-confined simple left-to-right text with cached layout and paint data.
+    // Retains the face for subsequent edits. No shaping, fallback or wrapping yet.
+    LIBECLASS()
     class TextBlock final : public Widget
     {
+        LIBEGBODY()
+
     public:
-        TextBlock(String text, FontFace& font, float pixelHeight, const std::array<float, 4>& color);
+        TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color);
+        void SetText(String text);
         const String& GetText() const noexcept;
         // Logical advance width (including spaces) and line-box height; ink may overhang.
         std::array<float, 2> GetSize() const noexcept;
         // Origin is the top-left line box. Negative ink/origins are clipped at target zero.
-        std::vector<SlateColorRect> Paint(int32_t x, int32_t y) const;
+        // Borrowed until a different-origin Paint, successful SetText, or destruction.
+        std::span<const SlateColorRect> Paint(int32_t x, int32_t y) const;
 
     private:
         struct PositionedGlyph
@@ -29,6 +37,14 @@ namespace libe
             double Baseline;
         };
 
+        std::shared_ptr<const GlyphOutline> GetOutline(char32_t scalar);
+        double GetKerning(uint32_t left, uint32_t right);
+
+        std::shared_ptr<FontFace> m_font;
+        double m_lineHeight;
+        double m_ascender;
+        std::unordered_map<char32_t, std::shared_ptr<const GlyphOutline>> m_outlines;
+        std::unordered_map<uint64_t, double> m_kerning;
         String m_text;
         float m_pixelHeight;
         std::array<float, 4> m_color;
@@ -36,5 +52,10 @@ namespace libe
         {
         };
         std::vector<PositionedGlyph> m_glyphs;
+        std::vector<PositionedGlyph> m_layoutScratch;
+        mutable std::vector<SlateColorRect> m_paint;
+        mutable int32_t m_paintX = 0;
+        mutable int32_t m_paintY = 0;
+        mutable bool m_paintValid = false;
     };
 }

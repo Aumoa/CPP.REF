@@ -61,7 +61,8 @@ namespace
 
 void RunChecks()
 {
-    libe::FontFace font(std::as_bytes(std::span(kFontBytes)));
+    auto sharedFont = std::make_shared<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
+    auto& font = *sharedFont;
     const auto metrics = font.GetMetrics();
     const double size = 24;
     const auto a = font.GetOutline(U'A');
@@ -69,8 +70,9 @@ void RunChecks()
     const auto space = font.GetOutline(U' ');
     const double lineHeight = std::max(metrics.LineHeight, metrics.Ascender - metrics.Descender) * size;
     Require(metrics.Ascender > 0 && metrics.Descender < 0 && lineHeight > 0);
-    const libe::TextBlock text(libe::String(u"AA g"), font, 24, kWhite);
-    const auto draws = text.Paint(100, 100);
+    const libe::TextBlock text(libe::String(u"AA g"), sharedFont, 24, kWhite);
+    const auto initialDraws = text.Paint(100, 100);
+    const std::vector<libe::SlateColorRect> draws(initialDraws.begin(), initialDraws.end());
     Require(draws.size() == 3 && text.GetText() == libe::String(u"AA g"));
     Require(draws[0].Outline == draws[1].Outline && draws[0].Outline == a);
     const double aa = font.GetKerning(a->GlyphIndex, a->GlyphIndex) * size;
@@ -85,7 +87,7 @@ void RunChecks()
     Require(Near(text.GetSize()[0], OriginX(draws[2], size) - 100 + g->AdvanceX * size));
     Require(Near(text.GetSize()[1], lineHeight));
 
-    const libe::TextBlock lines(libe::String(u"A\r\ng\nA\rA\n"), font, 24, kWhite);
+    const libe::TextBlock lines(libe::String(u"A\r\ng\nA\rA\n"), sharedFont, 24, kWhite);
     const auto lineDraws = lines.Paint(10, 20);
     Require(lineDraws.size() == 4 && Near(lines.GetSize()[1], 5 * lineHeight));
     for (size_t index = 0; index < lineDraws.size(); ++index)
@@ -93,18 +95,18 @@ void RunChecks()
         Require(Near(OriginX(lineDraws[index], size), 10));
         Require(Near(Baseline(lineDraws[index], size), 20 + metrics.Ascender * size + index * lineHeight));
     }
-    const libe::TextBlock tabs(libe::String(u"A\tA"), font, 24, kWhite);
+    const libe::TextBlock tabs(libe::String(u"A\tA"), sharedFont, 24, kWhite);
     const auto tabDraws = tabs.Paint(0, 0);
     const double tabWidth = space->AdvanceX * size * 4;
     Require(Near(OriginX(tabDraws[1], size), (std::floor(a->AdvanceX * size / tabWidth) + 1) * tabWidth));
-    const libe::TextBlock whitespace(libe::String(u"  "), font, 24, kWhite);
+    const libe::TextBlock whitespace(libe::String(u"  "), sharedFont, 24, kWhite);
     Require(whitespace.Paint(0, 0).empty());
     Require(Near(whitespace.GetSize()[0], 2 * space->AdvanceX * size));
-    const libe::TextBlock empty(libe::String(), font, 24, kWhite);
+    const libe::TextBlock empty(libe::String(), sharedFont, 24, kWhite);
     Require(empty.Paint(0, 0).empty() && empty.GetSize()[0] == 0 && empty.GetSize()[1] == 0);
 
     // Fractional advances accumulate before final pixel rounding, including negative clipping.
-    const libe::TextBlock fractional(libe::String(u"AAAA"), font, 23.5f, kWhite);
+    const libe::TextBlock fractional(libe::String(u"AAAA"), sharedFont, 23.5f, kWhite);
     const auto fractionalDraws = fractional.Paint(-3, -4);
     Require(fractionalDraws.size() == 4 && fractionalDraws[0].X == 0);
     for (size_t index = 0; index < fractionalDraws.size(); ++index)
@@ -129,50 +131,107 @@ void RunChecks()
     const auto retained = draws[0].Outline;
     font.ClearOutlineCache();
     Require(text.Paint(100, 100)[0].Outline == retained);
-    auto transient = std::make_unique<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
-    const libe::TextBlock survives(libe::String(u"Hello!"), *transient, 24, kWhite);
+    auto transient = std::make_shared<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
+    const libe::TextBlock survives(libe::String(u"Hello!"), transient, 24, kWhite);
     transient.reset();
     Require(survives.Paint(0, 0).size() == 6);
 
-    Reject([&font]()
+    // Cached spans remain stable for unchanged content/origin; updates keep widget identity.
+    libe::TextBlock editable(libe::String(u"AA"), sharedFont, 16, kWhite);
+    const libe::Object* identity = &editable;
+    Require(identity->GetType() == libe::TextBlock::StaticType());
+    Require(identity->GetType()->GetBaseType() == libe::Widget::StaticType());
+    Require(libe::Widget::StaticType()->GetBaseType() == libe::Object::StaticType());
+    const auto cached = editable.Paint(12, 16);
+    const auto* cachedData = cached.data();
+    const auto cachedOutline = cached[0].Outline;
+    editable.SetText(libe::String(u"AA"));
+    Require(editable.Paint(12, 16).data() == cachedData);
+    const auto oldSize = editable.GetSize();
+    Reject([&editable]()
+    {
+        const char16_t invalid[]
+        {
+            u'A', 0xd800,
+        };
+        editable.SetText(libe::String(invalid, 2));
+    }, "well-formed UTF-16");
+    Require(editable.GetText() == libe::String(u"AA") && editable.GetSize() == oldSize);
+    Require(editable.Paint(12, 16).data() == cachedData);
+    Reject([&editable]()
+    {
+        editable.SetText(libe::String(u"A\U0010ffff"));
+    }, "font does not contain");
+    Require(editable.Paint(12, 16)[0].Outline == cachedOutline);
+    font.ClearOutlineCache();
+    editable.SetText(libe::String(u"AAA"));
+    Require(editable.Paint(12, 16).size() == 3);
+    Require(editable.Paint(12, 16)[0].Outline == cachedOutline);
+    Require(editable.GetSize()[0] > oldSize[0] && identity == &editable);
+    const auto translated = editable.Paint(-5, -6);
+    Require(!translated.empty() && translated[0].X == 0);
+    Require(Near(OriginX(translated[0], 16), -5));
+    editable.SetText(libe::String());
+    Require(editable.GetSize()[0] == 0 && editable.GetSize()[1] == 0);
+    Require(editable.Paint(12, 16).empty());
+    editable.SetText(libe::String(u"A\nA"));
+    Require(editable.Paint(12, 16).size() == 2 && editable.GetSize()[1] > oldSize[1]);
+
+    std::weak_ptr<libe::FontFace> retainedFace;
+    {
+        auto face = std::make_shared<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
+        retainedFace = face;
+        libe::TextBlock retainedFont(libe::String(u"A"), face, 16, kWhite);
+        face.reset();
+        Require(!retainedFace.expired());
+        retainedFont.SetText(libe::String(u"Hello!"));
+        Require(retainedFont.Paint(0, 0).size() == 6);
+    }
+    Require(retainedFace.expired());
+    Reject([]()
+    {
+        libe::TextBlock invalid(libe::String(), nullptr, 16, kWhite);
+    }, "requires a font");
+
+    Reject([&font, &sharedFont]()
     {
         const char16_t high = 0xd800;
-        libe::TextBlock invalid(libe::String(&high, 1), font, 24, kWhite);
+        libe::TextBlock invalid(libe::String(&high, 1), sharedFont, 24, kWhite);
     }, "well-formed UTF-16");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
         const char16_t low = 0xdc00;
-        libe::TextBlock invalid(libe::String(&low, 1), font, 24, kWhite);
+        libe::TextBlock invalid(libe::String(&low, 1), sharedFont, 24, kWhite);
     }, "well-formed UTF-16");
     // A valid pair must reach scalar lookup rather than being sent as two surrogate code units.
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
-        libe::TextBlock missing(libe::String(u"\U0010ffff"), font, 24, kWhite);
+        libe::TextBlock missing(libe::String(u"\U0010ffff"), sharedFont, 24, kWhite);
     }, "font does not contain");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
         const char16_t data[]
         {
             u'A', 0, u'A',
         };
-        libe::TextBlock embeddedNull(libe::String(data, 3), font, 24, kWhite);
+        libe::TextBlock embeddedNull(libe::String(data, 3), sharedFont, 24, kWhite);
     }, "font does not contain");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
-        libe::TextBlock invalid(libe::String(), font, 0, kWhite);
+        libe::TextBlock invalid(libe::String(), sharedFont, 0, kWhite);
     }, "pixel height");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
-        libe::TextBlock invalid(libe::String(), font, std::numeric_limits<float>::quiet_NaN(), kWhite);
+        libe::TextBlock invalid(libe::String(), sharedFont, std::numeric_limits<float>::quiet_NaN(), kWhite);
     }, "pixel height");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
-        libe::TextBlock invalid(libe::String(), font, 24, std::array<float, 4>
+        libe::TextBlock invalid(libe::String(), sharedFont, 24, std::array<float, 4>
         {
             1, 1, 1, std::numeric_limits<float>::infinity(),
         });
     }, "color");
-    Reject([&font]()
+    Reject([&font, &sharedFont]()
     {
         font.GetKerning(std::numeric_limits<uint32_t>::max(), 1);
     }, "indices");

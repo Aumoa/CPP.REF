@@ -108,7 +108,7 @@ namespace
         uint32_t numericRows = 0;
         for (uint32_t y = 0; y < 56; ++y)
         {
-            for (uint32_t x = size[0] - 41; x < size[0] - 16; ++x)
+            for (uint32_t x = size[0] - 29; x < size[0] - 16; ++x)
             {
                 const auto pixel = (static_cast<size_t>(y) * size[0] + x) * 3;
                 if (rgb[pixel] > 128 && rgb[pixel + 1] > 128 && rgb[pixel + 2] > 128)
@@ -118,7 +118,7 @@ namespace
                 }
             }
         }
-        if (numericRows < 10)
+        if (numericRows < 7)
         {
             return false;
         }

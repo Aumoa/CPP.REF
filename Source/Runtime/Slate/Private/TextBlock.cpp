@@ -29,9 +29,14 @@ namespace libe
         }
     }
 
-    TextBlock::TextBlock(String text, FontFace& font, float pixelHeight, const std::array<float, 4>& color)
-        : m_text(std::move(text)), m_pixelHeight(pixelHeight), m_color(color)
+    TextBlock::TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color)
+        : m_font(std::move(font)), m_lineHeight(0), m_ascender(0),
+          m_pixelHeight(pixelHeight), m_color(color)
     {
+        if (!m_font)
+        {
+            throw std::invalid_argument("TextBlock requires a font.");
+        }
         if (!std::isfinite(pixelHeight) || pixelHeight <= 0 || pixelHeight > 4096)
         {
             throw std::invalid_argument("Text pixel height must be in (0, 4096].");
@@ -43,20 +48,54 @@ namespace libe
                 throw std::invalid_argument("Text color must be finite.");
             }
         }
-        if (m_text.IsEmpty())
+        const auto metrics = m_font->GetMetrics();
+        m_lineHeight = std::max(metrics.LineHeight, metrics.Ascender - metrics.Descender) *
+            static_cast<double>(pixelHeight);
+        m_ascender = metrics.Ascender * static_cast<double>(pixelHeight);
+        SetText(std::move(text));
+    }
+
+    std::shared_ptr<const GlyphOutline> TextBlock::GetOutline(char32_t scalar)
+    {
+        const auto found = m_outlines.find(scalar);
+        if (found != m_outlines.end())
+        {
+            return found->second;
+        }
+        auto outline = m_font->GetOutline(scalar);
+        m_outlines.emplace(scalar, outline);
+        return outline;
+    }
+
+    double TextBlock::GetKerning(uint32_t left, uint32_t right)
+    {
+        const uint64_t key = (static_cast<uint64_t>(left) << 32) | right;
+        const auto found = m_kerning.find(key);
+        if (found != m_kerning.end())
+        {
+            return found->second;
+        }
+        const double adjustment = m_font->GetKerning(left, right) * static_cast<double>(m_pixelHeight);
+        m_kerning.emplace(key, adjustment);
+        return adjustment;
+    }
+
+    void TextBlock::SetText(String text)
+    {
+        if (text == m_text)
         {
             return;
         }
 
-        const auto metrics = font.GetMetrics();
-        const double lineHeight = std::max(metrics.LineHeight, metrics.Ascender - metrics.Descender) *
-            static_cast<double>(pixelHeight);
-        const double ascender = metrics.Ascender * static_cast<double>(pixelHeight);
+        // Commit only after successful validation/layout; failed edits preserve the display.
+        auto& glyphs = m_layoutScratch;
+        glyphs.clear();
+        glyphs.reserve(text.View().size());
         double penX = 0;
         double lineTop = 0;
         double maxWidth = 0;
         uint32_t previousGlyph = 0;
-        const auto view = m_text.View();
+        const auto view = text.View();
         for (size_t index = 0; index < view.size();)
         {
             const auto scalar = ReadScalar(view, index);
@@ -68,12 +107,12 @@ namespace libe
                 }
                 maxWidth = std::max(maxWidth, penX);
                 penX = 0;
-                lineTop += lineHeight;
+                lineTop += m_lineHeight;
                 previousGlyph = 0;
             }
             else if (scalar == U'\t')
             {
-                const double tabWidth = font.GetOutline(U' ')->AdvanceX * static_cast<double>(pixelHeight) * 4;
+                const double tabWidth = GetOutline(U' ')->AdvanceX * static_cast<double>(m_pixelHeight) * 4;
                 if (tabWidth <= 0)
                 {
                     throw std::invalid_argument("Tab layout requires a positive space advance.");
@@ -83,34 +122,39 @@ namespace libe
             }
             else
             {
-                const auto outline = font.GetOutline(scalar);
+                const auto outline = GetOutline(scalar);
                 if (previousGlyph != 0)
                 {
-                    penX += font.GetKerning(previousGlyph, outline->GlyphIndex) * static_cast<double>(pixelHeight);
+                    penX += GetKerning(previousGlyph, outline->GlyphIndex);
                 }
                 if (!outline->Curves.empty())
                 {
-                    m_glyphs.push_back(PositionedGlyph
+                    glyphs.push_back(PositionedGlyph
                     {
                         .Outline = outline,
                         .X = penX,
-                        .Baseline = lineTop + ascender,
+                        .Baseline = lineTop + m_ascender,
                     });
                 }
-                penX += outline->AdvanceX * static_cast<double>(pixelHeight);
+                penX += outline->AdvanceX * static_cast<double>(m_pixelHeight);
                 previousGlyph = outline->GlyphIndex;
             }
 
             constexpr double kMaxExtent = std::numeric_limits<int32_t>::max();
-            if (!std::isfinite(penX) || std::abs(penX) > kMaxExtent || lineTop + lineHeight > kMaxExtent)
+            if (!std::isfinite(penX) || std::abs(penX) > kMaxExtent || lineTop + m_lineHeight > kMaxExtent)
             {
                 throw std::length_error("Text layout exceeds the supported coordinate range.");
             }
             maxWidth = std::max(maxWidth, penX);
         }
+        m_text = std::move(text);
+        m_glyphs.swap(glyphs);
+        glyphs.clear();
+        m_paint.clear();
+        m_paintValid = false;
         m_size = std::array<float, 2>
         {
-            static_cast<float>(maxWidth), static_cast<float>(lineTop + lineHeight),
+            static_cast<float>(maxWidth), static_cast<float>(view.empty() ? 0 : lineTop + m_lineHeight),
         };
     }
 
@@ -124,10 +168,16 @@ namespace libe
         return m_size;
     }
 
-    std::vector<SlateColorRect> TextBlock::Paint(int32_t x, int32_t y) const
+    std::span<const SlateColorRect> TextBlock::Paint(int32_t x, int32_t y) const
     {
-        std::vector<SlateColorRect> rectangles;
-        rectangles.reserve(m_glyphs.size());
+        if (m_paintValid && x == m_paintX && y == m_paintY)
+        {
+            return m_paint;
+        }
+
+        m_paintValid = false;
+        m_paint.clear();
+        m_paint.reserve(m_glyphs.size());
         for (const auto& glyph : m_glyphs)
         {
             const double originX = x + glyph.X;
@@ -143,7 +193,7 @@ namespace libe
             {
                 continue;
             }
-            rectangles.push_back(SlateColorRect
+            m_paint.push_back(SlateColorRect
             {
                 .X = static_cast<uint32_t>(left),
                 .Y = static_cast<uint32_t>(top),
@@ -160,6 +210,9 @@ namespace libe
                 },
             });
         }
-        return rectangles;
+        m_paintX = x;
+        m_paintY = y;
+        m_paintValid = true;
+        return m_paint;
     }
 }

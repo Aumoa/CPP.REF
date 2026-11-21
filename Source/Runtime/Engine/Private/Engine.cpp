@@ -53,7 +53,7 @@ namespace libe
 #include <AbelRegular.inc>
             };
             m_uiFont = std::make_shared<FontFace>(std::as_bytes(std::span(kDiagnosticFont)));
-            m_fpsText = std::make_unique<TextBlock>(String(u"FPS: --"), *m_uiFont, 24.0f,
+            m_fpsText = std::make_unique<TextBlock>(String(u"FPS: --"), m_uiFont, 16.0f,
                 std::array<float, 4>
                 {
                     1, 1, 1, 1,
@@ -185,15 +185,7 @@ namespace libe
         ++m_presentedFrames;
         if (sampleSeconds >= 0.5)
         {
-            const auto text = String::Format(u"FPS: {:.1f}", m_presentedFrames / sampleSeconds);
-            if (text != m_fpsText->GetText())
-            {
-                m_fpsText = std::make_unique<TextBlock>(text, *m_uiFont, 24.0f,
-                    std::array<float, 4>
-                    {
-                        1, 1, 1, 1,
-                    });
-            }
+            m_fpsText->SetText(String::Format(u"FPS: {:.0f}", m_presentedFrames / sampleSeconds));
 
             m_fpsSampleStart = presentedAt;
             m_presentedFrames = 0;

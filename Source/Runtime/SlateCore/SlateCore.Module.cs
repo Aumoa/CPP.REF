@@ -11,6 +11,7 @@ public sealed class SlateCore : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.RenderCore", "libe.Font"],
+        GenerateReflection = true,
+        PublicDependencies = ["libe.CoreObject", "libe.RenderCore", "libe.Font"],
     };
 }

@@ -45,6 +45,10 @@ int main()
     {
         0.25f, 0.5f, 1.0f, 1.0f,
     });
+    const libe::Object& managedBlock = block;
+    Require(managedBlock.GetType() == libe::ColorBlock::StaticType());
+    Require(libe::Panel::StaticType()->GetBaseType() == libe::Widget::StaticType());
+    Require(libe::ColorBlock::StaticType()->GetAssembly()->GetName() == libe::String(u"libe.Slate"));
     const auto rectangle = block.Paint(4, 8);
     Require(rectangle.X == 4 && rectangle.Y == 8 && rectangle.Width == 12 && rectangle.Height == 16);
     Require(rectangle.Color[0] == 0.25f && rectangle.Color[3] == 1.0f);

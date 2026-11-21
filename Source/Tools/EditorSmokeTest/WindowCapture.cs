@@ -40,7 +40,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                     ++whitePixels;
                     rightmost = Math.Max(rightmost, x);
                     topmost = Math.Min(topmost, y);
-                    hasNumericInk |= x >= Width - 41;
+                    hasNumericInk |= x >= Width - 29;
                 }
             }
             if (hasNumericInk)
@@ -48,9 +48,9 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 ++numericRows;
             }
         }
-        // A numeric suffix is taller than the initial "--" placeholder. Require a real sample,
-        // plus the right/top margin after every resize, rather than merely any visible text.
-        if (whitePixels < 100 || numericRows < 10 || topmost < 16 || topmost > 30 ||
+        // At 16px, numeric ink is taller than the initial "--" placeholder. Check only the suffix
+        // so the preceding S cannot satisfy readiness. Also verify the right/top margin.
+        if (whitePixels < 60 || numericRows < 7 || topmost < 16 || topmost > 30 ||
             rightmost < Width - 28 || rightmost > Width - 12)
         {
             return false;

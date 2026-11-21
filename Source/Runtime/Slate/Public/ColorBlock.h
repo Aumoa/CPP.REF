@@ -4,11 +4,15 @@
 #include "Widget.h"
 #include <array>
 #include <cstdint>
+#include "ColorBlock.generated.h"
 
 namespace libe
 {
+    LIBECLASS()
     class ColorBlock final : public Widget
     {
+        LIBEGBODY()
+
     public:
         ColorBlock(uint32_t width, uint32_t height, const std::array<float, 4>& color);
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;

@@ -3,13 +3,17 @@
 #include "Widget.h"
 #include "GlyphOutline.h"
 #include "SlateDrawData.h"
+#include "GlyphWidget.generated.h"
 
 namespace libe
 {
     // One glyph, positioned by its bounding box. TextBlock uses bearings and advance
     // for baseline-relative string layout. Display size never changes the cached outline.
+    LIBECLASS()
     class GlyphWidget final : public Widget
     {
+        LIBEGBODY()
+
     public:
         GlyphWidget(std::shared_ptr<const GlyphOutline> outline, float pixelHeight,
             const std::array<float, 4>& color);
