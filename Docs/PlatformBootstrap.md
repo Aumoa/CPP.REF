@@ -98,6 +98,16 @@ Captures are saved beneath
 `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MacOSEditorCaptures/<Configuration>/`.
 This probe does not automate keyboard camera movement or measure idle CPU on macOS.
 
+Follow-up validation on 2026-11-21 covered the current black-clear/triangle/FPS scene
+on macOS arm64 with Metal API Validation: Debug/Release actual window pixels,
+resize, minimize/restore and clean close passed. NativeTextBlockLayout also passed
+in Debug/Release, and the FontFace regression test passed (five focused cases total).
+The initial Debug probe exposed a test readiness race: its first screenshot could
+precede the first half-second FPS sample and contain FPS: --. The native driver now
+polls for a numeric suffix before advancing, with a 15-second overall readiness
+limit, while the shared C# validator still checks the complete scene. No production
+entry point, renderer, timer or FPS behavior was changed to accommodate the test.
+
 On 2026-11-21, liberty-MacBookPro passed both editor configurations and actual window
 pixel checks. The regular EditorEngine target was also built in Debug/Release and its
 unmodified Debug executable was launched and captured separately. Windows D3D12 and

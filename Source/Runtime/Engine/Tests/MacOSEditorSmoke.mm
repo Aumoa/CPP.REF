@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
@@ -39,7 +40,7 @@ namespace
         return image;
     }
 
-    void Validate(NSWindow* window, NSString* directory, NSString* name)
+    bool Validate(NSWindow* window, NSString* directory, NSString* name)
     {
         NSBitmapImageRep* image = Capture(window, directory, name);
         NSView* view = window.contentView;
@@ -102,12 +103,33 @@ namespace
                 }
             }
         }
+        // A cold Debug initialization can leave the initial FPS placeholder visible at the
+        // first timer callback. Poll for numeric ink rather than treating that frame as final.
+        uint32_t numericRows = 0;
+        for (uint32_t y = 0; y < 56; ++y)
+        {
+            for (uint32_t x = size[0] - 41; x < size[0] - 16; ++x)
+            {
+                const auto pixel = (static_cast<size_t>(y) * size[0] + x) * 3;
+                if (rgb[pixel] > 128 && rgb[pixel + 1] > 128 && rgb[pixel + 2] > 128)
+                {
+                    ++numericRows;
+                    break;
+                }
+            }
+        }
+        if (numericRows < 10)
+        {
+            return false;
+        }
+
         NSMutableData* data = [NSMutableData dataWithBytes:size length:sizeof(size)];
         [data appendBytes:rgb.data() length:rgb.size()];
         NSString* rawName = [[name stringByDeletingPathExtension] stringByAppendingPathExtension:@"rgb"];
         Require([data writeToFile:[directory stringByAppendingPathComponent:rawName] atomically:YES],
             "Cannot write client pixel probe data.");
         std::printf("EDITOR_PIXELS_PASS: %.0fx%.0f %s\n", width, height, [[directory stringByAppendingPathComponent:name] UTF8String]);
+        return true;
     }
 }
 
@@ -132,33 +154,57 @@ int main(int argc, char** argv)
         __block int stage = 0;
         __block std::exception_ptr failure;
         [NSApplication sharedApplication];
+        const auto validationStart = std::chrono::steady_clock::now();
         NSTimer* timer = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer* timer)
         {
             NSWindow* window = NSApp.windows.firstObject;
             try
             {
+                Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(15),
+                    "Timed out waiting for editor window/FPS readiness.");
                 Require(window != nil, "Production editor did not open its window.");
-                switch (stage++)
+                switch (stage)
                 {
                 case 0:
-                    Validate(window, directory, @"initial.png");
+                    if (!Validate(window, directory, @"initial.png"))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [window setContentSize:NSMakeSize(480, 300)];
                     break;
                 case 1:
-                    Validate(window, directory, @"resized-small.png");
+                    if (!Validate(window, directory, @"resized-small.png"))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [window setContentSize:NSMakeSize(800, 500)];
                     break;
                 case 2:
-                    Validate(window, directory, @"resized-large.png");
+                    if (!Validate(window, directory, @"resized-large.png"))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [window miniaturize:nil];
                     break;
                 case 3:
                     Require(window.isMiniaturized, "Editor did not suspend.");
                     [window deminiaturize:nil];
+                    ++stage;
                     break;
                 case 4:
                     Require(!window.isMiniaturized, "Editor did not restore.");
-                    Validate(window, directory, @"restored.png");
+                    if (!Validate(window, directory, @"restored.png"))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [timer invalidate];
                     [window performClose:nil];
                     break;
