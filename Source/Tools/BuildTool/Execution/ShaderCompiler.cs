@@ -7,7 +7,7 @@ using BuildTool.Rules;
 namespace BuildTool.Execution;
 
 internal sealed record ShaderAction(string Module, string Source, string Binary, string Header,
-    string Dependencies, string StatePath, string Signature, NativeCommand Command);
+    string Dependencies, string StatePath, string Signature, NativeCommand Command, NativeCommand? LibraryCommand = null);
 
 internal static class ShaderCompiler
 {
@@ -17,6 +17,11 @@ internal static class ShaderCompiler
         if (modules.All(module => module.Definition.Shaders.IsEmpty))
         {
             return [];
+        }
+
+        if (project.Platform == "MacOS")
+        {
+            return await MetalShaderCompiler.PlanAsync(project, modules, configuration, objectRoot, cancellationToken);
         }
 
         var tool = FindDxc();
@@ -84,15 +89,23 @@ internal static class ShaderCompiler
         File.Delete(action.Binary);
         File.Delete(action.Dependencies);
         var diagnostics = await action.Command.RunAsync(cancellationToken);
-        await (action.Command with
+        if (action.LibraryCommand is not null)
         {
-            Arguments = action.Command.Arguments.Concat(new[]
+            diagnostics += await action.LibraryCommand.RunAsync(cancellationToken);
+        }
+        else
+        {
+            await (action.Command with
             {
-                "-MD", "-MF", Path.GetRelativePath(action.Command.WorkingDirectory, action.Dependencies).Replace('\\', '/'),
-            }).ToArray(),
-        }).RunAsync(cancellationToken);
+                Arguments = action.Command.Arguments.Concat(new[]
+                {
+                    "-MD", "-MF", Path.GetRelativePath(action.Command.WorkingDirectory, action.Dependencies).Replace('\\', '/'),
+                }).ToArray(),
+            }).RunAsync(cancellationToken);
+        }
+
         var bytes = await File.ReadAllBytesAsync(action.Binary, cancellationToken);
-        if (bytes.Length == 0 || bytes.Length % 4 != 0)
+        if (bytes.Length == 0 || (action.LibraryCommand is null && bytes.Length % 4 != 0))
         {
             throw new InvalidOperationException($"Invalid compiled shader: {action.Binary}");
         }
@@ -109,7 +122,8 @@ internal static class ShaderCompiler
         var temporary = action.Header + ".tmp";
         await File.WriteAllTextAsync(temporary, text.ToString(), cancellationToken);
         File.Move(temporary, action.Header, overwrite: true);
-        var inputs = DependencyFile.ReadDxc(await File.ReadAllTextAsync(action.Dependencies, cancellationToken))
+        var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
+        var inputs = (action.LibraryCommand is null ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
             .Select(path => Path.GetFullPath(path, action.Command.WorkingDirectory)).Append(action.Source);
         await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, [action.Binary, action.Header], cancellationToken);
         return diagnostics;

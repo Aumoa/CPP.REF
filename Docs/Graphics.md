@@ -66,7 +66,7 @@ Engine provides three RhiVertex values and scene/camera snapshots. SimpleRendere
 
 Authored HLSL lives in `Assets/Shaders/`. RenderCore.Module.cs and SlateRhiRenderer.Module.cs declare
 ShaderDefinition entries (module-relative Source, EntryPoint, Profile, Name).
-BuildTool accepts vertex/pixel Shader Model 6.0 profiles in this bootstrap and
+Windows/Linux accept vertex/pixel Shader Model 6.0 profiles in this bootstrap and
 compiles the selected modules' shaders before native translation units. Rules
 still describe data only; they do not execute DXC. Generation shows the authored
 shader once under the owning module's Shaders filter and includes the same
@@ -101,6 +101,50 @@ Debug uses `-Od`, Release `-O3`. Windows Debug embeds DXIL debug information;
 SPIR-V Debug omits DXIL container/debug flags for compatibility with the installed
 Linux DXC. The shader API has no permutations, reflection, include-directory
 configuration, compute stages or separate runtime asset packaging yet.
+
+### Metal libraries
+
+On macOS, declare a native MSL library using the same module `Shaders` list:
+
+```csharp
+Shaders =
+[
+    new("Private/Example.metal", "", "metal-library", "ExampleLibrary"),
+],
+```
+
+A library contains all authored functions, so EntryPoint must be empty. `metal-library`
+is accepted only for MacOS; the HLSL profiles remain Windows/Linux inputs. Rules can
+select different shader definitions using `BuildContext.Platform`. This does not
+translate HLSL to MSL or enable the macOS editor rendering graph.
+
+BuildTool discovers `metal`, `metallib`, and the macOS SDK through `xcrun --sdk macosx`.
+Install Xcode and its optional Metal Toolchain (`xcodebuild -downloadComponent metalToolchain`).
+A missing compiler is a build error; no runtime source-compilation fallback is used.
+The compiler uses MSL 3.0, explicit SDK selection, warnings as errors, Debug `-O0`
+with line tables, and Release `-O3`. It produces `.air` and then `.metallib`, and embeds
+library bytes as `libe::shaders::k<Name>` in `<Name>.h`, under the same ignored
+per-module output directory as other shader backends. A renderer may use the same
+embedded library to resolve both vertex and fragment functions by name.
+
+Compilation and library linking form one Shader task in the existing bounded-parallel
+shader phase, before native consumers. The signature includes compiler version,
+compiler/linker content, SDK path, commands, and include-search membership. Compiler
+`-MD` Make dependencies track included user and system files by content; failed or
+cancelled work cannot leave reusable cache state. `.air` is an intermediate, while
+`.metallib` and the embedded header are required cached outputs.
+
+`MetalShaderBuildTests` runs Debug/Release builds on a Mac host, loads the embedded
+library through Metal, resolves vertex/fragment functions, and checks no-op builds,
+include edits with preserved timestamps (including spaces and special characters
+in paths), deleted libraries/headers, and compiler failure/recovery. Run:
+
+```sh
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalShaderBuildTests
+```
+
+These tests require a Metal device but no GUI session; they do not verify drawn pixels
+or implement Metal RhiPipeline. Non-Mac hosts report the native library test as Skipped.
 
 ## Presentation and synchronization
 
