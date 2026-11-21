@@ -1,6 +1,6 @@
 # Native and Managed Bindings Plan
 
-Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). Stages 2-4 remain planned. Existing native ownership remains authoritative until its migration stages are completed. See Docs/BuildTool.md for available APIs and paths.
+Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); existing-owner migration and stages 3-4 remain planned. Existing native ownership remains authoritative until its migration stages are completed. See Docs/BuildTool.md for available APIs and paths.
 
 ## Scope and project model
 
@@ -77,7 +77,7 @@ Android/iOS implementation and detailed integration are outside the current work
 ## Implementation sequence and acceptance
 
 1. **Completed: managed project foundation and public mapping definitions**: remove GenerateBindings; derive automatic pairs; implement C# Core composition, authored/generated membership and dependency validation; expose pairs in editing solutions and integrate target-wide managed builds. Verify that tool bootstrap stays independent and regeneration is deterministic. Project generation alone does not imply a functioning runtime bridge.
-2. Object lifetime foundation: implement/test ObjectReferencer and SharedPtr/WeakPtr; migrate existing owning registries and widget trees in coherent units. Verify final release, forced/double Destroy, stale/weak handles, reentrant active-call destruction, iteration/exception unwinding, thread-affine finalization and cleanup. Existing identity and lifecycle guarantees must not silently regress.
+2. Object lifetime foundation: **native foundation implemented** with MakeShared, ObjectReferencer, SharedPtr/WeakPtr and call borrows (see ObjectLifetime.md); migrate existing owning registries and widget trees in coherent units. Verify final release, forced/double Destroy, stale/weak handles, reentrant active-call destruction, iteration/exception unwinding, thread-affine finalization and cleanup. Existing identity and lifecycle guarantees must not silently regress.
 3. Minimal desktop host and manual boundary proof: connect C# Core, Object and one value-type mapping through a selected ABI. Verify layout/conversions, wrapper identity/release, error-token cleanup, nested/reentrant calls, both original-exception round trips and shutdown. Start with synchronous calls; expand desktop validation across Windows, Linux and macOS as this path becomes available.
 4. Automatic HeaderTool bindings: add one supported class/member signature end to end, then expand properties, structures and enums incrementally with precise unsupported-input diagnostics. Validate user-declared manual mappings as well as engine mappings. Add C# inheritance/callbacks and asynchronous APIs only after their lifetime and exception protocols are specified.
 

@@ -32,6 +32,8 @@
 - Use right-handed +X right/+Y up/-Z forward, row vectors and finite forward depth [0,1]. LocalToClip = Model * View * Projection. Preserve generic Numerics scalar/dimension support; view/projection factories are restricted to 4x4 matrices. Keep affine TransformPoint distinct from homogeneous projection/division. See `Docs/Camera.md` for parameter/error contracts.
 - RhiViewport is a top-left pixel rectangle. Skip view creation for zero extents, validate bounds without unsigned overflow, and use the selected viewport for both viewport/scissor. RHI receives matrix/viewport values, without depending on Camera or RenderView. Keep Vulkan Y correction in its shader compilation path.
 
-## Accepted bindings direction (not implemented)
+## Reference ownership foundation and planned migration
 
 - Read [Native and managed bindings plan](../Bindings.md) before migrating Scene/Actor/Component ownership to ObjectReferencer and SharedPtr/WeakPtr. Existing ownership contracts above remain implemented behavior until explicitly migrated; preserve invalidation, active-call and iteration safety.
+
+- Read [Object reference lifetime](../ObjectLifetime.md) before changing ObjectReferencer, SharedPtr/WeakPtr, ObjectBorrow or callers relying on their validity. MakeShared is the sole owning entry; do not adopt stack/raw/unique-owned objects. Keep owner-thread affinity (diagnosed in Debug), immediate logical invalidation, delayed physical destruction while calls are borrowed, and control-block retention after forced destruction. SharedPtr arrow calls pin lifetime for the full expression; Get/operator* return borrowed views. Existing Scene/Actor/Widget unique ownership remains independent until explicitly migrated. C# wrapper retention/finalizer release queues are future work.

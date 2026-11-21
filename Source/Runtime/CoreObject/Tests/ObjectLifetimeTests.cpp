@@ -1,0 +1,360 @@
+#include "WeakPtr.h"
+#include <cstdlib>
+#include <exception>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+
+namespace
+{
+    void Require(bool condition, const char* message)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    template<class Action>
+    void RequireInvalidAccess(Action&& action)
+    {
+        try
+        {
+            action();
+        }
+        catch (const std::runtime_error&)
+        {
+            return;
+        }
+
+        throw std::runtime_error("Expected invalid object access to throw.");
+    }
+
+    class Value : public libe::Object
+    {
+    public:
+        explicit Value(int& destroyed) noexcept
+            : m_destroyed(destroyed)
+        {
+        }
+
+        ~Value() noexcept override
+        {
+            ++m_destroyed;
+        }
+
+        int Read() const noexcept
+        {
+            return 42;
+        }
+
+        void DestroyInCall(bool& continued, int& destroyed)
+        {
+            Require(Destroy(), "First self-destruction must invalidate.");
+            Require(!Destroy(), "Repeated destruction during a borrow is harmless.");
+            Require(destroyed == 0, "An active call must pin physical lifetime.");
+            continued = Read() == 42;
+        }
+
+        void ReleaseInCall(libe::SharedPtr<Value>& owner, int& destroyed)
+        {
+            owner.Reset();
+            Require(destroyed == 0, "Last strong release must preserve an active call.");
+            Require(Read() == 42, "Call must remain usable after last release.");
+        }
+
+        void DestroyAndThrow()
+        {
+            Destroy();
+            throw std::logic_error("user callback");
+        }
+
+    private:
+        int& m_destroyed;
+    };
+
+    class Side
+    {
+    public:
+        virtual ~Side() = default;
+        int Padding = 9;
+    };
+
+    class Derived final : public Side, public virtual Value
+    {
+    public:
+        explicit Derived(int& destroyed) noexcept
+            : Value(destroyed)
+        {
+        }
+    };
+
+    class SelfWeak final : public libe::Object
+    {
+    public:
+        explicit SelfWeak(int& destroyed) noexcept
+            : m_destroyed(destroyed)
+        {
+        }
+
+        ~SelfWeak() noexcept override
+        {
+            Require(Weak.IsExpired(), "Destruction must invalidate before derived cleanup.");
+            Require(!Weak.Lock(), "A destructor must not resurrect its object.");
+            ++m_destroyed;
+        }
+
+        libe::WeakPtr<SelfWeak> Weak;
+
+    private:
+        int& m_destroyed;
+    };
+
+    class BorrowHolder final : public Value
+    {
+    public:
+        explicit BorrowHolder(int& destroyed) noexcept
+            : Value(destroyed)
+        {
+        }
+
+        std::optional<libe::ObjectBorrow<Value>> Call;
+    };
+
+    class Throwing final : public Value
+    {
+    public:
+        explicit Throwing(int& destroyed)
+            : Value(destroyed)
+        {
+            throw std::logic_error("construction failed");
+        }
+    };
+
+    void CheckOwnership()
+    {
+        static_assert(!std::is_constructible_v<libe::SharedPtr<Value>, Value*>);
+        static_assert(!std::is_copy_constructible_v<libe::ObjectBorrow<Value>>);
+        int destroyed = 0;
+        libe::WeakPtr<Value> weak;
+        {
+            auto first = libe::MakeShared<Value>(destroyed);
+            Require(first.GetStrongCount() == 1, "Initial strong count.");
+            Require(first->GetReferencer() != nullptr, "Object must know its control block.");
+            weak = first;
+            Require(first->GetReferencer()->GetWeakCount() == 1, "Weak handles do not add strong ownership.");
+            {
+                auto copy = first;
+                auto locked = weak.Lock();
+                Require(first.GetStrongCount() == 3, "Copy and Lock retain strong ownership.");
+                auto moved = std::move(copy);
+                Require(!copy && moved.Get() == first.Get(), "Move transfers ownership.");
+                first = first;
+                first = std::move(first);
+                Require(first.GetStrongCount() == 3, "Self-assignment preserves ownership.");
+                copy = moved;
+                copy.Reset();
+            }
+            Require(first.GetStrongCount() == 1 && destroyed == 0, "Intermediate releases preserve object.");
+        }
+        Require(destroyed == 1 && weak.IsExpired() && !weak.Lock(), "Last release destroys exactly once.");
+        auto copiedWeak = weak;
+        auto movedWeak = std::move(copiedWeak);
+        Require(copiedWeak.IsExpired() && movedWeak.IsExpired(), "Expired weak copies and moves remain expired.");
+        weak = weak;
+        weak = std::move(weak);
+        movedWeak.Reset();
+        weak.Reset();
+
+        libe::SharedPtr<Value> empty;
+        Require(empty == nullptr && empty.Get() == nullptr && empty.GetStrongCount() == 0, "Empty pointer state.");
+        Require(!empty.Destroy(), "Destroying an empty pointer is harmless.");
+        RequireInvalidAccess([&empty]()
+        {
+            empty->Read();
+        });
+    }
+
+    void CheckForcedDestructionAndConversion()
+    {
+        int destroyed = 0;
+        auto derived = libe::MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Value> base = derived;
+        libe::SharedPtr<const Value> readOnly = base;
+        libe::WeakPtr<Derived> weakDerived = derived;
+        libe::WeakPtr<Value> weakBase = weakDerived;
+        libe::WeakPtr<const Value> weakConst = std::move(weakBase);
+        Require(base.Get() == static_cast<Value*>(derived.Get()), "Multiple/virtual inheritance pointer adjustment.");
+        Require(readOnly->Read() == 42 && weakConst.Lock()->Read() == 42, "Const views and converted weak locks.");
+        Require(libe::Object::Destroy(derived), "First forced destruction succeeds.");
+        Require(destroyed == 1 && !base && !readOnly && weakDerived.IsExpired(), "All views invalidate immediately.");
+        Require(!base.Destroy() && !weakConst.Lock(), "Repeated Destroy and weak resurrection fail harmlessly.");
+        RequireInvalidAccess([&base]()
+        {
+            base->Read();
+        });
+        RequireInvalidAccess([&base]()
+        {
+            (void)*base;
+        });
+        RequireInvalidAccess([&base]()
+        {
+            auto borrow = base.Borrow();
+        });
+        // Converting an expired virtual-base view must never inspect freed memory.
+        libe::SharedPtr<Value> expiredBase = derived;
+        libe::SharedPtr<const Value> expiredMove = std::move(derived);
+        libe::WeakPtr<Value> expiredWeak = weakDerived;
+        libe::WeakPtr<const Value> expiredWeakMove = std::move(weakDerived);
+        Require(!expiredBase && !expiredMove && !expiredWeak.Lock() && !expiredWeakMove.Lock(), "Expired conversions.");
+        Require(base.GetStrongCount() == 4, "Invalid strong handles retain their control block until released.");
+    }
+
+    void CheckBorrows()
+    {
+        int destroyed = 0;
+        bool continued = false;
+        auto object = libe::MakeShared<Value>(destroyed);
+        libe::WeakPtr<Value> weak = object;
+        object->DestroyInCall(continued, destroyed);
+        Require(continued && destroyed == 1 && weak.IsExpired(), "Arrow proxy pins a self-destroying call.");
+
+        destroyed = 0;
+        object = libe::MakeShared<Value>(destroyed);
+        object->ReleaseInCall(object, destroyed);
+        Require(!object && destroyed == 1, "Arrow proxy survives resetting the calling strong handle.");
+
+        destroyed = 0;
+        object = libe::MakeShared<Value>(destroyed);
+        {
+            auto first = object.Borrow();
+            auto second = object.Borrow();
+            auto moved = std::move(first);
+            Require(object.Destroy() && destroyed == 0, "All nested borrows delay destruction.");
+            object.Reset();
+            Require(second->Read() == 42 && moved->Read() == 42, "Existing borrows may finish after invalidation.");
+        }
+        Require(destroyed == 1, "Final borrow releases physical object and control block.");
+
+        destroyed = 0;
+        object = libe::MakeShared<Value>(destroyed);
+        try
+        {
+            object->DestroyAndThrow();
+            throw std::runtime_error("Expected a user exception.");
+        }
+        catch (const std::logic_error&)
+        {
+        }
+        Require(destroyed == 1 && !object, "Exception unwinding releases call borrow.");
+    }
+
+    void CheckReentrantBorrowAssignment()
+    {
+        int holderDestroyed = 0;
+        int valueDestroyed = 0;
+        {
+            auto holder = libe::MakeShared<BorrowHolder>(holderDestroyed);
+            libe::SharedPtr<Value> base = holder;
+            auto value = libe::MakeShared<Value>(valueDestroyed);
+            holder->Call.emplace(value.Borrow());
+            auto& incoming = *holder->Call;
+            auto outgoing = base.Borrow();
+            holder.Destroy();
+            holder.Reset();
+            base.Reset();
+            value.Destroy();
+            value.Reset();
+            Require(holderDestroyed == 0 && valueDestroyed == 0, "Both objects are pinned by borrows.");
+            outgoing = std::move(incoming);
+            Require(holderDestroyed == 1 && valueDestroyed == 0, "Move assignment detaches its source before cleanup.");
+            Require(outgoing->Read() == 42, "The incoming physical lifetime pin survives source-owner destruction.");
+        }
+        Require(valueDestroyed == 1, "Moved borrow releases exactly once.");
+    }
+
+    void CheckConstructionAndCleanup()
+    {
+        int destroyed = 0;
+        {
+            auto selfWeak = libe::MakeShared<SelfWeak>(destroyed);
+            selfWeak->Weak = selfWeak;
+        }
+        Require(destroyed == 1, "Releasing a self-weak member must not reclaim an executing control block.");
+        try
+        {
+            auto throwing = libe::MakeShared<Throwing>(destroyed);
+            throw std::runtime_error("Expected construction failure.");
+        }
+        catch (const std::logic_error&)
+        {
+        }
+        Require(destroyed == 2, "Failed construction unwinds the base once.");
+
+        Value detached(destroyed);
+        Require(detached.GetReferencer() == nullptr, "Legacy stack ownership remains independent.");
+        try
+        {
+            detached.Destroy();
+            throw std::runtime_error("Legacy objects must not be reference-destroyed.");
+        }
+        catch (const std::logic_error&)
+        {
+        }
+    }
+}
+
+int main(int argc, char** argv)
+{
+    if (argc > 1)
+    {
+        std::set_terminate([]()
+        {
+            std::_Exit(91);
+        });
+        int destroyed = 0;
+        auto object = libe::MakeShared<Value>(destroyed);
+        libe::WeakPtr<Value> weak = object;
+        const std::string_view mode(argv[1]);
+        std::thread worker([&]()
+        {
+            // MSVC keeps terminate handlers per thread.
+            std::set_terminate([]()
+            {
+                std::_Exit(91);
+            });
+            if (mode == "--foreign-release")
+            {
+                object.Reset();
+            }
+            else if (mode == "--foreign-lock")
+            {
+                (void)weak.Lock();
+            }
+            else
+            {
+                (void)object.IsValid();
+            }
+        });
+        worker.join();
+        return 1;
+    }
+
+    try
+    {
+        CheckOwnership();
+        CheckForcedDestructionAndConversion();
+        CheckBorrows();
+        CheckReentrantBorrowAssignment();
+        CheckConstructionAndCleanup();
+        std::cout << "Object reference lifetime checks passed.\n";
+    }
+    catch (const std::exception& exception)
+    {
+        std::cerr << exception.what() << '\n';
+        return 1;
+    }
+}

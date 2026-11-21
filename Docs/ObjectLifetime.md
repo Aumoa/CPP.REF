@@ -1,0 +1,81 @@
+# Object Reference Lifetime
+
+## Available behavior
+
+CoreObject provides owner-thread reference ownership for native objects created with `MakeShared<T>(arguments...)`. The factory constructs T completely, allocates a separate ObjectReferencer, attaches it to Object and returns one strong SharedPtr<T>. Failed constructors/allocation unwind normally. Object remains noncopyable/nonmovable; its protected noexcept constructor performs no allocation. Constructors cannot obtain a shared handle to themselves: attachment occurs after construction.
+
+```cpp
+#include "WeakPtr.h"
+
+auto object = libe::MakeShared<MyObject>(arguments);
+libe::SharedPtr<libe::Object> base = object;
+libe::WeakPtr<MyObject> weak = object;
+if (auto retained = weak.Lock())
+{
+    retained->Update();
+}
+
+libe::Object::Destroy(object);
+// object.Get() is now nullptr; object->Update() throws std::runtime_error.
+```
+
+SharedPtr copies retain a strong reference; moves transfer it. Reset/destruction releases once. The last strong release immediately invalidates the object and destroys it when no call borrows remain. WeakPtr retains only the control block; Lock returns another strong handle only while the object is logically alive. Expired handles cannot resurrect it. Empty/invalid strong handles convert to false; Get returns nullptr. Destroy on empty/already-invalid handles returns false.
+
+`Object::Destroy(shared)`, `shared.Destroy()` or a live object's `Destroy()` invalidate all views regardless of strong count. Invalid strong handles still retain their control block until reset/destruction; they can be copied or moved safely. GetStrongCount includes these handles and counts neither weak handles nor call borrows. The ObjectReferencer remains alive until the physical object, all strong/weak handles and all borrows are gone. GetReferencer returns a borrowed, read-only control-block pointer, valid only while the caller retains its lifetime. There is no global object registry.
+
+Converting handles support public pointer-convertible base/const views, including multiple and virtual inheritance. The handles retain both the shared control block and an adjusted typed pointer. Conversion checks liveness before adjusting virtual bases, and no checked access relies on the cached pointer alone. Raw-pointer adoption, independent ownership groups and aliasing constructors are deliberately absent.
+
+## Calls, invalidation and reentrancy
+
+SharedPtr::operator-> returns a move-only ObjectBorrow proxy. C++ keeps that proxy until the full expression ends, so a method call remains physically valid if it destroys itself or resets the calling SharedPtr. Logical invalidation is immediate: other SharedPtr access fails and WeakPtr::Lock returns empty even while the active call is completing. Checked arrow, dereference and Borrow on an empty/destroyed handle throw std::runtime_error.
+
+For several statements or a native/managed boundary call, retain an explicit borrow:
+
+```cpp
+auto call = object.Borrow();
+call->Begin();
+call->Finish();
+```
+
+Existing borrows may finish after invalidation. Physical destruction runs when the last borrow ends, including exception unwinding. Borrow moves transfer the pin; copies are forbidden. A moved-from borrow rejects access. Get returns an unpinned raw pointer and operator* returns an unpinned reference: never retain them across Destroy, owner release or reentrant work. For example, `(*object).Update()` does not provide the automatic call pin of `object->Update()`.
+
+The control block marks invalidity before invoking any destructor and pins itself through complete derived/base/member cleanup. A weak self-reference released by member destruction cannot reclaim a still-executing control block. Strong reference cycles are not collected; prefer weak back-references.
+
+## Thread and existing-owner boundaries
+
+All handle operations, dereferences, destruction and final releases involving a nonempty control block must occur on its creation thread. Debug builds (without NDEBUG) diagnose violations by terminating, including in noexcept handle destructors. Release builds omit this diagnostic; thread affinity remains a required precondition and wrong-thread access has no safety guarantee. Counters are intentionally non-atomic. This catches incorrect use rather than implying synchronized access. Moving a handle does not transfer thread ownership. Empty handles have no owner thread. The owner thread must outlive its nonempty handles and borrows. No background/finalizer release API is exposed yet.
+
+Stack Objects, ordinary unique_ptr Objects and the existing Scene/Actor/Component/Panel/Widget registries remain on their current ownership paths. Their GetReferencer returns nullptr and member Destroy rejects them with std::logic_error. Do not wrap/adopt them or manually delete a MakeShared-owned object. Shared objects are exclusively destroyed through reference release/Destroy; raw external deletion cannot honor in-progress calls. Object's destructor invalidates a surviving block defensively, but this is not an external-deletion ownership API.
+
+This is the native foundation only. Registry/tree migration, native child/parent retention semantics, C# wrapper retention and identity, owner-thread release queues/shutdown drains for CLR finalizers, host initialization and interop exceptions remain separate work. The existing C# Object root does not yet call these APIs. Until the release queue exists, no CLR finalizer may directly release native handles from another thread.
+
+## Validation
+
+`dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~ObjectLifetimeTests` builds and runs CoreObject/Tests/ObjectLifetimeTests.cpp through BuildTool in Debug and Release. It exercises reference counts, copy/move/self-assignment, last release, forced/repeated Destroy, stale access, weak expiration, const/multiple/virtual-base conversion before and after destruction, self-weak cleanup, failed construction, nested/moved borrows, self-destruction, release of the calling handle, exception unwinding and Debug owner-thread violations in isolated child processes. Release still runs every lifetime/invalid-access check; it does not intentionally violate the thread-affinity precondition. Tests, binaries and fixtures stay beneath Artifacts.
+
+The native lifetime probe also passes GCC 14 AddressSanitizer, UndefinedBehaviorSanitizer and leak detection on WSL Linux, with the control block, object implementation and test translation units instrumented. This complements the production MSVC/Clang Debug/Release builds.
+
+## Access cost and optimization
+
+The normal IsAlive/AddBorrow/ReleaseBorrow paths are inline. Releasing a borrow on a live object only decrements its count; the last borrow of an invalidated object enters an out-of-line FinishBorrow path for destruction/control-block reclamation. Destroyed-access exception creation also stays out of line. Empty/destroyed-access checks, overflow checks and call lifetime pins remain active in Release. SharedPtr arrow constructs its proxy directly; a dying proxy releases its pin without routing through move-assignment's Reset bookkeeping. Debug retains ordinary callable helpers for debugging, rather than forcing inlining globally.
+
+A Windows x64 MSVC 14.52 diagnostic probe used the production /Od /MDd and /O2 /MD options, without LTO: a tiny non-inlined method in a separate translation unit, 2,000,000 dependent calls per sample, seven rotated-order samples, median time and matching checksums. No allocation occurs in the timed normal path. The measurements cover hot data, not scattered objects or complete frame workloads. The one-off source, assembly listings and raw samples are ignored beneath Artifacts/Benchmarks/ObjectArrow/.
+
+| Path | Debug before | Debug after | Release before | Release after |
+| --- | ---: | ---: | ---: | ---: |
+| Raw pointer, validated before loop | 0.88 ns | 0.88 ns | 0.88 ns | 0.88 ns |
+| Checked Get on every call (no call pin) | 8.37 ns | 7.25 ns | 1.06 ns | 0.88 ns |
+| SharedPtr arrow with a call pin | 25.08 ns | 22.22 ns | 2.74 ns | 1.36 ns |
+| One Borrow around the loop, borrow arrow per call | 6.59 ns | 6.36 ns | 1.06 ns | 0.88 ns |
+
+The raw/Get/batched-borrow cases have different lifetime contracts. A batch borrow permits an already-started operation to finish after logical invalidation, while a fresh shared arrow checks liveness for every new call. Do not replace one with another without reviewing callback/invalidation behavior.
+
+Illustrative game-code estimates, using the measured post-change arrow-minus-raw difference (about 21.34 ns Debug and 0.48 ns Release):
+
+| Assumed accesses in one frame | Debug added time | Release added time |
+| --- | ---: | ---: |
+| 1,000 Actors x 10 accesses = 10,000 | 0.21 ms | 0.005 ms |
+| 10,000 Actors x 20 accesses = 200,000 | 4.27 ms | 0.096 ms |
+| Dense getter loop with 1,000,000 accesses | 21.34 ms | 0.48 ms |
+
+These are arithmetic projections, not measured engine frequencies or FPS. Current Scene/Actor/Widget registries have not migrated to SharedPtr. Calls such as actor->Tick(deltaTime), movement updates reading owner state, AI target queries or widget property access illustrate possible consumers. A method doing 100 ns of useful work would add roughly 0.5% for the measured Release proxy overhead; a 1 us method about 0.05%, assuming the same access conditions. Actual math, animation, physics, allocation and memory/cache behavior require their own measurements. Avoid weakening normal object lifetime to save sub-nanosecond costs by default; use explicit operation-level borrows or data-oriented value loops when a measured dense loop warrants it. Debug bulk getter loops can still be expensive.

@@ -11,4 +11,4 @@
 
 ## Bindings foundation and future runtime direction
 
-- Read [Native and managed bindings plan](../Bindings.md) before implementing binding generation, manual type mappings, object control blocks or interop exceptions. It defines C# Core, public engine/user mappings, forced destruction and original-exception round trips. Managed projects and public mapping declarations are implemented; object lifetime, hosting, exceptions and automatic wrappers remain future contracts.
+- Read [Native and managed bindings plan](../Bindings.md) before implementing binding generation, manual type mappings, object control blocks or interop exceptions. It defines C# Core, public engine/user mappings, forced destruction and original-exception round trips. Managed projects and public mapping declarations are implemented; the opt-in native object lifetime foundation is implemented (see [Object reference lifetime](../ObjectLifetime.md)), while ownership migration, managed retention, hosting, exceptions and automatic wrappers remain future contracts.

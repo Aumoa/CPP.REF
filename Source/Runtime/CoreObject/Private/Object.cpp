@@ -1,4 +1,6 @@
 #include "Object.h"
+#include "ObjectReferencer.h"
+#include <stdexcept>
 
 namespace libe::reflection
 {
@@ -9,7 +11,28 @@ namespace libe
 {
     Object::Object() noexcept = default;
 
-    Object::~Object() noexcept = default;
+    Object::~Object() noexcept
+    {
+        if (m_referencer != nullptr)
+        {
+            m_referencer->ObjectDestroyed();
+        }
+    }
+
+    const ObjectReferencer* Object::GetReferencer() const noexcept
+    {
+        return m_referencer;
+    }
+
+    bool Object::Destroy()
+    {
+        if (m_referencer == nullptr)
+        {
+            throw std::logic_error("Reference destruction requires a MakeShared-created Object.");
+        }
+
+        return m_referencer->Destroy();
+    }
 
     const Type* Object::StaticType() noexcept
     {
