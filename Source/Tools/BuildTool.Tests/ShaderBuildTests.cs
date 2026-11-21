@@ -39,11 +39,25 @@ public sealed class ShaderBuildTests
         var shader = Path.Combine(directory, "Shader.hlsl");
         var include = Path.Combine(directory, "Constants Shared.hlsli");
         File.WriteAllText(include, "#define OFFSET 0.0\n");
+        var commonDirectory = Path.Combine(fixture.Root, "Assets", "Shaders");
+        Directory.CreateDirectory(commonDirectory);
+        var commonInclude = Path.Combine(commonDirectory, "Backend Shared.hlsli");
+        var commonSource = $$"""
+            #if LIBE_SHADER_D3D12 != {{(OperatingSystem.IsWindows() ? 1 : 0)}}
+            #error Incorrect D3D12 backend definition.
+            #endif
+            #if LIBE_SHADER_VULKAN != {{(OperatingSystem.IsLinux() ? 1 : 0)}}
+            #error Incorrect Vulkan backend definition.
+            #endif
+            #define SHARED_OFFSET 0.0
+            """;
+        File.WriteAllText(commonInclude, commonSource);
         const string validShader = """
             #include "Constants Shared.hlsli"
+            #include "Backend Shared.hlsli"
             float4 VertexMain(float3 position : POSITION) : SV_Position
             {
-                return float4(position.x + OFFSET, position.yz, 1.0);
+                return float4(position.x + OFFSET + SHARED_OFFSET, position.yz, 1.0);
             }
             """;
         File.WriteAllText(shader, validShader);
@@ -75,6 +89,19 @@ public sealed class ShaderBuildTests
         var timestamp = File.GetLastWriteTimeUtc(include);
         File.WriteAllText(include, "#define OFFSET 0.125\n");
         File.SetLastWriteTimeUtc(include, timestamp);
+        await Build(true);
+        await Build(false);
+        // Common include content participates even when its timestamp is preserved.
+        var commonTimestamp = File.GetLastWriteTimeUtc(commonInclude);
+        File.WriteAllText(commonInclude, commonSource.Replace("SHARED_OFFSET 0.0", "SHARED_OFFSET 0.25"));
+        File.SetLastWriteTimeUtc(commonInclude, commonTimestamp);
+        await Build(true);
+        await Build(false);
+        // The shader-local directory is searched before the common root.
+        var shadowInclude = Path.Combine(directory, "Backend Shared.hlsli");
+        File.WriteAllText(shadowInclude, commonSource);
+        await Build(true);
+        File.Delete(shadowInclude);
         await Build(true);
         await Build(false);
         var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", platform, "x64", "Debug", "test.Entry", "Shaders");

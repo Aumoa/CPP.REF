@@ -1,3 +1,5 @@
+#include "ShaderPlatform.hlsli"
+
 struct DrawConstants
 {
     float4 Bounds;
@@ -5,11 +7,7 @@ struct DrawConstants
     float4 UvBounds;
 };
 
-#ifdef __spirv__
-[[vk::push_constant]] ConstantBuffer<DrawConstants> Draw;
-#else
-ConstantBuffer<DrawConstants> Draw : register(b0);
-#endif
+LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
 
 struct VertexOutput
 {
@@ -35,39 +33,25 @@ VertexOutput VertexMain(uint vertexId : SV_VertexID)
 }
 
 // The texture stores curve coordinates and band ranges, never glyph coverage or SDF pixels.
-#ifdef __spirv__
-[[vk::binding(0, 0)]] Texture2D<float4> CurveData;
-#else
-Texture2D<float4> CurveData : register(t0);
-#endif
+LIBE_BINDING(0, 0) Texture2D<float4> CurveData : register(t0);
 
 float4 LoadData(uint index, uint width)
 {
     return CurveData.Load(int3(index % width, index / width, 0));
 }
 
-float CrossingX(float2 start, float2 control, float2 end, float y)
+// CPU-prepared texels: X polynomial a,b,c and normalized Y control k;
+// followed by minY,maxY,1/(maxY-minY),original winding direction.
+float CrossingX(float4 polynomial, float4 range, float y)
 {
-    float a = start.y - 2 * control.y + end.y;
-    float b = 2 * (control.y - start.y);
-    float c = start.y - y;
-    float t;
-    if (abs(a) < 0.0000001)
-    {
-        t = (y - start.y) / (end.y - start.y);
-    }
-    else
-    {
-        float root = sqrt(max(0, b * b - 4 * a * c));
-        float q = -0.5 * (b + (b >= 0 ? root : -root));
-        t = q / a;
-        if (t < 0 || t > 1)
-        {
-            t = c / q;
-        }
-    }
-    t = saturate(t);
-    return lerp(lerp(start.x, control.x, t), lerp(control.x, end.x, t), t);
+    float u = saturate((y - range.x) * range.z);
+    float k = polynomial.w;
+    // u = 2*k*t + (1-2*k)*t*t. Rationalizing the positive root also
+    // covers straight lines (k=0.5), with no quadratic/linear or root-selection branch.
+    float denominator = k + sqrt(max(0.0, k * k + (1.0 - 2.0 * k) * u));
+    // k=u=0 is the stationary start endpoint: its correct parameter is t=0.
+    float t = saturate(u / max(denominator, 1.0e-20));
+    return (polynomial.x * t + polynomial.y) * t + polynomial.z;
 }
 
 // Integrate filled horizontal intervals exactly. Unlike point samples, a stroke narrower
@@ -90,15 +74,14 @@ float ScanlineCoverage(float y, float left, float right, float4 header, uint wid
         [loop]
         for (uint curve = 0; curve < (uint)range.y; ++curve)
         {
-            float4 first = LoadData((uint)range.x + curve * 2, width);
-            float2 end = LoadData((uint)range.x + curve * 2 + 1, width).xy;
-            float2 start = first.xy;
-            if (y >= min(start.y, end.y) && y < max(start.y, end.y))
+            float4 polynomial = LoadData((uint)range.x + curve * 2, width);
+            float4 curveRange = LoadData((uint)range.x + curve * 2 + 1, width);
+            if (y >= curveRange.x && y < curveRange.y)
             {
-                float x = CrossingX(start, first.zw, end, y);
+                float x = CrossingX(polynomial, curveRange, y);
                 if (x > cursor)
                 {
-                    winding += end.y > start.y ? 1 : -1;
+                    winding += (int)curveRange.w;
                     next = min(next, x);
                 }
             }

@@ -1,14 +1,12 @@
+#include "ShaderPlatform.hlsli"
+
 // Row-vector convention matches Numerics. Both APIs receive the same 64 bytes.
 struct DrawConstants
 {
     row_major float4x4 LocalToClip;
 };
 
-#ifdef __spirv__
-[[vk::push_constant]] ConstantBuffer<DrawConstants> Draw;
-#else
-ConstantBuffer<DrawConstants> Draw : register(b0);
-#endif
+LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
 
 struct VertexInput
 {

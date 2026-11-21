@@ -1,3 +1,5 @@
+#include "ShaderPlatform.hlsli"
+
 struct DrawConstants
 {
     float4 Bounds;
@@ -5,11 +7,7 @@ struct DrawConstants
     float4 UvBounds;
 };
 
-#ifdef __spirv__
-[[vk::push_constant]] ConstantBuffer<DrawConstants> Draw;
-#else
-ConstantBuffer<DrawConstants> Draw : register(b0);
-#endif
+LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
 
 struct VertexOutput
 {
@@ -34,13 +32,8 @@ VertexOutput VertexMain(uint vertexId : SV_VertexID)
     return output;
 }
 
-#ifdef __spirv__
-[[vk::binding(0, 0)]] Texture2D ImageTexture;
-[[vk::binding(1, 0)]] SamplerState ImageSampler;
-#else
-Texture2D ImageTexture : register(t0);
-SamplerState ImageSampler : register(s0);
-#endif
+LIBE_BINDING(0, 0) Texture2D ImageTexture : register(t0);
+LIBE_BINDING(1, 0) SamplerState ImageSampler : register(s0);
 
 float4 PixelMain(VertexOutput input) : SV_Target0
 {

@@ -38,28 +38,15 @@ float4 LoadData(uint index, uint width, texture2d<float, access::read> curves)
     return curves.read(uint2(index % width, index / width));
 }
 
-float CrossingX(float2 start, float2 control, float2 end, float y)
+// Shared CPU data: X polynomial a,b,c, normalized Y control k; Y range/inverse/direction.
+float CrossingX(float4 polynomial, float4 range, float y)
 {
-    const float a = start.y - 2 * control.y + end.y;
-    const float b = 2 * (control.y - start.y);
-    const float c = start.y - y;
-    float t;
-    if (abs(a) < 0.0000001)
-    {
-        t = (y - start.y) / (end.y - start.y);
-    }
-    else
-    {
-        const float root = sqrt(max(0.0f, b * b - 4 * a * c));
-        const float q = -0.5 * (b + (b >= 0 ? root : -root));
-        t = q / a;
-        if (t < 0 || t > 1)
-        {
-            t = c / q;
-        }
-    }
-    t = saturate(t);
-    return mix(mix(start.x, control.x, t), mix(control.x, end.x, t), t);
+    const float u = saturate((y - range.x) * range.z);
+    const float k = polynomial.w;
+    const float denominator = k + sqrt(max(0.0f, k * k + (1.0f - 2.0f * k) * u));
+    // The stationary start endpoint k=u=0 has t=0.
+    const float t = saturate(u / max(denominator, 1.0e-20f));
+    return (polynomial.x * t + polynomial.y) * t + polynomial.z;
 }
 
 float ScanlineCoverage(float y, float left, float right, float4 header, uint width,
@@ -80,15 +67,14 @@ float ScanlineCoverage(float y, float left, float right, float4 header, uint wid
         int winding = 0;
         for (uint curve = 0; curve < uint(range.y); ++curve)
         {
-            const float4 first = LoadData(uint(range.x) + curve * 2, width, curves);
-            const float2 end = LoadData(uint(range.x) + curve * 2 + 1, width, curves).xy;
-            const float2 start = first.xy;
-            if (y >= min(start.y, end.y) && y < max(start.y, end.y))
+            const float4 polynomial = LoadData(uint(range.x) + curve * 2, width, curves);
+            const float4 curveRange = LoadData(uint(range.x) + curve * 2 + 1, width, curves);
+            if (y >= curveRange.x && y < curveRange.y)
             {
-                const float x = CrossingX(start, first.zw, end, y);
+                const float x = CrossingX(polynomial, curveRange, y);
                 if (x > cursor)
                 {
-                    winding += end.y > start.y ? 1 : -1;
+                    winding += int(curveRange.w);
                     next = min(next, x);
                 }
             }
