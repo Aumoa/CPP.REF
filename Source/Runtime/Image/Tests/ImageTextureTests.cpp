@@ -137,6 +137,24 @@ int main()
                 .Pixels = std::span<const std::byte>(),
             });
         });
+        libe::RhiTexture srgb;
+        srgb.Initialize(device, libe::RhiTextureDesc
+        {
+            .Width = 3,
+            .Height = 2,
+            .Pixels = std::as_bytes(std::span(expected)),
+            .Format = libe::RhiTextureFormat::Rgba8Srgb,
+        });
+        srgb.Update(libe::RhiTextureRegion
+        {
+            .X = 0,
+            .Y = 0,
+            .Width = 3,
+            .Height = 2,
+            .Pixels = std::as_bytes(std::span(expected)),
+        });
+        Require(srgb.IsInitialized());
+
         // Numeric outline data must preserve signed/out-of-range float values, with a 16-byte texel.
         const std::array<float, 8> curveData
         {

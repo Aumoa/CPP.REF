@@ -20,6 +20,10 @@ namespace libe
                 throw std::invalid_argument("Glyph color must be finite.");
             }
         }
+        if (m_outline->PixelHeight != 0 && pixelHeight != static_cast<float>(m_outline->PixelHeight))
+        {
+            throw std::invalid_argument("Hinted outlines must be drawn at their requested pixel height.");
+        }
         const auto& bounds = m_outline->Bounds;
         for (const float value : bounds)
         {
@@ -28,8 +32,11 @@ namespace libe
                 throw std::invalid_argument("Glyph bounds must be finite.");
             }
         }
-        const float width = std::ceil((bounds[2] - bounds[0]) * pixelHeight);
-        const float height = std::ceil((bounds[3] - bounds[1]) * pixelHeight);
+        // Preserve the outline's phase relative to the pixel grid, especially after grid fitting.
+        const float left = std::floor(bounds[0] * pixelHeight);
+        const float top = std::floor(bounds[1] * pixelHeight);
+        const float width = std::ceil(bounds[2] * pixelHeight) - left;
+        const float height = std::ceil(bounds[3] * pixelHeight) - top;
         if (width < 0 || height < 0 || width > 65534 || height > 65534)
         {
             throw std::invalid_argument("Glyph bounds exceed the supported range.");
@@ -41,8 +48,8 @@ namespace libe
         }
         m_sourceBounds = std::array<float, 4>
         {
-            bounds[0] - 1 / pixelHeight, bounds[1] - 1 / pixelHeight,
-            bounds[0] + (width + 1) / pixelHeight, bounds[1] + (height + 1) / pixelHeight,
+            (left - 1) / pixelHeight, (top - 1) / pixelHeight,
+            (left + width + 1) / pixelHeight, (top + height + 1) / pixelHeight,
         };
     }
 

@@ -45,7 +45,7 @@ namespace libe
         std::vector<std::byte> Bytes;
         FT_Library Library = nullptr;
         FT_Face Face = nullptr;
-        std::unordered_map<uint32_t, std::shared_ptr<const GlyphOutline>> Outlines;
+        std::unordered_map<uint64_t, std::shared_ptr<const GlyphOutline>> Outlines;
 
         ~State() noexcept
         {
@@ -111,6 +111,37 @@ namespace libe
         }
         auto outline = BuildGlyphOutline(face, index);
         m_state->Outlines.emplace(index, outline);
+        return outline;
+    }
+
+    std::shared_ptr<const GlyphOutline> FontFace::GetHintedOutline(char32_t codePoint, uint32_t pixelHeight)
+    {
+        if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff) ||
+            pixelHeight == 0 || pixelHeight > 4096)
+        {
+            throw std::invalid_argument("A Unicode scalar and pixel height in [1, 4096] are required.");
+        }
+
+        auto face = m_state->Face;
+        const auto index = FT_Get_Char_Index(face, static_cast<FT_ULong>(codePoint));
+        if (index == 0)
+        {
+            throw std::invalid_argument("The font does not contain this code point.");
+        }
+        const uint64_t key = (static_cast<uint64_t>(pixelHeight) << 32) | index;
+        if (const auto found = m_state->Outlines.find(key); found != m_state->Outlines.end())
+        {
+            return found->second;
+        }
+
+        Check(FT_Set_Pixel_Sizes(face, 0, pixelHeight), "Set hinted outline size");
+        Check(FT_Load_Glyph(face, index, FT_LOAD_NO_BITMAP | FT_LOAD_FORCE_AUTOHINT | FT_LOAD_TARGET_NORMAL), "Load hinted outline");
+        if (face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+        {
+            throw std::invalid_argument("An outline glyph is required.");
+        }
+        auto outline = BuildGlyphOutline(face, index, pixelHeight);
+        m_state->Outlines.emplace(key, outline);
         return outline;
     }
 

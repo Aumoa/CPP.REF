@@ -13,6 +13,7 @@ namespace libe
             .Width = image.GetWidth(),
             .Height = image.GetHeight(),
             .Pixels = image.GetPixels(),
+            .Format = RhiTextureFormat::Rgba8Srgb,
         });
         return texture;
     }

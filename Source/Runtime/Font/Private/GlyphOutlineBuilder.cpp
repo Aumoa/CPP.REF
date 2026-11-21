@@ -136,18 +136,20 @@ namespace libe
         };
     }
 
-    std::shared_ptr<const GlyphOutline> BuildGlyphOutline(FT_Face face, uint32_t glyphIndex)
+    std::shared_ptr<const GlyphOutline> BuildGlyphOutline(FT_Face face, uint32_t glyphIndex, uint32_t pixelHeight)
     {
+        const float scale = pixelHeight == 0 ? 1.0f / face->units_per_EM : 1.0f / (64 * pixelHeight);
         Builder builder
         {
             .Result =
             {
                 .GlyphIndex = glyphIndex,
-                .AdvanceX = static_cast<float>(face->glyph->metrics.horiAdvance) / face->units_per_EM,
+                .AdvanceX = static_cast<float>(face->glyph->metrics.horiAdvance) * scale,
+                .PixelHeight = pixelHeight,
                 .EvenOddFill = (face->glyph->outline.flags & FT_OUTLINE_EVEN_ODD_FILL) != 0,
                 .Curves = std::vector<GlyphCurve>(),
             },
-            .Scale = 1.0f / face->units_per_EM,
+            .Scale = scale,
             .Error = std::exception_ptr(),
         };
         FT_BBox box;

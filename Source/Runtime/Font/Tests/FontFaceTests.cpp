@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <format>
+#include <source_location>
 #include <iostream>
 #include <stdexcept>
 
@@ -13,11 +15,11 @@ namespace
 #include <AbelRegular.inc>
     };
 
-    void Require(bool condition)
+    void Require(bool condition, std::source_location location = std::source_location::current())
     {
         if (!condition)
         {
-            throw std::runtime_error("Font face check failed.");
+            throw std::runtime_error(std::format("Font face check failed at line {}.", location.line()));
         }
     }
 
@@ -68,6 +70,18 @@ int main()
             Require(std::ranges::find(round->Bands[band], index) != round->Bands[band].end());
         }
         Require(face.GetOutline(U' ')->Curves.empty());
+
+        const auto hinted = face.GetHintedOutline(U'A', 16);
+        Require(hinted == face.GetHintedOutline(U'A', 16));
+        Require(hinted != outline && hinted->PixelHeight == 16 && outline->PixelHeight == 0);
+        Require(hinted != face.GetHintedOutline(U'A', 24));
+        Require(hinted == face.GetHintedOutline(U'A', 16));
+        const auto hintedBitmap = face.Rasterize(U'A', 16);
+        Require(hinted->AdvanceX > 0 && hintedBitmap.AdvanceX > 0);
+        Require(hinted->Bounds != outline->Bounds);
+        Require(hinted->Bounds[3] >= hinted->Bounds[1]);
+        Require(face.GetOutline(U'A') == outline);
+        Require(face.GetHintedOutline(U' ', 16)->Curves.empty());
 
         // Exercise cubic/CFF conversion independently of the TrueType diagnostic font.
         FT_Vector points[4]
@@ -148,6 +162,8 @@ int main()
         face.ClearOutlineCache();
         Require(face.GetOutline(U'A') != outline);
         Require(!outline->Curves.empty());
+        Require(face.GetHintedOutline(U'A', 16) != hinted);
+        Require(!hinted->Curves.empty());
         std::shared_ptr<const libe::GlyphOutline> retained;
         {
             libe::FontFace temporary(bytes);
@@ -192,13 +208,34 @@ int main()
                 face.GetOutline(codePoint);
             });
         }
-        for (const auto size : { 0u, 4097u })
+        for (const auto size :
+        {
+            0u, 4097u,
+        })
         {
             RequireFailure([&]
             {
                 face.Rasterize(U'A', size);
             });
         }
+        for (const auto size :
+        {
+            0u, 4097u,
+        })
+        {
+            RequireFailure([&]
+            {
+                face.GetHintedOutline(U'A', size);
+            });
+        }
+        RequireFailure([&]
+        {
+            face.GetHintedOutline(char32_t(0xd800), 16);
+        });
+        RequireFailure([&]
+        {
+            face.GetHintedOutline(char32_t(0x10ffff), 16);
+        });
         std::cout << "Font face checks passed.\n";
         return 0;
     }

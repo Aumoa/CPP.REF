@@ -41,11 +41,12 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba32Float)
+        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
+            desc.Format != RhiTextureFormat::Rgba32Float)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba8Unorm ? 4 : 16;
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
             desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
@@ -57,7 +58,8 @@ namespace libe
         result->Device = device.m_state;
         const auto native = result->Device->Device;
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
-            ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R32G32B32A32_SFLOAT;
+            ? VK_FORMAT_R8G8B8A8_UNORM
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R32G32B32A32_SFLOAT;
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(result->Device->PhysicalDevice, format, &properties);
         const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;

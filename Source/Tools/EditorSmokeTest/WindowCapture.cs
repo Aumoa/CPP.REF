@@ -28,7 +28,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             (X: 56, Y: 144, R: 255, G: 0, B: 0),
             (X: 104, Y: 144, R: 0, G: 255, B: 0),
             (X: 56, Y: 192, R: 0, G: 0, B: 255),
-            (X: 104, Y: 192, R: 255, G: 255, B: 255),
+            (X: 104, Y: 192, R: 128, G: 128, B: 128),
         })
         {
             var pixel = (sample.Y * Width + sample.X) * 3;
@@ -109,6 +109,51 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 return false;
             }
         }
+        // Thin strips integrate to 20% coverage with either fill rule. Exact X integration
+        // preserves their area even though neither strip contains a 4x4 sample position.
+        foreach (var x in new[]
+        {
+            9, 17,
+        })
+        {
+            for (var y = 258; y < 272; ++y)
+            {
+                var pixel = (y * Width + x) * 3;
+                if (Math.Abs(Pixels[pixel] - ToSrgb(0.2)) > 4 || Pixels[pixel + 2] < 248)
+                {
+                    return false;
+                }
+            }
+        }
+
+        // Every A/O/S comparison cell must draw. Size rows: 12, 16, 24px;
+        // unhinted left, hinted right. Each pair must visibly differ without forcing
+        // a particular hinting preference or treating hinting as synthetic bolding.
+        for (var row = 0; row < 3; ++row)
+        {
+            for (var column = 0; column < 3; ++column)
+            {
+                var leftCoverage = 0;
+                var rightCoverage = 0;
+                var difference = 0;
+                for (var y = 320 + row * 32; y < 350 + row * 32; ++y)
+                {
+                    for (var dx = 0; dx < 24; ++dx)
+                    {
+                        var left = Pixels[(y * Width + 32 + column * 40 + dx) * 3];
+                        var right = Pixels[(y * Width + 192 + column * 40 + dx) * 3];
+                        leftCoverage += left;
+                        rightCoverage += right;
+                        difference += Math.Abs(left - right);
+                    }
+                }
+                if (leftCoverage < 300 || rightCoverage < 300 || difference < 30)
+                {
+                    return false;
+                }
+            }
+        }
+
         // Cropping at the right edge must preserve the full glyph's scale and curvature.
         for (var y = 256; y < 304; ++y)
         {
@@ -137,9 +182,9 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
         // Straight-alpha red over the size-dependent blue/cyan clear color.
         var blended = (10 * Width + 10) * 3;
-        var expectedGreen = Width < 1000 ? 128 : 0;
-        if (Math.Abs(Pixels[blended] - 128) > 8 ||
-            Math.Abs(Pixels[blended + 1] - expectedGreen) > 8 || Math.Abs(Pixels[blended + 2] - 128) > 8)
+        var expectedGreen = Width < 1000 ? ToSrgb(0.5) : 0;
+        if (Math.Abs(Pixels[blended] - ToSrgb(0.5)) > 8 ||
+            Math.Abs(Pixels[blended + 1] - expectedGreen) > 8 || Math.Abs(Pixels[blended + 2] - ToSrgb(0.5)) > 8)
         {
             return false;
         }
@@ -162,7 +207,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             var index = PixelIndex(x, y);
             for (var channel = 0; channel < 3; ++channel)
             {
-                if (Math.Abs(Pixels[index + channel] - 255 * weights[channel]) > 20)
+                if (Math.Abs(Pixels[index + channel] - ToSrgb(weights[channel])) > 20)
                 {
                     return false;
                 }
@@ -170,7 +215,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         }
 
         var center = PixelIndex((topX + rightX + leftX) / 3, (0.265 + 0.785 + 0.785) / 3);
-        return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - 85) <= 20);
+        return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - ToSrgb(1.0 / 3)) <= 20);
+    }
+
+    private static double ToSrgb(double linear)
+    {
+        return 255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.Pow(linear, 1.0 / 2.4) - 0.055);
     }
 
     private int PixelIndex(double x, double y) =>

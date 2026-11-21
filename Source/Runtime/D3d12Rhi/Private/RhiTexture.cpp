@@ -30,11 +30,12 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba32Float)
+        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
+            desc.Format != RhiTextureFormat::Rgba32Float)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba8Unorm ? 4 : 16;
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
             desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
@@ -46,7 +47,8 @@ namespace libe
         result->Device = device.m_state;
         auto* native = result->Device->Device.Get();
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
-            ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R32G32B32A32_FLOAT;
+            ? DXGI_FORMAT_R8G8B8A8_UNORM
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R32G32B32A32_FLOAT;
         const D3D12_HEAP_PROPERTIES defaultHeap
         {
             .Type = D3D12_HEAP_TYPE_DEFAULT,

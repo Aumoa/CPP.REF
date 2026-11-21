@@ -1,4 +1,6 @@
 #include "ColorBlock.h"
+#include "GlyphWidget.h"
+#include <cmath>
 #include "Panel.h"
 #include <iostream>
 #include <memory>
@@ -58,6 +60,49 @@ int main()
             1.0f, 1.0f, 1.0f, 0.5f,
         });
         throw std::runtime_error("Zero-sized block accepted.");
+    }
+    catch (const std::invalid_argument&)
+    {
+    }
+
+    const auto outline = std::make_shared<libe::GlyphOutline>(libe::GlyphOutline
+    {
+        .PixelHeight = 16,
+        .Bounds =
+        {
+            -0.03f, -0.71f, 0.5f, 0,
+        },
+        .Curves =
+        {
+            libe::GlyphCurve
+            {
+                .Start =
+                {
+                    0, 0,
+                },
+                .Control =
+                {
+                    0, 0.5f,
+                },
+                .End =
+                {
+                    0, 1,
+                },
+            },
+        },
+    });
+    const std::array<float, 4> white
+    {
+        1, 1, 1, 1,
+    };
+    const libe::GlyphWidget hinted(outline, 16, white);
+    const auto glyphRect = hinted.Paint(10, 20);
+    Require(std::abs(glyphRect.SourceBounds[0] * 16 + 2) < 0.0001f);
+    Require(std::abs(glyphRect.SourceBounds[1] * 16 + 13) < 0.0001f);
+    try
+    {
+        libe::GlyphWidget wrongSize(outline, 24, white);
+        throw std::runtime_error("Hinted outline was rescaled.");
     }
     catch (const std::invalid_argument&)
     {

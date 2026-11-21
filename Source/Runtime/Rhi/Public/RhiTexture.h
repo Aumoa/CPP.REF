@@ -12,6 +12,7 @@ namespace libe
     enum class RhiTextureFormat
     {
         Rgba8Unorm,
+        Rgba8Srgb,
         Rgba32Float,
     };
 
@@ -32,7 +33,7 @@ namespace libe
         std::span<const std::byte> Pixels;
     };
 
-    // Single-mip RGBA8 UNORM or RGBA32 float texture. Uploads consume tightly packed pixels synchronously.
+    // Single-mip RGBA8 linear/sRGB or RGBA32 float texture. Uploads consume tightly packed pixels synchronously.
     // Main-thread only; queued draws observe the latest pixels at submission, not a snapshot.
     class RhiTexture final
     {

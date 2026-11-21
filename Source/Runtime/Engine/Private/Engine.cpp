@@ -50,7 +50,7 @@ namespace libe
             const std::array<uint8_t, 16> imagePixels
             {
                 255, 0, 0, 255, 0, 255, 0, 255,
-                0, 0, 255, 255, 255, 255, 255, 255,
+                0, 0, 255, 255, 128, 128, 128, 255,
             };
             auto imageTexture = std::make_shared<RhiTexture>();
             imageTexture->Initialize(device, RhiTextureDesc
@@ -58,6 +58,7 @@ namespace libe
                 .Width = 2,
                 .Height = 2,
                 .Pixels = std::as_bytes(std::span(imagePixels)),
+                .Format = RhiTextureFormat::Rgba8Srgb,
             });
             m_imageWidget = std::make_unique<ImageWidget>(imageTexture, 96, 96);
 
@@ -77,6 +78,81 @@ namespace libe
             m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetOutline(U'S'), 64.0f, white));
             // The same outline and GPU cache entry are reused at another display size.
             m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(a, 24.0f, white));
+            // Comparison grid below: each row is A/O/S, unhinted left and hinted right.
+            for (const auto size :
+            {
+                12u, 16u, 24u,
+            })
+            {
+                for (const auto codePoint :
+                {
+                    U'A', U'O', U'S',
+                })
+                {
+                    m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetOutline(codePoint),
+                        static_cast<float>(size), white));
+                    m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetHintedOutline(codePoint, size),
+                        static_cast<float>(size), white));
+                }
+            }
+
+            // Two disjoint 0.1-pixel strips with opposite contour orientation. Their areas
+            // must add, rather than cancel or disappear between point samples.
+            auto coverageProbe = std::make_shared<GlyphOutline>(GlyphOutline
+            {
+                .Bounds =
+                {
+                    0, 0, 1.0f / 16, 1,
+                },
+                .Curves = std::vector<GlyphCurve>(),
+            });
+            for (const auto& edge : std::array<std::array<float, 3>, 4>
+            {
+                std::array<float, 3>
+                {
+                    0.1f / 16, 0, 1,
+                },
+                std::array<float, 3>
+                {
+                    0.2f / 16, 1, 0,
+                },
+                std::array<float, 3>
+                {
+                    0.6f / 16, 1, 0,
+                },
+                std::array<float, 3>
+                {
+                    0.7f / 16, 0, 1,
+                },
+            })
+            {
+                coverageProbe->Curves.push_back(GlyphCurve
+                {
+                    .Start =
+                    {
+                        edge[0], edge[1],
+                    },
+                    .Control =
+                    {
+                        edge[0], 0.5f,
+                    },
+                    .End =
+                    {
+                        edge[0], edge[2],
+                    },
+                });
+            }
+            for (auto& band : coverageProbe->Bands)
+            {
+                band = std::vector<uint32_t>
+                {
+                    0, 1, 2, 3,
+                };
+            }
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(coverageProbe, 16.0f, white));
+            auto evenOddProbe = std::make_shared<GlyphOutline>(*coverageProbe);
+            evenOddProbe->EvenOddFill = true;
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(evenOddProbe, 16.0f, white));
 
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
@@ -200,9 +276,17 @@ namespace libe
             m_translucentBlock.Paint(0, 0),
             m_imageWidget->Paint(32, 120),
         };
+        constexpr uint32_t kComparisonBegin = 4;
+        constexpr uint32_t kProbeBegin = kComparisonBegin + 3 * 3 * 2;
         for (size_t index = 0; index < m_glyphWidgets.size(); ++index)
         {
-            rectangles.push_back(m_glyphWidgets[index]->Paint(32 + static_cast<uint32_t>(index) * 48, 256));
+            const auto item = static_cast<uint32_t>(index);
+            const uint32_t x = item >= kProbeBegin ? 8 + (item - kProbeBegin) * 8
+                : item < kComparisonBegin ? 32 + item * 48
+                : 32 + ((item - kComparisonBegin) / 2 % 3) * 40 + ((item - kComparisonBegin) % 2) * 160;
+            const uint32_t y = item < kComparisonBegin || item >= kProbeBegin
+                ? 256 : 320 + ((item - kComparisonBegin) / 6) * 32;
+            rectangles.push_back(m_glyphWidgets[index]->Paint(x, y));
         }
         // A clipped copy must use the same source coordinates as the corresponding full O.
         rectangles.push_back(m_glyphWidgets[1]->Paint(surface.Width > 18 ? surface.Width - 18 : 0, 256));

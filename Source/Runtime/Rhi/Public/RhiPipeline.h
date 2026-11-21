@@ -15,6 +15,7 @@ namespace libe
     struct RhiVertex
     {
         std::array<float, 3> Position;
+        // Linear-light RGB; presentation encodes sRGB on Windows/Linux.
         std::array<float, 3> Color;
     };
 

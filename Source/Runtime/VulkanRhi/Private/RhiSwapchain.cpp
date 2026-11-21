@@ -371,17 +371,23 @@ namespace libe
             auto format = formats.front();
             if (formats.size() == 1 && format.format == VK_FORMAT_UNDEFINED)
             {
-                format.format = VK_FORMAT_B8G8R8A8_UNORM;
+                format.format = VK_FORMAT_B8G8R8A8_SRGB;
             }
 
             for (const auto& candidate : formats)
             {
-                if ((candidate.format == VK_FORMAT_B8G8R8A8_UNORM || candidate.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+                if ((candidate.format == VK_FORMAT_B8G8R8A8_SRGB || candidate.format == VK_FORMAT_R8G8B8A8_SRGB) &&
                     candidate.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
                 {
                     format = candidate;
                     break;
                 }
+            }
+
+            if ((format.format != VK_FORMAT_B8G8R8A8_SRGB && format.format != VK_FORMAT_R8G8B8A8_SRGB) ||
+                format.colorSpace != VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+            {
+                throw std::runtime_error("An sRGB Vulkan surface format is required for linear-light blending.");
             }
 
             uint32_t images = capabilities.minImageCount + 1;
