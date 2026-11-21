@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
-#include <thread>
 
 namespace libe
 {
@@ -200,10 +199,6 @@ namespace libe
             m_presentedFrames = 0;
         }
 
-        // Bootstrap frame pacing also bounds work on backends without a blocking present.
-        constexpr auto kFrameInterval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(1.0 / 60.0));
-        std::this_thread::sleep_until(frameStart + kFrameInterval);
         return true;
     }
 

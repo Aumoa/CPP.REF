@@ -42,6 +42,7 @@ namespace libe
         uint32_t Width = 0;
         uint32_t Height = 0;
         UINT RtvStride = 0;
+        bool AllowsTearing = false;
         void WaitIdle()
         {
             const auto value = ++FenceValue;
@@ -128,6 +129,7 @@ namespace libe
                     .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     .BufferCount = static_cast<UINT>(Buffers.size()),
                     .SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                    .Flags = AllowsTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u,
                 };
                 ComPtr<IDXGISwapChain1> swapchain;
                 const auto window = reinterpret_cast<HWND>(Device->Surface.WindowHandle);
@@ -139,7 +141,7 @@ namespace libe
             else
             {
                 Check(Swapchain->ResizeBuffers(static_cast<UINT>(Buffers.size()), width, height,
-                    DXGI_FORMAT_R8G8B8A8_UNORM, 0), "ResizeBuffers");
+                    DXGI_FORMAT_R8G8B8A8_UNORM, AllowsTearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u), "ResizeBuffers");
             }
 
             auto handle = RtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -177,6 +179,11 @@ namespace libe
 
         auto state = std::make_unique<State>();
         state->Device = device.m_state;
+        BOOL allowTearing = FALSE;
+        const auto support = state->Device->Factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+            &allowTearing, sizeof(allowTearing));
+        state->AllowsTearing = SUCCEEDED(support) && allowTearing;
+
         auto* native = state->Device->Device.Get();
         Check(native->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&state->Allocator)), "CreateCommandAllocator");
         Check(native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, state->Allocator.Get(),
@@ -286,7 +293,9 @@ namespace libe
             state.Commands.Get(),
         };
         state.Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
-        const auto result = state.Swapchain->Present(1, 0);
+        // Windowed VSync-off requires matching creation, resize and present flags when supported.
+        const UINT presentFlags = state.AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+        const auto result = state.Swapchain->Present(0, presentFlags);
         // Serialize this bootstrap's single allocator/list before reuse or resize.
         state.WaitIdle();
         Check(result, "Present");

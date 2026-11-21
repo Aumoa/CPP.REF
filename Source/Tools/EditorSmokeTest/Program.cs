@@ -126,7 +126,18 @@ internal static class Program
                 await Task.Delay(50);
             }
 
-            await Task.Delay(300);
+            // Uncapped visible rendering may use a full core. A suspended editor must still wait.
+            await Task.Delay(200);
+            process.Refresh();
+            var cpu = process.TotalProcessorTime;
+            await Task.Delay(800);
+            process.Refresh();
+            var idleCpu = process.TotalProcessorTime - cpu;
+            if (idleCpu > TimeSpan.FromMilliseconds(400))
+            {
+                throw new InvalidOperationException($"Editor appears to be spinning while suspended: {idleCpu.TotalMilliseconds:F0}ms CPU/800ms.");
+            }
+
             probe.SetSuspended(false);
             timeout.Restart();
             while (probe.IsSuspended())
@@ -155,17 +166,6 @@ internal static class Program
 
             afterMovement.Save(Path.Combine(captures, "camera-moved.png"));
 
-            // Continuous FPS rendering is paced rather than occupying a CPU core.
-            await Task.Delay(200);
-            var cpu = process.TotalProcessorTime;
-            await Task.Delay(800);
-            process.Refresh();
-            var idleCpu = process.TotalProcessorTime - cpu;
-            if (idleCpu > TimeSpan.FromMilliseconds(400))
-            {
-                throw new InvalidOperationException($"Editor appears to be spinning while idle: {idleCpu.TotalMilliseconds:F0}ms CPU/800ms.");
-            }
-
             probe.Close();
             using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await process.WaitForExitAsync(exitTimeout.Token);
@@ -186,7 +186,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, black background and FPS pixels, resize x3, suspend/restore, camera movement, paced rendering ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, black background and FPS pixels, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }

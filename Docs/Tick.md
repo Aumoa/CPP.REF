@@ -20,8 +20,9 @@ non-finite delta values. The order between actors or between components is not a
 scheduling contract.
 
 The engine polls events and renders continuously while visible, including the FPS
-overlay when no gameplay tick is enabled. A bootstrap sleep_until at the end of each
-frame limits work to at most 60 FPS; measured delta includes presentation and pacing.
+overlay when no gameplay tick is enabled. There is no engine sleep or fixed frame-rate ceiling; measured delta includes
+rendering and presentation. D3D12 presents with sync interval zero; Vulkan currently
+retains FIFO synchronization, so actual throughput can remain display/backend limited.
 At zero drawable extent the engine returns to an OS event wait, even with tickable
 objects, and resumes simulation with a reset FrameTimer rather than a large delta.
 A general scheduler and timed event wait remain future work. There is no guarantee that another thread can wake the event wait or
