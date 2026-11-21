@@ -1,8 +1,8 @@
 # Frame tick
 
 `FrameTimer` uses `std::chrono::steady_clock` and returns elapsed wall time in
-seconds. Engine resets it after initialization and after an idle event wait, so
-time spent waiting in a static editor is not delivered as a large simulation
+seconds. Engine resets it after initialization and after a suspended-window event wait, so
+time spent waiting in a minimized editor is not delivered as a large simulation
 step. Active frames receive the measured time since the previous active frame;
 there is no fixed timestep, time scaling, maximum delta, or background worker.
 
@@ -19,10 +19,12 @@ propagate, and recursive Scene ticks are rejected. Scene rejects negative or
 non-finite delta values. The order between actors or between components is not a
 scheduling contract.
 
-The engine polls events and renders continuously while a tick is enabled; a
-static scene waits for window events. A zero-sized window still ticks, with a
-short sleep to avoid a tight loop. Frame pacing and a timed event wait are future
-work. There is no guarantee that another thread can wake the event wait or
+The engine polls events and renders continuously while visible, including the FPS
+overlay when no gameplay tick is enabled. A bootstrap sleep_until at the end of each
+frame limits work to at most 60 FPS; measured delta includes presentation and pacing.
+At zero drawable extent the engine returns to an OS event wait, even with tickable
+objects, and resumes simulation with a reset FrameTimer rather than a large delta.
+A general scheduler and timed event wait remain future work. There is no guarantee that another thread can wake the event wait or
 mutate a Scene: both the window and Scene are main-thread-only.
 
 Run the native integration checks through:

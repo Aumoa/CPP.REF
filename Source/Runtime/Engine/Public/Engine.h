@@ -1,8 +1,5 @@
 #pragma once
 
-#include "ColorBlock.h"
-#include "ImageWidget.h"
-#include "GlyphWidget.h"
 #include "TextBlock.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
@@ -13,7 +10,7 @@
 #include "SlateRhiRenderer.h"
 #include <functional>
 #include <span>
-#include <vector>
+#include <chrono>
 
 namespace libe
 {
@@ -36,23 +33,10 @@ namespace libe
         RenderContext m_renderContext;
         SimpleRenderer m_simpleRenderer;
         SlateRhiRenderer m_slateRenderer;
-        std::unique_ptr<ImageWidget> m_imageWidget;
-        std::vector<std::unique_ptr<GlyphWidget>> m_glyphWidgets;
-        std::unique_ptr<TextBlock> m_textBlock;
-        ColorBlock m_diagnosticBlock
-        {
-            72, 32,
-            {
-                1.0f, 1.0f, 0.0f, 1.0f,
-            },
-        };
-        ColorBlock m_translucentBlock
-        {
-            32, 24,
-            {
-                1.0f, 0.0f, 0.0f, 0.5f,
-            },
-        };
+        std::shared_ptr<class FontFace> m_uiFont;
+        std::unique_ptr<TextBlock> m_fpsText;
+        std::chrono::steady_clock::time_point m_fpsSampleStart;
+        uint32_t m_presentedFrames = 0;
         Scene m_scene;
         ActorHandle m_triangleActor;
         ActorHandle m_cameraActor;

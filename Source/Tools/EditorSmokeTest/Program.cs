@@ -85,7 +85,7 @@ internal static class Program
                     if (timeout.Elapsed > TimeSpan.FromSeconds(10))
                     {
                         capture.Save(Path.Combine(captures, name + "-failed.png"));
-                        throw new TimeoutException($"Expected transformed triangle, Slate block, image, glyph and swapchain output was not visible during {name}.");
+                        throw new TimeoutException($"Expected transformed triangle, black background and FPS output was not visible during {name}.");
                     }
 
                     await Task.Delay(100);
@@ -155,7 +155,7 @@ internal static class Program
 
             afterMovement.Save(Path.Combine(captures, "camera-moved.png"));
 
-            // An empty editor should block on events rather than occupy a CPU core.
+            // Continuous FPS rendering is paced rather than occupying a CPU core.
             await Task.Delay(200);
             var cpu = process.TotalProcessorTime;
             await Task.Delay(800);
@@ -186,7 +186,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, Slate block, image, glyph, TextBlock and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, black background and FPS pixels, resize x3, suspend/restore, camera movement, paced rendering ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }

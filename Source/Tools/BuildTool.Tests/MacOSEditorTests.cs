@@ -62,7 +62,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             var height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
             Assert.Equal(8 + checked(width * height * 3), bytes.Length);
             var frame = new EditorSmokeTest.WindowCapture(width, height, bytes[8..]);
-            Assert.True(frame.HasExpectedFrame(), $"Editor scene/Slate/glyph pixels did not match in {name} ({width}x{height}).");
+            Assert.True(frame.HasExpectedFrame(), $"Editor scene/FPS pixels did not match in {name} ({width}x{height}).");
         }
     }
 

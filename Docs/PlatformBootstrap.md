@@ -13,7 +13,7 @@ EditorEngine (or a runtime product)
 
 `Platform` is a header-only Runtime module containing the common `WindowDesc`, `PlatformApplication`, and `PlatformProcess` contracts. It has no OS headers or dependency on a concrete backend. Each backend publicly depends on Platform and supplies the same platform API symbols. Engine publicly depends on Platform and privately selects exactly one backend from `BuildContext.Platform`. Launch privately depends on Engine and publicly exposes the Platform contract. EditorEngine only depends on Launch. Runtime modules never depend on Editor modules.
 
-`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor renders the scene triangle, Slate blocks and diagnostic image through the same Engine lifecycle. The native executable is not yet packaged as an app bundle.
+`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor renders the scene triangle and TextBlock FPS over a black background through the same Engine lifecycle. The native executable is not yet packaged as an app bundle.
 
 On a Mac with a logged-in graphical session, opt into the Cocoa platform smoke test with `LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents`. The test opens a real window, injects a key, observes committed text and resize, waits for a native close request and checks process exit. Without macOS or the opt-in it reports Skipped. It is not a graphics or Metal test. Platform event enqueueing wakes a blocked Cocoa wait when native callbacks produce events, including timer-driven close requests; test callers do not inject an extra wake event.
 
@@ -29,7 +29,7 @@ The current application owns one resizable top-level window and is confined to t
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick draws a transformed RGB triangle over a diagnostic background initially and on window events, then waits because there is no scene renderer or simulation; this is not a future frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick draws a transformed RGB triangle over black and a right-anchored FPS TextBlock continuously while visible, with bootstrap pacing of at most 60 FPS. At zero drawable extent it waits for window events and resets simulation/FPS timing on resume; this is not a general frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -90,11 +90,9 @@ renderer/backend sources, and EditorEngine's window configuration. Only the fixt
 main is replaced by a native UI-thread driver; production modules have no test hooks.
 The driver captures actual window pixels, converts the embedded screenshot profile to
 sRGB for comparisons, and exports unscaled client RGB bytes to the same C# WindowCapture
-validator used on Windows/Linux. It checks scene transform/interpolation, opaque and alpha Slate
-blocks, four point-sampled image texels including the sRGB gray round-trip, A/O/S outlines,
-thin-strip coverage, 12/16/24px hinting comparisons and full/cropped glyph agreement, resize across the diagnostic background-color
-threshold, minimize/restore, native close and exit 0. It runs with Metal API Validation
-and checks stdout/stderr. A second unchanged build must perform no native work.
+validator used on Windows/Linux. It checks scene transform/interpolation, black clear,
+right-anchored numeric FPS text, resize, minimize/restore, native close and exit 0.
+It runs with Metal API Validation and checks stdout/stderr. A second unchanged build must perform no native work.
 Screen-capture authorization is required; capture failures fail the opted-in test.
 Captures are saved beneath
 `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MacOSEditorCaptures/<Configuration>/`.
@@ -108,7 +106,7 @@ wait. App-bundle packaging, signing, Intel Macs and iOS remain unverified/unimpl
 
 ## Validation
 
-`EditorSmokeTest` is a small authored C# tool included in the solution. It starts the editor from a different working directory, locates a visible window by process ID, verifies actual swapchain pixel colors, resizes it three times, suspends/restores the window (Win32 minimize/restore or X11 unmap/remap), captures PNGs, checks that idle execution does not occupy a CPU core, sends the native close protocol, and requires exit code 0. It kills only its own child if a check times out. Linux uses the x64 Xlib ABI; the tool is not a general GUI automation framework.
+`EditorSmokeTest` is a small authored C# tool included in the solution. It starts the editor from a different working directory, locates a visible window by process ID, verifies actual swapchain pixel colors, resizes it three times, suspends/restores the window (Win32 minimize/restore or X11 unmap/remap), captures PNGs, checks that paced rendering does not occupy a CPU core, sends the native close protocol, and requires exit code 0. It kills only its own child if a check times out. Linux uses the x64 Xlib ABI; the tool is not a general GUI automation framework.
 
 The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/<Configuration>/`, so an older WSL .NET installation does not prevent GUI validation. It does not install a system-wide runtime. A visible Windows desktop or working DISPLAY/WSLg session is required; a headless invocation must not be reported as a passing GUI test.
 

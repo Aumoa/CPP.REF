@@ -62,15 +62,8 @@ namespace
             }
         };
 
-        const double green = width < 1000 ? 1 : 0;
-        sample(width * 0.9, height * 0.1, 0, green, 1);
-        sample(width * 0.1, height * 0.9, 0, green, 1);
-        sample(10, 10, ToSrgb(0.5), ToSrgb(green * 0.5), ToSrgb(0.5));
-        sample(width / 2 + 10, height / 2 - 50, 1, 1, 0);
-        sample(56, 144, 1, 0, 0);
-        sample(104, 144, 0, 1, 0);
-        sample(56, 192, 0, 0, 1);
-        sample(104, 192, 128.0 / 255, 128.0 / 255, 128.0 / 255);
+        sample(width * 0.9, height * 0.2, 0, 0, 0);
+        sample(width * 0.1, height * 0.9, 0, 0, 0);
 
         // Independent row-vector model/view/projection reference, also used by the other editor probes.
         const double aspect = width / height;
@@ -85,7 +78,7 @@ namespace
             sample(width * x, height * y, ToSrgb(red), ToSrgb(triangleGreen), ToSrgb(blue));
         }
 
-        // Export unscaled sRGB client pixels for the same C# scene/glyph validator used on Windows/Linux.
+        // Export unscaled sRGB client pixels for the same C# scene/FPS validator used on Windows/Linux.
         Require(!image.isPlanar && image.bitsPerSample == 8 &&
             (image.samplesPerPixel == 3 || image.samplesPerPixel == 4), "Unsupported screenshot bitmap layout.");
         const uint32_t size[]
@@ -196,7 +189,7 @@ int main(int argc, char** argv)
         {
             return 1;
         }
-        std::puts("MACOS_EDITOR_PASS: production launch, scene triangle, Slate color/image, resize, suspend/restore, close, exit 0.");
+        std::puts("MACOS_EDITOR_PASS: production launch, scene triangle, black background, FPS, resize, suspend/restore, close, exit 0.");
         return 0;
     }
 }
