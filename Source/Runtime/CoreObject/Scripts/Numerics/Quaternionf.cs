@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Libe;
+namespace libe;
 
 /// <summary>Hamilton quaternion; left * right applies right, then left.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 4)]

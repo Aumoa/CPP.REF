@@ -19,7 +19,7 @@ public enum BindingOwnership
 }
 
 // Describes a manual bridge. Converter names refer to authored code, never executable Rules delegates.
-// Stage 1 validates declarations and providers; HeaderTool will consume them when member bindings exist.
+// Type identity is sufficient for class generation; optional converters describe a future callable bridge.
 public sealed record BindingTypeMapping
 {
     public required string NativeType
@@ -46,49 +46,49 @@ public sealed record BindingTypeMapping
         init;
     }
 
-    public required string NativeBoundaryType
+    public string? NativeBoundaryType
     {
         get;
         init;
     }
 
-    public required string ManagedBoundaryType
+    public string? ManagedBoundaryType
     {
         get;
         init;
     }
 
-    public required string NativeToBoundary
+    public string? NativeToBoundary
     {
         get;
         init;
     }
 
-    public required string NativeFromBoundary
+    public string? NativeFromBoundary
     {
         get;
         init;
     }
 
-    public required string ManagedToBoundary
+    public string? ManagedToBoundary
     {
         get;
         init;
     }
 
-    public required string ManagedFromBoundary
+    public string? ManagedFromBoundary
     {
         get;
         init;
     }
 
-    public required BindingOwnership Ownership
+    public BindingOwnership Ownership
     {
         get;
         init;
     }
 
-    public required BindingValueForms Forms
+    public BindingValueForms Forms
     {
         get;
         init;

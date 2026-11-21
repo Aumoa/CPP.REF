@@ -1,4 +1,4 @@
-namespace Libe;
+namespace libe;
 
 internal static class MatrixOperations
 {

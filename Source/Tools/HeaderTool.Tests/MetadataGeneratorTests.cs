@@ -27,6 +27,7 @@ public sealed class MetadataGeneratorTests
 
         var type = Assert.Single(types);
         Assert.Equal("SpriteActor", type.Name);
+        Assert.True(type.IsFinal);
         Assert.Equal("libe::render::SpriteActor", type.QualifiedName);
         Assert.Equal("libe::render::Object", type.BaseType);
         Assert.Equal("Public/SpriteActor.h", type.Source);

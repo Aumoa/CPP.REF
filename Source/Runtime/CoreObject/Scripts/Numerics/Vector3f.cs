@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Libe;
+namespace libe;
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
 public struct Vector3f : IEquatable<Vector3f>

@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Libe;
+namespace libe;
 
 /// <summary>Row-major matrix for row vectors; a * b applies a, then b.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 4)]

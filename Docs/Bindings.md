@@ -1,6 +1,6 @@
 # Native and Managed Bindings Plan
 
-Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; managed retention/finalizer queues and stages 3-4 remain planned. Native lifetime contracts remain authoritative; a C# runtime bridge is not implemented. See Docs/BuildTool.md for available APIs and paths.
+Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; empty C# class identities and explicit manual type mappings are implemented. Managed retention/finalizer queues, runtime hosting and callable member bindings remain planned. Native lifetime contracts remain authoritative; a C# runtime bridge is not implemented. See Docs/BuildTool.md for available APIs and paths.
 
 ## Scope and project model
 
@@ -18,7 +18,9 @@ Place managed pairs beside their native owners in the existing Runtime/Editor so
 
 ## Hand-written C# Core types
 
-C# Core (`libe.Core`, generated editing project `libe.Core.Script.csproj`) owns authored types under `Source/Runtime/CoreObject/Scripts/`, in the `Libe` namespace:
+C# Core (`libe.Core`, generated editing project `libe.Core.Script.csproj`) owns authored types under `Source/Runtime/CoreObject/Scripts/`, in the `libe` namespace. C# namespaces otherwise use PascalCase; only the engine `libe` name is a lowercase exception. Generated Script projects set their root namespace to `libe` for new IDE items. Every generated Script project's shared compilation defaults include `global using Object = global::libe.Object;`, for both direct Roslyn builds and IDE projects. Use `System.Object` explicitly when that CLR type is intended.
+
+The authored types are:
 
 - `Object`: abstract partial inheritance root with a protected constructor and ordinary CLR reference identity. `System.Object.GetType()` retains its normal CLR meaning. Native identity, wrapper lookup, retention, release and `Destroy` require the planned native lifetime/hosting bridge and are not exposed yet. An authored derived instance is currently a managed instance only; it does not create a native object.
 - `Vector2f`, `Vector3f`, `Vector4f`: mutable component values, bounds-checked indexers, arithmetic, dot/cross products, norms, normalization and approximate comparison.
@@ -26,19 +28,45 @@ C# Core (`libe.Core`, generated editing project `libe.Core.Script.csproj`) owns 
 - `Matrix2x2f`, `Matrix3x2f`, `Matrix3x3f`, `Matrix4x4f`: row-major values with named rows, checked element access, row-vector multiplication, identity and approximate comparison. Square matrices support transpose and pivoted inversion; 4x4 also supports affine TRS construction and point/direction transforms. This is an initial useful subset of native Matrix APIs, not complete API parity.
 - `Transformf`: position/rotation/scale, affine matrix and forward/inverse point/vector transformations; scale, rotation, then translation. Nonuniform composition is not represented as a TRS.
 
-Value types use sequential 4-byte packing and contain no managed references or arrays. Tests fix managed sizes and field offsets; this does not yet establish a native calling convention or authorize blindly reinterpreting a native SIMD/template type. Mapping records and concrete boundary converters will be registered through the public Rules mechanism when the real bridge exists, rather than adding nonfunctional conversion names now. Math executes entirely in managed code, without a native call per operation. Normalization rejects zero/non-finite norms, vector division rejects zero, and inversion rejects singular/non-finite or unrepresentable results. Exception classes are ordinary .NET arithmetic/argument exceptions; floating point results need not be bit-identical across languages/toolchains.
+Value types use sequential 4-byte packing and contain no managed references or arrays. Tests fix managed sizes and field offsets; this does not yet establish a native calling convention or authorize blindly reinterpreting a native SIMD/template type. CoreObject registers Object, the implemented numerics and String through type-only BindingMappings in its Rules. Concrete boundary converters remain future work; no nonfunctional conversion names are registered. Math executes entirely in managed code, without a native call per operation. Normalization rejects zero/non-finite norms, vector division rejects zero, and inversion rejects singular/non-finite or unrepresentable results. Exception classes are ordinary .NET arithmetic/argument exceptions; floating point results need not be bit-identical across languages/toolchains.
 
 `new Quaternionf()`, `new Transformf()` and their `Identity()` methods produce identity values. CLR `default(T)`, zeroed arrays and uninitialized fields always contain zero bits and bypass struct constructors; a default quaternion/transform is therefore not an identity rotation/transform. Initialize these values explicitly before rotating or transforming. Vector/matrix defaults are zero, and matrix identity is explicit. Equality compares float components exactly (including IEEE NaN behavior), while `NearlyEquals` uses an absolute epsilon. Use `System.String` for managed UTF-16 text; do not introduce a redundant managed String wrapper. Native string transfer still needs explicit length/lifetime handling in the future bridge.
 
 ## Public manual type mapping
 
-Both engine and user code must be able to declare manual mappings through a public, tracked build definition mechanism. Prefer typed Rules declarations referring to ordinary authored C++/C# conversion implementations. Stage 1 exposes BindingTypeMapping through ModuleDefinition.BindingMappings; never hide standard mappings in a generator-only table. These are validated declarations/manifests at this stage; runtime converters and automatic consumption arrive later.
+Both engine and user code must be able to declare manual mappings through a public, tracked build definition mechanism. Prefer typed Rules declarations referring to ordinary authored C++/C# conversion implementations. Stage 1 exposes BindingTypeMapping through ModuleDefinition.BindingMappings; never hide standard mappings in a generator-only table. These are validated declarations/manifests at this stage; type identity is consumed by the class generator; runtime converters remain future work.
 
-A mapping identifies the qualified native type, required headers, managed type and provider assembly, boundary representation, conversion functions in both directions, supported parameter/return forms, ownership and temporary-resource cleanup. Validate duplicate registrations, unresolved providers and unsupported signatures with source diagnostics. Mapping dependencies are explicit build inputs and participate in generation invalidation.
+A type-only mapping identifies NativeType, ManagedType, ProviderModule and NativeHeader, with optional tracked InputFiles. Boundary representations, conversion functions in both directions, supported parameter/return forms, ownership and temporary-resource cleanup are optional as one complete conversion declaration; partial conversion declarations are rejected. Validate duplicate registrations, unresolved providers and unsupported signatures with source diagnostics. Mapping dependencies are explicit build inputs and participate in generation invalidation.
 
 Hand-written Object and numerics use this same mechanism. A compatible value layout may permit direct transfer, but do not assume that native SIMD alignment, padding or template representation matches a managed struct. Define and verify the boundary layout first. Strings require explicit UTF-16 length/lifetime handling and preservation of embedded nulls and unpaired surrogates.
 
-HeaderTool eventually generates wrappers and connection code for supported reflected classes, structures, enums and members. Today only LIBECLASS/LIBEGBODY type metadata and reserved property/function markers exist; LIBESTRUCT, LIBEENUM and member/signature analysis are planned extensions, not available features. Unsupported forms must be diagnosed rather than guessed. Object remains the hand-maintained reflection-root exception.
+HeaderTool eventually generates wrappers and connection code for supported reflected classes, structures, enums and members. Today LIBECLASS/LIBEGBODY type metadata and empty C# class generation are available, with reserved property/function markers; LIBESTRUCT, LIBEENUM and member/signature analysis are planned extensions, not available features. Unsupported forms must be diagnosed rather than guessed. Object remains the hand-maintained reflection-root exception.
+
+## Generated C# class identities
+
+BuildTool evaluates reflected public and private headers through HeaderTool, then asks its C# generator to write one deterministic `ReflectedClasses.g.cs` per managed pair and configuration. Both editing-project generation and direct target builds use this path; csproj files are not required. Headers are read asynchronously with bounded module parallelism. The parser still does not preprocess C++.
+
+Each currently supported `LIBECLASS` becomes an empty public partial C# class, with its direct mapped base and native `final` represented as `sealed`. `LIBECLASS` on a native struct also represents a managed class; value-type markers are not implemented. Native `::` becomes `.`, the engine `libe` namespace is preserved, and other namespace/name segments start with an uppercase letter. Name collisions are diagnosed. Namespaces can instead be chosen explicitly through a manual mapping. Unmapped bases are errors rather than silently losing inheritance. The provider of a cross-module base must be a native dependency and is added to managed references automatically. There is no C++ using-declaration/alias or general semantic base lookup yet.
+
+An explicit BindingMapping takes precedence over automatic class generation. CoreObject supplies `libe::Object` -> `libe.Object`, Vector2f/3f/4f, Quaternionf, the four implemented matrices, Transformf and `libe::String` -> `System.String`; all belong to the managed Core provider. These authored implementations are reused, not duplicated. Engine and game Rules can register the same type-only declarations:
+
+```csharp
+BindingMappings =
+[
+    new()
+    {
+        NativeType = "game::ActorBase",
+        ManagedType = "Game.ActorBase",
+        ProviderModule = "MyGame.Gameplay",
+        NativeHeader = "ActorBase.h",
+        InputFiles = ["Public/ActorBase.h", "Scripts/ActorBase.cs"],
+    },
+],
+```
+
+The compiler verifies that each manually mapped managed type exists in its declared provider or the target framework. The mapping manifest records manual identities and generated classes. Changed/deleted reflected declarations update the single generated source; unchanged generation preserves timestamps and incremental builds remain current. Generated bases contribute real assembly build dependencies.
+
+These are CLR class declarations only. Creating a C# instance does not allocate or attach a native object. Fields, properties, methods, native handles, ownership transfer, runtime hosting and exception bridges are not generated or activated by this step.
 
 ## Object lifetime
 
@@ -79,6 +107,6 @@ Android/iOS implementation and detailed integration are outside the current work
 1. **Completed: managed project foundation and public mapping definitions**: remove GenerateBindings; derive automatic pairs; implement C# Core composition, authored/generated membership and dependency validation; expose pairs in editing solutions and integrate target-wide managed builds. Verify that tool bootstrap stays independent and regeneration is deterministic. Project generation alone does not imply a functioning runtime bridge.
 2. Object lifetime foundation: **native foundation implemented** with MakeShared, ObjectReferencer, SharedPtr/WeakPtr and call borrows (see ObjectLifetime.md); Scene/Actor child registries, Panel/Widget trees and Engine-owned Scene/TextBlock have migrated, including direct Destroy notification, external strong reference access and operation pins. Widget RemoveChild is an explicit live detachment operation for reparenting; forced destruction invalidates the subtree. Verify final release, forced/double Destroy, stale/weak handles, reentrant active-call destruction, iteration/exception unwinding, thread-affine finalization and cleanup. Existing identity and lifecycle guarantees must not silently regress.
 3. Minimal desktop host and manual boundary proof: connect C# Core, Object and one value-type mapping through a selected ABI. Verify layout/conversions, wrapper identity/release, error-token cleanup, nested/reentrant calls, both original-exception round trips and shutdown. Start with synchronous calls; expand desktop validation across Windows, Linux and macOS as this path becomes available.
-4. Automatic HeaderTool bindings: add one supported class/member signature end to end, then expand properties, structures and enums incrementally with precise unsupported-input diagnostics. Validate user-declared manual mappings as well as engine mappings. Add C# inheritance/callbacks and asynchronous APIs only after their lifetime and exception protocols are specified.
+4. Automatic HeaderTool bindings: empty class identities with mapped inheritance are implemented; next add one supported member signature end to end, then expand properties, structures and enums incrementally with precise unsupported-input diagnostics. Validate user-declared manual mappings as well as engine mappings. Add C# inheritance/callbacks and asynchronous APIs only after their lifetime and exception protocols are specified.
 
 Each stage is separately reviewable and committable. Regenerate editing projects when source membership or generation behavior changes. This plan does not authorize implementing all stages in one task.

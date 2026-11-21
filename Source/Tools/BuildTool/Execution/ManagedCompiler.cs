@@ -45,6 +45,18 @@ internal static class ManagedCompiler
                 optimizationLevel: action.Configuration == BuildConfiguration.Debug ? OptimizationLevel.Debug : OptimizationLevel.Release,
                 nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, deterministic: true, concurrentBuild: true);
             var compilation = CSharpCompilation.Create(action.AssemblyName, trees, references, options);
+
+            foreach (var name in action.ManualTypes)
+            {
+                var type = compilation.GetTypeByMetadataName(name);
+                if (type is null || !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) &&
+                    !action.Framework.References.Any(reference => SymbolEqualityComparer.Default.Equals(
+                        type.ContainingAssembly, compilation.GetAssemblyOrModuleSymbol(reference))))
+                {
+                    throw new InvalidOperationException($"Manual binding type {name} was not found in provider {action.AssemblyName} or the target framework.");
+                }
+            }
+
             using var assembly = new MemoryStream();
             using var pdb = new MemoryStream();
             var result = compilation.Emit(assembly, pdb,

@@ -16,6 +16,13 @@ public sealed class ManagedProjectTests
     {
         var path = fixture.Module("CoreObject", settings, ruleSetup: ruleSetup);
         File.WriteAllText(path, File.ReadAllText(path).Replace("test.CoreObject", "libe.CoreObject"));
+        WriteSource(fixture, "CoreObject", "Object.cs", """
+            namespace libe;
+
+            public abstract class Object
+            {
+            }
+            """);
         return path;
     }
 
@@ -99,6 +106,7 @@ public sealed class ManagedProjectTests
         }, pairs.Single(pair => pair.Module.Id == "test.Entry").References);
         var xml = XDocument.Load(Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", "Windows", "x64",
             "Projects", "libe.CoreObject", "libe.Core.Script.csproj"));
+        Assert.Equal("libe", xml.Descendants("RootNamespace").Single().Value);
         Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("Value.cs"));
         Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("/**/*.cs"));
         var solution = XDocument.Load(fixture.SolutionPath);
@@ -170,7 +178,7 @@ public sealed class ManagedProjectTests
         var pair = ManagedProjectModel.Create(project, project.Configurations[0]).Single(item => item.Module.Id == "libe.CoreObject");
         Assert.Equal(new[]
         {
-            extra, script,
+            extra, script, Path.Combine(directory, "Scripts", "Object.cs"),
         }.Order(StringComparer.Ordinal), pair.Sources);
         File.WriteAllText(rule, File.ReadAllText(rule).Replace("ScriptsPath.Add(\"Extra\");",
             """
@@ -230,7 +238,7 @@ public sealed class ManagedProjectTests
         var project = await LoadAsync(fixture);
         Assert.Equal(new[]
         {
-            source,
+            Path.Combine(Path.GetDirectoryName(source)!, "Object.cs"), source,
         }, ManagedProjectModel.Create(project, project.Configurations[0]).Single(pair => pair.Module.Id == "libe.CoreObject").Sources);
     }
 
@@ -263,6 +271,8 @@ public sealed class ManagedProjectTests
             #else
                 public const bool IsDebug = false;
             #endif
+                public static Type RootType => typeof(Object);
+
                 public static unsafe int Read(int* address)
                 {
                     return *address;
@@ -302,6 +312,8 @@ public sealed class ManagedProjectTests
             using var stream = File.OpenRead(binary);
             var assembly = context.LoadFromStream(stream);
             Assert.Equal(debug, assembly.GetType("Example.Probe")!.GetField("IsDebug")!.GetRawConstantValue());
+            Assert.Same(assembly.GetType("libe.Object"),
+                assembly.GetType("Example.Probe")!.GetProperty("RootType")!.GetValue(null));
             var label = (Task<string>)assembly.GetType("Example.Probe")!.GetMethod("Label")!.Invoke(null, null)!;
             Assert.Equal("hello world", await label);
             Assert.Equal(name.ToString(), assembly.GetCustomAttributesData()
@@ -365,7 +377,7 @@ public sealed class ManagedProjectTests
         var entrySource = WriteSource(fixture, "Entry", "Usage.cs", """
             namespace Example;
 
-            public class Usage
+            public class Usage : Object
             {
                 public Value Data;
             }
@@ -404,6 +416,7 @@ public sealed class ManagedProjectTests
             using var stream = File.OpenRead(entryBinary);
             var assembly = context.LoadFromStream(stream);
             var usage = assembly.GetType("Example.Usage", throwOnError: true)!;
+            Assert.Equal("libe.Object", usage.BaseType!.FullName);
             Assert.Equal("Example.Value", usage.GetField("Data")!.FieldType.FullName);
             Assert.NotNull(assembly.GetType("Example.GeneratedValue", throwOnError: true));
         }
@@ -449,4 +462,198 @@ public sealed class ManagedProjectTests
         await NativeBuilder.ExecuteAsync(project, config.Name, "clean", "default", null, 1, CancellationToken.None, output);
         Assert.All(pairs, pair => Assert.False(File.Exists(ManagedPaths.Binary(project, config.Name, pair))));
     }
+    [Theory]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    public async Task ReflectedClassesUseManualTypesAndInferCrossModuleBaseReferences(BuildConfiguration name)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, """
+            GenerateReflection = true,
+            BindingMappings =
+            [
+                new()
+                {
+                    NativeType = "libe::ManualBase",
+                    ManagedType = "Game.ScriptBase",
+                    ProviderModule = "libe.CoreObject",
+                    NativeHeader = "CoreObject.h",
+                    InputFiles = ["Scripts/Manual.cs"],
+                },
+            ],
+            """);
+        WriteSource(fixture, "CoreObject", "Manual.cs", """
+            namespace Game;
+
+            public class ScriptBase : Object
+            {
+            }
+            """);
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "CoreObject", "Public", "CoreObject.h"), """
+            namespace libe
+            {
+                LIBECLASS()
+                class ManualBase
+                {
+                    LIBEGBODY()
+                };
+            }
+            """);
+        fixture.Module("Middle", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Middle", "Private", "Types.h"), """
+            namespace game::play
+            {
+                LIBECLASS()
+                class Intermediate : public ::libe::ManualBase
+                {
+                    LIBEGBODY()
+                };
+            }
+            """);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"test.Middle\"],");
+        var header = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h");
+        File.WriteAllText(header, """
+            namespace game::play
+            {
+                LIBECLASS()
+                class Player final : public Intermediate
+                {
+                    LIBEGBODY()
+                };
+            }
+            """);
+        WriteSource(fixture, "Entry", "Player.cs", """
+            namespace Game.Play;
+
+            public partial class Player
+            {
+                public const int Marker = 7;
+            }
+            """);
+        var project = await LoadAsync(fixture);
+        var configuration = project.Configurations.Single(item => item.Name == name);
+        var pairs = ManagedProjectModel.Create(project, configuration);
+        ManagedProjectGenerator.Generate(project);
+        var entry = pairs.Single(pair => pair.Module.Id == "test.Entry");
+        Assert.Contains("test.Middle", entry.References);
+        Assert.Empty(pairs.Single(pair => pair.Module.Id == "libe.CoreObject").Classes);
+        foreach (var pair in pairs)
+        {
+            File.Delete(ManagedPaths.ProjectPath(project, pair));
+        }
+        File.Delete(fixture.SolutionPath);
+        var actions = await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        await NativeActionScheduler.ExecuteAsync(actions.Select(action => new NativeBuildAction(action.Output, action.Inputs,
+            async token =>
+            {
+                await ManagedBuilder.ExecuteAsync(action, token);
+            })).ToArray(), 2, CancellationToken.None);
+        Assert.All(pairs, pair => Assert.False(File.Exists(ManagedPaths.ProjectPath(project, pair))));
+        var binary = ManagedPaths.Binary(project, name, entry);
+        var context = new BindingLoadContext(binary);
+        try
+        {
+            using var stream = File.OpenRead(binary);
+            var assembly = context.LoadFromStream(stream);
+            var type = assembly.GetType("Game.Play.Player", throwOnError: true)!;
+            Assert.True(type.IsSealed);
+            Assert.Equal(7, type.GetField("Marker")!.GetRawConstantValue());
+            Assert.Equal("Game.Play.Intermediate", type.BaseType!.FullName);
+            Assert.Equal("test.Middle", type.BaseType.Assembly.GetName().Name);
+            Assert.Equal("Game.ScriptBase", type.BaseType.BaseType!.FullName);
+            Assert.Equal("libe.Core", type.BaseType.BaseType.Assembly.GetName().Name);
+            Assert.Equal("libe.Object", type.BaseType.BaseType.BaseType!.FullName);
+            Assert.Empty(type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly));
+            Assert.Empty(type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly));
+        }
+        finally
+        {
+            context.Unload();
+        }
+        var generated = Path.Combine(ManagedPaths.GeneratedDirectory(project, name, entry), "ReflectedClasses.g.cs");
+        var timestamp = File.GetLastWriteTimeUtc(generated);
+        Assert.Empty(await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None));
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(generated));
+        File.WriteAllText(header, "#pragma once\n");
+        File.Delete(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Scripts", "Player.cs"));
+        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        configuration = project.Configurations.Single(item => item.Name == name);
+        Assert.Single(await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None));
+        Assert.DoesNotContain("class Player", File.ReadAllText(generated));
+    }
+
+    [Theory]
+    [InlineData("Missing", "No managed type mapping for base")]
+    [InlineData("libe::Unknown", "No managed type mapping for base")]
+    public async Task UnmappedBaseTypesAreDiagnosedBeforeProjectWrites(string baseType, string message)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h"), $$"""
+            LIBECLASS()
+            class Entry : public {{baseType}}
+            {
+                LIBEGBODY()
+            };
+            """);
+        (await fixture.GenerateAsync()).AssertFailure(message);
+        Assert.False(File.Exists(fixture.SolutionPath));
+    }
+
+    [Fact]
+    public async Task TypeOnlyMappingsValidateTheManagedProviderWithoutInventingConverters()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, """
+            BindingMappings =
+            [
+                new()
+                {
+                    NativeType = "example::Missing",
+                    ManagedType = "Example.Missing",
+                    ProviderModule = "libe.CoreObject",
+                    NativeHeader = "CoreObject.h",
+                },
+            ],
+            """);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var project = await LoadAsync(fixture);
+        var configuration = project.Configurations[0];
+        var actions = await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        var action = actions.Single(item => item.AssemblyName == "libe.Core");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ManagedBuilder.ExecuteAsync(action, CancellationToken.None));
+        Assert.Contains("Manual binding type Example.Missing", error.Message);
+        Assert.False(File.Exists(action.Output));
+        Assert.False(File.Exists(action.StatePath));
+    }
+
+    [Fact]
+    public async Task GeneratedManagedNameCollisionsAreDiagnosed()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h"), """
+            namespace game
+            {
+                LIBECLASS()
+                class Player
+                {
+                    LIBEGBODY()
+                };
+            }
+            namespace Game
+            {
+                LIBECLASS()
+                class Player
+                {
+                    LIBEGBODY()
+                };
+            }
+            """);
+        (await fixture.GenerateAsync()).AssertFailure("Managed type name collision");
+        Assert.False(File.Exists(fixture.SolutionPath));
+    }
+
 }

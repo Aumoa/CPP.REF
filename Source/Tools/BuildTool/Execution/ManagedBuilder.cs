@@ -8,7 +8,7 @@ namespace BuildTool.Execution;
 
 internal sealed record ManagedBuildAction(string Output, string[] Inputs, string[] Outputs,
     string StatePath, string Signature, string AssemblyName, BuildConfiguration Configuration,
-    string[] Sources, string[] References, ManagedFramework Framework, string DependencyManifest);
+    string[] Sources, string[] References, ManagedFramework Framework, string DependencyManifest, string[] ManualTypes);
 
 internal static class ManagedBuilder
 {
@@ -68,6 +68,10 @@ internal static class ManagedBuilder
                 .Concat(references).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             string[] outputs = [binary, Path.ChangeExtension(binary, ".pdb"), Path.ChangeExtension(binary, ".deps.json")];
             var dependencies = DependencyManifest(pair, pairs);
+            var manualTypes = pairs.Values.SelectMany(item => item.Module.Definition.BindingMappings)
+                .Where(mapping => mapping.ProviderModule.Equals(id, StringComparison.OrdinalIgnoreCase))
+                .Select(mapping => mapping.ManagedType.Replace("global::", ""))
+                .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var signature = ActionCache.Hash(JsonSerializer.Serialize(new
             {
                 Compiler = "Roslyn managed v1",
@@ -77,11 +81,13 @@ internal static class ManagedBuilder
                 Symbols = ManagedCompiler.Symbols(configuration.Name),
                 Inputs = inputs,
                 dependencies,
+                manualTypes,
             }));
             if (pair.References.Any(pending.Contains) || !await ActionCache.IsCurrentAsync(state, signature, inputs, outputs, cancellationToken))
             {
                 pending.Add(id);
-                actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, configuration.Name, sources, references, framework, dependencies));
+                actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, configuration.Name,
+                    sources, references, framework, dependencies, manualTypes));
             }
         }
         foreach (var id in selectedIds)

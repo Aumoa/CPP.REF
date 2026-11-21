@@ -15,7 +15,8 @@ public sealed record ReflectedType(
     int BodyLine = 0,
     bool IsStruct = false,
     string BodyAccess = "private",
-    [property: JsonIgnore] string? BaseTypeSpelling = null);
+    [property: JsonIgnore] string? BaseTypeSpelling = null,
+    bool IsFinal = false);
 
 public sealed record ReflectionMetadata(
     int SchemaVersion,
@@ -189,7 +190,8 @@ public static partial class MetadataGenerator
                 }
             }
 
-            types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling));
+            types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling,
+                tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final")));
             index = annotationEnd;
         }
 

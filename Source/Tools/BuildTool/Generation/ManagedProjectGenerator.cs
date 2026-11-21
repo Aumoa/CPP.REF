@@ -33,7 +33,7 @@ internal static class ManagedProjectGenerator
                 new XElement("Import", new XAttribute("Project", "Sdk.props"), new XAttribute("Sdk", "Microsoft.NET.Sdk")),
                 new XElement("PropertyGroup",
                     E("TargetFramework", "net11.0"), E("LangVersion", "13.0"),
-                    E("OutputType", "Library"), E("AssemblyName", pair.AssemblyName),
+                    E("OutputType", "Library"), E("AssemblyName", pair.AssemblyName), E("RootNamespace", "libe"),
                     E("Configurations", "Debug;Release"), E("Platforms", "AnyCPU"),
                     E("ImplicitUsings", "disable"), E("Nullable", "enable"),
                     E("AllowUnsafeBlocks", "true"), E("EnableDefaultItems", "false"),

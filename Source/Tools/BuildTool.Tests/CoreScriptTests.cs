@@ -1,13 +1,14 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Libe;
+using libe;
 using Xunit;
+using Object = libe.Object;
 
 namespace BuildTool.Tests;
 
 public sealed class CoreScriptTests
 {
-    private sealed class TestObject : Libe.Object
+    private sealed class TestObject : Object
     {
     }
 
@@ -15,12 +16,12 @@ public sealed class CoreScriptTests
     public void ObjectProvidesReferenceIdentityAndAnExtensibleRoot()
     {
         var first = new TestObject();
-        Libe.Object alias = first;
+        Object alias = first;
         var second = new TestObject();
         Assert.Same(first, alias);
         Assert.NotEqual(first, second);
         Assert.Equal(typeof(TestObject), alias.GetType());
-        Assert.True(typeof(Libe.Object).IsAbstract);
+        Assert.True(typeof(Object).IsAbstract);
     }
 
     [Fact]

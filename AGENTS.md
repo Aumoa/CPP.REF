@@ -86,6 +86,11 @@ When source files are added, removed, renamed, or moved, or another change affec
 - Wrap long conditions, argument lists, and expression chains at meaningful boundaries with consistent indentation. Prefer one statement per line and readable intermediate values over densely packed code.
 - Keep the C# formatting settings in `.editorconfig` aligned with these rules. Format existing code when changing it and keep generated C# test fixtures consistent too.
 
+## C# Namespace Conventions
+
+- Use PascalCase for C# namespaces, with `libe` as the engine namespace exception. Preserve the exact lowercase `libe` spelling; this exception does not make other namespace names lowercase.
+- Generated Script compilation defaults provide `global using Object = global::libe.Object;` so unqualified `Object` resolves to the engine root rather than `System.Object`. Share this default between direct compilation and generated editing projects; tool projects retain their own namespace and using conventions.
+
 ## C++ Naming Conventions
 
 Use the following conventions consistently in project-owned C++ code. Preserve external API names and third-party code conventions.

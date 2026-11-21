@@ -35,6 +35,10 @@ A reflected class with a base requires that base to provide a virtual `GetType()
 
 BuildTool references HeaderTool directly and runs it for selected reflection-enabled modules before planning C++ compilation on every build. Changed or missing generated files are written again; unchanged files retain their timestamps. BuildTool exports the generated include directory through module dependencies and compiles the generated sources with their owning module, including when that module has no authored C++ sources. They use the normal dependency cache and are not added to generated Visual Studio project items. Outputs for removed reflected headers are removed. Different build partitions have separate C++ outputs.
 
+## Managed class declarations
+
+HeaderTool also emits empty partial C# classes through BuildTool's managed generation path. The owning module's Script assembly receives the class, direct mapped base and `sealed` for a native `final` class. Manual Rules mappings override generation; Object and Core numerics remain authored C# types. Both public and private reflected headers participate. See [bindings](Bindings.md) for namespace mapping, provider references and type-only declarations. No member APIs or native instance/lifetime bridge are emitted.
+
 ## Assemblies
 
 `Type::GetAssembly()` returns the immutable Reflection Assembly corresponding to the BuildTool module ID, such as `libe.Engine`. It is a logical module, not necessarily a separate DLL or managed assembly.

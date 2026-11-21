@@ -8,6 +8,12 @@ internal sealed record ManagedProjectModel(
     EvaluatedModule Module, string AssemblyName, ImmutableArray<string> Sources,
     ImmutableArray<string> References, ImmutableArray<string> MappingInputs)
 {
+    public ImmutableArray<HeaderTool.ManagedClassDefinition> Classes
+    {
+        get;
+        init;
+    } = [];
+
     public static ImmutableArray<ManagedProjectModel> Create(EvaluatedProject project, EvaluatedConfiguration configuration)
     {
         var modules = configuration.Modules;
@@ -61,11 +67,21 @@ internal sealed record ManagedProjectModel(
                 var values = new[]
                 {
                     mapping!.NativeType, mapping.ManagedType, mapping.ProviderModule, mapping.NativeHeader,
+                };
+                var converters = new[]
+                {
                     mapping.NativeBoundaryType, mapping.ManagedBoundaryType, mapping.NativeToBoundary,
                     mapping.NativeFromBoundary, mapping.ManagedToBoundary, mapping.ManagedFromBoundary,
                 };
+                var hasConverters = converters.Any(value => value is not null) || mapping.Forms != 0 ||
+                    mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null;
+                if (hasConverters && (converters.Any(string.IsNullOrWhiteSpace) ||
+                    converters.Any(value => value!.Contains('\n') || value.Contains('\r')) || mapping.Forms == 0))
+                {
+                    Error("Invalid manual binding conversion declaration; specify all boundary types, converters and forms.");
+                }
                 if (values.Any(string.IsNullOrWhiteSpace) || values.Any(value => value.Contains('\n') || value.Contains('\r')) ||
-                    !Enum.IsDefined(mapping.Ownership) || mapping.Forms == 0 ||
+                    !Enum.IsDefined(mapping.Ownership) ||
                     (mapping.Forms & ~(BindingValueForms.Value | BindingValueForms.ReadOnlyReference |
                         BindingValueForms.MutableReference | BindingValueForms.ReturnValue)) != 0 || mapping.InputFiles.IsDefault ||
                     mapping.NativeCleanup is not null && string.IsNullOrWhiteSpace(mapping.NativeCleanup) ||
@@ -111,7 +127,7 @@ internal sealed record ManagedProjectModel(
                 ids.Where(id => !id.Equals(module.Id, StringComparison.OrdinalIgnoreCase)).ToImmutableArray(), inputs.ToImmutableArray()));
         }
 
-        var result = pairs.ToImmutable();
+        var result = ManagedClassModel.Apply(pairs.ToImmutable());
         var byId = result.ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

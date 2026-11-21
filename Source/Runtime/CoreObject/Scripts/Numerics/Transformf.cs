@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Libe;
+namespace libe;
 
 /// <summary>A value transform applying scale, then rotation, then translation.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 4)]

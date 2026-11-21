@@ -9,6 +9,12 @@ internal sealed record EvaluatedModule(
     ImmutableArray<string> Sources, ImmutableArray<string> Headers,
     ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> TestDirectories, ImmutableArray<string> SolutionFiles)
 {
+    public ImmutableArray<HeaderTool.ReflectedType> ReflectedTypes
+    {
+        get;
+        init;
+    } = [];
+
     public string Id => Definition.Id;
     public bool IsThirdParty => RulesPath.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
     public IEnumerable<string> Dependencies => Definition.PublicDependencies.Concat(Definition.PrivateDependencies);
@@ -361,6 +367,34 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException("An executable entry module cannot request whole-archive linking for itself.");
             }
 
+            var reflected = selected.Values.Where(module => module.Definition.GenerateReflection).ToArray();
+            var parsed = new EvaluatedModule[reflected.Length];
+            await Parallel.ForEachAsync(Enumerable.Range(0, reflected.Length), new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8)),
+                CancellationToken = cancellationToken,
+            }, async (index, token) =>
+            {
+                var module = reflected[index];
+                var types = ImmutableArray.CreateBuilder<HeaderTool.ReflectedType>();
+                foreach (var header in module.Headers.Where(path => Path.GetExtension(path) is ".h" or ".hpp")
+                    .Where(path => module.PublicIncludes.Concat(module.PrivateIncludes)
+                        .Where(include => !Path.GetRelativePath(root, include).StartsWith(
+                            "Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).Any(include =>
+                        path.StartsWith(include + Path.DirectorySeparatorChar, StringComparison.Ordinal))))
+                {
+                    types.AddRange(HeaderTool.MetadataGenerator.ParseHeader(await File.ReadAllTextAsync(header, token),
+                        Path.GetRelativePath(module.Directory, header).Replace('\\', '/')));
+                }
+                parsed[index] = module with
+                {
+                    ReflectedTypes = types.OrderBy(type => type.QualifiedName, StringComparer.Ordinal).ToImmutableArray(),
+                };
+            });
+            foreach (var module in parsed)
+            {
+                selected[module.Id] = module;
+            }
             configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)));
         }
 
