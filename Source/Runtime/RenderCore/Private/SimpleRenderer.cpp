@@ -1,6 +1,10 @@
 #include "SimpleRenderer.h"
+#if defined(__APPLE__)
+#include "TriangleLibrary.h"
+#else
 #include "TriangleVertex.h"
 #include "TrianglePixel.h"
+#endif
 #include <stdexcept>
 
 namespace libe
@@ -14,8 +18,13 @@ namespace libe
         const RhiPipelineDesc desc
         {
             .Vertices = vertices,
+#if defined(__APPLE__)
+            .VertexShader = std::as_bytes(std::span(shaders::kTriangleLibrary)),
+            .PixelShader = std::as_bytes(std::span(shaders::kTriangleLibrary)),
+#else
             .VertexShader = std::as_bytes(std::span(shaders::kTriangleVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
+#endif
         };
         if (m_pipeline)
         {

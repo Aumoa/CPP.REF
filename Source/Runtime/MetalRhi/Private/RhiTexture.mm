@@ -1,0 +1,66 @@
+#include "RhiTextureState.h"
+
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace libe
+{
+    RhiTexture::RhiTexture() noexcept = default;
+    RhiTexture::~RhiTexture() noexcept = default;
+
+    void RhiTexture::Initialize(RhiDevice& device, const RhiTextureDesc& desc)
+    {
+        if (m_state || !device.IsInitialized())
+        {
+            throw std::logic_error("A fresh texture and initialized device are required.");
+        }
+        if (desc.Width == 0 || desc.Height == 0 ||
+            static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / 4 ||
+            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * 4)
+        {
+            throw std::invalid_argument("Invalid RGBA8 texture data.");
+        }
+
+        @autoreleasepool
+        {
+            auto state = std::make_unique<State>();
+            state->Device = device.m_state;
+            // This backend targets Apple silicon. Reject oversized inputs before native validation.
+            constexpr uint32_t kMaxTextureDimension = 16384;
+            if (desc.Width > kMaxTextureDimension || desc.Height > kMaxTextureDimension)
+            {
+                throw std::invalid_argument("Metal texture dimensions exceed the supported limit.");
+            }
+
+            MTLTextureDescriptor* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                width:desc.Width height:desc.Height mipmapped:NO];
+            texture.storageMode = MTLStorageModeShared;
+            texture.usage = MTLTextureUsageShaderRead;
+            state->Texture = [state->Device->Device newTextureWithDescriptor:texture];
+            if (state->Texture == nil)
+            {
+                throw std::runtime_error("Cannot allocate Metal RGBA8 texture.");
+            }
+
+            // replaceRegion copies caller memory synchronously into this immutable shared texture.
+            [state->Texture replaceRegion:MTLRegionMake2D(0, 0, desc.Width, desc.Height) mipmapLevel:0
+                withBytes:desc.Pixels.data() bytesPerRow:static_cast<NSUInteger>(desc.Width) * 4];
+            MTLSamplerDescriptor* sampler = [[[MTLSamplerDescriptor alloc] init] autorelease];
+            sampler.minFilter = MTLSamplerMinMagFilterNearest;
+            sampler.magFilter = MTLSamplerMinMagFilterNearest;
+            sampler.mipFilter = MTLSamplerMipFilterNotMipmapped;
+            sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
+            sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+            sampler.rAddressMode = MTLSamplerAddressModeClampToEdge;
+            state->Sampler = [state->Device->Device newSamplerStateWithDescriptor:sampler];
+            if (state->Sampler == nil)
+            {
+                throw std::runtime_error("Cannot allocate Metal texture sampler.");
+            }
+
+            m_deviceIdentity = device.m_state.get();
+            m_state = std::move(state);
+        }
+    }
+}

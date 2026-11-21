@@ -4,11 +4,6 @@ namespace LibeModules;
 
 public sealed class SlateRhiRenderer : ModuleRules
 {
-    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
-    {
-        ["MacOS"] = "libe.SlateRhiRenderer",
-    };
-
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.SlateRhiRenderer",
@@ -17,7 +12,11 @@ public sealed class SlateRhiRenderer : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.SlateCore"],
-        Shaders =
+        Shaders = context.Platform == "MacOS" ?
+        [
+            new("../../../Assets/Shaders/SlateColor.metal", "", "metal-library", "SlateColorLibrary"),
+            new("../../../Assets/Shaders/SlateImage.metal", "", "metal-library", "SlateImageLibrary"),
+        ] :
         [
             new("../../../Assets/Shaders/SlateImage.hlsl", "VertexMain", "vs_6_0", "SlateImageVertex"),
             new("../../../Assets/Shaders/SlateImage.hlsl", "PixelMain", "ps_6_0", "SlateImagePixel"),

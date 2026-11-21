@@ -1,6 +1,7 @@
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
+#include "RhiTextureState.h"
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -177,6 +178,8 @@ namespace libe
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
                 [encoder setVertexBytes:constants.data() length:sizeof(constants) atIndex:1];
+                [encoder setFragmentTexture:draw.Texture ? draw.Texture->m_state->Texture : nil atIndex:0];
+                [encoder setFragmentSamplerState:draw.Texture ? draw.Texture->m_state->Sampler : nil atIndex:0];
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.FirstVertex vertexCount:draw.VertexCount];
             }
 

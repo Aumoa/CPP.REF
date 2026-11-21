@@ -11,13 +11,16 @@ public sealed class LaunchGenerationTests
     [InlineData("Windows", "Executable", "Console")]
     [InlineData("Linux", "WindowedExecutable", "Console")]
     [InlineData("Linux", "Executable", "Console")]
+    [InlineData("MacOS", "WindowedExecutable", "Console")]
+    [InlineData("MacOS", "Executable", "Console")]
     public async Task RuntimeProductReusesRealLaunchRulesWithoutEditorDependencies(string platform, string outputKind, string entryDirectory)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.Launch\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = outputKind;
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var architecture = platform == "MacOS" ? "arm64" : "x64";
+        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
         if (platform == "Windows")
         {
             var launch = XDocument.Load(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
@@ -36,7 +39,7 @@ public sealed class LaunchGenerationTests
         else
         {
             var plan = File.ReadAllText(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test",
-                "Linux", "x64", "Debug", "build-plan.json"));
+                platform, architecture, "Debug", "build-plan.json"));
             Assert.Contains("libe.Launch", plan);
             Assert.Contains("test.Entry", plan);
             Assert.Contains("Launch/Entry/Console/Main.cpp", plan);
@@ -54,9 +57,11 @@ public sealed class LaunchGenerationTests
         using var fixture = new GenerationFixture();
         var rule = fixture.Module("Entry", "LinkWholeArchive = true,");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
-        (await fixture.GenerateAsync()).AssertFailure("cannot request whole-archive linking for itself");
+        (await fixture.GenerateAsync("Test", "--platform", "Windows", "--architecture", "x64"))
+            .AssertFailure("cannot request whole-archive linking for itself");
         File.Delete(Path.Combine(Path.GetDirectoryName(rule)!, "Private", "Entry.cpp"));
-        (await fixture.GenerateAsync()).AssertFailure("Header-only module");
+        (await fixture.GenerateAsync("Test", "--platform", "Windows", "--architecture", "x64"))
+            .AssertFailure("Header-only module");
     }
 
     [Fact]
@@ -65,7 +70,7 @@ public sealed class LaunchGenerationTests
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "libe.Core";
-        (await fixture.GenerateAsync()).AssertSuccess();
+        (await fixture.GenerateAsync("Test", "--platform", "Windows", "--architecture", "x64")).AssertSuccess();
         var projects = Directory.GetFiles(Path.Combine(fixture.Root, "Artifacts", "Projects"), "*.vcxproj", SearchOption.AllDirectories);
         Assert.EndsWith("libe.Core.vcxproj", Assert.Single(projects));
     }

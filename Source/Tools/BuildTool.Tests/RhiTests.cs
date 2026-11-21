@@ -10,6 +10,24 @@ namespace BuildTool.Tests;
 
 public sealed class RhiTests(ITestOutputHelper output)
 {
+    [Fact]
+    public async Task MacOSEngineSelectsMetalShadersAndCocoa()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.Engine\"],");
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        var plan = File.ReadAllText(Path.Combine(fixture.Root, "Artifacts", "Projects", "Test", "MacOS", "arm64", "Debug", "build-plan.json"));
+        Assert.Contains("libe.MetalRhi", plan);
+        Assert.Contains("libe.MacOSPlatform", plan);
+        Assert.DoesNotContain("libe.D3d12Rhi", plan);
+        Assert.DoesNotContain("libe.VulkanRhi", plan);
+        Assert.Contains("Triangle.metal", plan);
+        Assert.Contains("SlateColor.metal", plan);
+        Assert.Contains("SlateImage.metal", plan);
+        Assert.DoesNotContain(".hlsl", plan);
+    }
+
     [Theory]
     [InlineData("Windows", "libe.D3d12Rhi", "libe.VulkanRhi", "d3d12.lib")]
     [InlineData("Linux", "libe.VulkanRhi", "libe.D3d12Rhi", "vulkan")]

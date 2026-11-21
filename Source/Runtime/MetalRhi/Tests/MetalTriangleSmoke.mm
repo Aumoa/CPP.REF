@@ -208,12 +208,6 @@ int main(int argc, char** argv)
             {
                 pipeline->Initialize(device, invalid);
             });
-            invalid = desc;
-            invalid.SamplesTexture = true;
-            RequireRejected([&]()
-            {
-                pipeline->Initialize(device, invalid);
-            });
             pipeline->Initialize(device, desc); // Failed initialization remains reusable.
             RequireRejected([&]()
             {

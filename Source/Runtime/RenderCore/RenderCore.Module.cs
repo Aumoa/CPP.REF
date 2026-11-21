@@ -4,11 +4,6 @@ namespace LibeModules;
 
 public sealed class RenderCore : ModuleRules
 {
-    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
-    {
-        ["MacOS"] = "libe.RenderCore",
-    };
-
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.RenderCore",
@@ -17,7 +12,10 @@ public sealed class RenderCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Numerics", "libe.Rhi"],
-        Shaders =
+        Shaders = context.Platform == "MacOS" ?
+        [
+            new("../../../Assets/Shaders/Triangle.metal", "", "metal-library", "TriangleLibrary"),
+        ] :
         [
             new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),
             new("../../../Assets/Shaders/Triangle.hlsl", "PixelMain", "ps_6_0", "TrianglePixel"),
@@ -26,6 +24,7 @@ public sealed class RenderCore : ModuleRules
         {
             "Windows" => ["libe.D3d12Rhi", "libe.Image"],
             "Linux" => ["libe.VulkanRhi", "libe.Image"],
+            "MacOS" => ["libe.MetalRhi", "libe.Image"],
             _ => throw new NotSupportedException($"Unsupported render platform: {context.Platform}"),
         },
     };

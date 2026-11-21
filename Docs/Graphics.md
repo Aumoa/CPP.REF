@@ -1,6 +1,6 @@
 # RHI triangle rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows or VulkanRhi on Linux. Engine composes independent SimpleRenderer and SlateRenderer operations in order, then presents once. SimpleRenderer in RenderCore owns the diagnostic triangle shaders; SlateCore defines the SlateRenderer contract; SlateRhiRenderer owns the UI shaders. Neither renderer depends on the other. macOS has standalone Metal device, pipeline, and triangle window presentation; editor integration and Android/iOS integration remain future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine composes independent SimpleRenderer and SlateRenderer operations in order, then presents once. SimpleRenderer in RenderCore owns the diagnostic triangle shaders; SlateCore defines the SlateRenderer contract; SlateRhiRenderer owns the UI shaders. Neither renderer depends on the other. The macOS editor uses the same Engine/Scene/camera and Slate composition as Windows/Linux. Android/iOS integration remains future work.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. The swapchain rejects pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish. This is a window-target bootstrap, not a render graph or offscreen rendering API.
 
@@ -20,7 +20,7 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries and standalone pipelines are supported. RenderCore/Engine and SlateRhiRenderer backend integration remains unimplemented, with explicit macOS unsupported-platform guards. The standalone device tests do not reference presentation APIs.
+Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and immutable sampled textures support the RenderCore/Engine and SlateRhiRenderer editor path. The standalone device tests do not reference presentation APIs.
 
 On a Metal-capable macOS arm64 host, run the Debug/Release lifecycle tests with:
 
@@ -69,13 +69,24 @@ triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alp
 uses source-alpha/inverse-source-alpha RGB and one/inverse-source-alpha alpha.
 Bufferless shaders use vertex_id. Each draw explicitly binds its own state, including
 clearing a previous vertex buffer; constants beyond ConstantCount are zero-filled.
-Texture-sampling pipelines throw as unsupported; Metal RhiTexture is not implemented.
+Metal RhiTexture provides immutable, single-mip RGBA8Unorm shared-storage textures.
+replaceRegion synchronously copies tightly packed top-to-bottom caller pixels before
+Initialize returns. The Apple-silicon backend rejects zero/oversized dimensions and
+incorrect byte counts before allocation, commits state only after texture and sampler
+creation succeed, and retains its native device. Draw binds the optional fragment
+texture and nearest/clamp sampler at slots 0, explicitly clearing both on untextured
+draws. Recorded commands retain the texture until Present/CancelFrame; the synchronous
+Present contract ensures no GPU work survives release. No common RHI interface or
+D3D12/Vulkan implementation changes were needed.
 
 Pipeline ownership remains outside the swapchain. Recorded commands retain pipelines
 until Present/CancelFrame. Present synchronously waits for command-buffer completion,
 so pipeline destruction has no outstanding GPU uses to wait on. Compatible resize or
 swapchain recreation reuses the existing pipeline; a future attachment format change
-would require rebuilding it. This does not enable the full editor target on macOS.
+would require rebuilding it. RenderCore and SlateRhiRenderer select their native MSL
+libraries on macOS and feed the same pipeline descriptors and draw constants to Metal.
+Triangle.metal preserves the Numerics row-vector transform; SlateColor.metal and
+SlateImage.metal preserve procedural geometry, clipped UVs and straight-alpha color.
 
 Run the standalone native triangle probe, built and launched through C# tests:
 
@@ -85,7 +96,7 @@ LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.c
 
 The Debug/Release probe draws an RGB-interpolated triangle with scale/translation and
 nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
-It checks failed initialization/retry, wrong stages, texture rejection, duplicate creation,
+It checks failed initialization/retry, wrong stages, duplicate creation,
 draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
 resize, minimize/restore, swapchain recreation, retained native-device lifetime, and no-op
 builds. Metal API Validation is enabled and diagnostics are treated as failures.
@@ -106,7 +117,10 @@ Debug/Release triangle and clear-frame pixel tests all passed (four tests), incl
 initial display, resize and minimize/restore with Metal API Validation enabled. These are
 actual captured window pixels, not an offscreen substitute. Local evidence copies are
 under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
-PNGs); `validation.log` records the run. The full macOS editor remains unimplemented.
+PNGs); `validation.log` records the run. The macOS editor is now integrated separately:
+MacOSEditorTests validates production LaunchApplication, Engine, editor window configuration,
+the scene camera/triangle and Slate color/image rendering in both configurations. See
+[macOS editor commands and validation scope](PlatformBootstrap.md#build-and-run-on-macos).
 
 Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
 before reading channel values. This matters for Display P3 screenshots: converting a
@@ -179,7 +193,8 @@ Shaders =
 A library contains all authored functions, so EntryPoint must be empty. `metal-library`
 is accepted only for MacOS; the HLSL profiles remain Windows/Linux inputs. Rules can
 select different shader definitions using `BuildContext.Platform`. This does not
-translate HLSL to MSL or enable the macOS editor rendering graph.
+translate HLSL to MSL. RenderCore and SlateRhiRenderer declare native MSL assets explicitly
+for the macOS editor path.
 
 BuildTool discovers `metal`, `metallib`, and the macOS SDK through `xcrun --sdk macosx`.
 Install Xcode and its optional Metal Toolchain (`xcodebuild -downloadComponent metalToolchain`).

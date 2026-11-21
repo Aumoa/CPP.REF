@@ -4,7 +4,7 @@
 
 ```text
 EditorEngine (or a runtime product)
-    -> Launch -> Engine -> selected WindowsPlatform or LinuxPlatform
+    -> Launch -> Engine -> selected WindowsPlatform, LinuxPlatform or MacOSPlatform
           |         |                     |
           +---------+------> Platform <---+
                                  |
@@ -13,7 +13,7 @@ EditorEngine (or a runtime product)
 
 `Platform` is a header-only Runtime module containing the common `WindowDesc`, `PlatformApplication`, and `PlatformProcess` contracts. It has no OS headers or dependency on a concrete backend. Each backend publicly depends on Platform and supplies the same platform API symbols. Engine publicly depends on Platform and privately selects exactly one backend from `BuildContext.Platform`. Launch privately depends on Engine and publicly exposes the Platform contract. EditorEngine only depends on Launch. Runtime modules never depend on Editor modules.
 
-`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine and EditorEngine still do not support macOS: they require a Metal RHI before they can select this backend. The native executable is not yet packaged as an app bundle.
+`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor renders the scene triangle, Slate blocks and diagnostic image through the same Engine lifecycle. The native executable is not yet packaged as an app bundle.
 
 On a Mac with a logged-in graphical session, opt into the Cocoa platform smoke test with `LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents`. The test opens a real window, injects a key, observes committed text and resize, waits for a native close request and checks process exit. Without macOS or the opt-in it reports Skipped. It is not a graphics or Metal test. Platform event enqueueing wakes a blocked Cocoa wait when native callbacks produce events, including timer-driven close requests; test callers do not inject an extra wake event.
 
@@ -31,7 +31,7 @@ Windows registers a window class and uses a Win32 message procedure. A close req
 
 Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick draws a transformed RGB triangle over a diagnostic background initially and on window events, then waits because there is no scene renderer or simulation; this is not a future frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
-Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets and Linux select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
+Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
 `Launch.h` declares `GetApplicationWindowDesc()`. Exactly one product module implements it; EditorEngine's implementation only sets the editor window title. Launch calls the product through this shared contract using an ordinary linked function, with no virtual dispatch, runtime registry, or Launch-to-Editor module dependency. This is a product configuration hook, not a replacement for Engine's separate lifecycle stages. Another runtime product can depend on Launch and define the same function. Additional configuration/lifecycle hooks should be added when real product requirements arise.
 
@@ -62,6 +62,47 @@ After publishing the Linux BuildTool with the script, build directly from a Linu
 ```
 
 A native Linux .NET 11 SDK can also bootstrap BuildTool and generate with `--platform Linux`; generation is not tied to Windows. Keep host tool invocations and native target selection separate. BuildTool reevaluates module rules and directly executes the selected configuration. Native builds do not consume generated CMake/IDE definitions. See [direct native execution](NativeBuild.md).
+
+## Build and run on macOS
+
+An Apple-silicon Mac needs .NET 11, selected Xcode command-line tools, and the optional
+Metal Toolchain component. From the engine root:
+
+```sh
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --platform MacOS --architecture arm64
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project . --target EditorEngine --platform MacOS --architecture arm64 --configuration Debug
+./Artifacts/Bin/EditorEngine/MacOS/arm64/Debug/libe.EditorEngine/libe.EditorEngine
+```
+
+The same commands accept Release. Shader compilation uses native MSL assets embedded
+as metallib bytes; running from another working directory requires no shader files.
+macOS generation emits a build plan without replacing the Windows editing solution.
+BuildEditor.ps1 and the external EditorSmokeTest executable remain Windows/WSL tools.
+
+For repeatable Debug/Release window validation on a logged-in macOS graphical session:
+
+```sh
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSEditorTests --verbosity normal
+```
+
+The C# tests build an isolated fixture from production LaunchApplication, Engine,
+renderer/backend sources, and EditorEngine's window configuration. Only the fixture's
+main is replaced by a native UI-thread driver; production modules have no test hooks.
+The driver captures actual window pixels, converts the embedded screenshot profile to
+sRGB for comparisons, checks the scene transform/interpolation, opaque and alpha Slate
+blocks, four point-sampled image texels, resize across the diagnostic background-color
+threshold, minimize/restore, native close and exit 0. It runs with Metal API Validation
+and checks stdout/stderr. A second unchanged build must perform no native work.
+Screen-capture authorization is required; capture failures fail the opted-in test.
+Captures are saved beneath
+`Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MacOSEditorCaptures/<Configuration>/`.
+This probe does not automate keyboard camera movement or measure idle CPU on macOS.
+
+On 2026-11-21, liberty-MacBookPro passed both editor configurations and actual window
+pixel checks. The regular EditorEngine target was also built in Debug/Release and its
+unmodified Debug executable was launched and captured separately. Windows D3D12 and
+WSL Linux Vulkan Debug GUI regression probes passed, including camera movement and idle
+wait. App-bundle packaging, signing, Intel Macs and iOS remain unverified/unimplemented.
 
 ## Validation
 

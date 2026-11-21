@@ -67,11 +67,6 @@ namespace libe
         {
             throw std::invalid_argument("Invalid Metal graphics pipeline description.");
         }
-        if (desc.SamplesTexture)
-        {
-            throw std::logic_error("Metal texture sampling is not implemented yet.");
-        }
-
         @autoreleasepool
         {
             auto state = std::make_unique<State>();
@@ -129,7 +124,7 @@ namespace libe
             }
 
             m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
-            m_samplesTexture = false;
+            m_samplesTexture = desc.SamplesTexture;
             m_deviceIdentity = device.m_state.get();
             m_state = std::move(state);
         }

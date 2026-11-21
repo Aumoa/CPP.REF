@@ -1,9 +1,14 @@
 #include "SlateRhiRenderer.h"
 #include "RhiSwapchain.h"
+#if defined(__APPLE__)
+#include "SlateColorLibrary.h"
+#include "SlateImageLibrary.h"
+#else
 #include "SlateColorVertex.h"
 #include "SlateColorPixel.h"
 #include "SlateImageVertex.h"
 #include "SlateImagePixel.h"
+#endif
 #include <algorithm>
 #include <stdexcept>
 
@@ -19,8 +24,13 @@ namespace libe
         const RhiPipelineDesc desc
         {
             .Vertices = std::span<const RhiVertex>(),
+#if defined(__APPLE__)
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
+#else
             .VertexShader = std::as_bytes(std::span(shaders::kSlateColorVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
+#endif
             .AlphaBlend = true,
         };
         auto pipeline = std::make_shared<RhiPipeline>();
@@ -29,8 +39,13 @@ namespace libe
         imagePipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
+#if defined(__APPLE__)
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
+#else
             .VertexShader = std::as_bytes(std::span(shaders::kSlateImageVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateImagePixel)),
+#endif
             .AlphaBlend = true,
             .SamplesTexture = true,
         });

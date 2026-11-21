@@ -4,11 +4,6 @@ namespace LibeModules;
 
 public sealed class Engine : ModuleRules
 {
-    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
-    {
-        ["MacOS"] = "libe.Engine",
-    };
-
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.Engine",
@@ -22,6 +17,7 @@ public sealed class Engine : ModuleRules
         {
             "Windows" => ["libe.WindowsPlatform"],
             "Linux" => ["libe.LinuxPlatform"],
+            "MacOS" => ["libe.MacOSPlatform"],
             _ => throw new NotSupportedException($"Unsupported engine platform: {context.Platform}"),
         },
     };
