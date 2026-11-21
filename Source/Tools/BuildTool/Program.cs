@@ -12,6 +12,7 @@ internal static class Program
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
             Console.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
+            Console.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration Debug|Release and --compiler.");
             Console.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
             return args.Length == 0 ? 1 : 0;
         }
@@ -34,7 +35,7 @@ internal static class Program
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 1; i < args.Length; i += 2)
             {
-                if (args[i] is not ("--project" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module") ||
+                if (args[i] is not ("--project" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module" or "--ide") ||
                     i + 1 == args.Length || args[i + 1].StartsWith("--") || !options.TryAdd(args[i], args[i + 1]))
                 {
                     throw new InvalidOperationException($"Unknown, duplicate, or incomplete option: {args[i]}");
@@ -44,9 +45,19 @@ internal static class Program
             string Required(string key) => options.TryGetValue(key, out var value) ? value
                 : throw new InvalidOperationException($"Required option: {key}");
 
-            if (args[0] == "generate" && options.Keys.Any(key => key is "--configuration" or "--compiler" or "--jobs" or "--module"))
+            var hostPlatform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+            var platform = options.GetValueOrDefault("--platform", hostPlatform);
+            var ide = options.GetValueOrDefault("--ide", platform == "Windows" ? "visualstudio" : "plan");
+            if (args[0] != "generate" && options.ContainsKey("--ide"))
             {
-                throw new InvalidOperationException("Build options are not accepted by generate.");
+                throw new InvalidOperationException("--ide is only accepted by generate.");
+            }
+
+            if (args[0] == "generate" && (ide is not ("visualstudio" or "vscode" or "plan") ||
+                options.Keys.Any(key => key is "--jobs" or "--module") ||
+                (ide != "vscode" && options.Keys.Any(key => key is "--configuration" or "--compiler"))))
+            {
+                throw new InvalidOperationException("Invalid generate options. Use --ide visualstudio|vscode|plan; only vscode accepts --configuration and --compiler.");
             }
 
             var path = Path.GetFullPath(Required("--project"));
@@ -61,17 +72,17 @@ internal static class Program
             }
 
             var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
-                options.GetValueOrDefault("--platform", OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux"),
+                platform,
                 options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
                 cancellation.Token);
+            var name = options.GetValueOrDefault("--configuration", "Debug");
+            if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
+            {
+                throw new InvalidOperationException("--configuration must be Debug or Release.");
+            }
+
             if (args[0] != "generate")
             {
-                var name = options.GetValueOrDefault("--configuration", "Debug");
-                if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
-                {
-                    throw new InvalidOperationException("--configuration must be Debug or Release.");
-                }
-
                 if (!int.TryParse(options.GetValueOrDefault("--jobs", Environment.ProcessorCount.ToString()), out var jobs) || jobs < 1)
                 {
                     throw new InvalidOperationException("--jobs must be a positive integer.");
@@ -83,9 +94,14 @@ internal static class Program
             }
 
             var description = BuildDescriptionGenerator.Generate(project);
-            var solution = project.Platform == "Windows"
-                ? VisualStudioGenerator.Generate(project)
-                : description;
+            var solution = ide switch
+            {
+                "vscode" => await VisualStudioCodeGenerator.GenerateAsync(project, configuration,
+                    options.GetValueOrDefault("--compiler", "default"), cancellation.Token),
+                "visualstudio" when project.Platform == "Windows" => VisualStudioGenerator.Generate(project),
+                "visualstudio" => throw new InvalidOperationException("Visual Studio generation requires --platform Windows."),
+                _ => description,
+            };
             Console.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
             return 0;
         }

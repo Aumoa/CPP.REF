@@ -76,16 +76,7 @@ internal static class NativeBuilder
 
         Select(moduleId ?? project.Target.EntryModule);
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
-        var generatedSources = new Dictionary<string, System.Collections.Immutable.ImmutableArray<string>>(StringComparer.Ordinal);
-        foreach (var module in modules.Where(module => module.Definition.GenerateReflection))
-        {
-            var generatedDirectory = Path.Combine(project.Root, "Artifacts", "Generated", "Reflection",
-                project.Target.Name, project.Platform, project.Architecture, configurationName.ToString(), module.Id);
-            generatedSources[module.Id] = await HeaderTool.MetadataGenerator.GenerateCppAsync(
-                project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken,
-                module.PublicIncludes.Concat(module.PrivateIncludes).Where(path => !Path.GetRelativePath(project.Root, path)
-                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray());
-        }
+        var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
         var shaders = await ShaderCompiler.PlanAsync(project, modules, configurationName, objectRoot, cancellationToken);
         var shaderModules = shaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
@@ -93,17 +84,14 @@ internal static class NativeBuilder
         var searchIdentities = modules.ToDictionary(module => module.Id, module => ActionCache.Hash(sharedSearchIdentity +
             ActionCache.SearchIdentity(ModuleSettings.For(configuration, module).Includes.Where(path => !path.StartsWith(objectRoot, StringComparison.Ordinal))
                 .Concat(module.Sources.Select(path => Path.GetDirectoryName(path)!)), cancellationToken)));
-        var compilation = modules.SelectMany(module => module.Sources.Concat(generatedSources.GetValueOrDefault(module.Id, [])).Select(source =>
+        var compilation = NativeCompilation.Create(project, configuration, modules, installation, objectRoot, generatedSources);
+
+        // A partial module build must not replace the target-wide editor database.
+        if (moduleId is null)
         {
-            var directory = Path.Combine(objectRoot, module.Id, "Direct");
-            Directory.CreateDirectory(directory);
-            var output = Path.Combine(directory, Path.GetFileNameWithoutExtension(source) + "-" +
-                ActionCache.Hash(Path.GetRelativePath(project.Root, source))[..16] + installation.ObjectExtension);
-            var dependencies = output + ".deps";
-            return new Compilation(module.Id, source, output, dependencies,
-                installation.Compile(project.Root, source, output, dependencies, ModuleSettings.For(configuration, module), configurationName));
-        })).ToArray();
-        await WriteCompilationDatabaseAsync(project, configurationName, compilation, cancellationToken);
+            await NativeCompilation.WriteDatabaseAsync(project, configurationName, compilation, cancellationToken);
+        }
+
         var options = new ParallelOptions
         {
             MaxDegreeOfParallelism = jobs,
@@ -222,6 +210,7 @@ internal static class NativeBuilder
                 var action = item.Action;
                 actions.Add(new(action.Output, [], async token =>
                 {
+                    Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
                     var statePath = action.Output + ".state.json";
                     File.Delete(statePath);
                     File.Delete(action.Dependencies);
@@ -253,28 +242,6 @@ internal static class NativeBuilder
     }
 
     private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);
-
-    private sealed record Compilation(string Module, string Source, string Output, string Dependencies, NativeCommand Command);
-
-    private static async Task WriteCompilationDatabaseAsync(EvaluatedProject project, BuildConfiguration configuration,
-        Compilation[] compilation, CancellationToken cancellationToken)
-    {
-        var directory = Path.Combine(project.Root, "Artifacts", "Projects", project.Target.Name, project.Platform, project.Architecture, configuration.ToString());
-        Directory.CreateDirectory(directory);
-        await File.WriteAllTextAsync(Path.Combine(directory, "compile_commands.json"), JsonSerializer.Serialize(compilation.Select(action => new
-        {
-            directory = project.Root,
-            file = action.Source,
-            output = action.Output,
-            arguments = new[]
-            {
-                action.Command.Executable
-            }.Concat(action.Command.Arguments),
-        }), new JsonSerializerOptions
-        {
-            WriteIndented = true,
-        }), cancellationToken);
-    }
 
     private static async Task<string> RunWithResponseFileAsync(NativeCommand command, string path, CancellationToken cancellationToken)
     {

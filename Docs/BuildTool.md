@@ -2,19 +2,46 @@
 
 ## Bootstrap script
 
-From a fresh checkout, run `./Scripts/GenerateProjects.ps1` in PowerShell to restore/build BuildTool from its tracked `.csproj` and generate the Windows `EditorEngine` solution. Only PowerShell and the .NET 11 SDK are needed for generation; the first tool restore needs NuGet feed access or a populated package cache. No generated solution, C++ compiler or shader compiler is required. The script resolves the engine root relative to itself and restores the caller's working directory on success or failure.
+From a fresh checkout, use `./Scripts/GenerateProjects.ps1` on Windows or `./Scripts/GenerateProjects.sh` on Linux/macOS. The scripts locate the project relative to themselves, so they also work from another current directory. They bootstrap the tracked BuildTool `.csproj` using .NET 11; the first restore needs NuGet access or a populated package cache. The shell script also checks the standard user-local .NET installation if PATH has no suitable SDK.
 
-Use `-Target Core` for another target, or `-Platform Linux` to generate diagnostic plans while preserving the Windows solution. It does not build native modules. Direct BuildTool invocation remains available below.
+Windows defaults to Visual Studio; Linux/macOS scripts default to VS Code. Examples:
+
+```bash
+./Scripts/GenerateProjects.sh
+./Scripts/GenerateProjects.sh --configuration Release
+./Scripts/GenerateProjects.sh --target Core --compiler clang
+```
+
+```powershell
+./Scripts/GenerateProjects.ps1
+./Scripts/GenerateProjects.ps1 -Ide vscode -Configuration Debug
+./Scripts/GenerateProjects.ps1 -Platform Linux -Ide plan
+```
 
 ## Command
 
-```powershell
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target Core
+```bash
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --ide vscode --configuration Debug
 ```
 
-`--project` accepts a directory or `libe.project.json`. It is resolved relative to the command's working directory; paths inside the manifest are relative to the manifest, and rule directories are relative to the rule file. `--target` is required. Optional `--platform Windows|Linux` (default host OS) and `--architecture x64` select the backend. Windows emits Visual Studio files; Linux emits per-configuration diagnostic build-plan.json files. Unsupported values fail explicitly. `--help` describes the command.
+`--project` accepts a directory or `libe.project.json`. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
 
-Generation does not require Visual Studio to be installed. Windows builds require Visual Studio MSVC and a Windows SDK. Linux builds require a C++23 Clang/GCC compiler, ar, and the system libraries requested by the selected modules. The .NET 11 SDK bootstraps BuildTool and restores its Microsoft.CodeAnalysis.CSharp dependency. The built tool compiles rules directly with Roslyn against its .NET 11 runtime; generation does not invoke an SDK compiler or require Visual Studio.
+`--ide visualstudio|vscode|plan` selects output. Direct CLI generation retains its earlier default: Visual Studio for Windows, diagnostic plans otherwise. Scripts select VS Code explicitly on Linux/macOS. All modes emit diagnostic build-plan.json files for both Debug/Release. Visual Studio emits the root `.slnx` without requiring a C++ compiler. Plan mode requires no native toolchain and preserves existing editing entry points. VS Code generation accepts `--configuration Debug|Release` (default Debug) and `--compiler default|clang|gcc` where supported; these options are rejected for the other generators. It requires the matching native host/toolchain; run Linux generation inside Linux/WSL and macOS generation on macOS.
+
+## VS Code workflow
+
+Open the generated root `<ProjectName>.code-workspace` (for this engine, `libeEngine.code-workspace`). Install the recommended clangd, C# and CodeLLDB extensions; Windows instead recommends the Microsoft C++ debugger. clangd itself must be installed or downloaded through its extension. The physical source tree remains visible, including Tests, module/target rules and authored C# projects; this does not recreate Visual Studio's virtual solution folders. C# tool projects continue to use their authored `.csproj` files.
+
+- Default build (`Ctrl+Shift+B`), rebuild, clean and regenerate tasks use process arguments rather than shell command strings, including for paths with spaces or non-ASCII characters. Each requests the whole selected target once through BuildTool.
+- Executable targets have an F5 launch configuration with a matching pre-launch build; static-library targets have no launch configuration. The configuration uses a bare executable on macOS, consistent with current build outputs.
+- clangd uses `Artifacts/Projects/<Target>/<Platform>/<Architecture>/<Configuration>/compile_commands.json`. Source languages, exported includes/defines, warnings and compile flags share the native build path. Environment-only SDK/include paths are made explicit in the database. The selected Unix compiler is allowlisted for clangd's system-header query.
+- Reflection headers and `.gen.cpp` files are generated for the selected configuration before writing the database. Generation compiles no native source and no shaders. Shader-generated headers become available after the first native build.
+- Generated artifacts are hidden from Explorer and its file watcher. Authored `.vscode` settings are not written. Root workspace and supporting databases are ignored by Git.
+- Regeneration replaces the generated workspace. Keep personal settings in user/local `.vscode` settings, and regenerate to select a different target, configuration, compiler or host. A shared checkout has one active root workspace; native output and database partitions remain separate.
+- On WSL, run the shell script inside WSL and open the workspace with VS Code connected to WSL. Linux paths and its compiler/debugger are intentional; opening that generated workspace as a normal Windows workspace is unsupported.
+- C++ module/header-unit tooling, CMake generation, CLion-specific tasks and Xcode projects are not introduced.
+
+The C# `VisualStudioCodeTests` integration suite checks Debug/Release generation in paths with spaces and Korean characters, propagated settings, C17/C++23 commands, executable/static target launches, stable regeneration and database preservation after a module-only build. It builds a small real target with the host toolchain and compares the generated database with the build output.
 
 ## Manifest version 3
 

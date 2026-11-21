@@ -15,3 +15,7 @@ Artifacts/
 .vs/
 *.suo
 *.user
+
+# Generated VS Code workspace and local user settings
+*.code-workspace
+.vscode/

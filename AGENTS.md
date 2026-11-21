@@ -33,12 +33,12 @@ When source files are added, removed, renamed, or moved, or another change affec
 - `Targets/` holds authored `*.Target.json` product definitions discovered by BuildTool.
 - `Assets/` holds engine-owned shaders and resources; `Samples/` holds games using the same project format and build path as external games.
 - `Tests/` holds integration tests spanning modules. `Docs/` holds architecture and workflow documentation.
-- `Artifacts/` holds generated code, IDE project files, intermediate files, binaries, and packages, and must be excluded from Git. Generated solution files are the location exception: keep them in the owning project root for convenience, while still excluding them from Git. Use `Generated/Bindings/`, `Projects/`, `Obj/`, `Bin/`, and `Packages/` beneath it as needed.
+- `Artifacts/` holds generated code, IDE project files, intermediate files, binaries, and packages, and must be excluded from Git. Generated solution and VS Code workspace files are the location exception: keep them in the owning project root for convenience, while still excluding them from Git. Use `Generated/Bindings/`, `Projects/`, `Obj/`, `Bin/`, and `Packages/` beneath it as needed.
 
 ### Authored Files and Generated Files
 
 - Among project and solution files, only authored C# `.csproj` files for tools and their test projects under `Source/Tools/` are tracked in Git. Tool build configuration such as `Directory.Build.props` may also be tracked.
-- Never commit `.sln`, `.slnx`, `.slnf`, `.vcxproj`, `.vcxproj.filters`, other generated IDE project files, or generated bindings project files.
+- Never commit `.code-workspace`, `.sln`, `.slnx`, `.slnf`, `.vcxproj`, `.vcxproj.filters`, other generated IDE project files, or generated bindings project files.
 - C++ source, headers, build definitions, binding metadata, generator source, and generator templates are authored inputs and are tracked.
 - Reflection markers are `LIBECLASS`, `LIBEGBODY`, `LIBEPROPERTY`, and `LIBEFUNCTION`: use the `LIBE` prefix and omit underscores. Put `LIBEGBODY()` first in a marked class, before access labels, as a convention rather than a hard parser rule. `Object` remains the hand-maintained reflection-root exception. By convention, engine-managed classes derived from a managed class are also marked `LIBECLASS` and `LIBEGBODY`; this is not enforced by the compiler or parser.
 - HeaderTool is a C# tool under `Source/Tools/HeaderTool/`; its tests belong in the sibling `HeaderTool.Tests` project. The current bootstrap scans headers in module public and private include paths, writes deterministic metadata and generated C++ beneath `Artifacts/Generated/Reflection/`, and is scheduled by BuildTool. Generated metadata provides per-module Assembly and Type information; global registration remains future work.
