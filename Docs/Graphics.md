@@ -100,11 +100,20 @@ LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool
 This test requires screen-capture authorization and fails on capture errors. It writes
 initial/resized/restored PNGs beneath
 `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalTriangleCaptures/<Configuration>/`.
-On liberty-MacBookPro, Debug/Release command submission and lifetime checks passed;
-the requested pixel runs failed with `could not create image from window`, and a separate
-read-only probe reported `CGPreflightScreenCaptureAccess() == false`. Displayed triangle
-pixels and screenshots remain unverified until screen capture is available. No offscreen
-substitute or runtime shader fallback is used to claim a display pass.
+On liberty-MacBookPro, screen-capture authorization was granted for the SSH launch path
+and `CGPreflightScreenCaptureAccess()` subsequently returned true. On 2026-11-21,
+Debug/Release triangle and clear-frame pixel tests all passed (four tests), including
+initial display, resize and minimize/restore with Metal API Validation enabled. These are
+actual captured window pixels, not an offscreen substitute. Local evidence copies are
+under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
+PNGs); `validation.log` records the run. The full macOS editor remains unimplemented.
+
+Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
+before reading channel values. This matters for Display P3 screenshots: converting a
+legacy calibrated NSColor returned by colorAtX:y: separately can produce incorrect
+reference comparisons. For example, one expected (0.8, 0.1, 0.1) triangle sample measured
+(0.800, 0.098, 0.102) after bitmap conversion. The fix changes only test-side color
+interpretation; shader output and existing comparison tolerances are unchanged.
 
 D3d12Rhi links Windows SDK d3d12.lib and dxgi.lib. It enables the D3D12 debug layer in Debug when installed, enumerates hardware adapters in DXGI high-performance order, and creates a feature-level 11_0 device and direct command queue. If no compatible hardware device can be created, it tries WARP and marks the adapter as software. Initialization failures retain HRESULT diagnostics. Feature level 11_0 is a bootstrap minimum, not a declaration of advanced rendering features.
 

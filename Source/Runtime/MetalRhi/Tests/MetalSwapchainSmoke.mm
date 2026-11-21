@@ -76,10 +76,13 @@ namespace
         [task waitUntilExit];
         Require(task.terminationStatus == 0, "Window pixel validation requires a successful screen capture.");
 
-        NSBitmapImageRep* image = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:path]];
-        Require(image != nil, "Cannot decode window screenshot.");
-        NSColor* pixel = [[image colorAtX:image.pixelsWide / 2 y:image.pixelsHigh / 2]
-            colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+        NSBitmapImageRep* captured = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:path]];
+        Require(captured != nil, "Cannot decode window screenshot.");
+        // Convert the bitmap with its embedded ICC profile before sampling channel values.
+        NSBitmapImageRep* image = [captured bitmapImageRepByConvertingToColorSpace:[NSColorSpace sRGBColorSpace]
+            renderingIntent:NSColorRenderingIntentRelativeColorimetric];
+        Require(image != nil, "Cannot convert screenshot to sRGB.");
+        NSColor* pixel = [image colorAtX:image.pixelsWide / 2 y:image.pixelsHigh / 2];
         Require(pixel != nil, "Cannot sample window screenshot.");
         const double channels[]
         {

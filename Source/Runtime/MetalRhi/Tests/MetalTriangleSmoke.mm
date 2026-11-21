@@ -116,8 +116,12 @@ namespace
         Require([task launchAndReturnError:&error], "Cannot launch screenshot probe.");
         [task waitUntilExit];
         Require(task.terminationStatus == 0, "Window pixel validation requires successful screen capture.");
-        NSBitmapImageRep* image = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:path]];
-        Require(image != nil, "Cannot decode triangle screenshot.");
+        NSBitmapImageRep* captured = [NSBitmapImageRep imageRepWithData:[NSData dataWithContentsOfFile:path]];
+        Require(captured != nil, "Cannot decode window screenshot.");
+        // Convert the bitmap with its embedded ICC profile before sampling channel values.
+        NSBitmapImageRep* image = [captured bitmapImageRepByConvertingToColorSpace:[NSColorSpace sRGBColorSpace]
+            renderingIntent:NSColorRenderingIntentRelativeColorimetric];
+        Require(image != nil, "Cannot convert screenshot to sRGB.");
         const NSRect frame = window.frame;
         const NSRect content = [window contentRectForFrameRect:frame];
         const auto sample = [&](double x, double y, double red, double green, double blue)
@@ -125,7 +129,7 @@ namespace
             const NSInteger pixelX = static_cast<NSInteger>(x * content.size.width * image.pixelsWide / frame.size.width);
             const NSInteger pixelY = static_cast<NSInteger>((frame.size.height - content.size.height + y * content.size.height) *
                 image.pixelsHigh / frame.size.height);
-            NSColor* color = [[image colorAtX:pixelX y:pixelY] colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+            NSColor* color = [image colorAtX:pixelX y:pixelY];
             Require(color != nil, "Cannot sample triangle screenshot.");
             if (std::abs(color.redComponent - red) > 0.12 || std::abs(color.greenComponent - green) > 0.12 ||
                 std::abs(color.blueComponent - blue) > 0.12)
