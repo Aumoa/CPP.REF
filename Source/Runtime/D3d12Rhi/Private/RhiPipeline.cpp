@@ -153,7 +153,7 @@ namespace libe
             .NumRenderTargets = 1,
             .RTVFormats =
             {
-                DXGI_FORMAT_R8G8B8A8_UNORM,
+                DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
             },
             .SampleDesc =
             {

@@ -10,6 +10,7 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         id<MTLTexture> Texture = nil;
         id<MTLSamplerState> Sampler = nil;
+        uint32_t PixelBytes = 4;
 
         ~State() noexcept
         {

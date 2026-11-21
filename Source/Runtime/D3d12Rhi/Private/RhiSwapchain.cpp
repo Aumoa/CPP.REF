@@ -146,7 +146,17 @@ namespace libe
             for (UINT index = 0; index < static_cast<UINT>(Buffers.size()); ++index)
             {
                 Check(Swapchain->GetBuffer(index, IID_PPV_ARGS(&Buffers[index])), "Get swapchain buffer");
-                Device->Device->CreateRenderTargetView(Buffers[index].Get(), nullptr, handle);
+                const D3D12_RENDER_TARGET_VIEW_DESC view
+                {
+                    .Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                    .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D,
+                    .Texture2D =
+                    {
+                        .MipSlice = 0,
+                        .PlaneSlice = 0,
+                    },
+                };
+                Device->Device->CreateRenderTargetView(Buffers[index].Get(), &view, handle);
                 handle.ptr += RtvStride;
             }
 

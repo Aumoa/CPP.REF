@@ -5,9 +5,15 @@
 #include <cstdio>
 #include <exception>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
+    double ToSrgb(double linear)
+    {
+        return linear <= 0.0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+    }
+
     void Require(bool condition, const char* message)
     {
         if (!condition)
@@ -59,12 +65,12 @@ namespace
         const double green = width < 1000 ? 1 : 0;
         sample(width * 0.9, height * 0.1, 0, green, 1);
         sample(width * 0.1, height * 0.9, 0, green, 1);
-        sample(10, 10, 0.5, green * 0.5, 0.5);
+        sample(10, 10, ToSrgb(0.5), ToSrgb(green * 0.5), ToSrgb(0.5));
         sample(width / 2 + 10, height / 2 - 50, 1, 1, 0);
         sample(56, 144, 1, 0, 0);
         sample(104, 144, 0, 1, 0);
         sample(56, 192, 0, 0, 1);
-        sample(104, 192, 1, 1, 1);
+        sample(104, 192, 128.0 / 255, 128.0 / 255, 128.0 / 255);
 
         // Independent row-vector model/view/projection reference, also used by the other editor probes.
         const double aspect = width / height;
@@ -76,8 +82,38 @@ namespace
             const double x = (0.5 - 0.05 / aspect) * red + (0.5 + 0.21 / aspect) * triangleGreen +
                 (0.5 - 0.31 / aspect) * blue;
             const double y = 0.265 * red + 0.785 * triangleGreen + 0.785 * blue;
-            sample(width * x, height * y, red, triangleGreen, blue);
+            sample(width * x, height * y, ToSrgb(red), ToSrgb(triangleGreen), ToSrgb(blue));
         }
+
+        // Export unscaled sRGB client pixels for the same C# scene/glyph validator used on Windows/Linux.
+        Require(!image.isPlanar && image.bitsPerSample == 8 &&
+            (image.samplesPerPixel == 3 || image.samplesPerPixel == 4), "Unsupported screenshot bitmap layout.");
+        const uint32_t size[]
+        {
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+        };
+        const NSInteger top = std::lround(title * image.pixelsHigh / window.frame.size.height);
+        Require(image.pixelsWide == size[0] && image.pixelsHigh - top == size[1],
+            "Screenshot does not match the drawable's backing pixel dimensions.");
+        const NSInteger offset = (image.bitmapFormat & NSBitmapFormatAlphaFirst) != 0 ? 1 : 0;
+        std::vector<uint8_t> rgb(static_cast<size_t>(size[0]) * size[1] * 3);
+        for (uint32_t y = 0; y < size[1]; ++y)
+        {
+            const auto* row = image.bitmapData + (top + y) * image.bytesPerRow;
+            for (uint32_t x = 0; x < size[0]; ++x)
+            {
+                for (uint32_t channel = 0; channel < 3; ++channel)
+                {
+                    rgb[(static_cast<size_t>(y) * size[0] + x) * 3 + channel] =
+                        row[x * image.samplesPerPixel + offset + channel];
+                }
+            }
+        }
+        NSMutableData* data = [NSMutableData dataWithBytes:size length:sizeof(size)];
+        [data appendBytes:rgb.data() length:rgb.size()];
+        NSString* rawName = [[name stringByDeletingPathExtension] stringByAppendingPathExtension:@"rgb"];
+        Require([data writeToFile:[directory stringByAppendingPathComponent:rawName] atomically:YES],
+            "Cannot write client pixel probe data.");
         std::printf("EDITOR_PIXELS_PASS: %.0fx%.0f %s\n", width, height, [[directory stringByAppendingPathComponent:name] UTF8String]);
     }
 }

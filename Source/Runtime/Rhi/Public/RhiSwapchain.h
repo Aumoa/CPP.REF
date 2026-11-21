@@ -38,6 +38,8 @@ namespace libe
         RhiSwapchain& operator=(RhiSwapchain&&) = delete;
 
         void Initialize(RhiDevice& device);
+        // RGB inputs/shader outputs are linear light; the Windows/Linux/macOS target encodes sRGB.
+        // Alpha is linear coverage/opacity and is never sRGB transformed.
         void BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor);
         void Draw(const RhiDrawCommand& draw);
         void Present();

@@ -86,7 +86,7 @@ namespace libe
             pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             pipeline.rasterSampleCount = 1;
             auto* color = pipeline.colorAttachments[0];
-            color.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            color.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
             color.blendingEnabled = desc.AlphaBlend;
             color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
             color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;

@@ -8,6 +8,7 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        uint32_t PixelBytes = 4;
         void Upload(const RhiTextureRegion& region, bool initial);
         VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
         VkDescriptorPool Pool = VK_NULL_HANDLE;

@@ -157,7 +157,7 @@ int main(int argc, char** argv)
 
             CAMetalLayer* layer = (CAMetalLayer*)[view layer];
             Require([layer isKindOfClass:[CAMetalLayer class]], "Missing Metal layer.");
-            Require(layer.framebufferOnly && layer.pixelFormat == MTLPixelFormatBGRA8Unorm,
+            Require(layer.framebufferOnly && layer.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB && layer.colorspace != nullptr,
                 "Unexpected Metal presentation format.");
             const auto render = [&](const std::array<float, 4>& color)
             {

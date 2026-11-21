@@ -67,7 +67,14 @@ namespace libe
 
             auto* layer = state->Layer;
             layer.device = state->Device->Device;
-            layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            layer.pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
+            CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (colorSpace == nullptr)
+            {
+                throw std::runtime_error("Cannot create the Metal presentation sRGB color space.");
+            }
+            layer.colorspace = colorSpace;
+            CGColorSpaceRelease(colorSpace);
             layer.framebufferOnly = YES;
             layer.maximumDrawableCount = 2;
             layer.allowsNextDrawableTimeout = YES;

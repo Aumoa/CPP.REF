@@ -17,5 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../BuildTool/BuildTool.csproj" />
+    <Compile Include="../EditorSmokeTest/WindowCapture.cs" Link="Graphics/WindowCapture.cs" />
   </ItemGroup>
 </Project>

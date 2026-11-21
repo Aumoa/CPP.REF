@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using BuildTool.Execution;
 using BuildTool.ProjectModel;
 using BuildTool.Rules;
@@ -51,6 +52,18 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         Assert.Equal(4, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+        foreach (var name in new[]
+        {
+            "initial", "resized-small", "resized-large", "restored",
+        })
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
+            var width = BinaryPrimitives.ReadInt32LittleEndian(bytes);
+            var height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
+            Assert.Equal(8 + checked(width * height * 3), bytes.Length);
+            var frame = new EditorSmokeTest.WindowCapture(width, height, bytes[8..]);
+            Assert.True(frame.HasExpectedFrame(), $"Editor scene/Slate/glyph pixels did not match in {name} ({width}x{height}).");
+        }
     }
 
     private static string FindRepository()

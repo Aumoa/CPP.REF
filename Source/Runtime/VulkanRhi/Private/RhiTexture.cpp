@@ -41,23 +41,39 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Width == 0 || desc.Height == 0 ||
-            static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / 4 ||
-            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * 4)
+        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
+            desc.Format != RhiTextureFormat::Rgba32Float)
         {
-            throw std::invalid_argument("Invalid RGBA8 texture data.");
+            throw std::invalid_argument("Unsupported texture format.");
+        }
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
+        if (desc.Width == 0 || desc.Height == 0 ||
+            static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
+            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
+        {
+            throw std::invalid_argument("Invalid texture data.");
         }
 
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
         const auto native = result->Device->Device;
+        const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
+            ? VK_FORMAT_R8G8B8A8_UNORM
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R32G32B32A32_SFLOAT;
+        VkFormatProperties properties;
+        vkGetPhysicalDeviceFormatProperties(result->Device->PhysicalDevice, format, &properties);
+        const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        if ((properties.optimalTilingFeatures & required) != required)
+        {
+            throw std::runtime_error("The device cannot use this sampled texture format.");
+        }
         const VkImageCreateInfo imageInfo
         {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
             .imageType = VK_IMAGE_TYPE_2D,
-            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .format = format,
             .extent =
             {
                 .width = desc.Width,
@@ -88,6 +104,7 @@ namespace libe
         Check(vkAllocateMemory(native, &imageMemory, nullptr, &result->Memory), "Allocate texture memory");
         Check(vkBindImageMemory(native, result->Texture, result->Memory, 0), "Bind texture memory");
 
+        result->PixelBytes = pixelBytes;
         result->Width = desc.Width;
         result->Height = desc.Height;
         result->Upload(RhiTextureRegion
@@ -149,7 +166,7 @@ namespace libe
             .flags = 0,
             .image = result->Texture,
             .viewType = VK_IMAGE_VIEW_TYPE_2D,
-            .format = VK_FORMAT_R8G8B8A8_UNORM,
+            .format = format,
             .components =
             {
             },
@@ -373,10 +390,10 @@ namespace libe
         if (region.Width == 0 || region.Height == 0 ||
             region.X >= m_state->Width || region.Y >= m_state->Height ||
             region.Width > m_state->Width - region.X || region.Height > m_state->Height - region.Y ||
-            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / 4 ||
-            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * 4)
+            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / m_state->PixelBytes ||
+            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * m_state->PixelBytes)
         {
-            throw std::invalid_argument("Invalid RGBA8 texture update region.");
+            throw std::invalid_argument("Invalid texture update region.");
         }
 
         m_state->Upload(region, false);

@@ -55,3 +55,31 @@ fragment float4 BlendMain(VertexOutput input [[stage_in]])
 {
     return float4(input.Color, 0.5f);
 }
+
+struct ImageOutput
+{
+    float4 Position [[position]];
+    float2 Uv;
+};
+
+vertex ImageOutput ImageMain(uint index [[vertex_id]])
+{
+    const float2 positions[]
+    {
+        float2(-1, -1),
+        float2(3, -1),
+        float2(-1, 3),
+    };
+    const float2 position = positions[index - 3];
+    return
+    {
+        float4(position, 0, 1),
+        float2((position.x + 1) / 2, (1 - position.y) / 2),
+    };
+}
+
+fragment float4 ImagePixelMain(ImageOutput input [[stage_in]], texture2d<float> image [[texture(0)]],
+    sampler imageSampler [[sampler(0)]])
+{
+    return image.sample(imageSampler, input.Uv);
+}

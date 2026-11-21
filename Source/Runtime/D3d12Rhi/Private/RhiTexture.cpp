@@ -30,16 +30,25 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Width == 0 || desc.Height == 0 ||
-            static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / 4 ||
-            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * 4)
+        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
+            desc.Format != RhiTextureFormat::Rgba32Float)
         {
-            throw std::invalid_argument("Invalid RGBA8 texture data.");
+            throw std::invalid_argument("Unsupported texture format.");
+        }
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
+        if (desc.Width == 0 || desc.Height == 0 ||
+            static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
+            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
+        {
+            throw std::invalid_argument("Invalid texture data.");
         }
 
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
         auto* native = result->Device->Device.Get();
+        const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
+            ? DXGI_FORMAT_R8G8B8A8_UNORM
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R32G32B32A32_FLOAT;
         const D3D12_HEAP_PROPERTIES defaultHeap
         {
             .Type = D3D12_HEAP_TYPE_DEFAULT,
@@ -51,7 +60,7 @@ namespace libe
             .Height = desc.Height,
             .DepthOrArraySize = 1,
             .MipLevels = 1,
-            .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+            .Format = format,
             .SampleDesc =
             {
                 .Count = 1,
@@ -61,6 +70,7 @@ namespace libe
         Check(native->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
 
+        result->PixelBytes = pixelBytes;
         result->Width = desc.Width;
         result->Height = desc.Height;
         result->Upload(RhiTextureRegion
@@ -78,7 +88,7 @@ namespace libe
         Check(native->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&result->Heap)), "Create texture descriptor heap");
         const D3D12_SHADER_RESOURCE_VIEW_DESC view
         {
-            .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+            .Format = format,
             .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
             .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
             .Texture2D =
@@ -214,10 +224,10 @@ namespace libe
         if (region.Width == 0 || region.Height == 0 ||
             region.X >= m_state->Width || region.Y >= m_state->Height ||
             region.Width > m_state->Width - region.X || region.Height > m_state->Height - region.Y ||
-            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / 4 ||
-            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * 4)
+            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / m_state->PixelBytes ||
+            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * m_state->PixelBytes)
         {
-            throw std::invalid_argument("Invalid RGBA8 texture update region.");
+            throw std::invalid_argument("Invalid texture update region.");
         }
 
         m_state->Upload(region, false);

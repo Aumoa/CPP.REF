@@ -6,11 +6,13 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 ## Image decoding and texture upload
 
-`Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. The Image module uses pinned stb_image to decode PNG, JPEG and TGA into tightly packed, top-to-bottom RGBA8 with straight alpha; malformed or unsupported inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The texture uses a single RGBA8 UNORM mip, and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.
+`Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. The Image module uses pinned stb_image to decode PNG, JPEG and TGA into tightly packed, top-to-bottom RGBA8 with straight alpha; malformed or unsupported inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The decoded-image texture assumes sRGB and uses a single RGBA8 SRGB mip (RGB is decoded to linear on sampling; alpha is unchanged), and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.
 
-`RhiTexture::Update` accepts a nonempty, in-bounds pixel rectangle with tightly packed RGBA8 rows. It synchronously stages and copies only that region, preserving the rest of the texture and its descriptors. D3D12 aligns staging rows and transitions shader-resource -> copy-destination -> shader-resource; Vulkan transitions shader-read -> transfer-destination -> shader-read on the same graphics queue. Bounds checks avoid unsigned overflow and reject incorrect payload lengths. These main-thread operations complete before returning. Recorded draw commands hold a texture reference, not a pixel snapshot: an update before `Present` is visible to those commands. Resource dimensions remain fixed. General asynchronous upload scheduling remains future work.
+`RhiTexture::Update` accepts a nonempty, in-bounds pixel rectangle with tightly packed rows in the texture's creation format. It synchronously stages and copies only that region, preserving the rest of the texture and its descriptors. D3D12 aligns staging rows and transitions shader-resource -> copy-destination -> shader-resource; Vulkan transitions shader-read -> transfer-destination -> shader-read on the same graphics queue. Bounds checks avoid unsigned overflow and reject incorrect payload lengths. These main-thread operations complete before returning. Recorded draw commands hold a texture reference, not a pixel snapshot: an update before `Present` is visible to those commands. Resource dimensions remain fixed. General asynchronous upload scheduling remains future work.
 
-RhiDrawCommand optionally retains one texture; SamplesTexture pipelines require it and reject missing bindings or textures from another device. D3D12 binds a shader-visible SRV heap and static point/clamp sampler; Vulkan binds sampled-image and sampler descriptors. Both retain textures through command execution (Vulkan texture destruction waits for the device). SlateRhiRenderer owns the image shader and independently composes textured and solid rectangles in submission order. ImageWidget in Slate emits a fixed-size image rectangle; viewport clipping also clips UVs instead of stretching the surviving area. Null rendering performs the same CPU preparation. The editor displays a 2x2 RGBA diagnostic image enlarged to 96x96, checked at four texel centers by the GUI smoke test. Filtering is currently nearest/clamp, single mip and UNORM; sRGB conversion, general sampler settings, asynchronous streaming and GPU readback remain future work.
+RhiTexture also supports single-mip RGBA32Float numeric data (16 bytes per texel); initialization/update validate byte lengths against the selected format. This enables the direct outline glyph cache without converting coordinates into normalized image channels. Image loading uses Rgba8Srgb; direct RhiTexture uploads default to linear Rgba8Unorm. See [Font.md](Font.md) for the cached Bezier/band data, shader coverage and current quality limits. The glyph pipeline reuses generic sampled-texture bindings but uses integer Load operations and directly blends coverage into the current window target; it creates no glyph bitmap or SDF atlas.
+
+RhiDrawCommand optionally retains one texture; SamplesTexture pipelines require it and reject missing bindings or textures from another device. D3D12 binds a shader-visible SRV heap and static point/clamp sampler; Vulkan binds sampled-image and sampler descriptors. Both retain textures through command execution (Vulkan texture destruction waits for the device). SlateRhiRenderer owns the image shader and independently composes textured and solid rectangles in submission order. ImageWidget in Slate emits a fixed-size image rectangle; viewport clipping also clips UVs instead of stretching the surviving area. Null rendering performs the same CPU preparation. The editor displays a 2x2 RGBA diagnostic image enlarged to 96x96, checked at four texel centers by the GUI smoke test. Filtering is currently nearest/clamp with a single mip. Image textures decode sRGB RGB before modulation/blending; linear UNORM and float-data textures remain explicit alternatives. General sampler settings, asynchronous streaming and GPU readback remain future work.
 
 Initialize creates a device and one graphics queue, rejects double initialization, and commits state only after success. Local RAII state releases partial initialization on exceptions. Shutdown is idempotent, and a device can be initialized again afterward. GetInfo requires an initialized device and reports the API, UTF-8 adapter name and software-device flag. Initialization, shutdown and access are main-thread operations, not a concurrent device service. These infrastructure objects use native RAII independently of the future managed Object/bindings lifetime model.
 
@@ -22,7 +24,7 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and immutable sampled textures support the RenderCore/Engine and SlateRhiRenderer editor path. The standalone device tests do not reference presentation APIs.
+Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path. The standalone device tests do not reference presentation APIs.
 
 On a Metal-capable macOS arm64 host, run the Debug/Release lifecycle tests with:
 
@@ -34,7 +36,7 @@ Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally ini
 
 ### Metal presentation
 
-Metal RhiSwapchain owns a two-drawable, framebuffer-only BGRA8Unorm CAMetalLayer. It retains the native device state and borrows the view, which must remain alive through swapchain teardown. Initialization rejects headless/uninitialized devices, duplicate initialization, detached views and a view already using a Metal layer. Shutdown restores the previous view layer and layer-backing setting when the swapchain still owns the attached layer. Cocoa layer access and presentation require the main thread.
+Metal RhiSwapchain owns a two-drawable, framebuffer-only BGRA8Unorm_sRGB CAMetalLayer, tagged with the sRGB color space. It retains the native device state and borrows the view, which must remain alive through swapchain teardown. Initialization rejects headless/uninitialized devices, duplicate initialization, detached views and a view already using a Metal layer. Shutdown restores the previous view layer and layer-backing setting when the swapchain still owns the attached layer. Cocoa layer access and presentation require the main thread.
 
 Present acquires a drawable, encodes a clear/store render pass, schedules presentDrawable and commits the command buffer. It waits for GPU completion and reports command-buffer errors before returning; no submitted GPU commands remain pending across resize or teardown. This serial bootstrap is not a frames-in-flight scheduler. Drawable size follows the requested backing-pixel extent, while layer frame and contentsScale follow the view/window. Hidden or minimized windows skip acquisition even if the caller supplies stale nonzero extents. As with other backends, callers skip BeginFrame for zero extents. A detached presentation view or failed visible-window drawable acquisition throws. Recorded draw commands bind renderer-owned pipelines and vertex buffers, upload constants, and issue triangle-list draws in order.
 
@@ -66,20 +68,22 @@ and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four fl
 to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
 No public RHI API or D3D12/Vulkan implementation changes are required.
 
-The fixed presentation contract is single-sample BGRA8Unorm, no depth or culling,
+The fixed presentation contract is single-sample BGRA8Unorm_sRGB, no depth or culling,
 triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alpha blending
 uses source-alpha/inverse-source-alpha RGB and one/inverse-source-alpha alpha.
 Bufferless shaders use vertex_id. Each draw explicitly binds its own state, including
 clearing a previous vertex buffer; constants beyond ConstantCount are zero-filled.
-Metal RhiTexture provides immutable, single-mip RGBA8Unorm shared-storage textures.
+Metal RhiTexture provides single-mip RGBA8Unorm, RGBA8Unorm_sRGB and RGBA32Float shared-storage textures.
 replaceRegion synchronously copies tightly packed top-to-bottom caller pixels before
 Initialize returns. The Apple-silicon backend rejects zero/oversized dimensions and
 incorrect byte counts before allocation, commits state only after texture and sampler
 creation succeed, and retains its native device. Draw binds the optional fragment
 texture and nearest/clamp sampler at slots 0, explicitly clearing both on untextured
 draws. Recorded commands retain the texture until Present/CancelFrame; the synchronous
-Present contract ensures no GPU work survives release. No common RHI interface or
-D3D12/Vulkan implementation changes were needed.
+Present contract ensures no GPU work survives release. Update validates region bounds
+and format-specific byte counts before copying the selected region through replaceRegion.
+Draws queued before an update observe the latest contents when Present submits them.
+Metal implements the shared RHI formats/update contract without backend-specific public APIs.
 
 Pipeline ownership remains outside the swapchain. Recorded commands retain pipelines
 until Present/CancelFrame. Present synchronously waits for command-buffer completion,
@@ -89,6 +93,9 @@ would require rebuilding it. RenderCore and SlateRhiRenderer select their native
 libraries on macOS and feed the same pipeline descriptors and draw constants to Metal.
 Triangle.metal preserves the Numerics row-vector transform; SlateColor.metal and
 SlateImage.metal preserve procedural geometry, clipped UVs and straight-alpha color.
+SlateGlyph.metal reads numeric float texels with integer coordinates and applies the same
+Bezier scanline integration and sixteen Y samples as SlateGlyph.hlsl. Both fill rules,
+thin strips, hinting comparisons and clipped outlines use the existing shared GPU cache.
 
 Run the standalone native triangle probe, built and launched through C# tests:
 
@@ -102,6 +109,12 @@ It checks failed initialization/retry, wrong stages, duplicate creation,
 draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
 resize, minimize/restore, swapchain recreation, retained native-device lifetime, and no-op
 builds. Metal API Validation is enabled and diagnostics are treated as failures.
+
+The textured overlay verifies a 2x2 linear RGBA8 upload followed by a bottom-right
+1x1 Update after Draw and before Present. Three unchanged texels and the new texel
+are checked in actual window pixels on initial/resize/restore captures. Caller buffers
+are overwritten immediately after Initialize/Update, and updates also run after the
+device wrapper is shut down, validating synchronous input consumption and retained-device use.
 
 For independent screenshot sampling of background, alpha overlay, three RGB-weighted
 points and the interpolated center, opt in separately:
@@ -225,6 +238,10 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 These tests require a Metal device but no GUI session; they do not verify drawn pixels
 or implement Metal RhiPipeline. Non-Mac hosts report the native library test as Skipped.
+
+## Color composition
+
+Windows/Linux/macOS shader RGB, clear colors and Slate colors are linear light; alpha and glyph coverage are linear opacity. Presentation uses sRGB attachments so blending decodes the destination, combines in linear light, then encodes the output RGB. D3D12 retains the required UNORM flip-model resource format but uses an explicit UNORM_SRGB RTV and matching PSO. Vulkan selects an SRGB attachment format plus SRGB_NONLINEAR color space and rejects unsupported surfaces instead of silently doing nonlinear blending. Metal uses BGRA8Unorm_sRGB for both layer and pipeline, with the layer explicitly tagged sRGB. Rgba8Srgb textures decode image RGB at sampling; Rgba8Unorm and Rgba32Float remain unconverted. LoadTexture assumes sRGB without ICC management.
 
 ## Presentation and synchronization
 

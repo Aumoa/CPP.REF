@@ -2,6 +2,7 @@
 #include "RhiDevice.h"
 #include "RhiPipeline.h"
 #include "RhiSwapchain.h"
+#include "RhiTexture.h"
 #include "MetalTriangleLibrary.h"
 
 #import <Cocoa/Cocoa.h>
@@ -75,6 +76,11 @@ namespace
         }
     }
 
+    double ToSrgb(double linear)
+    {
+        return linear <= 0.0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+    }
+
     template<typename Action>
     void RequireRejected(Action action)
     {
@@ -131,11 +137,11 @@ namespace
                 image.pixelsHigh / frame.size.height);
             NSColor* color = [image colorAtX:pixelX y:pixelY];
             Require(color != nil, "Cannot sample triangle screenshot.");
-            if (std::abs(color.redComponent - red) > 0.12 || std::abs(color.greenComponent - green) > 0.12 ||
-                std::abs(color.blueComponent - blue) > 0.12)
+            if (std::abs(color.redComponent - ToSrgb(red)) > 0.12 || std::abs(color.greenComponent - ToSrgb(green)) > 0.12 ||
+                std::abs(color.blueComponent - ToSrgb(blue)) > 0.12)
             {
                 std::fprintf(stderr, "Pixel at %.3f,%.3f: %.3f %.3f %.3f; expected %.3f %.3f %.3f\n",
-                    x, y, color.redComponent, color.greenComponent, color.blueComponent, red, green, blue);
+                    x, y, color.redComponent, color.greenComponent, color.blueComponent, ToSrgb(red), ToSrgb(green), ToSrgb(blue));
                 throw std::runtime_error("Triangle window pixels do not match reference.");
             }
         };
@@ -152,6 +158,11 @@ namespace
         triangle(0.1, 0.8, 0.1);
         triangle(0.1, 0.1, 0.8);
         triangle(1.0 / 3, 1.0 / 3, 1.0 / 3);
+        // Only the bottom-right texel was updated after Draw, before Present.
+        sample(0.78125, 0.78125, 1, 0, 0);
+        sample(0.84375, 0.78125, 0, 1, 0);
+        sample(0.78125, 0.84375, 0, 0, 1);
+        sample(0.84375, 0.84375, 128.0 / 255, 64.0 / 255, 32.0 / 255);
         std::printf("TRIANGLE_PIXELS_PASS: %s\n", [path UTF8String]);
     }
 }
@@ -222,6 +233,28 @@ int main(int argc, char** argv)
                 .VertexEntryPoint = "ProceduralMain",
                 .PixelEntryPoint = "BlendMain",
             });
+            auto imagePipeline = std::make_shared<libe::RhiPipeline>();
+            imagePipeline->Initialize(device, libe::RhiPipelineDesc
+            {
+                .VertexShader = library,
+                .PixelShader = library,
+                .SamplesTexture = true,
+                .VertexEntryPoint = "ImageMain",
+                .PixelEntryPoint = "ImagePixelMain",
+            });
+            std::array<uint8_t, 16> pixels
+            {
+                255, 0, 0, 255, 0, 255, 0, 255,
+                0, 0, 255, 255, 255, 255, 255, 255,
+            };
+            auto texture = std::make_shared<libe::RhiTexture>();
+            texture->Initialize(device, libe::RhiTextureDesc
+            {
+                .Width = 2,
+                .Height = 2,
+                .Pixels = std::as_bytes(std::span(pixels)),
+            });
+            pixels.fill(0); // Initialize must consume its input synchronously.
             swapchain.Initialize(device);
             libe::RhiDrawCommand draw
             {
@@ -264,6 +297,30 @@ int main(int argc, char** argv)
                         surface.Width / 16, surface.Height / 16, surface.Width / 8, surface.Height / 8,
                     },
                 });
+                swapchain.Draw(libe::RhiDrawCommand
+                {
+                    .Pipeline = imagePipeline,
+                    .FirstVertex = 3,
+                    .VertexCount = 3,
+                    .Viewport =
+                    {
+                        surface.Width * 3 / 4, surface.Height * 3 / 4, surface.Width / 8, surface.Height / 8,
+                    },
+                    .Texture = texture,
+                });
+                std::array<uint8_t, 4> update
+                {
+                    128, 64, 32, 255,
+                };
+                texture->Update(libe::RhiTextureRegion
+                {
+                    .X = 1,
+                    .Y = 1,
+                    .Width = 1,
+                    .Height = 1,
+                    .Pixels = std::as_bytes(std::span(update)),
+                });
+                update.fill(0); // Update must also consume input before returning.
                 swapchain.Present();
                 Pump(application);
             };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GlyphOutline.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -33,7 +34,13 @@ namespace libe
         FontFace(FontFace&&) = delete;
         FontFace& operator=(FontFace&&) = delete;
 
-        // Missing code points throw; no fallback or shaping is performed.
+        // Cached by resolved glyph index within this face; no rasterization, scaling or hinting.
+        std::shared_ptr<const GlyphOutline> GetOutline(char32_t codePoint);
+        // FreeType automatic NORMAL grid fitting at this exact pixel size; cached separately.
+        std::shared_ptr<const GlyphOutline> GetHintedOutline(char32_t codePoint, uint32_t pixelHeight);
+        void ClearOutlineCache() noexcept;
+
+        // CPU reference/utility path. Missing code points throw; no fallback or shaping is performed.
         GlyphBitmap Rasterize(char32_t codePoint, uint32_t pixelHeight);
 
     private:

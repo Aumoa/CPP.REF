@@ -28,7 +28,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             (X: 56, Y: 144, R: 255, G: 0, B: 0),
             (X: 104, Y: 144, R: 0, G: 255, B: 0),
             (X: 56, Y: 192, R: 0, G: 0, B: 255),
-            (X: 104, Y: 192, R: 255, G: 255, B: 255),
+            (X: 104, Y: 192, R: 128, G: 128, B: 128),
         })
         {
             var pixel = (sample.Y * Width + sample.X) * 3;
@@ -40,7 +40,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        // A white anti-aliased A at (32,256), uploaded inside a transparent border.
+        // A white A at (32,256), evaluated directly from cached outlines in the pixel shader.
         // Check coverage and empty pixels so an opaque quad, a missing glyph or flipped channels fails.
         var solidGlyphPixels = 0;
         var edgeGlyphPixels = 0;
@@ -72,6 +72,105 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             return false;
         }
 
+        // The O must have a transparent counter and opaque strokes on both sides.
+        foreach (var sample in new[]
+        {
+            (X: 93, Y: 280, IsWhite: false),
+            (X: 82, Y: 280, IsWhite: true),
+            (X: 103, Y: 280, IsWhite: true),
+        })
+        {
+            var pixel = (sample.Y * Width + sample.X) * 3;
+            if (sample.IsWhite ? Pixels[pixel] < 220 : Pixels[pixel] > 8)
+            {
+                return false;
+            }
+        }
+        // Curved S and smaller A must also be present.
+        foreach (var region in new[]
+        {
+            (X: 128, Width: 28, Height: 48, Minimum: 50),
+            (X: 176, Width: 14, Height: 20, Minimum: 8),
+        })
+        {
+            var covered = 0;
+            for (var y = 256; y < 256 + region.Height; ++y)
+            {
+                for (var x = region.X; x < region.X + region.Width; ++x)
+                {
+                    if (Pixels[(y * Width + x) * 3] > 128)
+                    {
+                        ++covered;
+                    }
+                }
+            }
+            if (covered < region.Minimum)
+            {
+                return false;
+            }
+        }
+        // Thin strips integrate to 20% coverage with either fill rule. Exact X integration
+        // preserves their area even though neither strip contains a 4x4 sample position.
+        foreach (var x in new[]
+        {
+            9, 17,
+        })
+        {
+            for (var y = 258; y < 272; ++y)
+            {
+                var pixel = (y * Width + x) * 3;
+                if (Math.Abs(Pixels[pixel] - ToSrgb(0.2)) > 4 || Pixels[pixel + 2] < 248)
+                {
+                    return false;
+                }
+            }
+        }
+
+        // Every A/O/S comparison cell must draw. Size rows: 12, 16, 24px;
+        // unhinted left, hinted right. Each pair must visibly differ without forcing
+        // a particular hinting preference or treating hinting as synthetic bolding.
+        for (var row = 0; row < 3; ++row)
+        {
+            for (var column = 0; column < 3; ++column)
+            {
+                var leftCoverage = 0;
+                var rightCoverage = 0;
+                var difference = 0;
+                for (var y = 320 + row * 32; y < 350 + row * 32; ++y)
+                {
+                    for (var dx = 0; dx < 24; ++dx)
+                    {
+                        var left = Pixels[(y * Width + 32 + column * 40 + dx) * 3];
+                        var right = Pixels[(y * Width + 192 + column * 40 + dx) * 3];
+                        leftCoverage += left;
+                        rightCoverage += right;
+                        difference += Math.Abs(left - right);
+                    }
+                }
+                if (leftCoverage < 300 || rightCoverage < 300 || difference < 30)
+                {
+                    return false;
+                }
+            }
+        }
+
+        // Cropping at the right edge must preserve the full glyph's scale and curvature.
+        for (var y = 256; y < 304; ++y)
+        {
+            for (var x = 0; x < 18; ++x)
+            {
+                for (var channel = 0; channel < 3; ++channel)
+                {
+                    var full = Pixels[(y * Width + 80 + x) * 3 + channel];
+                    var clipped = Pixels[(y * Width + Width - 18 + x) * 3 + channel];
+                    if (Math.Abs(full - clipped) > 20)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
         // The opaque yellow Slate block overlaps the triangle and follows the drawable size.
         var blockX = Width / 2 + 10;
         var blockY = Math.Max(0, Height / 2 - 60) + 10;
@@ -83,9 +182,9 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
         // Straight-alpha red over the size-dependent blue/cyan clear color.
         var blended = (10 * Width + 10) * 3;
-        var expectedGreen = Width < 1000 ? 128 : 0;
-        if (Math.Abs(Pixels[blended] - 128) > 8 ||
-            Math.Abs(Pixels[blended + 1] - expectedGreen) > 8 || Math.Abs(Pixels[blended + 2] - 128) > 8)
+        var expectedGreen = Width < 1000 ? ToSrgb(0.5) : 0;
+        if (Math.Abs(Pixels[blended] - ToSrgb(0.5)) > 8 ||
+            Math.Abs(Pixels[blended + 1] - expectedGreen) > 8 || Math.Abs(Pixels[blended + 2] - ToSrgb(0.5)) > 8)
         {
             return false;
         }
@@ -108,7 +207,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             var index = PixelIndex(x, y);
             for (var channel = 0; channel < 3; ++channel)
             {
-                if (Math.Abs(Pixels[index + channel] - 255 * weights[channel]) > 20)
+                if (Math.Abs(Pixels[index + channel] - ToSrgb(weights[channel])) > 20)
                 {
                     return false;
                 }
@@ -116,7 +215,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         }
 
         var center = PixelIndex((topX + rightX + leftX) / 3, (0.265 + 0.785 + 0.785) / 3);
-        return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - 85) <= 20);
+        return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - ToSrgb(1.0 / 3)) <= 20);
+    }
+
+    private static double ToSrgb(double linear)
+    {
+        return 255 * (linear <= 0.0031308 ? 12.92 * linear : 1.055 * Math.Pow(linear, 1.0 / 2.4) - 0.055);
     }
 
     private int PixelIndex(double x, double y) =>
