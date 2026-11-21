@@ -397,13 +397,13 @@ public sealed class GenerationTests
     }
 
     [Fact]
-    public async Task RuleCompilerDiagnosticsAndUnsupportedBindingsAreReported()
+    public async Task RuleCompilerDiagnosticsAndRemovedBindingsPropertyAreReported()
     {
         using var fixture = new GenerationFixture();
         var rule = fixture.Module("Entry", "this is invalid C#,");
         (await fixture.GenerateAsync()).AssertFailure("compilation failed");
         File.WriteAllText(rule, File.ReadAllText(rule).Replace("this is invalid C#,", "GenerateBindings = true,"));
-        (await fixture.GenerateAsync()).AssertFailure("binding generation is not implemented");
+        (await fixture.GenerateAsync()).AssertFailure("CS0117");
     }
 
     [Fact]

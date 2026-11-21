@@ -7,7 +7,7 @@ using BuildTool.Rules;
 
 namespace BuildTool.Execution;
 
-internal sealed record BuildResult(int Compiled, int Archived, int Linked);
+internal sealed record BuildResult(int Compiled, int Archived, int Linked, int Managed = 0);
 
 internal static class NativeBuilder
 {
@@ -159,12 +159,14 @@ internal static class NativeBuilder
                 objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
         }
 
-        var progress = new BuildProgress(shaders.Length + pendingCompilation.Length + archives.Count + (link is null ? 0 : 1), output);
+        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken);
+        var progress = new BuildProgress(shaders.Length + pendingCompilation.Length + archives.Count + (link is null ? 0 : 1) + managed.Length, output);
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
         var shadersCompiled = 0;
         var compiled = 0;
         var archived = 0;
         var linked = 0;
+        var managedCompiled = 0;
 
         async Task RunOutputAsync(OutputAction action, CancellationToken token)
         {
@@ -179,14 +181,26 @@ internal static class NativeBuilder
 
         try
         {
-            await Parallel.ForEachAsync(shaders, options, async (shader, token) =>
-            {
-                await progress.RunAsync("Shader", Path.GetFileName(shader.Header),
-                    () => ShaderCompiler.ExecuteAsync(shader, token));
-                Interlocked.Increment(ref shadersCompiled);
-            });
-
             var actions = new List<NativeBuildAction>();
+            foreach (var action in managed)
+            {
+                actions.Add(new(action.Output, action.Inputs, async token =>
+                {
+                    await progress.RunAsync("Managed", Path.GetFileName(action.Output),
+                        () => ManagedBuilder.ExecuteAsync(action, token));
+                    Interlocked.Increment(ref managedCompiled);
+                }));
+            }
+            foreach (var shader in shaders)
+            {
+                actions.Add(new(shader.Header, [], async token =>
+                {
+                    await progress.RunAsync("Shader", Path.GetFileName(shader.Header),
+                        () => ShaderCompiler.ExecuteAsync(shader, token));
+                    Interlocked.Increment(ref shadersCompiled);
+                }));
+            }
+
             // Outputs with only cached inputs are ready before unrelated queued compilation.
             foreach (var archive in archives)
             {
@@ -208,7 +222,8 @@ internal static class NativeBuilder
             foreach (var item in pendingCompilation)
             {
                 var action = item.Action;
-                actions.Add(new(action.Output, [], async token =>
+                // Preserve the native shader-header barrier while independent managed actions run immediately.
+                actions.Add(new(action.Output, shaders.Select(shader => shader.Header).ToArray(), async token =>
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
                     var statePath = action.Output + ".state.json";
@@ -233,12 +248,12 @@ internal static class NativeBuilder
         }
         catch
         {
-            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed in {elapsed.Elapsed.TotalSeconds:F2}s."));
             throw;
         }
 
-        output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked in {elapsed.Elapsed.TotalSeconds:F2}s."));
-        return new(compiled, archived, linked);
+        output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed in {elapsed.Elapsed.TotalSeconds:F2}s."));
+        return new(compiled, archived, linked, managedCompiled);
     }
 
     private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);

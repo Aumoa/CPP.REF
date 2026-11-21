@@ -6,6 +6,41 @@ namespace BuildTool.Tests;
 public sealed class NativeActionSchedulerTests
 {
     [Fact]
+    public async Task ManagedConsumersStartBeforeUnrelatedShaderAndNativeWorkCompletes()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var shaderStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var managedFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nativeFinished = false;
+        NativeBuildAction[] actions =
+        [
+            new("Core.dll", [], async token =>
+            {
+                await shaderStarted.Task.WaitAsync(token);
+            }),
+            new("Shader.h", [], async token =>
+            {
+                shaderStarted.SetResult();
+                await managedFinished.Task.WaitAsync(token);
+            }),
+            new("Game.dll", ["Core.dll"], token =>
+            {
+                Assert.False(nativeFinished);
+                managedFinished.SetResult();
+                return Task.CompletedTask;
+            }),
+            new("native.obj", ["Shader.h"], token =>
+            {
+                Assert.True(managedFinished.Task.IsCompletedSuccessfully);
+                nativeFinished = true;
+                return Task.CompletedTask;
+            }),
+        ];
+        await NativeActionScheduler.ExecuteAsync(actions, 2, timeout.Token);
+        Assert.True(nativeFinished);
+    }
+
+    [Fact]
     public async Task ArchivesOverlapUnrelatedCompilationAndLinkWaitsForAllInputs()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

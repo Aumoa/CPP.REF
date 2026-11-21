@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace BuildTool.Execution;
 
 internal sealed record NativeCommand(string Executable, string[] Arguments, string WorkingDirectory,
-    IReadOnlyDictionary<string, string> Environment)
+    IReadOnlyDictionary<string, string> Environment, bool Utf8Output = false)
 {
     private static readonly string[] InheritedEnvironment =
     [
@@ -40,7 +40,12 @@ internal sealed record NativeCommand(string Executable, string[] Arguments, stri
             RedirectStandardError = true,
             CreateNoWindow = true,
         };
-        if (OperatingSystem.IsWindows())
+        if (Utf8Output)
+        {
+            start.StandardOutputEncoding = System.Text.Encoding.UTF8;
+            start.StandardErrorEncoding = System.Text.Encoding.UTF8;
+        }
+        else if (OperatingSystem.IsWindows())
         {
             System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
             var encoding = System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.ANSICodePage);

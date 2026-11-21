@@ -1,0 +1,452 @@
+using System.Xml.Linq;
+using BuildTool.Execution;
+using BuildTool.Generation;
+using BuildTool.ProjectModel;
+using BuildTool.Rules;
+using Xunit;
+
+namespace BuildTool.Tests;
+
+public sealed class ManagedProjectTests
+{
+    private static string Platform => OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+    private static string Architecture => OperatingSystem.IsMacOS() ? "arm64" : "x64";
+
+    private static string Core(GenerationFixture fixture, string settings = "", string ruleSetup = "")
+    {
+        var path = fixture.Module("CoreObject", settings, ruleSetup: ruleSetup);
+        File.WriteAllText(path, File.ReadAllText(path).Replace("test.CoreObject", "libe.CoreObject"));
+        return path;
+    }
+
+    private static async Task<EvaluatedProject> LoadAsync(GenerationFixture fixture)
+    {
+        (await fixture.GenerateAsync()).AssertSuccess();
+        return await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+    }
+
+    private static string WriteSource(GenerationFixture fixture, string module, string name, string content)
+    {
+        var path = Path.Combine(fixture.Root, "Source", "Runtime", module, "Scripts", name);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    private sealed class BindingLoadContext(string assemblyPath) : System.Runtime.Loader.AssemblyLoadContext(isCollectible: true)
+    {
+        private readonly System.Runtime.Loader.AssemblyDependencyResolver m_resolver = new(assemblyPath);
+
+        protected override System.Reflection.Assembly? Load(System.Reflection.AssemblyName name)
+        {
+            var path = m_resolver.ResolveAssemblyToPath(name);
+            if (path is null)
+            {
+                return null;
+            }
+            using var stream = File.OpenRead(path);
+            return LoadFromStream(stream);
+        }
+    }
+
+    private const string Mapping = """
+        BindingMappings =
+        [
+            new()
+            {
+                NativeType = "example::Value",
+                ManagedType = "Example.Value",
+                ProviderModule = "libe.CoreObject",
+                NativeHeader = "Value.h",
+                NativeBoundaryType = "example::ValueBoundary",
+                ManagedBoundaryType = "Example.Value",
+                NativeToBoundary = "example::ToBoundary",
+                NativeFromBoundary = "example::FromBoundary",
+                ManagedToBoundary = "Example.Convert.ToBoundary",
+                ManagedFromBoundary = "Example.Convert.FromBoundary",
+                Ownership = BindingOwnership.Value,
+                Forms = BindingValueForms.Value | BindingValueForms.ReturnValue,
+                InputFiles = ["Public/CoreObject.h"],
+            },
+        ],
+        """;
+
+    [Fact]
+    public async Task PairsFollowCoreObjectTransitivelyAndCoreIsTheOnlyException()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Plain");
+        Core(fixture, Mapping);
+        var source = WriteSource(fixture, "CoreObject", "Value.cs", """
+            namespace Example;
+
+            public struct Value
+            {
+                public float X;
+            }
+            """);
+        fixture.Module("Middle", "PublicDependencies = [\"libe.CoreObject\", \"test.Plain\"],");
+        fixture.Module("Entry", "PublicDependencies = [\"test.Middle\"], ManagedReferences = [\"test.Middle\"],");
+        var project = await LoadAsync(fixture);
+        var pairs = ManagedProjectModel.Create(project, project.Configurations[0]);
+        Assert.Equal(3, pairs.Length);
+        var core = Assert.Single(pairs, pair => pair.Module.Id == "libe.CoreObject");
+        Assert.Equal("libe.Core", core.AssemblyName);
+        Assert.Contains(source, core.Sources);
+        Assert.Equal(new[]
+        {
+            "libe.CoreObject", "test.Middle",
+        }, pairs.Single(pair => pair.Module.Id == "test.Entry").References);
+        var xml = XDocument.Load(Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", "Windows", "x64",
+            "Projects", "libe.CoreObject", "libe.Core.Managed.csproj"));
+        Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("Value.cs"));
+        Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("/**/*.cs"));
+        var solution = XDocument.Load(fixture.SolutionPath);
+        var managed = solution.Descendants("Project").Where(item => item.Attribute("Path")!.Value.EndsWith(".Managed.csproj")).ToArray();
+        Assert.Equal(3, managed.Length);
+        Assert.All(managed, item => Assert.Equal("false", item.Element("Build")!.Attribute("Project")!.Value));
+        Assert.All(managed, item => Assert.Equal("/Engine/Runtime/", item.Parent!.Attribute("Name")!.Value));
+    }
+
+    [Fact]
+    public async Task MappingManifestTracksInputsAndGenerationPreservesTimestamps()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, Mapping);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var project = await LoadAsync(fixture);
+        ManagedProjectGenerator.Generate(project);
+        var pair = ManagedProjectModel.Create(project, project.Configurations[0]).Single(item => item.Module.Id == "libe.CoreObject");
+        var manifest = Path.Combine(ManagedPaths.GeneratedDirectory(project, BuildConfiguration.Debug, pair), "BindingMappings.json");
+        var original = File.ReadAllText(manifest);
+        var timestamp = File.GetLastWriteTimeUtc(manifest);
+        ManagedProjectGenerator.Generate(project);
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(manifest));
+        File.AppendAllText(Path.Combine(fixture.Root, "Source", "Runtime", "CoreObject", "Public", "CoreObject.h"), "// changed");
+        ManagedProjectGenerator.Generate(project);
+        Assert.NotEqual(original, File.ReadAllText(manifest));
+        Assert.Contains("example::Value", File.ReadAllText(manifest));
+    }
+
+    [Theory]
+    [InlineData("ManagedReferences = [\"test.Missing\"],", "Unknown managed provider")]
+    [InlineData("ManagedReferences = [\"test.Plain\"],", "Unknown managed provider")]
+    [InlineData("ManagedReferences = [\"test.Entry\"],", "cannot reference itself")]
+    public async Task InvalidManagedDefinitionsFailBeforeWritingProjects(string settings, string error)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Plain");
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\", \"test.Plain\"]," + settings);
+        (await fixture.GenerateAsync()).AssertFailure(error);
+        Assert.False(File.Exists(fixture.SolutionPath));
+    }
+
+    [Theory]
+    [InlineData("../../../../outside.cs", "escapes")]
+    [InlineData("Scripts/Missing.cs", "Missing managed input")]
+    public async Task RulesSourcePathsStillValidateOwnershipAndMissingExplicitFiles(string path, string error)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, ruleSetup: $"ScriptsPath.Add(\"{path}\");");
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        (await fixture.GenerateAsync()).AssertFailure(error);
+    }
+
+    [Fact]
+    public async Task RulesAddExtendsScriptsAndClearOverridesDefaultWithoutScanningOtherLocations()
+    {
+        using var fixture = new GenerationFixture();
+        var rule = Core(fixture, ruleSetup: "ScriptsPath.Add(\"Extra\");");
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var script = WriteSource(fixture, "CoreObject", "Default.cs", "// default source");
+        var directory = Path.GetDirectoryName(rule)!;
+        var extra = Path.Combine(directory, "Extra", "Custom.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(extra)!);
+        File.WriteAllText(extra, "// custom source");
+        Directory.CreateDirectory(Path.Combine(directory, "Managed"));
+        File.WriteAllText(Path.Combine(directory, "Managed", "Ignored.cs"), "invalid C#");
+        var project = await LoadAsync(fixture);
+        var pair = ManagedProjectModel.Create(project, project.Configurations[0]).Single(item => item.Module.Id == "libe.CoreObject");
+        Assert.Equal(new[]
+        {
+            extra, script,
+        }.Order(StringComparer.Ordinal), pair.Sources);
+        File.WriteAllText(rule, File.ReadAllText(rule).Replace("ScriptsPath.Add(\"Extra\");",
+            """
+            ScriptsPath.Clear();
+            ScriptsPath.Add("Extra");
+            """));
+        project = await LoadAsync(fixture);
+        pair = ManagedProjectModel.Create(project, project.Configurations[0]).Single(item => item.Module.Id == "libe.CoreObject");
+        Assert.Equal(new[]
+        {
+            extra,
+        }, pair.Sources);
+    }
+
+    [Fact]
+    public async Task DuplicateMappingsAndManagedCyclesAreRejected()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, Mapping);
+        var entry = fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"]," + Mapping.Replace("Public/CoreObject.h", "Public/Entry.h"));
+        (await fixture.GenerateAsync()).AssertFailure("Duplicate native type mapping");
+        File.WriteAllText(entry, File.ReadAllText(entry).Replace(Mapping.Replace("Public/CoreObject.h", "Public/Entry.h"), ""));
+        var core = Path.Combine(fixture.Root, "Source", "Runtime", "CoreObject", "CoreObject.Module.cs");
+        File.WriteAllText(core, File.ReadAllText(core).Replace(Mapping, "ManagedReferences = [\"test.Entry\"],"));
+        (await fixture.GenerateAsync()).AssertFailure("Managed reference cycle");
+    }
+
+    [Theory]
+    [InlineData("ProviderModule = \"libe.CoreObject\"", "ProviderModule = \"test.Missing\"", "Unknown managed provider")]
+    [InlineData("BindingValueForms.Value | BindingValueForms.ReturnValue", "(BindingValueForms)32", "Invalid manual binding")]
+    [InlineData("ManagedType = \"Example.Value\"", "ManagedType = \"Bad type name\"", "qualified managed type")]
+    public async Task InvalidPublicMappingsAreDiagnosed(string original, string replacement, string error)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, Mapping.Replace(original, replacement));
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        (await fixture.GenerateAsync()).AssertFailure(error);
+    }
+
+    [Fact]
+    public async Task AuthoredSourceDiscoverySkipsOutputsAndNestedProjects()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var source = WriteSource(fixture, "CoreObject", "Value.cs", """
+            namespace Example;
+
+            public struct Value
+            {
+                public float X;
+            }
+            """);
+        WriteSource(fixture, "CoreObject", "obj/Ignored.cs", "invalid C#");
+        var nested = WriteSource(fixture, "CoreObject", "Nested/Ignored.cs", "invalid C#");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(nested)!, "libe.project.json"), "{}");
+        var project = await LoadAsync(fixture);
+        Assert.Equal(new[]
+        {
+            source,
+        }, ManagedProjectModel.Create(project, project.Configurations[0]).Single(pair => pair.Module.Id == "libe.CoreObject").Sources);
+    }
+
+    [Fact]
+    public void MissingTargetingPackIsDiagnosedWithoutFallback()
+    {
+        using var fixture = new GenerationFixture();
+        var error = Assert.Throws<InvalidOperationException>(() => ManagedFramework.Discover(fixture.Root));
+        Assert.Contains(".NET 11 targeting pack", error.Message);
+    }
+
+    [Theory]
+    [InlineData(BuildConfiguration.Debug, true)]
+    [InlineData(BuildConfiguration.Release, false)]
+    public async Task DirectCompilationPreservesFrameworkSymbolsDefaultsAndConfiguration(BuildConfiguration name, bool debug)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var probeSource = WriteSource(fixture, "CoreObject", "Probe.cs", """
+            #if !NET || !NET11_0 || !NET11_0_OR_GREATER || !NETCOREAPP || !TRACE
+            #error Missing framework symbols
+            #endif
+            namespace Example;
+
+            public static class Probe
+            {
+            #if DEBUG
+                public const bool IsDebug = true;
+            #else
+                public const bool IsDebug = false;
+            #endif
+                public static unsafe int Read(int* address)
+                {
+                    return *address;
+                }
+
+                public static Task<string> Label()
+                {
+                    List<string> words = ["hello", "world"];
+                    return Task.FromResult(string.Join(" ", words));
+                }
+            }
+            """);
+        if (debug)
+        {
+            File.WriteAllText(probeSource, File.ReadAllText(probeSource), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        }
+        var project = await LoadAsync(fixture);
+        var configuration = project.Configurations.Single(item => item.Name == name);
+        var actions = await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        await NativeActionScheduler.ExecuteAsync(actions.Select(action => new NativeBuildAction(action.Output, action.Inputs,
+            async token =>
+            {
+                await ManagedBuilder.ExecuteAsync(action, token);
+            })).ToArray(), 2, CancellationToken.None);
+        var binary = actions.Single(action => action.AssemblyName == "libe.Core").Output;
+        using (var stream = File.OpenRead(Path.ChangeExtension(binary, ".pdb")))
+        using (var provider = System.Reflection.Metadata.MetadataReaderProvider.FromPortablePdbStream(stream))
+        {
+            var reader = provider.GetMetadataReader();
+            var document = reader.Documents.Select(handle => reader.GetDocument(handle))
+                .Single(item => reader.GetString(item.Name) == probeSource);
+            Assert.Equal(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(probeSource)), reader.GetBlobBytes(document.Hash));
+        }
+        var context = new BindingLoadContext(binary);
+        try
+        {
+            using var stream = File.OpenRead(binary);
+            var assembly = context.LoadFromStream(stream);
+            Assert.Equal(debug, assembly.GetType("Example.Probe")!.GetField("IsDebug")!.GetRawConstantValue());
+            var label = (Task<string>)assembly.GetType("Example.Probe")!.GetMethod("Label")!.Invoke(null, null)!;
+            Assert.Equal("hello world", await label);
+            Assert.Equal(name.ToString(), assembly.GetCustomAttributesData()
+                .Single(attribute => attribute.AttributeType.FullName == "System.Reflection.AssemblyConfigurationAttribute")
+                .ConstructorArguments[0].Value);
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Fact]
+    public async Task SeparateBuildToolInvocationsReuseManagedOutputs()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        await LoadAsync(fixture);
+        var artifacts = Path.Combine(fixture.Root, "Artifacts");
+        Assert.StartsWith(Path.GetFullPath(fixture.Root) + Path.DirectorySeparatorChar, Path.GetFullPath(artifacts));
+        Directory.Delete(artifacts, recursive: true);
+        File.Delete(fixture.SolutionPath);
+        var host = Path.GetFullPath(Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(),
+            "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        var testAssembly = typeof(ManagedProjectTests).Assembly.Location;
+        async Task<string> BuildAsync()
+        {
+            var environment = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+                .ToDictionary(entry => (string)entry.Key, entry => (string)entry.Value!, StringComparer.OrdinalIgnoreCase);
+            environment["DOTNET_CLI_TELEMETRY_SESSIONID"] = Guid.NewGuid().ToString();
+            return await new NativeCommand(host,
+            [
+                "exec", "--runtimeconfig", Path.ChangeExtension(testAssembly, ".runtimeconfig.json"),
+                "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"), typeof(ModuleRules).Assembly.Location,
+                "build", "--project", fixture.Root, "--target", "Test", "--platform", Platform,
+                "--architecture", Architecture, "--configuration", "Debug", "--jobs", "2",
+            ], fixture.Root, environment, Utf8Output: true).RunAsync(CancellationToken.None);
+        }
+        Assert.Contains("2 managed", await BuildAsync());
+        Assert.Contains("0 tasks.", await BuildAsync());
+        Assert.False(File.Exists(fixture.SolutionPath));
+        Assert.Empty(Directory.EnumerateFiles(fixture.Root, "*.csproj", SearchOption.AllDirectories));
+        Assert.Empty(Directory.EnumerateFiles(fixture.Root, "*.vcxproj", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task TargetBuildCompilesAuthoredAndGeneratedManagedCodeAndRebuildsConsumers()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        var source = WriteSource(fixture, "CoreObject", "Value.cs", """
+            namespace Example;
+
+            public struct Value
+            {
+                public float X;
+            }
+            """);
+        fixture.Module("Entry", "PublicDependencies = [\"libe.CoreObject\"],");
+        var entrySource = WriteSource(fixture, "Entry", "Usage.cs", """
+            namespace Example;
+
+            public class Usage
+            {
+                public Value Data;
+            }
+            """);
+        var project = await LoadAsync(fixture);
+        var config = project.Configurations[0];
+        var pairs = ManagedProjectModel.Create(project, config);
+        ManagedProjectGenerator.Generate(project);
+        var entry = pairs.Single(pair => pair.Module.Id == "test.Entry");
+        File.WriteAllText(Path.Combine(ManagedPaths.GeneratedDirectory(project, config.Name, entry), "Fixture.g.cs"),
+            """
+            namespace Example;
+
+            public class GeneratedValue
+            {
+                public Usage Data = new();
+            }
+            """);
+        foreach (var pair in pairs)
+        {
+            File.Delete(ManagedPaths.ProjectPath(project, pair));
+        }
+        File.Delete(fixture.SolutionPath);
+        using var output = new StringWriter();
+        await NativeBuilder.ExecuteAsync(project, config.Name, "build", "default", null, 2, CancellationToken.None, output);
+        Assert.Contains("2 managed", output.ToString());
+        Assert.False(File.Exists(fixture.SolutionPath));
+        Assert.All(pairs, pair => Assert.False(File.Exists(ManagedPaths.ProjectPath(project, pair))));
+        Assert.DoesNotContain(Directory.EnumerateFiles(Path.Combine(fixture.Root, "Artifacts", "Obj"), "*", SearchOption.AllDirectories),
+            path => Path.GetFileName(path) == "project.assets.json");
+        Assert.All(pairs, pair => Assert.True(File.Exists(ManagedPaths.Binary(project, config.Name, pair))));
+        var entryBinary = ManagedPaths.Binary(project, config.Name, entry);
+        var context = new BindingLoadContext(entryBinary);
+        try
+        {
+            using var stream = File.OpenRead(entryBinary);
+            var assembly = context.LoadFromStream(stream);
+            var usage = assembly.GetType("Example.Usage", throwOnError: true)!;
+            Assert.Equal("Example.Value", usage.GetField("Data")!.FieldType.FullName);
+            Assert.NotNull(assembly.GetType("Example.GeneratedValue", throwOnError: true));
+        }
+        finally
+        {
+            context.Unload();
+        }
+        Assert.Empty(await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None));
+        File.AppendAllText(source, "\n// modified");
+        Assert.Equal(2, (await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None)).Length);
+        var actions = await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None);
+        await NativeActionScheduler.ExecuteAsync(actions.Select(action => new NativeBuildAction(action.Output, action.Inputs,
+            async token =>
+            {
+                await ManagedBuilder.ExecuteAsync(action, token);
+            })).ToArray(), 2, CancellationToken.None);
+        // Removing a generated source changes membership even without changing the project file.
+        File.Delete(Path.Combine(ManagedPaths.GeneratedDirectory(project, config.Name, entry), "Fixture.g.cs"));
+        Assert.Single(await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None));
+        var release = project.Configurations.Single(item => item.Name == BuildConfiguration.Release);
+        var releaseActions = await ManagedBuilder.PlanAsync(project, release, release.Modules.Values, CancellationToken.None);
+        await NativeActionScheduler.ExecuteAsync(releaseActions.Select(action => new NativeBuildAction(action.Output, action.Inputs,
+            async token =>
+            {
+                await ManagedBuilder.ExecuteAsync(action, token);
+            })).ToArray(), 2, CancellationToken.None);
+        Assert.All(pairs, pair => Assert.True(File.Exists(ManagedPaths.Binary(project, release.Name, pair))));
+        var validEntrySource = File.ReadAllText(entrySource);
+        File.WriteAllText(entrySource, "not valid C#");
+        var invalid = Assert.Single(await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ManagedBuilder.ExecuteAsync(invalid, CancellationToken.None));
+        Assert.False(File.Exists(invalid.Output));
+        Assert.False(File.Exists(invalid.StatePath));
+        File.WriteAllText(entrySource, validEntrySource);
+        var recovery = Assert.Single(await ManagedBuilder.PlanAsync(project, config, config.Modules.Values, CancellationToken.None));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ManagedBuilder.ExecuteAsync(recovery, cancelled.Token));
+        Assert.False(File.Exists(recovery.Output));
+        Assert.False(File.Exists(recovery.StatePath));
+        await ManagedBuilder.ExecuteAsync(recovery, CancellationToken.None);
+        Assert.True(File.Exists(recovery.Output));
+        await NativeBuilder.ExecuteAsync(project, config.Name, "clean", "default", null, 1, CancellationToken.None, output);
+        Assert.All(pairs, pair => Assert.False(File.Exists(ManagedPaths.Binary(project, config.Name, pair))));
+    }
+}

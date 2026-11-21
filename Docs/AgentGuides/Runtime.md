@@ -31,3 +31,7 @@
 - RenderView owns position, View, Projection, cached ViewProjection and viewport values with const accessors, no scene/camera pointers, no mutable derived caches and no default invalid view. Construct snapshots through Camera after viewport validation. Aspect comes from the viewport, not a permanently stored camera ratio.
 - Use right-handed +X right/+Y up/-Z forward, row vectors and finite forward depth [0,1]. LocalToClip = Model * View * Projection. Preserve generic Numerics scalar/dimension support; view/projection factories are restricted to 4x4 matrices. Keep affine TransformPoint distinct from homogeneous projection/division. See `Docs/Camera.md` for parameter/error contracts.
 - RhiViewport is a top-left pixel rectangle. Skip view creation for zero extents, validate bounds without unsigned overflow, and use the selected viewport for both viewport/scissor. RHI receives matrix/viewport values, without depending on Camera or RenderView. Keep Vulkan Y correction in its shader compilation path.
+
+## Accepted bindings direction (not implemented)
+
+- Read [Native and managed bindings plan](../Bindings.md) before migrating Scene/Actor/Component ownership to ObjectReferencer and SharedPtr/WeakPtr. Existing ownership contracts above remain implemented behavior until explicitly migrated; preserve invalidation, active-call and iteration safety.

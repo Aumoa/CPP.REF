@@ -9,6 +9,7 @@ internal static class BuildDescriptionGenerator
 {
     public static string Generate(EvaluatedProject project)
     {
+        ManagedProjectGenerator.Generate(project);
         var root = Path.Combine(project.Root, "Artifacts", "Projects", project.Target.Name, project.Platform, project.Architecture);
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         foreach (var configuration in project.Configurations)
@@ -44,6 +45,15 @@ internal static class BuildDescriptionGenerator
                 project.Architecture,
                 Configuration = configuration.Name.ToString(),
                 Standard = "c++23",
+                ManagedProjects = ManagedProjectModel.Create(project, configuration).Select(pair => new
+                {
+                    NativeModule = pair.Module.Id,
+                    pair.AssemblyName,
+                    Project = Relative(ManagedPaths.ProjectPath(project, pair)),
+                    Sources = pair.Sources.Select(Relative),
+                    pair.References,
+                    pair.Module.Definition.BindingMappings,
+                }),
                 Modules = modules,
             }, new JsonSerializerOptions
             {

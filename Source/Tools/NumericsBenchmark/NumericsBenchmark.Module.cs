@@ -11,7 +11,6 @@ public sealed class NumericsBenchmark : ModuleRules
         PublicIncludePaths = ["Public"],
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
-        GenerateBindings = false,
         PrivateDefinitions = ["NOMINMAX", "WIN32_LEAN_AND_MEAN"],
         PrivateDependencies = ["libe.Numerics"],
     };

@@ -60,6 +60,10 @@ internal sealed record EvaluatedProject(
                 }
                 var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration, target.OutputKind))
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
+                definition = definition with
+                {
+                    ScriptsPath = rule.ScriptsPath.ToImmutableArray(),
+                };
                 Manifest.ValidateName(definition.Id);
                 if (rule is ThirdPartyRules && !definition.Id.StartsWith("ThirdParty.", StringComparison.Ordinal))
                 {
@@ -68,11 +72,6 @@ internal sealed record EvaluatedProject(
                 if (!Enum.IsDefined(definition.Role))
                 {
                     throw new InvalidOperationException($"Invalid role in {definition.Id}.");
-                }
-
-                if (definition.GenerateBindings)
-                {
-                    throw new InvalidOperationException($"{definition.Id} requests bindings, but binding generation is not implemented.");
                 }
 
                 foreach (var values in new[]
@@ -376,7 +375,20 @@ internal sealed record EvaluatedProject(
             }
         }
 
-        return new(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets);
+        var project = new EvaluatedProject(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets);
+        foreach (var configuration in project.Configurations)
+        {
+            ManagedProjectModel.Create(project, configuration);
+        }
+
+        var managedIds = ManagedProjectModel.Create(project, project.Configurations[0]).Select(pair => pair.Module.Id).ToArray();
+        if (project.Configurations.Skip(1).Any(configuration =>
+            !managedIds.SequenceEqual(ManagedProjectModel.Create(project, configuration).Select(pair => pair.Module.Id))))
+        {
+            throw new InvalidOperationException("Managed pair eligibility must remain stable across Debug and Release.");
+        }
+
+        return project;
     }
 
     private static ImmutableArray<string> ResolveSolutionFiles(string root, string directory, string rulesPath,

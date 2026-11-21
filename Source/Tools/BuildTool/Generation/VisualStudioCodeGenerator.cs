@@ -12,6 +12,7 @@ internal static class VisualStudioCodeGenerator
     public static async Task<string> GenerateAsync(EvaluatedProject project, BuildConfiguration configurationName,
         string compiler, CancellationToken cancellationToken)
     {
+        ManagedProjectGenerator.Generate(project);
         var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var modules = configuration.Modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();

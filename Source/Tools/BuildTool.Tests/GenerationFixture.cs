@@ -82,7 +82,7 @@ internal sealed class GenerationFixture : IDisposable
         ["entryModule"] = entryModule,
     };
 
-    public string Module(string name, string settings = "", string role = "Runtime")
+    public string Module(string name, string settings = "", string role = "Runtime", string ruleSetup = "")
     {
         var directory = Path.Combine(Root, "Source", "Runtime", name);
         Directory.CreateDirectory(Path.Combine(directory, "Public"));
@@ -90,6 +90,13 @@ internal sealed class GenerationFixture : IDisposable
         File.WriteAllText(Path.Combine(directory, "Public", name + ".h"), "#pragma once\n");
         File.WriteAllText(Path.Combine(directory, "Private", name + ".cpp"), $"#include \"{name}.h\"\n");
         var rule = Path.Combine(directory, name + ".Module.cs");
+        var constructor = string.IsNullOrWhiteSpace(ruleSetup) ? "" : $$"""
+            public {{name}}()
+            {
+                {{ruleSetup}}
+            }
+
+            """;
         File.WriteAllText(rule, $$"""
             using BuildTool.Rules;
 
@@ -97,6 +104,7 @@ internal sealed class GenerationFixture : IDisposable
 
             public sealed class {{name}} : ModuleRules
             {
+                {{constructor}}
                 public override ModuleDefinition Evaluate(BuildContext context) => new()
                 {
                     Id = "test.{{name}}",

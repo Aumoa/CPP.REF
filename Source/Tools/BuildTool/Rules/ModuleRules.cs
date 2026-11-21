@@ -44,6 +44,12 @@ public abstract class ModuleRules
     public virtual IReadOnlyDictionary<string, string> UnsupportedPlatforms =>
         ImmutableDictionary<string, string>.Empty;
 
+    // Authored managed source locations are configured only by Rules, then frozen after Evaluate.
+    public List<string> ScriptsPath
+    {
+        get;
+    } = ["Scripts"];
+
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
@@ -182,11 +188,25 @@ public sealed record ModuleDefinition : NativeDefinition
         init;
     }
 
-    public bool GenerateBindings
+    // Frozen Rules snapshot, not a second public configuration entry point.
+    internal ImmutableArray<string> ScriptsPath
     {
         get;
         init;
-    }
+    } = [];
+
+    // IDs of native owners of referenced managed assemblies (CoreObject provides managed Core).
+    public ImmutableArray<string> ManagedReferences
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableArray<BindingTypeMapping> BindingMappings
+    {
+        get;
+        init;
+    } = [];
 }
 
 // Third-party rules describe external build inputs without executing work during evaluation.

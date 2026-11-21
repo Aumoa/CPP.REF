@@ -32,11 +32,6 @@ $engineRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $engineRoot
 try
 {
-    Invoke-Checked -Command 'dotnet' -Arguments @(
-        'run', '--project', 'Source/Tools/BuildTool/BuildTool.csproj', '--',
-        'generate', '--project', '.', '--target', 'EditorEngine', '--platform', $Platform
-    )
-
     $captures = "Artifacts/Tests/EditorSmokeTest/$Platform/$Configuration"
     $binary = "Artifacts/Bin/EditorEngine/$Platform/x64/$Configuration/libe.EditorEngine/libe.EditorEngine"
     if ($Platform -eq 'Windows')

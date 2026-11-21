@@ -11,6 +11,5 @@ public sealed class Numerics : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        GenerateBindings = false,
     };
 }

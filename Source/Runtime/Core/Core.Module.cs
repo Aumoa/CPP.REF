@@ -12,6 +12,5 @@ public sealed class Core : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["ThirdParty.fmt"],
-        GenerateBindings = false,
     };
 }

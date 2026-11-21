@@ -51,6 +51,7 @@ internal static class VisualStudioGenerator
 
     public static string Generate(EvaluatedProject project)
     {
+        ManagedProjectGenerator.Generate(project);
         // Prepare everything before replacing IDE files. Invalid graphs leave the previous solution intact.
         var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var module in project.Configurations[0].Modules.Values.Where(HasNativeProject).OrderBy(m => m.Id, StringComparer.Ordinal))
@@ -346,6 +347,16 @@ internal static class VisualStudioGenerator
                 }
                 Folder(folder).Add(new XElement("File", new XAttribute("Path", SolutionPath(file))));
             }
+        }
+
+        foreach (var pair in ManagedProjectModel.Create(project, project.Configurations[0]))
+        {
+            var folder = pair.Module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{pair.Module.Definition.Role}";
+            Folder(folder).Add(new XElement("Project",
+                new XAttribute("Path", SolutionPath(ManagedPaths.ProjectPath(project, pair))),
+                new XAttribute("DisplayName", pair.AssemblyName + ".Managed"),
+                new XElement("Platform", new XAttribute("Project", "Any CPU")),
+                new XElement("Build", new XAttribute("Project", "false"))));
         }
 
         foreach (var tool in project.Tools.Order(StringComparer.Ordinal))
