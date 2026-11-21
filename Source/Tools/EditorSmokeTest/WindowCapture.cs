@@ -40,7 +40,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        // A white anti-aliased A at (32,256), uploaded inside a transparent border.
+        // A white A at (32,256), evaluated directly from cached outlines in the pixel shader.
         // Check coverage and empty pixels so an opaque quad, a missing glyph or flipped channels fails.
         var solidGlyphPixels = 0;
         var edgeGlyphPixels = 0;
@@ -70,6 +70,60 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         if (solidGlyphPixels < 50 || edgeGlyphPixels < 10 || clearGlyphPixels < 300)
         {
             return false;
+        }
+
+        // The O must have a transparent counter and opaque strokes on both sides.
+        foreach (var sample in new[]
+        {
+            (X: 93, Y: 280, IsWhite: false),
+            (X: 82, Y: 280, IsWhite: true),
+            (X: 103, Y: 280, IsWhite: true),
+        })
+        {
+            var pixel = (sample.Y * Width + sample.X) * 3;
+            if (sample.IsWhite ? Pixels[pixel] < 220 : Pixels[pixel] > 8)
+            {
+                return false;
+            }
+        }
+        // Curved S and smaller A must also be present.
+        foreach (var region in new[]
+        {
+            (X: 128, Width: 28, Height: 48, Minimum: 50),
+            (X: 176, Width: 14, Height: 20, Minimum: 8),
+        })
+        {
+            var covered = 0;
+            for (var y = 256; y < 256 + region.Height; ++y)
+            {
+                for (var x = region.X; x < region.X + region.Width; ++x)
+                {
+                    if (Pixels[(y * Width + x) * 3] > 128)
+                    {
+                        ++covered;
+                    }
+                }
+            }
+            if (covered < region.Minimum)
+            {
+                return false;
+            }
+        }
+        // Cropping at the right edge must preserve the full glyph's scale and curvature.
+        for (var y = 256; y < 304; ++y)
+        {
+            for (var x = 0; x < 18; ++x)
+            {
+                for (var channel = 0; channel < 3; ++channel)
+                {
+                    var full = Pixels[(y * Width + 80 + x) * 3 + channel];
+                    var clipped = Pixels[(y * Width + Width - 18 + x) * 3 + channel];
+                    if (Math.Abs(full - clipped) > 20)
+                    {
+                        return false;
+                    }
+                }
+            }
         }
 
         // The opaque yellow Slate block overlaps the triangle and follows the drawable size.

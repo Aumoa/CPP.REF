@@ -26,7 +26,7 @@ public sealed class SlateCoreTests
             }, modules["libe.RenderCore"].Definition.Shaders.Select(shader => shader.Name));
             Assert.Equal(new[]
             {
-                "SlateImageVertex", "SlateImagePixel", "SlateColorVertex", "SlateColorPixel",
+                "SlateGlyphVertex", "SlateGlyphPixel", "SlateImageVertex", "SlateImagePixel", "SlateColorVertex", "SlateColorPixel",
             }, modules["libe.SlateRhiRenderer"].Definition.Shaders.Select(shader => shader.Name));
             Assert.DoesNotContain("libe.SlateCore", modules["libe.RenderCore"].Dependencies);
             Assert.Contains("libe.RenderCore", modules["libe.SlateCore"].Dependencies);

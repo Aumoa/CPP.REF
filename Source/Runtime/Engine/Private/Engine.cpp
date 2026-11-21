@@ -67,31 +67,16 @@ namespace libe
 #include <AbelRegular.inc>
             };
             FontFace font(std::as_bytes(std::span(kDiagnosticFont)));
-            const auto glyph = font.Rasterize(U'A', 64);
-            const uint32_t glyphWidth = glyph.Width + 2;
-            const uint32_t glyphHeight = glyph.Height + 2;
-            const std::vector<std::byte> emptyPixels(static_cast<size_t>(glyphWidth) * glyphHeight * 4);
-            auto glyphTexture = std::make_shared<RhiTexture>();
-            glyphTexture->Initialize(device, RhiTextureDesc
+            const std::array<float, 4> white
             {
-                .Width = glyphWidth,
-                .Height = glyphHeight,
-                .Pixels = emptyPixels,
-            });
-            std::vector<uint8_t> glyphPixels(glyph.Coverage.size() * 4, 255);
-            for (size_t index = 0; index < glyph.Coverage.size(); ++index)
-            {
-                glyphPixels[index * 4 + 3] = static_cast<uint8_t>(glyph.Coverage[index]);
-            }
-            glyphTexture->Update(RhiTextureRegion
-            {
-                .X = 1,
-                .Y = 1,
-                .Width = glyph.Width,
-                .Height = glyph.Height,
-                .Pixels = std::as_bytes(std::span(glyphPixels)),
-            });
-            m_glyphWidget = std::make_unique<ImageWidget>(glyphTexture, glyphWidth, glyphHeight);
+                1, 1, 1, 1,
+            };
+            const auto a = font.GetOutline(U'A');
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(a, 64.0f, white));
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetOutline(U'O'), 64.0f, white));
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetOutline(U'S'), 64.0f, white));
+            // The same outline and GPU cache entry are reused at another display size.
+            m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(a, 24.0f, white));
 
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
@@ -125,7 +110,7 @@ namespace libe
             m_cameraMovement = ComponentHandle();
             auto& target = m_renderContext.GetSwapchain();
             target.CancelFrame();
-            m_glyphWidget.reset();
+            m_glyphWidgets.clear();
             m_imageWidget.reset();
             m_slateRenderer.Shutdown();
             m_simpleRenderer.Shutdown();
@@ -209,13 +194,18 @@ namespace libe
 
         const uint32_t blockX = surface.Width / 2;
         const uint32_t blockY = surface.Height / 2 > 60 ? surface.Height / 2 - 60 : 0;
-        const std::array<SlateColorRect, 4> rectangles
+        std::vector<SlateColorRect> rectangles
         {
             m_diagnosticBlock.Paint(blockX, blockY),
             m_translucentBlock.Paint(0, 0),
             m_imageWidget->Paint(32, 120),
-            m_glyphWidget->Paint(32, 256),
         };
+        for (size_t index = 0; index < m_glyphWidgets.size(); ++index)
+        {
+            rectangles.push_back(m_glyphWidgets[index]->Paint(32 + static_cast<uint32_t>(index) * 48, 256));
+        }
+        // A clipped copy must use the same source coordinates as the corresponding full O.
+        rectangles.push_back(m_glyphWidgets[1]->Paint(surface.Width > 18 ? surface.Width - 18 : 0, 256));
         m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
         target.Present();
         return true;
@@ -255,7 +245,7 @@ namespace libe
         m_cameraMovement = ComponentHandle();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
-        m_glyphWidget.reset();
+        m_glyphWidgets.clear();
         m_imageWidget.reset();
         m_slateRenderer.Shutdown();
         m_simpleRenderer.Shutdown();

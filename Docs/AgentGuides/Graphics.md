@@ -27,8 +27,9 @@
 
 ## Fonts
 
-- Font is CPU-only and uses pinned FreeType. FontFace owns encoded bytes and native state, accepts memory/filesystem paths, and rasterizes Unicode scalars into owned grayscale GlyphBitmap data with pixel bearings/advance. Keep it independent of GPU, managed Object and widgets. Missing glyphs throw; fallback, shaping and UTF-16 string iteration remain future work. See Docs/Font.md.
-- Retain pinned FreeType and font licenses under ThirdParty. Abel is separately embedded for diagnostics/tests. Engine's A diagnostic uses the Slate image path and a partial texture update with a transparent border; this is not an atlas or TextBlock. Validate coverage and transparent pixels through normal GUI probes.
+- The default font path caches size-independent outlines and renders them directly with a GPU coverage shader into the current target. Do not add a bitmap/SDF glyph atlas as the default strategy. Font remains CPU-only: GetOutline caches shared immutable em-space curves by glyph index within a face, preserving handles across cache clearing and face destruction. Rasterize is retained only as a CPU reference/utility. Missing glyphs throw; shaping, fallback and UTF-16 string iteration remain future work. See Docs/Font.md.
+- Preserve TrueType quadratics, split Y extrema, and bound cubic-to-quadratic approximation. Cache horizontal band indices along with curves. SlateCore/SlateNullRenderer perform the same CPU preparation and retain outline handles. SlateRhiRenderer owns the GPU cache and glyph pipeline: float data texels hold curves/ranges rather than a glyph image. Cache misses upload once, size/color changes reuse data, and recorded draws retain resources through Present/CancelFrame. The borrowed device wrapper must outlive cache-miss creation. Explicit clearing/shutdown is implemented; budgets/automatic eviction remain future work.
+- Retain pinned FreeType and font licenses under ThirdParty. Abel is separately embedded for diagnostics/tests. Validate A/O/S, repeated sizes, holes and cropped/full glyph agreement through normal Windows/Linux GUI probes. The current shader uses 4x4 coverage samples without grid hinting; do not claim production typography quality, arbitrary offscreen targets or measured performance gains without additional validation.
 
 ## SlateCore
 

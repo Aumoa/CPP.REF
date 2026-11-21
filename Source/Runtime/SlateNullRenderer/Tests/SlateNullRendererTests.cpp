@@ -1,4 +1,5 @@
 #include "SlateNullRenderer.h"
+#include "GlyphOutline.h"
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -74,6 +75,49 @@ int main()
     }
     Require(rejected);
     contract.Record(nullptr, 100, 50, rectangles);
+    auto outline = std::make_shared<libe::GlyphOutline>();
+    outline->Curves.push_back(libe::GlyphCurve
+    {
+        .Start =
+        {
+            0, 0,
+        },
+        .Control =
+        {
+            0.5f, 0.5f,
+        },
+        .End =
+        {
+            1, 1,
+        },
+    });
+    const std::array<libe::SlateColorRect, 1> glyphRectangles
+    {
+        libe::SlateColorRect
+        {
+            .X = 90,
+            .Y = 0,
+            .Width = 20,
+            .Height = 20,
+            .Color =
+            {
+                1, 1, 1, 1,
+            },
+            .Outline = outline,
+            .SourceBounds =
+            {
+                -1, -2, 1, 2,
+            },
+        },
+    };
+    contract.Record(nullptr, 100, 50, glyphRectangles);
+    const auto glyphDraws = renderer.GetPreparedDraws();
+    Require(glyphDraws.size() == 1 && glyphDraws[0].Outline == outline && !glyphDraws[0].Texture);
+    Require(glyphDraws[0].Constants[8] == -1 && glyphDraws[0].Constants[10] == 0);
+    Require(glyphDraws[0].Constants[9] == -2 && glyphDraws[0].Constants[11] == 2);
+    outline->Curves.clear();
+    contract.Record(nullptr, 100, 50, glyphRectangles);
+    Require(renderer.GetPreparedDraws().empty());
     contract.Shutdown();
     Require(renderer.GetPreparedDraws().empty());
     std::cout << "Slate null renderer checks passed.\n";

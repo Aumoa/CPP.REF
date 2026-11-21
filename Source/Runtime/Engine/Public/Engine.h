@@ -2,6 +2,7 @@
 
 #include "ColorBlock.h"
 #include "ImageWidget.h"
+#include "GlyphWidget.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
@@ -35,7 +36,7 @@ namespace libe
         SimpleRenderer m_simpleRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<ImageWidget> m_imageWidget;
-        std::unique_ptr<ImageWidget> m_glyphWidget;
+        std::vector<std::unique_ptr<GlyphWidget>> m_glyphWidgets;
         ColorBlock m_diagnosticBlock
         {
             72, 32,

@@ -137,6 +137,46 @@ int main()
                 .Pixels = std::span<const std::byte>(),
             });
         });
+        // Numeric outline data must preserve signed/out-of-range float values, with a 16-byte texel.
+        const std::array<float, 8> curveData
+        {
+            -0.5f, 0.25f, 1.5f, 32.0f, 65536.0f, 0, -1, 2,
+        };
+        libe::RhiTexture dataTexture;
+        dataTexture.Initialize(device, libe::RhiTextureDesc
+        {
+            .Width = 2,
+            .Height = 1,
+            .Pixels = std::as_bytes(std::span(curveData)),
+            .Format = libe::RhiTextureFormat::Rgba32Float,
+        });
+        dataTexture.Update(libe::RhiTextureRegion
+        {
+            .X = 1,
+            .Width = 1,
+            .Height = 1,
+            .Pixels = std::as_bytes(std::span(curveData).first(4)),
+        });
+        RequireFailure([&]
+        {
+            dataTexture.Update(libe::RhiTextureRegion
+            {
+                .Width = 1,
+                .Height = 1,
+                .Pixels = invalid,
+            });
+        });
+        RequireFailure([&]
+        {
+            libe::RhiTexture badFormat;
+            badFormat.Initialize(device, libe::RhiTextureDesc
+            {
+                .Width = 1,
+                .Height = 1,
+                .Pixels = invalid,
+                .Format = static_cast<libe::RhiTextureFormat>(-1),
+            });
+        });
         device.Shutdown();
         texture.Update(libe::RhiTextureRegion
         {

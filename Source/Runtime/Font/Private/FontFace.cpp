@@ -1,4 +1,5 @@
 #include "FontFace.h"
+#include "GlyphOutlineBuilder.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <cstring>
@@ -6,6 +7,7 @@
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace libe
 {
@@ -43,6 +45,7 @@ namespace libe
         std::vector<std::byte> Bytes;
         FT_Library Library = nullptr;
         FT_Face Face = nullptr;
+        std::unordered_map<uint32_t, std::shared_ptr<const GlyphOutline>> Outlines;
 
         ~State() noexcept
         {
@@ -83,6 +86,38 @@ namespace libe
     }
 
     FontFace::~FontFace() noexcept = default;
+
+    std::shared_ptr<const GlyphOutline> FontFace::GetOutline(char32_t codePoint)
+    {
+        if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
+        {
+            throw std::invalid_argument("A Unicode scalar is required.");
+        }
+        auto face = m_state->Face;
+        const auto index = FT_Get_Char_Index(face, static_cast<FT_ULong>(codePoint));
+        if (index == 0)
+        {
+            throw std::invalid_argument("The font does not contain this code point.");
+        }
+        if (const auto found = m_state->Outlines.find(index); found != m_state->Outlines.end())
+        {
+            return found->second;
+        }
+
+        Check(FT_Load_Glyph(face, index, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP), "Load outline");
+        if (face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+        {
+            throw std::invalid_argument("An outline glyph is required.");
+        }
+        auto outline = BuildGlyphOutline(face, index);
+        m_state->Outlines.emplace(index, outline);
+        return outline;
+    }
+
+    void FontFace::ClearOutlineCache() noexcept
+    {
+        m_state->Outlines.clear();
+    }
 
     GlyphBitmap FontFace::Rasterize(char32_t codePoint, uint32_t pixelHeight)
     {

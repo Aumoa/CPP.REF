@@ -1,5 +1,7 @@
 #include "FontFace.h"
+#include "GlyphOutlineBuilder.h"
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -43,6 +45,87 @@ int main()
         std::vector<std::byte> transient(bytes.begin(), bytes.end());
         libe::FontFace face(transient);
         std::ranges::fill(transient, std::byte(0));
+        const auto outline = face.GetOutline(U'A');
+        Require(outline == face.GetOutline(U'A'));
+        Require(!outline->Curves.empty() && outline->AdvanceX > 0);
+        const auto round = face.GetOutline(U'O');
+        Require(std::ranges::any_of(round->Curves, [](const libe::GlyphCurve& curve)
+        {
+            return std::abs(curve.Control[0] - (curve.Start[0] + curve.End[0]) / 2) > 0.0001f;
+        }));
+        for (const auto& curve : round->Curves)
+        {
+            Require(curve.Control[1] >= std::min(curve.Start[1], curve.End[1]) - 0.000001f);
+            Require(curve.Control[1] <= std::max(curve.Start[1], curve.End[1]) + 0.000001f);
+        }
+        for (uint32_t index = 0; index < round->Curves.size(); ++index)
+        {
+            const auto& curve = round->Curves[index];
+            const float middle = (curve.Start[1] + curve.End[1]) / 2;
+            const float fraction = (middle - round->Bounds[1]) / (round->Bounds[3] - round->Bounds[1]);
+            const auto band = std::min(static_cast<uint32_t>(fraction * libe::GlyphOutline::kBandCount),
+                libe::GlyphOutline::kBandCount - 1);
+            Require(std::ranges::find(round->Bands[band], index) != round->Bands[band].end());
+        }
+        Require(face.GetOutline(U' ')->Curves.empty());
+
+        // Exercise cubic/CFF conversion independently of the TrueType diagnostic font.
+        FT_Vector points[4]
+        {
+            {
+                0, 0,
+            },
+            {
+                0, 1000,
+            },
+            {
+                1000, 1000,
+            },
+            {
+                1000, 0,
+            },
+        };
+        unsigned char tags[4]
+        {
+            FT_CURVE_TAG_ON, FT_CURVE_TAG_CUBIC, FT_CURVE_TAG_CUBIC, FT_CURVE_TAG_ON,
+        };
+        unsigned short contours[1]
+        {
+            3,
+        };
+        FT_GlyphSlotRec slot
+        {
+            .outline =
+            {
+                .n_contours = 1,
+                .n_points = 4,
+                .points = points,
+                .tags = tags,
+                .contours = contours,
+            },
+        };
+        FT_FaceRec synthetic
+        {
+            .units_per_EM = 1000,
+            .glyph = &slot,
+        };
+        const auto cubic = libe::BuildGlyphOutline(&synthetic, 1);
+        Require(cubic->Curves.size() > 2);
+        double area = 0;
+        for (const auto& curve : cubic->Curves)
+        {
+            const auto integrand = [&](double t)
+            {
+                const double x = (1 - t) * (1 - t) * curve.Start[0]
+                    + 2 * t * (1 - t) * curve.Control[0] + t * t * curve.End[0];
+                const double dy = 2 * ((1 - t) * (curve.Control[1] - curve.Start[1])
+                    + t * (curve.End[1] - curve.Control[1]));
+                return x * dy;
+            };
+            area += (integrand(0) + 4 * integrand(0.5) + integrand(1)) / 6;
+        }
+        Require(std::abs(area - 0.6) < 0.0001);
+
         const auto glyph = face.Rasterize(U'A', 64);
         Require(glyph.GlyphIndex != 0 && glyph.Width > 0 && glyph.Height > 0);
         Require(glyph.Coverage.size() == static_cast<size_t>(glyph.Width) * glyph.Height);
@@ -58,8 +141,19 @@ int main()
         const auto small = face.Rasterize(U'A', 16);
         Require(small.Width < glyph.Width && small.Height < glyph.Height);
         Require(face.Rasterize(U'A', 64).Coverage == glyph.Coverage);
+        Require(face.GetOutline(U'A') == outline);
         const auto space = face.Rasterize(U' ', 64);
         Require(space.Coverage.empty() && space.AdvanceX > 0);
+
+        face.ClearOutlineCache();
+        Require(face.GetOutline(U'A') != outline);
+        Require(!outline->Curves.empty());
+        std::shared_ptr<const libe::GlyphOutline> retained;
+        {
+            libe::FontFace temporary(bytes);
+            retained = temporary.GetOutline(U'O');
+        }
+        Require(retained->Curves.size() == round->Curves.size());
 
         const std::filesystem::path path(u"font test \uD55C\uAE00.ttf");
         {
@@ -89,6 +183,13 @@ int main()
             RequireFailure([&]
             {
                 face.Rasterize(codePoint, 64);
+            });
+        }
+        for (const auto codePoint : { char32_t(0xd800), char32_t(0x110000), char32_t(0x10ffff) })
+        {
+            RequireFailure([&]
+            {
+                face.GetOutline(codePoint);
             });
         }
         for (const auto size : { 0u, 4097u })

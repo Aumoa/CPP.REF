@@ -9,15 +9,17 @@ namespace BuildTool.Tests;
 public sealed class FontFaceTests
 {
     [Fact]
-    public async Task RasterizesOutlineGlyphsWithoutGraphics()
+    public async Task CachesOutlinesAndRasterizesReferenceGlyphsWithoutGraphics()
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         fixture.Module("Entry", """
-            PrivateDependencies = ["libe.Font", "ThirdParty.Abel"],
+            PrivateDependencies = ["libe.Font", "ThirdParty.Abel", "ThirdParty.FreeType"],
             """);
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Font", "Private", "GlyphOutlineBuilder.h"),
+            Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "GlyphOutlineBuilder.h"));
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Font", "Tests", "FontFaceTests.cpp"),
             Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), overwrite: true);
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
