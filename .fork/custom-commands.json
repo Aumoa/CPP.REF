@@ -1,0 +1,16 @@
+[
+  {
+    "version" : 2
+  },
+  {
+    "action" : {
+      "script" : "powershell \"${repo:path}/Scripts/GenerateProjects.ps1\"",
+      "showOutput" : false,
+      "type" : "sh",
+      "waitForExit" : true
+    },
+    "name" : "Generate Solution",
+    "os" : "windows",
+    "target" : "repository"
+  }
+]

@@ -72,6 +72,9 @@ public sealed class LaunchGenerationTests
         fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "libe.Core";
         (await fixture.GenerateAsync("Test", "--platform", "Windows", "--architecture", "x64")).AssertSuccess();
         var projects = Directory.GetFiles(Path.Combine(fixture.Root, "Artifacts", "Projects"), "*.vcxproj", SearchOption.AllDirectories);
-        Assert.EndsWith("libe.Core.vcxproj", Assert.Single(projects));
+        Assert.Equal(new[]
+        {
+            "ThirdParty.fmt.vcxproj", "libe.Core.vcxproj",
+        }, projects.Select(Path.GetFileName).Order(StringComparer.Ordinal));
     }
 }

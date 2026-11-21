@@ -50,8 +50,14 @@ public abstract class ModuleRules
 // DXC: vs_6_0/ps_6_0 with an entry point. Metal: metal-library with an empty entry point (all functions).
 public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name);
 
-public sealed record ModuleDefinition
+public abstract record NativeDefinition
 {
+    public required string Id
+    {
+        get;
+        init;
+    }
+
     public ImmutableArray<string> SolutionDirectories
     {
         get;
@@ -64,29 +70,11 @@ public sealed record ModuleDefinition
         init;
     } = [];
 
-    public string? ThirdPartyVersion
-    {
-        get;
-        init;
-    }
-
-    public required string Id
-    {
-        get;
-        init;
-    }
-
-    public required ModuleRole Role
-    {
-        get;
-        init;
-    }
-
     public ImmutableArray<string> SourceDirectories
     {
         get;
         init;
-    } = ["Private"];
+    } = [];
 
     public ImmutableArray<string> PublicIncludePaths
     {
@@ -95,12 +83,6 @@ public sealed record ModuleDefinition
     } = [];
 
     public ImmutableArray<string> PrivateIncludePaths
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> TestPaths
     {
         get;
         init;
@@ -143,6 +125,45 @@ public sealed record ModuleDefinition
         init;
     } = [];
 
+    public ImmutableArray<string> SourceFiles
+    {
+        get;
+        init;
+    } = [];
+
+    // Local to this compilation unit's owner; never exported to consumers.
+    public ImmutableArray<string> DisabledWarnings
+    {
+        get;
+        init;
+    } = [];
+}
+
+public sealed record ModuleDefinition : NativeDefinition
+{
+    public ModuleDefinition()
+    {
+        SourceDirectories = ["Private"];
+    }
+
+    public string? ThirdPartyVersion
+    {
+        get;
+        init;
+    }
+
+    public required ModuleRole Role
+    {
+        get;
+        init;
+    }
+
+    public ImmutableArray<string> TestPaths
+    {
+        get;
+        init;
+    } = [];
+
     public ImmutableArray<ShaderDefinition> Shaders
     {
         get;
@@ -173,6 +194,12 @@ public abstract class ThirdPartyRules : ModuleRules
 {
     public abstract ThirdPartyDefinition EvaluateThirdParty(BuildContext context);
 
+    // Extract a named self-contained source-list variable from one file, not a full CMake target.
+    // Includes, definitions and feature configuration must be supplied explicitly by the caller.
+    protected static ThirdPartyDefinition FromCMake(BuildContext context, string id, string version,
+        string sourceVariable, IReadOnlyDictionary<string, string>? variables = null,
+        string file = "CMakeLists.txt") => CMakeSourceReader.Import(context, id, version, sourceVariable, variables, file);
+
     public sealed override ModuleDefinition Evaluate(BuildContext context)
     {
         var definition = EvaluateThirdParty(context)
@@ -190,6 +217,8 @@ public abstract class ThirdPartyRules : ModuleRules
             SolutionFiles = definition.SolutionFiles,
             Role = ModuleRole.Runtime,
             SourceDirectories = definition.SourceDirectories,
+            SourceFiles = definition.SourceFiles,
+            DisabledWarnings = definition.DisabledWarnings,
             PublicIncludePaths = definition.PublicIncludePaths,
             PrivateIncludePaths = definition.PrivateIncludePaths,
             PublicDefinitions = definition.PublicDefinitions,
@@ -202,84 +231,11 @@ public abstract class ThirdPartyRules : ModuleRules
     }
 }
 
-public sealed record ThirdPartyDefinition
+public sealed record ThirdPartyDefinition : NativeDefinition
 {
-    // Paths relative to the rules directory; only affect solution browsing.
-    public ImmutableArray<string> SolutionDirectories
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> SolutionFiles
-    {
-        get;
-        init;
-    } = [];
-
-    public required string Id
-    {
-        get;
-        init;
-    }
-
     public required string Version
     {
         get;
         init;
     }
-
-    public ImmutableArray<string> SourceDirectories
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PublicIncludePaths
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PrivateIncludePaths
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PublicDefinitions
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PrivateDefinitions
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PublicDependencies
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> PrivateDependencies
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> Frameworks
-    {
-        get;
-        init;
-    } = [];
-
-    public ImmutableArray<string> SystemLibraries
-    {
-        get;
-        init;
-    } = [];
 }

@@ -91,6 +91,12 @@ internal sealed record EvaluatedProject(
                     }
                 }
 
+                if (definition.DisabledWarnings.IsDefault || definition.DisabledWarnings.Any(value =>
+                    !Regex.IsMatch(value, platform == "Windows" ? @"^[0-9]{4,5}$" : @"^[a-z][a-z0-9-]*$")))
+                {
+                    throw new InvalidOperationException($"{definition.Id}: invalid disabled warning identifier.");
+                }
+
                 foreach (var library in definition.SystemLibraries)
                 {
                     if (!Regex.IsMatch(library, @"^[A-Za-z][A-Za-z0-9_.+\-]*$"))
@@ -151,7 +157,20 @@ internal sealed record EvaluatedProject(
 
                 var testDirectories = ResolveDirectories(root, directory, definition.TestPaths);
                 var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
-                var sources = Files(sourceDirs, [".cpp", ".cc", ".cxx", ".mm"]);
+                var explicitSources = ResolveDirectories(root, directory, definition.SourceFiles);
+                foreach (var source in explicitSources)
+                {
+                    if (!File.Exists(source) || !new[]
+                    {
+                        ".c", ".cpp", ".cc", ".cxx", ".mm",
+                    }.Contains(Path.GetExtension(source), StringComparer.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException($"{definition.Id}: invalid explicit native source '{source}'.");
+                    }
+                }
+
+                var sources = Files(sourceDirs, [".c", ".cpp", ".cc", ".cxx", ".mm"])
+                    .Concat(explicitSources).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToImmutableArray();
                 var headers = Files(publicIncludes.Concat(privateIncludes).Concat(sourceDirs), [".h", ".hpp", ".inl", ".inc"]);
                 if (definition.GenerateReflection)
                 {

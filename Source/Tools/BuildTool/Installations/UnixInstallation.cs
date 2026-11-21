@@ -74,6 +74,7 @@ internal abstract class UnixInstallation : Installation
         var tools = new List<string>();
         foreach (var name in new[]
         {
+            "cc1",
             "cc1plus",
             "collect2",
             "ld",
@@ -109,7 +110,14 @@ internal abstract class UnixInstallation : Installation
 
     public override NativeCommand Compile(string root, string source, string output, string dependencies,
         ModuleSettings settings, BuildConfiguration configuration) => new(compiler,
-            ["-std=c++23", "-Wall", "-Wextra", "-Wpedantic", "-g", configuration == BuildConfiguration.Debug ? "-O0" : "-O2",
+            ["-x", Path.GetExtension(source).ToLowerInvariant() switch
+                {
+                    ".c" => "c",
+                    ".mm" => "objective-c++",
+                    _ => "c++",
+                },
+                Path.GetExtension(source).Equals(".c", StringComparison.OrdinalIgnoreCase) ? "-std=c17" : "-std=c++23",
+                "-Wall", "-Wextra", "-Wpedantic", "-g", configuration == BuildConfiguration.Debug ? "-O0" : "-O2",
                 configuration == BuildConfiguration.Debug ? "-D_DEBUG" : "-DNDEBUG",
                 "-MD", "-MF", dependencies, "-MT", "dependency_target", "-c", source, "-o", output,
                 .. settings.Includes.SelectMany(path => new[]
@@ -117,7 +125,8 @@ internal abstract class UnixInstallation : Installation
                     "-I",
                     path
                 }),
-                .. settings.Definitions.Select(value => "-D" + value)], root, Environment);
+                .. settings.Definitions.Select(value => "-D" + value),
+                .. settings.DisabledWarnings.Select(value => "-Wno-" + value)], root, Environment);
 
     public override NativeCommand Archive(string root, string output, string[] objects) =>
         new(archiver, ["rcs", output, .. objects], root, Environment);

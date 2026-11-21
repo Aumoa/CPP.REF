@@ -35,11 +35,25 @@ internal static class VisualStudioGenerator
         project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
         string.Equals(project.Target.EntryModule, id, StringComparison.OrdinalIgnoreCase);
 
+    private static bool HasNativeProject(EvaluatedModule module) => !module.IsThirdParty || !module.Sources.IsEmpty;
+
+    private static string DisplayName(EvaluatedProject project, EvaluatedModule module)
+    {
+        if (module.IsThirdParty)
+        {
+            return module.Id["ThirdParty.".Length..];
+        }
+
+        var shortName = module.Id.Split('.')[^1];
+        return project.Configurations[0].Modules.Values.Count(value =>
+            !value.IsThirdParty && value.Id.Split('.')[^1] == shortName) == 1 ? shortName : module.Id;
+    }
+
     public static string Generate(EvaluatedProject project)
     {
         // Prepare everything before replacing IDE files. Invalid graphs leave the previous solution intact.
         var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var module in project.Configurations[0].Modules.Values.Where(m => !m.IsThirdParty).OrderBy(m => m.Id, StringComparer.Ordinal))
+        foreach (var module in project.Configurations[0].Modules.Values.Where(HasNativeProject).OrderBy(m => m.Id, StringComparer.Ordinal))
         {
             var path = ProjectPath(project, module.Id);
             outputs.Add(path, NativeProject(project, module.Id));
@@ -80,7 +94,7 @@ internal static class VisualStudioGenerator
                 })).ToArray();
             var testSources = tests.Where(path => new[]
             {
-                ".cpp", ".cc", ".cxx", ".mm",
+                ".c", ".cpp", ".cc", ".cxx", ".mm",
             }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
             var testHeaders = tests.Where(path => new[]
             {
@@ -95,13 +109,20 @@ internal static class VisualStudioGenerator
                     AttributesToSkip = FileAttributes.ReparsePoint,
                 })).Where(path => new[]
                 {
-                    ".cpp", ".cc", ".cxx", ".mm",
+                    ".c", ".cpp", ".cc", ".cxx", ".mm",
                 }.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase));
 
             return module.Sources.Concat(testSources).Concat(publicSources).Select(path => new NativeItem("ClCompile", path, Filter(path)))
                 .Concat(module.Headers.Concat(testHeaders).Select(path => new NativeItem("ClInclude", path, Filter(path))))
                 .Concat(module.Definition.Shaders.Select(shader => new NativeItem("None",
                     Path.GetFullPath(shader.Source, module.Directory), "Shaders")))
+                .Concat(module.IsThirdParty ? module.SolutionFiles.Select(path => new NativeItem(
+                    Path.GetExtension(path).ToLowerInvariant() switch
+                    {
+                        ".c" or ".cpp" or ".cc" or ".cxx" => "ClCompile",
+                        ".h" or ".hpp" or ".inl" or ".inc" => "ClInclude",
+                        _ => "None",
+                    }, path, Filter(path))) : [])
                 .Append(new("None", module.RulesPath, ""));
         });
 
@@ -132,7 +153,8 @@ internal static class VisualStudioGenerator
                         E("Platform", "x64")))),
             E("PropertyGroup", A("Label", "Globals"),
                 E("ProjectGuid", ModuleGuid(id)),
-                E("ProjectName", id),
+                E("ProjectName", project.Configurations[0].Modules[id].IsThirdParty
+                    ? DisplayName(project, project.Configurations[0].Modules[id]) : id),
                 E("RootNamespace", project.Manifest.Name),
                 E("BuildProjectReferences", "false"),
                 E("WindowsTargetPlatformVersion", "10.0")),
@@ -190,6 +212,8 @@ internal static class VisualStudioGenerator
                     E("AdditionalIncludeDirectories", string.Join(';', includes) + ";%(AdditionalIncludeDirectories)"),
                     E("PreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";%(PreprocessorDefinitions)"),
                     E("LanguageStandard", "stdcpp23"),
+                    E("LanguageStandard_C", "stdc17"),
+                    E("DisableSpecificWarnings", string.Join(';', compile.DisabledWarnings) + ";%(DisableSpecificWarnings)"),
                     E("ConformanceMode", "true"),
                     E("WarningLevel", "Level4"),
                     E("ExceptionHandling", "Sync"),
@@ -281,13 +305,13 @@ internal static class VisualStudioGenerator
         Folder(owner).Add(new XElement("File", new XAttribute("Path", "libe.project.json")));
         var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
         foreach (var module in project.Configurations[0].Modules.Values
-            .Where(module => !module.IsThirdParty)
+            .Where(HasNativeProject)
             .OrderBy(module => string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
             .ThenBy(module => module.Id, StringComparer.Ordinal))
         {
-            var folder = module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{module.Definition.Role}";
-            var shortName = module.Id.Split('.')[^1];
-            var name = project.Configurations[0].Modules.Keys.Count(id => id.Split('.')[^1] == shortName) == 1 ? shortName : module.Id;
+            var folder = module.IsThirdParty ? "ThirdParty"
+                : module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{module.Definition.Role}";
+            var name = DisplayName(project, module);
             var entry = string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
             var element = new XElement("Project",
                 new XAttribute("Path", SolutionPath(ProjectPath(project, module.Id))),
@@ -306,7 +330,7 @@ internal static class VisualStudioGenerator
         }
 
         foreach (var module in project.Configurations.SelectMany(configuration => configuration.Modules.Values)
-            .Where(module => module.IsThirdParty)
+            .Where(module => module.IsThirdParty && !HasNativeProject(module))
             .GroupBy(module => module.Id, StringComparer.OrdinalIgnoreCase)
             .OrderBy(group => group.Key, StringComparer.Ordinal))
         {
@@ -315,7 +339,7 @@ internal static class VisualStudioGenerator
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal))
             {
                 var relativeDirectory = Path.GetDirectoryName(Path.GetRelativePath(directory, file));
-                var folder = "ThirdParty/" + module.Key;
+                var folder = "ThirdParty/" + DisplayName(project, module.First());
                 if (!string.IsNullOrEmpty(relativeDirectory))
                 {
                     folder += "/" + relativeDirectory.Replace('\\', '/');

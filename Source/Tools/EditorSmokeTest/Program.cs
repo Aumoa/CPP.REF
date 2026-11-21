@@ -85,7 +85,7 @@ internal static class Program
                     if (timeout.Elapsed > TimeSpan.FromSeconds(10))
                     {
                         capture.Save(Path.Combine(captures, name + "-failed.png"));
-                        throw new TimeoutException($"Expected transformed triangle, Slate block and swapchain output was not visible during {name}.");
+                        throw new TimeoutException($"Expected transformed triangle, Slate block, image, glyph and swapchain output was not visible during {name}.");
                     }
 
                     await Task.Delay(100);
@@ -186,7 +186,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, Slate block and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, Slate block, image, glyph and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }

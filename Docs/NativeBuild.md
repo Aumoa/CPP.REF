@@ -51,7 +51,7 @@ Building libe.EditorEngine (Windows/x64/Debug): 12 tasks.
 Build complete: 7 compiled, 4 archived, 1 linked in 2.41s.
 ```
 
-All selected translation units compile with bounded parallelism (`--jobs`, default host processor count). Independent archives are then created in parallel, followed by one product link. This first executor uses these three phases; it does not overlap archive/link work with unfinished compilation phases. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
+Pending shaders finish as a separate phase before native compilation, as before. Native compilation, archive creation and product linking then share one dependency scheduler and parallelism limit (`--jobs`, default host processor count). Each archive becomes ready when its own pending object producers finish; it does not wait for unrelated compilation or dependency archives. Cached inputs need no scheduled producer. Newly unblocked outputs take priority over compilations that have not started yet. The product link waits for its own objects and all required pending archive producers. A failure cancels and drains running work before releasing the partition lock, and never starts consumers of the failed action. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
 
 Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each actual build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. A module-only build writes the selected subset. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
 
@@ -75,6 +75,12 @@ Source/rule/toolchain changes during a running build are currently unsupported; 
 
 ## Validation
 
+C# NativeActionSchedulerTests use deterministic task gates to verify archive/compilation overlap, cached inputs, output priority, final-link dependencies, the shared job limit, failure draining and cancellation without relying on compiler timing.
+
 C# NativeBuildTests use the installed host toolchain to build and run a small real executable in a path containing spaces and Korean characters for Debug and Release. They check no-op builds, same-timestamp header changes, private flags, object collisions/corruption, failure recovery, removed archive members, missing outputs, corrupt state, module builds, concurrent requests, process cancellation and clean/rebuild. Generation/Roslyn tests remain separate from GUI checks. Scripts/BuildEditor.ps1 -SmokeTest validates the actual Windows/Linux editor window through EditorSmokeTest.
 
 Dependency format references: [MSVC /sourceDependencies](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies), [GCC preprocessor dependency options](https://gcc.gnu.org/onlinedocs/gcc/Preprocessor-Options.html).
+
+## Native language and external warnings
+
+Native source discovery includes .c as well as C++ extensions. Explicit SourceFiles lists allow importing upstream source membership without scanning entire directories. C inputs use C17; project C++ stays C++23. DisabledWarnings applies only to the owning compilation and is never inherited by consumers. See [CMakeImport.md](CMakeImport.md) for the shared native model and static CMake source-list importer; CMake/Make/Ninja are still not build executors.

@@ -93,8 +93,57 @@ int main()
             texture.Initialize(device, { .Width = 2, .Height = 2, .Pixels = invalid });
         });
         Require(!texture.IsInitialized());
+        RequireFailure([&]
+        {
+            texture.Update(libe::RhiTextureRegion
+            {
+                .Width = 1,
+                .Height = 1,
+                .Pixels = invalid,
+            });
+        });
         texture.Initialize(device, { .Width = 1, .Height = 1, .Pixels = invalid });
+        texture.Update(libe::RhiTextureRegion
+        {
+            .Width = 1,
+            .Height = 1,
+            .Pixels = invalid,
+        });
+        RequireFailure([&]
+        {
+            texture.Update(libe::RhiTextureRegion
+            {
+                .X = 1,
+                .Width = 1,
+                .Height = 1,
+                .Pixels = invalid,
+            });
+        });
+        RequireFailure([&]
+        {
+            texture.Update(libe::RhiTextureRegion
+            {
+                .Width = UINT32_MAX,
+                .Height = UINT32_MAX,
+                .Pixels = invalid,
+            });
+        });
+        RequireFailure([&]
+        {
+            texture.Update(libe::RhiTextureRegion
+            {
+                .Width = 1,
+                .Height = 1,
+                .Pixels = std::span<const std::byte>(),
+            });
+        });
         device.Shutdown();
+        texture.Update(libe::RhiTextureRegion
+        {
+            .Width = 1,
+            .Height = 1,
+            .Pixels = invalid,
+        });
         Require(texture.IsInitialized());
         std::cout << "Image texture checks passed.\n";
         return 0;

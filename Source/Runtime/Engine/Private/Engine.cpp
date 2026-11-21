@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "RhiTexture.h"
+#include "FontFace.h"
 #include "CameraComponent.h"
 #include "DebugCameraMovementComponent.h"
 #include <chrono>
@@ -59,6 +60,39 @@ namespace libe
                 .Pixels = std::as_bytes(std::span(imagePixels)),
             });
             m_imageWidget = std::make_unique<ImageWidget>(imageTexture, 96, 96);
+
+            // Pinned OFL font bytes make the diagnostic independent of OS fonts and working directory.
+            static constexpr uint8_t kDiagnosticFont[]
+            {
+#include <AbelRegular.inc>
+            };
+            FontFace font(std::as_bytes(std::span(kDiagnosticFont)));
+            const auto glyph = font.Rasterize(U'A', 64);
+            const uint32_t glyphWidth = glyph.Width + 2;
+            const uint32_t glyphHeight = glyph.Height + 2;
+            const std::vector<std::byte> emptyPixels(static_cast<size_t>(glyphWidth) * glyphHeight * 4);
+            auto glyphTexture = std::make_shared<RhiTexture>();
+            glyphTexture->Initialize(device, RhiTextureDesc
+            {
+                .Width = glyphWidth,
+                .Height = glyphHeight,
+                .Pixels = emptyPixels,
+            });
+            std::vector<uint8_t> glyphPixels(glyph.Coverage.size() * 4, 255);
+            for (size_t index = 0; index < glyph.Coverage.size(); ++index)
+            {
+                glyphPixels[index * 4 + 3] = static_cast<uint8_t>(glyph.Coverage[index]);
+            }
+            glyphTexture->Update(RhiTextureRegion
+            {
+                .X = 1,
+                .Y = 1,
+                .Width = glyph.Width,
+                .Height = glyph.Height,
+                .Pixels = std::as_bytes(std::span(glyphPixels)),
+            });
+            m_glyphWidget = std::make_unique<ImageWidget>(glyphTexture, glyphWidth, glyphHeight);
+
             m_triangleActor = m_scene.CreateActor();
             m_scene.FindActor(m_triangleActor)->SetTransform(TransformF
             {
@@ -91,6 +125,7 @@ namespace libe
             m_cameraMovement = ComponentHandle();
             auto& target = m_renderContext.GetSwapchain();
             target.CancelFrame();
+            m_glyphWidget.reset();
             m_imageWidget.reset();
             m_slateRenderer.Shutdown();
             m_simpleRenderer.Shutdown();
@@ -174,11 +209,12 @@ namespace libe
 
         const uint32_t blockX = surface.Width / 2;
         const uint32_t blockY = surface.Height / 2 > 60 ? surface.Height / 2 - 60 : 0;
-        const std::array<SlateColorRect, 3> rectangles
+        const std::array<SlateColorRect, 4> rectangles
         {
             m_diagnosticBlock.Paint(blockX, blockY),
             m_translucentBlock.Paint(0, 0),
             m_imageWidget->Paint(32, 120),
+            m_glyphWidget->Paint(32, 256),
         };
         m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
         target.Present();
@@ -219,6 +255,7 @@ namespace libe
         m_cameraMovement = ComponentHandle();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
+        m_glyphWidget.reset();
         m_imageWidget.reset();
         m_slateRenderer.Shutdown();
         m_simpleRenderer.Shutdown();

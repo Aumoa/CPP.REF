@@ -198,37 +198,49 @@ internal static class NativeBuilder
                 Interlocked.Increment(ref shadersCompiled);
             });
 
-            await Parallel.ForEachAsync(pendingCompilation, options, async (item, token) =>
+            var actions = new List<NativeBuildAction>();
+            // Outputs with only cached inputs are ready before unrelated queued compilation.
+            foreach (var archive in archives)
             {
-                var action = item.Action;
-                var statePath = action.Output + ".state.json";
-                File.Delete(statePath);
-                File.Delete(action.Dependencies);
-                File.Delete(action.Output);
-                await progress.RunAsync("Compile", Path.GetFileName(action.Source), async () =>
+                actions.Add(new(archive.Output, archive.Inputs, async token =>
                 {
-                    var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
-                    // MSVC echoes the input basename even with /nologo. Keep actual diagnostics only.
-                    return string.Join(Environment.NewLine, diagnostics.Split('\n')
-                        .Where(line => line.TrimEnd('\r') != Path.GetFileName(action.Source)));
-                });
-                var dependencies = await installation.ReadDependenciesAsync(action.Dependencies, token);
-                var inputs = dependencies.Select(path => Path.GetFullPath(path, project.Root)).Append(action.Source);
-                await ActionCache.SaveAsync(statePath, item.Signature, inputs, [action.Output], token);
-                Interlocked.Increment(ref compiled);
-            });
-
-            await Parallel.ForEachAsync(archives, options, async (action, token) =>
-            {
-                await RunOutputAsync(action, token);
-                Interlocked.Increment(ref archived);
-            });
-
+                    await RunOutputAsync(archive, token);
+                    Interlocked.Increment(ref archived);
+                }));
+            }
             if (link is not null)
             {
-                await RunOutputAsync(link, cancellationToken);
-                linked++;
+                actions.Add(new(link.Output, link.Inputs, async token =>
+                {
+                    await RunOutputAsync(link, token);
+                    Interlocked.Increment(ref linked);
+                }));
             }
+
+            foreach (var item in pendingCompilation)
+            {
+                var action = item.Action;
+                actions.Add(new(action.Output, [], async token =>
+                {
+                    var statePath = action.Output + ".state.json";
+                    File.Delete(statePath);
+                    File.Delete(action.Dependencies);
+                    File.Delete(action.Output);
+                    await progress.RunAsync("Compile", Path.GetFileName(action.Source), async () =>
+                    {
+                        var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
+                        // MSVC echoes the input basename even with /nologo. Keep actual diagnostics only.
+                        return string.Join(Environment.NewLine, diagnostics.Split('\n')
+                            .Where(line => line.TrimEnd('\r') != Path.GetFileName(action.Source)));
+                    });
+                    var dependencies = await installation.ReadDependenciesAsync(action.Dependencies, token);
+                    var inputs = dependencies.Select(path => Path.GetFullPath(path, project.Root)).Append(action.Source);
+                    await ActionCache.SaveAsync(statePath, item.Signature, inputs, [action.Output], token);
+                    Interlocked.Increment(ref compiled);
+                }));
+            }
+
+            await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
         }
         catch
         {

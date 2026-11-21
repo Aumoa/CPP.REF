@@ -63,4 +63,23 @@ namespace libe
             m_state = std::move(state);
         }
     }
+
+    void RhiTexture::Update(const RhiTextureRegion& region)
+    {
+        if (!m_state)
+        {
+            throw std::logic_error("Texture update requires an initialized texture.");
+        }
+        if (region.Width == 0 || region.Height == 0 ||
+            region.X >= m_state->Texture.width || region.Y >= m_state->Texture.height ||
+            region.Width > m_state->Texture.width - region.X || region.Height > m_state->Texture.height - region.Y ||
+            static_cast<uint64_t>(region.Width) * region.Height > std::numeric_limits<size_t>::max() / 4 ||
+            region.Pixels.size() != static_cast<size_t>(region.Width) * region.Height * 4)
+        {
+            throw std::invalid_argument("Invalid RGBA8 texture update region.");
+        }
+
+        [m_state->Texture replaceRegion:MTLRegionMake2D(region.X, region.Y, region.Width, region.Height) mipmapLevel:0
+            withBytes:region.Pixels.data() bytesPerRow:static_cast<NSUInteger>(region.Width) * 4];
+    }
 }
