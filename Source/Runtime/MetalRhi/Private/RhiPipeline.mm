@@ -1,0 +1,137 @@
+#include "RhiPipelineState.h"
+
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+namespace libe
+{
+    namespace
+    {
+        std::runtime_error MetalError(const char* operation, NSError* error)
+        {
+            const char* diagnostic = [[error localizedDescription] UTF8String];
+            return std::runtime_error(std::string(operation) + ": " +
+                (diagnostic != nullptr ? diagnostic : "Metal returned no diagnostic"));
+        }
+
+        id<MTLLibrary> LoadLibrary(id<MTLDevice> device, std::span<const std::byte> bytes)
+        {
+            dispatch_data_t data = dispatch_data_create(bytes.data(), bytes.size(),
+                dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+            if (data == nullptr)
+            {
+                throw std::runtime_error("Cannot allocate Metal library data.");
+            }
+
+            NSError* error = nil;
+            id<MTLLibrary> library = [[device newLibraryWithData:data error:&error] autorelease];
+            dispatch_release(data);
+            if (library == nil)
+            {
+                throw MetalError("Load Metal library", error);
+            }
+
+            return library;
+        }
+
+        id<MTLFunction> FindFunction(id<MTLLibrary> library, std::string_view entry, MTLFunctionType type)
+        {
+            NSString* name = [[[NSString alloc] initWithBytes:entry.data() length:entry.size()
+                encoding:NSUTF8StringEncoding] autorelease];
+            id<MTLFunction> function = name != nil ? [[library newFunctionWithName:name] autorelease] : nil;
+            if (function == nil || function.functionType != type)
+            {
+                throw std::invalid_argument("Missing Metal function or incorrect shader stage: " + std::string(entry));
+            }
+
+            return function;
+        }
+    }
+
+    RhiPipeline::RhiPipeline() noexcept = default;
+    RhiPipeline::~RhiPipeline() noexcept = default;
+
+    void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
+    {
+        if (m_state || !device.IsInitialized())
+        {
+            throw std::logic_error("A fresh pipeline and initialized device are required.");
+        }
+        if (desc.VertexShader.empty() || desc.PixelShader.empty() ||
+            desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
+            desc.VertexEntryPoint.empty() || desc.PixelEntryPoint.empty() ||
+            desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
+            desc.PixelEntryPoint.find('\0') != std::string_view::npos)
+        {
+            throw std::invalid_argument("Invalid Metal graphics pipeline description.");
+        }
+        if (desc.SamplesTexture)
+        {
+            throw std::logic_error("Metal texture sampling is not implemented yet.");
+        }
+
+        @autoreleasepool
+        {
+            auto state = std::make_unique<State>();
+            state->Device = device.m_state;
+            id<MTLDevice> native = state->Device->Device;
+            if (desc.Vertices.size_bytes() > native.maxBufferLength)
+            {
+                throw std::invalid_argument("Metal vertex buffer exceeds the device limit.");
+            }
+
+            id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
+            id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
+                desc.VertexShader.size() == desc.PixelShader.size()
+                ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
+            MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
+            pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
+            pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
+            pipeline.rasterSampleCount = 1;
+            auto* color = pipeline.colorAttachments[0];
+            color.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            color.blendingEnabled = desc.AlphaBlend;
+            color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
+            color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
+            color.rgbBlendOperation = MTLBlendOperationAdd;
+            color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+            color.destinationAlphaBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
+            color.alphaBlendOperation = MTLBlendOperationAdd;
+            color.writeMask = MTLColorWriteMaskAll;
+            if (!desc.Vertices.empty())
+            {
+                static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
+                MTLVertexDescriptor* layout = [MTLVertexDescriptor vertexDescriptor];
+                layout.attributes[0].format = MTLVertexFormatFloat3;
+                layout.attributes[0].offset = offsetof(RhiVertex, Position);
+                layout.attributes[0].bufferIndex = 0;
+                layout.attributes[1].format = MTLVertexFormatFloat3;
+                layout.attributes[1].offset = offsetof(RhiVertex, Color);
+                layout.attributes[1].bufferIndex = 0;
+                layout.layouts[0].stride = sizeof(RhiVertex);
+                layout.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+                pipeline.vertexDescriptor = layout;
+                state->VertexBuffer = [native newBufferWithBytes:desc.Vertices.data()
+                    length:desc.Vertices.size_bytes() options:MTLResourceStorageModeShared];
+                if (state->VertexBuffer == nil)
+                {
+                    throw std::runtime_error("Cannot allocate Metal vertex buffer.");
+                }
+            }
+
+            NSError* error = nil;
+            state->Pipeline = [native newRenderPipelineStateWithDescriptor:pipeline error:&error];
+            if (state->Pipeline == nil)
+            {
+                throw MetalError("Create Metal render pipeline", error);
+            }
+
+            m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
+            m_samplesTexture = false;
+            m_deviceIdentity = device.m_state.get();
+            m_state = std::move(state);
+        }
+    }
+}

@@ -1,9 +1,11 @@
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
+#include "RhiPipelineState.h"
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <stdexcept>
+#include <algorithm>
 #include <utility>
 
 namespace libe
@@ -95,11 +97,6 @@ namespace libe
             throw std::logic_error("An initialized Metal swapchain on the main thread is required.");
         }
 
-        if (!commands.empty())
-        {
-            throw std::logic_error("Metal draw commands are not implemented yet.");
-        }
-
         auto& state = *m_state;
         if ([state.View layer] != state.Layer)
         {
@@ -149,6 +146,38 @@ namespace libe
             if (encoder == nil)
             {
                 throw std::runtime_error("Metal render command encoder allocation failed.");
+            }
+
+            [encoder setCullMode:MTLCullModeNone];
+            for (const auto& draw : commands)
+            {
+                auto& pipeline = *draw.Pipeline->m_state;
+                const MTLViewport viewport
+                {
+                    .originX = static_cast<double>(draw.Viewport.X),
+                    .originY = static_cast<double>(draw.Viewport.Y),
+                    .width = static_cast<double>(draw.Viewport.Width),
+                    .height = static_cast<double>(draw.Viewport.Height),
+                    .znear = 0,
+                    .zfar = 1,
+                };
+                const MTLScissorRect scissor
+                {
+                    .x = draw.Viewport.X,
+                    .y = draw.Viewport.Y,
+                    .width = draw.Viewport.Width,
+                    .height = draw.Viewport.Height,
+                };
+                std::array<float, 16> constants
+                {
+                };
+                std::copy_n(draw.Constants.begin(), draw.ConstantCount, constants.begin());
+                [encoder setRenderPipelineState:pipeline.Pipeline];
+                [encoder setViewport:viewport];
+                [encoder setScissorRect:scissor];
+                [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
+                [encoder setVertexBytes:constants.data() length:sizeof(constants) atIndex:1];
+                [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.FirstVertex vertexCount:draw.VertexCount];
             }
 
             [encoder endEncoding];

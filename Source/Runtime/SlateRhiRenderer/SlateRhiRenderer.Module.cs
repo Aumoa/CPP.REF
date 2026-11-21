@@ -4,6 +4,11 @@ namespace LibeModules;
 
 public sealed class SlateRhiRenderer : ModuleRules
 {
+    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms => new Dictionary<string, string>
+    {
+        ["MacOS"] = "libe.SlateRhiRenderer",
+    };
+
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.SlateRhiRenderer",

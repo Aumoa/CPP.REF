@@ -1,6 +1,6 @@
 # RHI triangle rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows or VulkanRhi on Linux. Engine composes independent SimpleRenderer and SlateRenderer operations in order, then presents once. SimpleRenderer in RenderCore owns the diagnostic triangle shaders; SlateCore defines the SlateRenderer contract; SlateRhiRenderer owns the UI shaders. Neither renderer depends on the other. macOS has standalone Metal device initialization and clear-only window presentation; editor integration and Android/iOS integration remain future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows or VulkanRhi on Linux. Engine composes independent SimpleRenderer and SlateRenderer operations in order, then presents once. SimpleRenderer in RenderCore owns the diagnostic triangle shaders; SlateCore defines the SlateRenderer contract; SlateRhiRenderer owns the UI shaders. Neither renderer depends on the other. macOS has standalone Metal device, pipeline, and triangle window presentation; editor integration and Android/iOS integration remain future work.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. The swapchain rejects pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish. This is a window-target bootstrap, not a render graph or offscreen rendering API.
 
@@ -20,7 +20,7 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Metal pipelines, shaders and RenderCore/Engine backend selection are not implemented; their macOS unsupported-platform guards remain in place. The standalone device tests do not reference presentation APIs.
+Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries and standalone pipelines are supported. RenderCore/Engine and SlateRhiRenderer backend integration remains unimplemented, with explicit macOS unsupported-platform guards. The standalone device tests do not reference presentation APIs.
 
 On a Metal-capable macOS arm64 host, run the Debug/Release lifecycle tests with:
 
@@ -30,11 +30,11 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally initialize the device with a real Cocoa window surface. The test builds through BuildTool, verifies an unchanged second build has no compile/link actions, and exercises invalid surfaces, missing metadata before/after initialization, duplicate initialization, repeated shutdown/reinitialization and RAII destruction. It uses runtime checks in both configurations, not assertions removed by Release. macOS-only tests report Skipped on other hosts; GUI tests also report Skipped without their opt-in. These are device lifecycle checks, not rendered-pixel or GPU submission validation.
 
-### Metal clear-only presentation
+### Metal presentation
 
 Metal RhiSwapchain owns a two-drawable, framebuffer-only BGRA8Unorm CAMetalLayer. It retains the native device state and borrows the view, which must remain alive through swapchain teardown. Initialization rejects headless/uninitialized devices, duplicate initialization, detached views and a view already using a Metal layer. Shutdown restores the previous view layer and layer-backing setting when the swapchain still owns the attached layer. Cocoa layer access and presentation require the main thread.
 
-Present acquires a drawable, encodes a clear/store render pass, schedules presentDrawable and commits the command buffer. It waits for GPU completion and reports command-buffer errors before returning; no submitted GPU commands remain pending across resize or teardown. This serial bootstrap is not a frames-in-flight scheduler. Drawable size follows the requested backing-pixel extent, while layer frame and contentsScale follow the view/window. Hidden or minimized windows skip acquisition even if the caller supplies stale nonzero extents. As with other backends, callers skip BeginFrame for zero extents. A detached presentation view or failed visible-window drawable acquisition throws. Nonempty draw commands are explicitly unsupported at this stage.
+Present acquires a drawable, encodes a clear/store render pass, schedules presentDrawable and commits the command buffer. It waits for GPU completion and reports command-buffer errors before returning; no submitted GPU commands remain pending across resize or teardown. This serial bootstrap is not a frames-in-flight scheduler. Drawable size follows the requested backing-pixel extent, while layer frame and contentsScale follow the view/window. Hidden or minimized windows skip acquisition even if the caller supplies stale nonzero extents. As with other backends, callers skip BeginFrame for zero extents. A detached presentation view or failed visible-window drawable acquisition throws. Recorded draw commands bind renderer-owned pipelines and vertex buffers, upload constants, and issue triangle-list draws in order.
 
 Run the standalone window test in a graphical macOS session:
 
@@ -51,6 +51,60 @@ LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool
 ```
 
 Without this opt-in the pixel test reports Skipped. When requested, it requires successful screencapture and matching red, blue and green center pixels after initial display, resize and restoration; capture failure fails the test. Captures live beneath `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalSwapchainCaptures/<Configuration>/`. On liberty-MacMini, command submission/lifecycle checks passed with Metal validation enabled, but window capture previously returned `could not create image from window`. Displayed pixels and screenshots remain unverified there; the pixel test is not enabled in that environment.
+
+### Metal pipelines and triangle validation
+
+Metal `RhiPipeline` owns `MTLRenderPipelineState` and an optional immutable shared-storage
+vertex buffer. It transactionally loads precompiled metallib spans and resolves the named
+vertex/fragment functions, reusing the library when both spans refer to the same bytes.
+Empty shaders/entry points, wrong shader stages, repeated initialization and an
+uninitialized device fail explicitly. Resource state retains the native device. Shader
+inputs use float3 position/color at attributes 0/1 from vertex buffer 0 (24-byte stride),
+and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four float4 rows
+to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
+No public RHI API or D3D12/Vulkan implementation changes are required.
+
+The fixed presentation contract is single-sample BGRA8Unorm, no depth or culling,
+triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alpha blending
+uses source-alpha/inverse-source-alpha RGB and one/inverse-source-alpha alpha.
+Bufferless shaders use vertex_id. Each draw explicitly binds its own state, including
+clearing a previous vertex buffer; constants beyond ConstantCount are zero-filled.
+Texture-sampling pipelines throw as unsupported; Metal RhiTexture is not implemented.
+
+Pipeline ownership remains outside the swapchain. Recorded commands retain pipelines
+until Present/CancelFrame. Present synchronously waits for command-buffer completion,
+so pipeline destruction has no outstanding GPU uses to wait on. Compatible resize or
+swapchain recreation reuses the existing pipeline; a future attachment format change
+would require rebuilding it. This does not enable the full editor target on macOS.
+
+Run the standalone native triangle probe, built and launched through C# tests:
+
+```sh
+LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
+```
+
+The Debug/Release probe draws an RGB-interpolated triangle with scale/translation and
+nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
+It checks failed initialization/retry, wrong stages, texture rejection, duplicate creation,
+draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
+resize, minimize/restore, swapchain recreation, retained native-device lifetime, and no-op
+builds. Metal API Validation is enabled and diagnostics are treated as failures.
+
+For independent screenshot sampling of background, alpha overlay, three RGB-weighted
+points and the interpolated center, opt in separately:
+
+```sh
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDisplaysExpectedPixels
+```
+
+This test requires screen-capture authorization and fails on capture errors. It writes
+initial/resized/restored PNGs beneath
+`Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalTriangleCaptures/<Configuration>/`.
+On liberty-MacBookPro, Debug/Release command submission and lifetime checks passed;
+the requested pixel runs failed with `could not create image from window`, and a separate
+read-only probe reported `CGPreflightScreenCaptureAccess() == false`. Displayed triangle
+pixels and screenshots remain unverified until screen capture is available. No offscreen
+substitute or runtime shader fallback is used to claim a display pass.
 
 D3d12Rhi links Windows SDK d3d12.lib and dxgi.lib. It enables the D3D12 debug layer in Debug when installed, enumerates hardware adapters in DXGI high-performance order, and creates a feature-level 11_0 device and direct command queue. If no compatible hardware device can be created, it tries WARP and marks the adapter as software. Initialization failures retain HRESULT diagnostics. Feature level 11_0 is a bootstrap minimum, not a declaration of advanced rendering features.
 
