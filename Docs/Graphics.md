@@ -86,9 +86,13 @@ Windows produces DXIL (`vs_6_0`/`ps_6_0`); Linux produces Vulkan 1.1 SPIR-V with
 `-fvk-invert-y` on the vertex shader. This makes the same common NDC coordinates
 appear with the same screen orientation under positive-height viewports. Both
 use row-major matrix declarations and full-precision 32-bit shader values. The
-vertex constant buffer maps to a Vulkan push-constant block under `__spirv__`.
+vertex constant buffer declaration uses `LIBE_PUSH_CONSTANT` from the shared `ShaderPlatform.hlsli`; individual shaders contain no backend preprocessor blocks.
 D3D12 rendering now requires Shader Model 6.0 support in addition to the existing
 device feature-level minimum.
+
+BuildTool passes `-D LIBE_SHADER_D3D12=1 -D LIBE_SHADER_VULKAN=0` for Windows and the inverse values for Linux, based on the requested target rather than the host OS. Other shader backends are explicitly unsupported. Both compile and dependency collection receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute include paths); local quoted includes retain precedence. `ShaderPlatform.hlsli` rejects missing/ambiguous backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)` and `LIBE_BINDING(Binding, Set)` to root-constant/CBV registers or Vulkan push-constant/binding attributes. Texture/sampler declarations retain their HLSL registers, with explicit Vulkan binding numbers where needed. This is a narrow declaration abstraction, not a complete shader-language portability layer.
+
+Include-directory membership covers both the source directory and the common root, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
 
 Outputs and generated headers stay under
 `Artifacts/Obj/<Target>/<Platform>/<Architecture>/<Configuration>/<Module>/Shaders/`.

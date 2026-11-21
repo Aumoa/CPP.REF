@@ -1,0 +1,17 @@
+#pragma once
+
+// BuildTool selects the shader backend independently of the host compiler process.
+#if !defined(LIBE_SHADER_D3D12) || !defined(LIBE_SHADER_VULKAN)
+#error BuildTool must define the shader backend.
+#endif
+#if (LIBE_SHADER_D3D12 + LIBE_SHADER_VULKAN) != 1
+#error Exactly one shader backend must be selected.
+#endif
+
+#if LIBE_SHADER_VULKAN
+#define LIBE_PUSH_CONSTANT(Type, Name, Slot) [[vk::push_constant]] ConstantBuffer<Type> Name
+#define LIBE_BINDING(Binding, Set) [[vk::binding(Binding, Set)]]
+#else
+#define LIBE_PUSH_CONSTANT(Type, Name, Slot) ConstantBuffer<Type> Name : register(b##Slot)
+#define LIBE_BINDING(Binding, Set)
+#endif

@@ -2,6 +2,7 @@
 #include "RhiSwapchain.h"
 #include "RhiTexture.h"
 #include "GlyphOutline.h"
+#include "GlyphCurveData.h"
 #include "SlateGlyphVertex.h"
 #include "SlateGlyphPixel.h"
 #include "SlateColorVertex.h"
@@ -122,15 +123,12 @@ namespace libe
         {
             throw std::invalid_argument("A drawable glyph must have positive height.");
         }
+        // Normalize and validate once per unique curve, before duplicating band references.
+        std::vector<GlyphCurveData> curves;
+        curves.reserve(outline->Curves.size());
         for (const auto& curve : outline->Curves)
         {
-            for (const auto& point : { curve.Start, curve.Control, curve.End })
-            {
-                if (!std::isfinite(point[0]) || !std::isfinite(point[1]))
-                {
-                    throw std::invalid_argument("Glyph curves must be finite.");
-                }
-            }
+            curves.push_back(PrepareGlyphCurve(curve));
         }
 
         using Texel = std::array<float, 4>;
@@ -151,15 +149,9 @@ namespace libe
                 {
                     throw std::invalid_argument("Invalid or oversized glyph acceleration data.");
                 }
-                const auto& curve = outline->Curves[index];
-                data.push_back(Texel
-                {
-                    curve.Start[0], curve.Start[1], curve.Control[0], curve.Control[1],
-                });
-                data.push_back(Texel
-                {
-                    curve.End[0], curve.End[1], 0, 0,
-                });
+                const auto& curve = curves[index];
+                data.push_back(curve.Polynomial);
+                data.push_back(curve.Range);
             }
         }
         constexpr uint32_t kDataWidth = 64;

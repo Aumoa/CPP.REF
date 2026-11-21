@@ -78,4 +78,29 @@ public sealed class SlateCoreTests
         Assert.Contains("Slate null renderer checks passed.", diagnostics);
     }
 
+    [Theory]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
+    public async Task NativeGlyphCurveNormalization(BuildConfiguration configuration)
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        // The packing helper is CPU-only; this probe requires neither a device nor shader compilation.
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.Font\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        var renderer = Path.Combine(fixture.Root, "Source", "Runtime", "SlateRhiRenderer");
+        var entry = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private");
+        File.Copy(Path.Combine(renderer, "Private", "GlyphCurveData.h"), Path.Combine(entry, "GlyphCurveData.h"));
+        File.Copy(Path.Combine(renderer, "Tests", "GlyphCurveDataTests.cpp"), Path.Combine(entry, "Entry.cpp"), overwrite: true);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, CancellationToken.None);
+        var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", configuration.ToString(), "test.Entry",
+            installation.BinaryName("test.Entry", true));
+        var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+        Assert.Contains("Glyph curve checks passed.", diagnostics);
+    }
+
 }

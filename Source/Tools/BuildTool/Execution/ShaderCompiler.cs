@@ -19,6 +19,13 @@ internal static class ShaderCompiler
             return [];
         }
 
+        string[] backendDefines = project.Platform switch
+        {
+            "Windows" => ["LIBE_SHADER_D3D12=1", "LIBE_SHADER_VULKAN=0"],
+            "Linux" => ["LIBE_SHADER_D3D12=0", "LIBE_SHADER_VULKAN=1"],
+            _ => throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}."),
+        };
+        var commonIncludes = Path.Combine(project.Root, "Assets", "Shaders");
         var tool = FindDxc();
         // Include support libraries from common SDK/distribution layouts, not just the driver executable.
         var toolDirectory = Path.GetDirectoryName(tool)!;
@@ -51,6 +58,13 @@ internal static class ShaderCompiler
                     Path.GetRelativePath(project.Root, source).Replace('\\', '/'), "-E", shader.EntryPoint, "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
                     "-Fo", Path.GetRelativePath(project.Root, binary).Replace('\\', '/'),
                 };
+                // Keep DXC paths relative: older Linux builds reject non-ASCII absolute include paths.
+                arguments.AddRange(["-I", Path.GetRelativePath(project.Root, commonIncludes).Replace('\\', '/')]);
+                foreach (var define in backendDefines)
+                {
+                    arguments.AddRange(["-D", define]);
+                }
+
                 arguments.AddRange(configuration == BuildConfiguration.Debug
                     ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
                     : new[] { "-O3" });
@@ -64,7 +78,7 @@ internal static class ShaderCompiler
                 }
 
                 var command = new NativeCommand(tool, arguments.ToArray(), project.Root, new Dictionary<string, string>());
-                var search = ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);
+                var search = ActionCache.SearchIdentity([Path.GetDirectoryName(source)!, commonIncludes], cancellationToken);
                 var signature = ActionCache.Signature(command, identity, search + "embedded-header-v2:" + shader.Name);
                 var state = binary + ".state.json";
                 if (!await ActionCache.IsCurrentAsync(state, signature, [source], [binary, header], cancellationToken))

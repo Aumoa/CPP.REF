@@ -1,14 +1,12 @@
+#include "ShaderPlatform.hlsli"
+
 struct DrawConstants
 {
     float4 Bounds;
     float4 Color;
 };
 
-#ifdef __spirv__
-[[vk::push_constant]] ConstantBuffer<DrawConstants> Draw;
-#else
-ConstantBuffer<DrawConstants> Draw : register(b0);
-#endif
+LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
 
 struct VertexOutput
 {
