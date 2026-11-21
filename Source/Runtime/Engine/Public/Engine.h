@@ -3,6 +3,7 @@
 #include "ColorBlock.h"
 #include "ImageWidget.h"
 #include "GlyphWidget.h"
+#include "TextBlock.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
@@ -37,6 +38,7 @@ namespace libe
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<ImageWidget> m_imageWidget;
         std::vector<std::unique_ptr<GlyphWidget>> m_glyphWidgets;
+        std::unique_ptr<TextBlock> m_textBlock;
         ColorBlock m_diagnosticBlock
         {
             72, 32,

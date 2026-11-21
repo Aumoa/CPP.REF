@@ -40,6 +40,29 @@ public sealed class SlateCoreTests
     [Theory]
     [InlineData(BuildConfiguration.Debug)]
     [InlineData(BuildConfiguration.Release)]
+    public async Task NativeTextBlockLayout(BuildConfiguration configuration)
+    {
+        using var fixture = new GenerationFixture();
+        fixture.CopyEngineRuntime();
+        fixture.Module("Entry", "PrivateDependencies = [\"libe.Slate\", \"libe.SlateNullRenderer\", \"ThirdParty.Abel\"],");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Slate", "Tests", "TextBlockTests.cpp"),
+            Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), overwrite: true);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
+        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
+        await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, CancellationToken.None);
+        var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, configuration.ToString(), "test.Entry",
+            installation.BinaryName("test.Entry", true));
+        var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+        Assert.Contains("TextBlock checks passed.", diagnostics);
+    }
+
+    [Theory]
+    [InlineData(BuildConfiguration.Debug)]
+    [InlineData(BuildConfiguration.Release)]
     public async Task NativeWidgetTreeOwnership(BuildConfiguration configuration)
     {
         using var fixture = new GenerationFixture();

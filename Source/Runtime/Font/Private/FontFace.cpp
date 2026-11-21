@@ -150,6 +150,34 @@ namespace libe
         m_state->Outlines.clear();
     }
 
+    FontMetrics FontFace::GetMetrics() const noexcept
+    {
+        const auto face = m_state->Face;
+        const float units = static_cast<float>(face->units_per_EM);
+        return FontMetrics
+        {
+            .Ascender = static_cast<float>(face->ascender) / units,
+            .Descender = static_cast<float>(face->descender) / units,
+            .LineHeight = static_cast<float>(face->height) / units,
+        };
+    }
+
+    float FontFace::GetKerning(uint32_t leftGlyphIndex, uint32_t rightGlyphIndex) const
+    {
+        const auto face = m_state->Face;
+        if (leftGlyphIndex >= static_cast<uint64_t>(face->num_glyphs) ||
+            rightGlyphIndex >= static_cast<uint64_t>(face->num_glyphs))
+        {
+            throw std::invalid_argument("Kerning glyph indices must belong to this font face.");
+        }
+        FT_Vector adjustment
+        {
+        };
+        Check(FT_Get_Kerning(face, leftGlyphIndex, rightGlyphIndex, FT_KERNING_UNSCALED, &adjustment),
+            "Read glyph kerning");
+        return static_cast<float>(adjustment.x) / static_cast<float>(face->units_per_EM);
+    }
+
     GlyphBitmap FontFace::Rasterize(char32_t codePoint, uint32_t pixelHeight)
     {
         if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff) ||

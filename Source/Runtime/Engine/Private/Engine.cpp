@@ -72,6 +72,8 @@ namespace libe
             {
                 1, 1, 1, 1,
             };
+            m_textBlock = std::make_unique<TextBlock>(String(u"libeEngine TextBlock\r\nHello, Slate! 0123"),
+                font, 24.0f, white);
             const auto a = font.GetOutline(U'A');
             m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(a, 64.0f, white));
             m_glyphWidgets.push_back(std::make_unique<GlyphWidget>(font.GetOutline(U'O'), 64.0f, white));
@@ -187,6 +189,7 @@ namespace libe
             auto& target = m_renderContext.GetSwapchain();
             target.CancelFrame();
             m_glyphWidgets.clear();
+            m_textBlock.reset();
             m_imageWidget.reset();
             m_slateRenderer.Shutdown();
             m_simpleRenderer.Shutdown();
@@ -290,6 +293,8 @@ namespace libe
         }
         // A clipped copy must use the same source coordinates as the corresponding full O.
         rectangles.push_back(m_glyphWidgets[1]->Paint(surface.Width > 18 ? surface.Width - 18 : 0, 256));
+        const auto textRectangles = m_textBlock->Paint(320, 32);
+        rectangles.insert(rectangles.end(), textRectangles.begin(), textRectangles.end());
         m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
         target.Present();
         return true;
@@ -330,6 +335,7 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_glyphWidgets.clear();
+        m_textBlock.reset();
         m_imageWidget.reset();
         m_slateRenderer.Shutdown();
         m_simpleRenderer.Shutdown();

@@ -6,8 +6,8 @@
 
 namespace libe
 {
-    // One glyph, positioned by its bounding box. A future TextBlock uses bearings and advance
-    // for baseline-relative placement and shaping. Display size never changes the cached outline.
+    // One glyph, positioned by its bounding box. TextBlock uses bearings and advance
+    // for baseline-relative string layout. Display size never changes the cached outline.
     class GlyphWidget final : public Widget
     {
     public:

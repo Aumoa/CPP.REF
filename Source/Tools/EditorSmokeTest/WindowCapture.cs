@@ -40,6 +40,31 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
+        // TextBlock lays out two strings by advance and a shared baseline per line.
+        // Check both halves of both lines, preventing a single glyph from satisfying the probe.
+        for (var row = 0; row < 2; ++row)
+        {
+            for (var column = 0; column < 2; ++column)
+            {
+                var covered = 0;
+                for (var y = 32 + row * 30; y < 62 + row * 30; ++y)
+                {
+                    for (var x = 320 + column * 90; x < 410 + column * 90; ++x)
+                    {
+                        var pixel = (y * Width + x) * 3;
+                        if (Pixels[pixel] > 128 && Pixels[pixel + 1] > 128 && Pixels[pixel + 2] > 220)
+                        {
+                            ++covered;
+                        }
+                    }
+                }
+                if (covered < 70)
+                {
+                    return false;
+                }
+            }
+        }
+
         // A white A at (32,256), evaluated directly from cached outlines in the pixel shader.
         // Check coverage and empty pixels so an opaque quad, a missing glyph or flipped channels fails.
         var solidGlyphPixels = 0;

@@ -11,6 +11,6 @@ public sealed class Slate : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.SlateCore"],
+        PublicDependencies = ["libe.SlateCore", "libe.Core"],
     };
 }

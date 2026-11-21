@@ -186,7 +186,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, Slate block, image, glyph and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, Slate block, image, glyph, TextBlock and swapchain pixels, resize x3, suspend/restore, camera movement, idle wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
