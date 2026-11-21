@@ -24,7 +24,7 @@ CPU timings also explain why a fence wait must not be reported as GPU rendering 
 
 Engine no longer sleeps or imposes a 60 FPS ceiling. Windows probes DXGI_FEATURE_PRESENT_ALLOW_TEARING. When supported, swapchain creation and ResizeBuffers both use DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING and Present uses sync interval zero plus DXGI_PRESENT_ALLOW_TEARING. Unsupported/failed feature queries retain zero flags and sync interval zero; compositor/driver limits can remain. This follows [Microsoft's windowed VSync-off contract](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays). Tearing is now permitted on supported Windows displays. The engine uses windowed flip-discard presentation and does not enter exclusive fullscreen.
 
-Minimized/zero-extent windows still wait for OS events; simulation and FPS timing reset on resume. CPU-use assertions now measure this suspended state, because uncapped visible rendering may legitimately use a full CPU core. Vulkan retains its existing FIFO presentation synchronization and Metal its existing drawable behavior; removing the shared engine sleep does not remove those backend/display limits.
+Minimized/zero-extent windows still wait for OS events; simulation and FPS timing reset on resume. CPU-use assertions now measure this suspended state, because uncapped visible rendering may legitimately use a full CPU core. At the time of this Windows investigation Vulkan still used FIFO and Metal still enabled layer display synchronization. A subsequent non-performance audit changed Vulkan to supported IMMEDIATE/MAILBOX/FIFO preference and Metal to displaySyncEnabled=NO; see Graphics.md. The Windows measurements above are unchanged.
 
 To validate the final scene:
 

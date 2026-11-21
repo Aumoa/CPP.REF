@@ -21,8 +21,10 @@ scheduling contract.
 
 The engine polls events and renders continuously while visible, including the FPS
 overlay when no gameplay tick is enabled. There is no engine sleep or fixed frame-rate ceiling; measured delta includes
-rendering and presentation. D3D12 presents with sync interval zero; Vulkan currently
-retains FIFO synchronization, so actual throughput can remain display/backend limited.
+rendering and presentation. D3D12 presents with sync interval zero, Vulkan prefers supported IMMEDIATE then
+MAILBOX then FIFO, and Metal disables displaySyncEnabled. Surface/compositor limits
+can still apply, and GPU-completion waits protect resources rather than impose a
+fixed frame duration.
 At zero drawable extent the engine returns to an OS event wait, even with tickable
 objects, and resumes simulation with a reset FrameTimer rather than a large delta.
 A general scheduler and timed event wait remain future work. There is no guarantee that another thread can wake the event wait or

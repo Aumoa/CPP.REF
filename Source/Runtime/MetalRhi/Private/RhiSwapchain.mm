@@ -78,7 +78,7 @@ namespace libe
             layer.framebufferOnly = YES;
             layer.maximumDrawableCount = 2;
             layer.allowsNextDrawableTimeout = YES;
-            layer.displaySyncEnabled = YES;
+            layer.displaySyncEnabled = NO;
             layer.opaque = YES;
             layer.frame = [view bounds];
             layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
@@ -193,7 +193,8 @@ namespace libe
             [encoder endEncoding];
             [buffer presentDrawable:drawable];
             [buffer commit];
-            // Serialize this bootstrap: no submitted commands survive Present or teardown.
+            // Keep GPU completion for synchronous texture updates and resource lifetime, not display pacing.
+            // No submitted commands survive Present or teardown in this bootstrap.
             [buffer waitUntilCompleted];
             if (buffer.status != MTLCommandBufferStatusCompleted)
             {

@@ -390,6 +390,37 @@ namespace libe
                 throw std::runtime_error("An sRGB Vulkan surface format is required for linear-light blending.");
             }
 
+            std::vector<VkPresentModeKHR> presentModes;
+            do
+            {
+                Check(vkGetPhysicalDeviceSurfacePresentModesKHR(Device->PhysicalDevice, Device->Surface,
+                    &count, nullptr), "Get surface present mode count");
+                presentModes.resize(count);
+                result = vkGetPhysicalDeviceSurfacePresentModesKHR(Device->PhysicalDevice, Device->Surface,
+                    &count, presentModes.data());
+            }
+            while (result == VK_INCOMPLETE);
+            Check(result, "Get surface present modes");
+            presentModes.resize(count);
+            if (presentModes.empty())
+            {
+                throw std::runtime_error("No Vulkan surface present modes are available.");
+            }
+
+            // Prefer VSync-off, then replaceable queued frames; FIFO is the guaranteed fallback.
+            auto presentMode = VK_PRESENT_MODE_FIFO_KHR;
+            for (const auto candidate :
+            {
+                VK_PRESENT_MODE_IMMEDIATE_KHR, VK_PRESENT_MODE_MAILBOX_KHR,
+            })
+            {
+                if (std::ranges::find(presentModes, candidate) != presentModes.end())
+                {
+                    presentMode = candidate;
+                    break;
+                }
+            }
+
             uint32_t images = capabilities.minImageCount + 1;
             if (capabilities.maxImageCount != 0)
             {
@@ -432,7 +463,7 @@ namespace libe
                 .pQueueFamilyIndices = nullptr,
                 .preTransform = capabilities.currentTransform,
                 .compositeAlpha = alpha,
-                .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+                .presentMode = presentMode,
                 .clipped = VK_TRUE,
                 .oldSwapchain = VK_NULL_HANDLE,
             };
@@ -557,6 +588,7 @@ namespace libe
                 }
             }
 
+            // Reusing this bootstrap's single command buffer requires completion of its last submission.
             Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
             uint32_t index = 0;
             const auto acquired = vkAcquireNextImageKHR(device, state.Swapchain, std::numeric_limits<uint64_t>::max(),
