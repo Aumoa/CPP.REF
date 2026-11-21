@@ -49,7 +49,7 @@ internal static class ManagedProjectGenerator
                 foreach (var source in current.Sources)
                 {
                     items.Add(new XElement("Compile", new XAttribute("Include", Relative(source)),
-                        E("Link", "Authored/" + Path.GetRelativePath(project.Root, source).Replace('\\', '/'))));
+                        E("Link", Path.GetRelativePath(current.Module.Directory, source).Replace('\\', '/'))));
                 }
                 items.Add(new XElement("Compile", new XAttribute("Include", Relative(GeneratedDirectory(project, configuration.Name, current)) + "/**/*.cs"),
                     E("Link", "Generated/%(RecursiveDir)%(Filename)%(Extension)")));

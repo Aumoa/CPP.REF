@@ -354,7 +354,7 @@ internal static class VisualStudioGenerator
             var folder = pair.Module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{pair.Module.Definition.Role}";
             Folder(folder).Add(new XElement("Project",
                 new XAttribute("Path", SolutionPath(ManagedPaths.ProjectPath(project, pair))),
-                new XAttribute("DisplayName", pair.AssemblyName + ".Managed"),
+                new XAttribute("DisplayName", pair.AssemblyName + ".Script"),
                 new XElement("Platform", new XAttribute("Project", "Any CPU")),
                 new XElement("Build", new XAttribute("Project", "false"))));
         }

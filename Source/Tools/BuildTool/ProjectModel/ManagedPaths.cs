@@ -8,7 +8,7 @@ internal static class ManagedPaths
         project.Target.Name, project.Platform, project.Architecture);
 
     public static string ProjectPath(EvaluatedProject project, ManagedProjectModel pair) =>
-        Path.Combine(Root(project), "Projects", pair.Module.Id, pair.AssemblyName + ".Managed.csproj");
+        Path.Combine(Root(project), "Projects", pair.Module.Id, pair.AssemblyName + ".Script.csproj");
 
     public static string GeneratedDirectory(EvaluatedProject project, BuildConfiguration configuration, ManagedProjectModel pair) =>
         Path.Combine(Root(project), configuration.ToString(), "Managed", pair.Module.Id);

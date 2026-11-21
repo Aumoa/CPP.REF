@@ -98,11 +98,11 @@ public sealed class ManagedProjectTests
             "libe.CoreObject", "test.Middle",
         }, pairs.Single(pair => pair.Module.Id == "test.Entry").References);
         var xml = XDocument.Load(Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", "Windows", "x64",
-            "Projects", "libe.CoreObject", "libe.Core.Managed.csproj"));
+            "Projects", "libe.CoreObject", "libe.Core.Script.csproj"));
         Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("Value.cs"));
         Assert.Contains(xml.Descendants("Compile"), item => item.Attribute("Include")!.Value.EndsWith("/**/*.cs"));
         var solution = XDocument.Load(fixture.SolutionPath);
-        var managed = solution.Descendants("Project").Where(item => item.Attribute("Path")!.Value.EndsWith(".Managed.csproj")).ToArray();
+        var managed = solution.Descendants("Project").Where(item => item.Attribute("Path")!.Value.EndsWith(".Script.csproj")).ToArray();
         Assert.Equal(3, managed.Length);
         Assert.All(managed, item => Assert.Equal("false", item.Element("Build")!.Attribute("Project")!.Value));
         Assert.All(managed, item => Assert.Equal("/Engine/Runtime/", item.Parent!.Attribute("Name")!.Value));
