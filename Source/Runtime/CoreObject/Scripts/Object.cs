@@ -15,26 +15,79 @@ public abstract partial class Object : IDisposable
         m_native = NativeObjectRuntime.Create(nativeType);
     }
 
-    public bool IsAlive => m_native is not null && m_native.Runtime.Query(m_native, destroy: false);
+    ~Object()
+    {
+        Dispose(false);
+    }
 
-    public static bool Destroy(Object? value) => value?.m_native is { } handle &&
-        handle.Runtime.Query(handle, destroy: true);
+    public bool IsAlive
+    {
+        get
+        {
+            try
+            {
+                return m_native is not null && m_native.Runtime.Query(m_native, destroy: false);
+            }
+            finally
+            {
+                GC.KeepAlive(this);
+            }
+        }
+    }
+
+    public static bool Destroy(Object? value)
+    {
+        try
+        {
+            return value?.m_native is { } handle && handle.Runtime.Query(handle, destroy: true);
+        }
+        finally
+        {
+            GC.KeepAlive(value);
+        }
+    }
 
     /// <summary>Used by generated public instance method wrappers.</summary>
     protected uint InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments = default)
     {
-        var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
-        return handle.Runtime.InvokeMethod(handle, function, arguments);
+        try
+        {
+            var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+            return handle.Runtime.InvokeMethod(handle, function, arguments);
+        }
+        finally
+        {
+            GC.KeepAlive(this);
+        }
     }
 
     protected void InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments, Span<uint> result)
     {
-        var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
-        handle.Runtime.InvokeMethod(handle, function, arguments, result);
+        try
+        {
+            var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+            handle.Runtime.InvokeMethod(handle, function, arguments, result);
+        }
+        finally
+        {
+            GC.KeepAlive(this);
+        }
     }
 
     // Releasing a wrapper reference is distinct from forcibly destroying its native object.
     public void Dispose()
+    {
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Releases this wrapper's native lease and any resources owned by a derived wrapper.</summary>
+    /// <remarks>
+    /// Overrides must be idempotent and call base.Dispose(disposing). Release managed resources only when
+    /// disposing is true. The false path can run on a partially constructed object, must not throw, and
+    /// must not call thread-affine native APIs. The SafeHandle release below queues foreign-thread cleanup.
+    /// </remarks>
+    protected virtual void Dispose(bool disposing)
     {
         m_native?.Dispose();
     }

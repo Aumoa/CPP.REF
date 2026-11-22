@@ -30,6 +30,74 @@ public sealed class CoreScriptTests
         Assert.False(Object.Destroy(first));
     }
 
+    private sealed class DisposalRecord
+    {
+        public int ExplicitCalls;
+        public int FinalizerCalls;
+        public int CleanupCount;
+        public int FinalizerThread;
+    }
+
+    private sealed class DisposalProbe(DisposalRecord record) : Object
+    {
+        private bool m_isDisposed;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Interlocked.Increment(ref record.ExplicitCalls);
+            }
+            else
+            {
+                Interlocked.Increment(ref record.FinalizerCalls);
+                Volatile.Write(ref record.FinalizerThread, Environment.CurrentManagedThreadId);
+            }
+
+            if (!m_isDisposed)
+            {
+                m_isDisposed = true;
+                Interlocked.Increment(ref record.CleanupCount);
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference AbandonDisposalProbe(DisposalRecord record, bool dispose)
+    {
+        var value = new DisposalProbe(record);
+        if (dispose)
+        {
+            value.Dispose();
+            value.Dispose();
+        }
+
+        return new WeakReference(value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ObjectUsesVirtualDisposalAndSuppressesItsFinalizerAfterExplicitDispose(bool dispose)
+    {
+        var record = new DisposalRecord();
+        var weak = AbandonDisposalProbe(record, dispose);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(weak.IsAlive);
+        Assert.Equal(dispose ? 2 : 0, Volatile.Read(ref record.ExplicitCalls));
+        Assert.Equal(dispose ? 0 : 1, Volatile.Read(ref record.FinalizerCalls));
+        Assert.Equal(1, Volatile.Read(ref record.CleanupCount));
+        if (!dispose)
+        {
+            Assert.NotEqual(Environment.CurrentManagedThreadId, Volatile.Read(ref record.FinalizerThread));
+        }
+    }
+
     [Fact]
     public void VectorsSupportArithmeticIndexingAndStableNorms()
     {

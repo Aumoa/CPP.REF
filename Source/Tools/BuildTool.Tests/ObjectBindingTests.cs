@@ -265,6 +265,9 @@ public sealed class ObjectBindingTests
 
 
                     LIBEFUNCTION()
+                    int CheckGcLifetime() const;
+
+                    LIBEFUNCTION()
                     int EchoInt(int value) const noexcept
                     {
                         return value;
@@ -451,6 +454,7 @@ public sealed class ObjectBindingTests
                 int s_wrongThread = 0;
                 int s_calls = 0;
                 int s_resolutions = 0;
+                int (*s_collectCallback)() = nullptr;
                 const libe::NativeObjectApi* s_api = nullptr;
                 std::thread::id s_owner;
             }
@@ -469,6 +473,14 @@ public sealed class ObjectBindingTests
                 {
                     ++s_wrongThread;
                 }
+            }
+            int bindings::test::Base::CheckGcLifetime() const
+            {
+                return s_collectCallback();
+            }
+            extern "C" LIBE_BINDING_EXPORT void ProbeGcCallback(int (*callback)()) noexcept
+            {
+                s_collectCallback = callback;
             }
             void bindings::test::Base::Mark()
             {
@@ -599,6 +611,18 @@ public sealed class ObjectBindingTests
                 {
                     return ActiveSelf;
                 }
+
+                public static int FinalizerCalls;
+
+                protected override void Dispose(bool disposing)
+                {
+                    if (!disposing)
+                    {
+                        Interlocked.Increment(ref FinalizerCalls);
+                    }
+
+                    base.Dispose(disposing);
+                }
             }
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
@@ -651,9 +675,10 @@ public sealed class ObjectBindingTests
         {
             var api = Marshal.GetDelegateForFunctionPointer<GetApi>(NativeLibrary.GetExport(library, "ProbeApi"))();
             var stats = NativeLibrary.GetExport(library, "ProbeStats");
+            var collectCallback = NativeLibrary.GetExport(library, "ProbeGcCallback");
             using var scriptStream = File.OpenRead(Path.Combine(ManagedPaths.OutputDirectory(project, name.ToString()), "test.Entry.dll"));
             var script = context.LoadFromStream(scriptStream);
-            script.GetType("BindingsFixture.Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, [api, stats]);
+            script.GetType("BindingsFixture.Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, [api, stats, collectCallback]);
         }
         finally
         {
@@ -672,6 +697,7 @@ public sealed class ObjectBindingTests
 
     private const string ManagedProbe = """
         using System.Runtime.CompilerServices;
+        using System.Runtime.InteropServices;
         using Bindings.Test;
         using libe;
 
@@ -693,7 +719,24 @@ public sealed class ObjectBindingTests
                 return new WeakReference(new Derived());
             }
 
-            public static void Run(nint api, nint statsAddress)
+            private static WeakReference? s_callReceiver;
+
+            [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+            private static int CollectDuringCall()
+            {
+                GC.Collect();
+                return s_callReceiver!.IsAlive ? 1 : 0;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static int InvokeWithCollection()
+            {
+                var value = new Derived();
+                s_callReceiver = new WeakReference(value);
+                return value.CheckGcLifetime();
+            }
+
+            public static void Run(nint api, nint statsAddress, nint collectCallbackAddress)
             {
                 var stats = (delegate* unmanaged[Cdecl]<int, int>)statsAddress;
                 var rejected = false;
@@ -919,6 +962,8 @@ public sealed class ObjectBindingTests
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
                 Require(!weak.IsAlive, "The runtime must not root abandoned wrappers.");
+                Require(Volatile.Read(ref Derived.FinalizerCalls) == 1,
+                    "Object finalization must call Dispose(false), while explicit Dispose suppresses that path.");
                 Require(stats(1) == 3, "A finalizer must queue rather than perform native destruction.");
                 runtime.Collect();
                 Require(stats(1) == 4, "A queued GC release must be drained.");
@@ -985,6 +1030,30 @@ public sealed class ObjectBindingTests
                     Require(dying.SelfDestroy(vector) == vector, "A self-destroying method must still deliver its converted return value.");
                     Require(!dying.IsAlive && stats(0) == 8 && stats(1) == 8 && stats(3) == 5,
                         "Self-destruction must invalidate immediately and defer physical deletion until the call returns.");
+                }
+
+                // Test-only reverse callback forces GC inside an actual native method.
+                using (var restarted = NativeObjectRuntime.Initialize(api))
+                {
+                    var createdBeforeCall = stats(0);
+                    var destroyedBeforeCall = stats(1);
+                    var setCallback = (delegate* unmanaged[Cdecl]<nint, void>)collectCallbackAddress;
+                    setCallback((nint)(delegate* unmanaged[Cdecl]<int>)&CollectDuringCall);
+                    try
+                    {
+                        Require(InvokeWithCollection() == 1, "The wrapper must remain reachable through a native call that forces GC.");
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                        GC.Collect();
+                        restarted.Collect();
+                        Require(stats(0) == createdBeforeCall + 1 && stats(1) == destroyedBeforeCall + 1 && stats(2) == 0,
+                            "After the call, GC must release the wrapper once through the native owner thread.");
+                    }
+                    finally
+                    {
+                        setCallback(0);
+                        s_callReceiver = null;
+                    }
                 }
             }
         }
