@@ -10,7 +10,7 @@ namespace libe
     {
         if (m_owner != nullptr)
         {
-            m_owner->InvalidateComponent(m_handle);
+            m_owner->InvalidateComponent(*this);
         }
     }
 
@@ -39,8 +39,10 @@ namespace libe
         return m_owner;
     }
 
-    ComponentHandle Component::GetHandle() const noexcept
+    bool Component::IsAttached() const noexcept
     {
-        return m_handle;
+        const auto* referencer = GetReferencer();
+        return m_owner != nullptr && m_owner->CanAccessComponents() &&
+            (referencer == nullptr || referencer->IsAlive());
     }
 }

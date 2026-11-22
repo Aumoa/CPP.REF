@@ -25,7 +25,7 @@ namespace libe
     RenderView CameraComponent::CreateRenderView(const RhiViewport& viewport) const
     {
         const auto* owner = GetOwner();
-        if (owner == nullptr || !owner->IsComponentAlive(GetHandle()))
+        if (!IsAttached())
         {
             throw std::logic_error("A live attached CameraComponent is required to create a view.");
         }

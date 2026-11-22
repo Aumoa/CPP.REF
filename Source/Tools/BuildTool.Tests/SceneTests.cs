@@ -11,7 +11,7 @@ public sealed class SceneTests
     [Theory]
     [InlineData(BuildConfiguration.Debug)]
     [InlineData(BuildConfiguration.Release)]
-    public async Task NativeSceneOwnsActorsAndInvalidatesStaleHandles(BuildConfiguration configuration)
+    public async Task NativeSceneOwnsActorsAndInvalidatesSharedReferences(BuildConfiguration configuration)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();

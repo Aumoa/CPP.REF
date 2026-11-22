@@ -1,6 +1,5 @@
 #include "Scene.h"
 
-#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -10,24 +9,6 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
-
-        uint64_t AllocateSceneId()
-        {
-            static std::atomic<uint64_t> nextId(1);
-            auto value = nextId.load(std::memory_order_relaxed);
-            for (;;)
-            {
-                if (value == std::numeric_limits<uint64_t>::max())
-                {
-                    throw std::overflow_error("Scene identity space is exhausted.");
-                }
-
-                if (nextId.compare_exchange_weak(value, value + 1, std::memory_order_relaxed))
-                {
-                    return value;
-                }
-            }
-        }
     }
 
     struct Scene::State
@@ -36,17 +17,10 @@ namespace libe
         {
             SharedPtr<Actor> Value;
             std::optional<ObjectBorrow<Actor>> Lifetime;
-            uint32_t Generation = 1;
             uint32_t Next = kInvalidIndex;
             bool IsPendingDestroy = false;
         };
 
-        explicit State(uint64_t id) noexcept
-            : Id(id)
-        {
-        }
-
-        const uint64_t Id;
         std::vector<Slot> Slots;
         std::size_t ActorCount = 0;
         std::size_t IterationDepth = 0;
@@ -68,7 +42,7 @@ namespace libe
     };
 
     Scene::Scene()
-        : m_state(std::make_unique<State>(AllocateSceneId()))
+        : m_state(std::make_unique<State>())
     {
     }
 
@@ -104,7 +78,7 @@ namespace libe
         }
     }
 
-    ActorHandle Scene::AddActor(SharedPtr<Actor> actor)
+    void Scene::AddActor(SharedPtr<Actor> actor)
     {
         EnsureCanCreate();
         uint32_t index = m_state->FirstFree;
@@ -124,41 +98,42 @@ namespace libe
         }
 
         auto& slot = m_state->Slots[index];
-        const ActorHandle handle(m_state->Id, index, slot.Generation);
         actor->m_scene = this;
-        actor->m_handle = handle;
+        actor->m_sceneIndex = index;
         slot.Lifetime.emplace(actor.Borrow());
         slot.Value = std::move(actor);
         slot.Next = kInvalidIndex;
         slot.IsPendingDestroy = false;
         ++m_state->ActorCount;
-        return handle;
     }
 
-    Actor* Scene::FindActorInState(const State* state, ActorHandle handle) noexcept
+    const SharedPtr<Actor>* Scene::FindActorReference(const Actor& actor) const noexcept
     {
-        if (handle.m_sceneId != state->Id || handle.m_index >= state->Slots.size())
+        if (actor.m_scene != this || m_state->IsClosing)
         {
             return nullptr;
         }
 
-        const auto& slot = state->Slots[handle.m_index];
-        return slot.Generation == handle.m_generation && !slot.IsPendingDestroy ? slot.Value.Get() : nullptr;
+        const auto& reference = m_state->Slots[actor.m_sceneIndex].Value;
+        return reference ? &reference : nullptr;
     }
 
-    SharedPtr<Actor> Scene::GetActorReference(ActorHandle handle) noexcept
+    SharedPtr<Actor> Scene::GetActorReference(const Actor& actor) noexcept
     {
-        return IsAlive(handle) ? m_state->Slots[handle.m_index].Value : SharedPtr<Actor>();
+        const auto* reference = FindActorReference(actor);
+        return reference != nullptr ? *reference : SharedPtr<Actor>();
     }
 
-    SharedPtr<const Actor> Scene::GetActorReference(ActorHandle handle) const noexcept
+    SharedPtr<const Actor> Scene::GetActorReference(const Actor& actor) const noexcept
     {
-        return IsAlive(handle) ? SharedPtr<const Actor>(m_state->Slots[handle.m_index].Value) : SharedPtr<const Actor>();
+        const auto* reference = FindActorReference(actor);
+        return reference != nullptr ? SharedPtr<const Actor>(*reference) : SharedPtr<const Actor>();
     }
 
-    bool Scene::IsAlive(ActorHandle handle) const noexcept
+    bool Scene::ContainsActor(const SharedPtr<const Actor>& actor) const noexcept
     {
-        return FindActor(handle) != nullptr;
+        const auto* pointer = actor.Get();
+        return pointer != nullptr && pointer->m_scene == this && !m_state->IsClosing;
     }
 
     std::size_t Scene::GetActorCount() const noexcept
@@ -166,27 +141,28 @@ namespace libe
         return m_state->ActorCount;
     }
 
-    bool Scene::DestroyActor(ActorHandle handle) noexcept
+    bool Scene::DestroyActor(const SharedPtr<Actor>& actor) noexcept
     {
-        return !m_state->IsFlushing && InvalidateActor(handle);
+        auto* const pointer = actor.Get();
+        return !m_state->IsFlushing && pointer != nullptr && pointer->m_scene == this && InvalidateActor(*pointer);
     }
 
-    bool Scene::InvalidateActor(ActorHandle handle) noexcept
+    bool Scene::InvalidateActor(Actor& actor) noexcept
     {
         const auto lifetime = BorrowLifetime();
-        if (handle.m_sceneId != m_state->Id ||
-            handle.m_index >= m_state->Slots.size())
+        const auto index = actor.m_sceneIndex;
+        if (actor.m_scene != this || index >= m_state->Slots.size())
         {
             return false;
         }
 
-        const auto& slot = m_state->Slots[handle.m_index];
-        if (slot.Generation != handle.m_generation || !slot.Lifetime || slot.IsPendingDestroy)
+        const auto& slot = m_state->Slots[index];
+        if (!slot.Lifetime || slot.IsPendingDestroy)
         {
             return false;
         }
 
-        m_state->MarkForDestroy(handle.m_index);
+        m_state->MarkForDestroy(index);
         if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
         {
             FlushPending();
@@ -263,22 +239,22 @@ namespace libe
 
         struct TickEntry final
         {
-            ActorHandle Handle;
-            std::vector<ComponentHandle> Components;
+            SharedPtr<Actor> Reference;
+            std::vector<SharedPtr<Component>> Components;
         };
         std::vector<TickEntry> entries;
-        for (const auto handle : SnapshotActors())
+        for (const auto& reference : SnapshotActors())
         {
-            auto* actor = FindActor(handle);
+            auto* actor = reference.Get();
             entries.push_back(TickEntry
             {
-                handle, actor->SnapshotComponents(),
+                reference, actor->SnapshotComponents(),
             });
         }
 
         for (const auto& entry : entries)
         {
-            auto* actor = FindActor(entry.Handle);
+            auto* actor = entry.Reference.Get();
             if (actor == nullptr)
             {
                 continue;
@@ -295,9 +271,9 @@ namespace libe
                 actor->Tick(deltaTime);
             }
 
-            for (const auto handle : entry.Components)
+            for (const auto& reference : entry.Components)
             {
-                if (auto* component = actor->FindComponent(handle); component != nullptr && component->IsTickEnabled())
+                if (auto* component = reference.Get(); component != nullptr && component->IsTickEnabled())
                 {
                     component->Tick(deltaTime);
                 }
@@ -318,18 +294,12 @@ namespace libe
             slot.Lifetime.reset();
             auto* actor = lifetime->operator->();
             slot.IsPendingDestroy = false;
-            slot.Next = kInvalidIndex;
-            // Retire exhausted slots rather than letting an old handle become valid again.
-            if (slot.Generation != std::numeric_limits<uint32_t>::max())
-            {
-                ++slot.Generation;
-                slot.Next = m_state->FirstFree;
-                m_state->FirstFree = index;
-            }
+            slot.Next = m_state->FirstFree;
+            m_state->FirstFree = index;
 
             actor->PrepareForDestroy();
             actor->m_scene = nullptr;
-            actor->m_handle = ActorHandle();
+            actor->m_sceneIndex = 0;
             lifetime.reset();
             reference.Reset();
         }
@@ -354,9 +324,9 @@ namespace libe
         m_scene.EndActorBorrow();
     }
 
-    bool Scene::TryBeginActorBorrow(ActorHandle handle) const noexcept
+    bool Scene::TryBeginActorBorrow(const Actor& actor) const noexcept
     {
-        if (m_state->IsFlushing || m_state->IsClosing || !IsAlive(handle))
+        if (m_state->IsFlushing || m_state->IsClosing || actor.m_scene != this || !m_state->Slots[actor.m_sceneIndex].Value)
         {
             return false;
         }
@@ -373,16 +343,16 @@ namespace libe
         }
     }
 
-    std::vector<ActorHandle> Scene::SnapshotActors() const
+    std::vector<SharedPtr<Actor>> Scene::SnapshotActors() const
     {
-        std::vector<ActorHandle> snapshot;
+        std::vector<SharedPtr<Actor>> snapshot;
         snapshot.reserve(m_state->ActorCount);
         for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
         {
             const auto& slot = m_state->Slots[index];
             if (slot.Value && !slot.IsPendingDestroy)
             {
-                snapshot.push_back(ActorHandle(m_state->Id, static_cast<uint32_t>(index), slot.Generation));
+                snapshot.push_back(slot.Value);
             }
         }
 

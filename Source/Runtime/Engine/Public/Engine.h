@@ -5,6 +5,7 @@
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
+#include "WeakPtr.h"
 #include "RenderContext.h"
 #include "SimpleRenderer.h"
 #include "SlateRhiRenderer.h"
@@ -14,6 +15,9 @@
 
 namespace libe
 {
+    class CameraComponent;
+    class DebugCameraMovementComponent;
+
     class Engine final
     {
     public:
@@ -39,10 +43,9 @@ namespace libe
         std::chrono::steady_clock::time_point m_fpsSampleStart;
         uint32_t m_presentedFrames = 0;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
-        ActorHandle m_triangleActor;
-        ActorHandle m_cameraActor;
-        ComponentHandle m_cameraComponent;
-        ComponentHandle m_cameraMovement;
+        WeakPtr<Actor> m_triangleActor;
+        WeakPtr<CameraComponent> m_cameraComponent;
+        WeakPtr<DebugCameraMovementComponent> m_cameraMovement;
         FrameTimer m_frameTimer;
         InputState m_inputState;
         InputRouter m_inputRouter;

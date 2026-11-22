@@ -69,15 +69,15 @@ namespace libe
                     1, 1, 1, 1,
                 });
 
-            m_triangleActor = m_scene->CreateActor();
-            m_scene->FindActor(m_triangleActor)->SetTransform(Transformf
+            const auto triangleActor = m_scene->CreateActor();
+            m_triangleActor = triangleActor;
+            triangleActor->SetTransform(Transformf
             {
                 .Position = Vector3f(0.1f, 0.05f, 0.0f),
                 .Rotation = Quaternionf::Identity(),
                 .Scale = Vector3f(0.8f, 0.8f, 1.0f),
             });
-            m_cameraActor = m_scene->CreateActor();
-            auto* cameraActor = m_scene->FindActor(m_cameraActor);
+            const auto cameraActor = m_scene->CreateActor();
             cameraActor->SetTransform(Transformf
             {
                 .Position = Vector3f(0.2f, 0.1f, 1.0f),
@@ -124,10 +124,7 @@ namespace libe
         }
 
         const float deltaTime = m_frameTimer.Advance();
-        auto* inputActor = m_scene->FindActor(m_cameraActor);
-        auto* movement = inputActor == nullptr ? nullptr
-            : inputActor->FindComponent<DebugCameraMovementComponent>(m_cameraMovement);
-        if (movement != nullptr)
+        if (auto movement = m_cameraMovement.Lock())
         {
             movement->SetInput(m_routedInput.Keyboard);
         }
@@ -155,11 +152,9 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.BeginFrame(surface.Width, surface.Height, color);
 
-        const auto* triangle = m_scene->FindActor(m_triangleActor);
-        const auto* cameraActor = m_scene->FindActor(m_cameraActor);
-        const auto* camera = cameraActor == nullptr ? nullptr
-            : cameraActor->FindComponent<CameraComponent>(m_cameraComponent);
-        if (triangle != nullptr && camera != nullptr)
+        const SharedPtr<const Actor> triangle = m_triangleActor.Lock();
+        const SharedPtr<const CameraComponent> camera = m_cameraComponent.Lock();
+        if (triangle && camera)
         {
             const RhiViewport viewport
             {
@@ -226,10 +221,9 @@ namespace libe
     {
         m_scene.Destroy();
         m_scene.Reset();
-        m_triangleActor = ActorHandle();
-        m_cameraActor = ActorHandle();
-        m_cameraComponent = ComponentHandle();
-        m_cameraMovement = ComponentHandle();
+        m_triangleActor.Reset();
+        m_cameraComponent.Reset();
+        m_cameraMovement.Reset();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_fpsText.Destroy();

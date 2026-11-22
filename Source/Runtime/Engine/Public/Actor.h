@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ActorHandle.h"
 #include "Component.h"
 #include "Object.h"
 #include "ReflectionMacros.h"
@@ -8,6 +7,7 @@
 #include "SharedPtr.h"
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -38,9 +38,9 @@ namespace libe
         LIBEFUNCTION(Property)
         void SetTickEnabled(bool enabled) noexcept;
 
+        // Borrowed attachment metadata; retain application relationships with WeakPtr.
         Scene* GetScene() noexcept;
         const Scene* GetScene() const noexcept;
-        ActorHandle GetHandle() const noexcept;
 
         Transformf& GetTransform() noexcept;
         const Transformf& GetTransform() const noexcept;
@@ -49,7 +49,7 @@ namespace libe
 
         template<class ComponentType, class... Arguments>
             requires std::derived_from<ComponentType, Component> && std::constructible_from<ComponentType, Arguments...>
-        ComponentHandle AddComponent(Arguments&&... arguments)
+        SharedPtr<ComponentType> AddComponent(Arguments&&... arguments)
         {
             const ComponentScope scope(*this);
             if (!scope.IsActive())
@@ -57,47 +57,34 @@ namespace libe
                 throw std::logic_error("Cannot add components to an unavailable or cleaning Actor.");
             }
 
-            return InsertComponent(MakeShared<ComponentType>(std::forward<Arguments>(arguments)...));
-        }
-
-        Component* FindComponent(ComponentHandle handle) noexcept;
-        const Component* FindComponent(ComponentHandle handle) const noexcept;
-
-        template<std::derived_from<Component> ComponentType>
-        ComponentType* FindComponent(ComponentHandle handle) noexcept
-        {
-            return dynamic_cast<ComponentType*>(FindComponent(handle));
+            auto component = MakeShared<ComponentType>(std::forward<Arguments>(arguments)...);
+            InsertComponent(component);
+            return component;
         }
 
         template<std::derived_from<Component> ComponentType>
-        const ComponentType* FindComponent(ComponentHandle handle) const noexcept
+        SharedPtr<ComponentType> GetComponent() noexcept
         {
-            return dynamic_cast<const ComponentType*>(FindComponent(handle));
-        }
-
-        template<std::derived_from<Component> ComponentType>
-        ComponentType* GetComponent() noexcept
-        {
-            return static_cast<ComponentType*>(FindComponentMatching([](Component& component) noexcept -> void*
+            return FindComponentMatching([](Component& component) noexcept
             {
-                return dynamic_cast<ComponentType*>(&component);
-            }));
+                return dynamic_cast<ComponentType*>(&component) != nullptr;
+            }).template DynamicCast<ComponentType>();
         }
 
         template<std::derived_from<Component> ComponentType>
-        const ComponentType* GetComponent() const noexcept
+        SharedPtr<const ComponentType> GetComponent() const noexcept
         {
-            return static_cast<const ComponentType*>(FindComponentMatching([](const Component& component) noexcept -> const void*
+            return FindComponentMatching([](const Component& component) noexcept
             {
-                return dynamic_cast<const ComponentType*>(&component);
-            }));
+                return dynamic_cast<const ComponentType*>(&component) != nullptr;
+            }).template DynamicCast<const ComponentType>();
         }
 
-        SharedPtr<Component> GetComponentReference(ComponentHandle handle) noexcept;
-        SharedPtr<const Component> GetComponentReference(ComponentHandle handle) const noexcept;
-        bool IsComponentAlive(ComponentHandle handle) const noexcept;
+        SharedPtr<Component> GetComponentReference(const Component& component) noexcept;
+        SharedPtr<const Component> GetComponentReference(const Component& component) const noexcept;
+        bool ContainsComponent(const SharedPtr<const Component>& component) const noexcept;
         std::size_t GetComponentCount() const noexcept;
-        bool RemoveComponent(ComponentHandle handle) noexcept;
+        bool RemoveComponent(const SharedPtr<Component>& component) noexcept;
         LIBEFUNCTION()
         void ClearComponents() noexcept;
 
@@ -112,9 +99,9 @@ namespace libe
             }
 
             const auto snapshot = SnapshotComponents();
-            for (auto handle : snapshot)
+            for (const auto& reference : snapshot)
             {
-                if (auto* component = FindComponent(handle))
+                if (auto* component = reference.Get())
                 {
                     std::invoke(visitor, *component);
                 }
@@ -132,9 +119,9 @@ namespace libe
             }
 
             const auto snapshot = SnapshotComponents();
-            for (auto handle : snapshot)
+            for (const auto& reference : snapshot)
             {
-                if (const auto* component = FindComponent(handle))
+                if (const auto* component = reference.Get())
                 {
                     std::invoke(visitor, *component);
                 }
@@ -145,7 +132,8 @@ namespace libe
         bool m_isTickEnabled = false;
         friend class Scene;
         friend class Component;
-        bool InvalidateComponent(ComponentHandle handle) noexcept;
+        const SharedPtr<Component>* FindComponentReference(const Component& component) const noexcept;
+        bool InvalidateComponent(Component& component) noexcept;
         class ComponentScope final
         {
         public:
@@ -169,10 +157,10 @@ namespace libe
 
         bool CanAccessComponents() const noexcept;
         virtual void OnDestroy() noexcept final;
-        ComponentHandle InsertComponent(SharedPtr<Component> component);
-        void* FindComponentMatching(void* (*match)(Component&) noexcept) noexcept;
-        const void* FindComponentMatching(const void* (*match)(const Component&) noexcept) const noexcept;
-        std::vector<ComponentHandle> SnapshotComponents() const;
+        void InsertComponent(SharedPtr<Component> component);
+        SharedPtr<Component> FindComponentMatching(bool (*match)(Component&) noexcept) noexcept;
+        SharedPtr<const Component> FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept;
+        std::vector<SharedPtr<Component>> SnapshotComponents() const;
         void MarkAllComponents() const noexcept;
         void FlushComponents() const noexcept;
         void PrepareForDestroy() noexcept;
@@ -183,7 +171,7 @@ namespace libe
         mutable bool m_isFlushingComponents = false;
         bool m_isDestroying = false;
         Scene* m_scene = nullptr;
-        ActorHandle m_handle;
+        uint32_t m_sceneIndex = 0;
         Transformf m_transform;
     };
 }

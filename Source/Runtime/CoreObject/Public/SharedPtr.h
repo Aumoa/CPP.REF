@@ -90,6 +90,14 @@ namespace libe
             return IsValid();
         }
 
+        template<class Other>
+        bool operator==(const SharedPtr<Other>& other) const noexcept
+        {
+            CheckThread();
+            other.CheckThread();
+            return m_referencer == other.m_referencer;
+        }
+
         bool operator==(std::nullptr_t) const noexcept
         {
             return !IsValid();
@@ -104,6 +112,23 @@ namespace libe
         std::size_t GetStrongCount() const noexcept
         {
             return m_referencer != nullptr ? m_referencer->GetStrongCount() : 0;
+        }
+
+        template<class Other>
+            requires requires(T* pointer)
+            {
+                dynamic_cast<Other*>(pointer);
+            }
+        SharedPtr<Other> DynamicCast() const noexcept
+        {
+            auto* const pointer = dynamic_cast<Other*>(Get());
+            if (pointer == nullptr)
+            {
+                return SharedPtr<Other>();
+            }
+
+            m_referencer->AddStrong();
+            return SharedPtr<Other>(m_referencer, pointer);
         }
 
         // Include SharedRef.h when using the nonempty owning view.

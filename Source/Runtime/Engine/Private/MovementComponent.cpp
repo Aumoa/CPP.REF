@@ -8,7 +8,7 @@ namespace libe
     void MovementComponent::MoveWorld(const Vector3f& displacement)
     {
         auto* owner = GetOwner();
-        if (owner == nullptr || !owner->IsComponentAlive(GetHandle()))
+        if (!IsAttached())
         {
             throw std::logic_error("A live attached MovementComponent is required to move.");
         }

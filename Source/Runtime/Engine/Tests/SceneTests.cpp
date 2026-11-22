@@ -31,7 +31,7 @@ namespace
         explicit TrackedActor(Counters& counters)
             : m_counters(counters)
         {
-            Require(GetScene() == nullptr && GetHandle().IsNull(), "Construction occurs before registration.");
+            Require(GetScene() == nullptr, "Construction occurs before registration.");
             ++m_counters.Alive;
         }
 
@@ -39,7 +39,7 @@ namespace
         {
             --m_counters.Alive;
             ++m_counters.Destroyed;
-            m_counters.WasDetached &= GetScene() == nullptr && GetHandle().IsNull();
+            m_counters.WasDetached &= GetScene() == nullptr;
         }
 
     private:
@@ -65,7 +65,7 @@ namespace
     class CleanupActor final : public libe::Actor
     {
     public:
-        CleanupActor(libe::Scene& scene, libe::ActorHandle other, CleanupResult& result)
+        CleanupActor(libe::Scene& scene, libe::SharedPtr<libe::Actor> other, CleanupResult& result)
             : m_scene(scene)
             , m_other(other)
             , m_result(result)
@@ -100,7 +100,7 @@ namespace
 
     private:
         libe::Scene& m_scene;
-        libe::ActorHandle m_other;
+        libe::SharedPtr<libe::Actor> m_other;
         CleanupResult& m_result;
     };
 
@@ -112,8 +112,8 @@ namespace
         {
             Engine engine;
             retained = engine.GetScene();
-            const auto handle = retained->CreateActor();
-            child = retained->GetActorReference(handle);
+            const auto reference = retained->CreateActor();
+            child = reference;
             const auto readOnly = std::as_const(engine).GetScene();
             Require(readOnly.Get() == retained.Get(), "Engine exposes retained const/mutable Scene views.");
         }
@@ -132,32 +132,37 @@ namespace
         Scene scene;
         Scene other;
         Actor detached;
-        Require(detached.GetScene() == nullptr && detached.GetHandle().IsNull(), "Detached actor compatibility.");
-        Require(!scene.IsAlive(ActorHandle()) && !scene.DestroyActor(ActorHandle()), "Null handle rejection.");
+        auto caller = scene.CreateActor();
+        WeakPtr<Actor> observed = caller;
+        caller.Reset();
+        Require(scene.ContainsActor(observed.Lock()), "Releasing the creation result leaves Scene ownership intact.");
+        Require(scene.DestroyActor(observed.Lock()) && observed.IsExpired(), "Weak selection expires on registry removal.");
+        Require(detached.GetScene() == nullptr, "Detached actor compatibility.");
+        Require(!scene.ContainsActor(SharedPtr<Actor>()) && !scene.DestroyActor(SharedPtr<Actor>()), "Null reference rejection.");
         const auto first = scene.CreateActor<TrackedActor>(counters);
-        auto* firstPointer = scene.FindActor(first);
+        auto* firstPointer = first.Get();
         Require(scene.GetActorCount() == 1 && counters.Alive == 1, "Scene owns the new actor.");
-        Require(firstPointer->GetScene() == &scene && firstPointer->GetHandle() == first, "Actor ownership metadata.");
+        Require(firstPointer->GetScene() == &scene && firstPointer == first.Get(), "Actor ownership metadata.");
         const Scene& readOnly = scene;
-        Require(readOnly.FindActor(first) == firstPointer, "Const lookup.");
-        Require(!other.IsAlive(first) && !other.DestroyActor(first), "Wrong scene cannot resolve/destroy a handle.");
+        Require(readOnly.ContainsActor(first), "Const membership query.");
+        Require(!other.ContainsActor(first) && !other.DestroyActor(first), "Wrong scene cannot resolve/destroy a reference.");
         Require(scene.DestroyActor(first), "Destroy a live actor.");
         Require(counters.Destroyed == 1 && counters.Alive == 0 && counters.WasDetached, "Destruction detaches ownership first.");
-        Require(!scene.IsAlive(first) && !scene.DestroyActor(first), "Repeated deletion and stale handles.");
+        Require(!scene.ContainsActor(first) && !scene.DestroyActor(first), "Repeated deletion and invalid references.");
         const auto replacement = scene.CreateActor<TrackedActor>(counters);
-        Require(replacement != first && !scene.IsAlive(first), "Reused slots have new generations.");
-        const auto stable = scene.FindActor(replacement);
+        Require(replacement != first && !scene.ContainsActor(first), "Reusing a slot cannot revive an invalid SharedPtr.");
+        const auto stable = replacement.Get();
         for (int index = 0; index < 512; ++index)
         {
             (void)scene.CreateActor();
         }
 
-        Require(scene.FindActor(replacement) == stable, "Actor addresses survive slot vector growth.");
+        Require(replacement.Get() == stable, "Actor addresses survive slot vector growth.");
         scene.Clear();
-        Require(scene.GetActorCount() == 0 && !scene.IsAlive(replacement) && counters.Alive == 0, "Clear invalidates/destroys all actors.");
+        Require(scene.GetActorCount() == 0 && !scene.ContainsActor(replacement) && counters.Alive == 0, "Clear invalidates/destroys all actors.");
         scene.Clear();
         const auto afterClear = scene.CreateActor();
-        Require(!scene.IsAlive(first) && !scene.IsAlive(replacement) && scene.IsAlive(afterClear), "Reuse after Clear preserves stale identity.");
+        Require(!scene.ContainsActor(first) && !scene.ContainsActor(replacement) && scene.ContainsActor(afterClear), "Reuse after Clear preserves stale identity.");
         const auto countBeforeFailure = scene.GetActorCount();
         bool failed = false;
         try
@@ -169,7 +174,7 @@ namespace
             failed = true;
         }
 
-        Require(failed && scene.GetActorCount() == countBeforeFailure && scene.IsAlive(afterClear), "Failed construction publishes no actor.");
+        Require(failed && scene.GetActorCount() == countBeforeFailure && scene.ContainsActor(afterClear), "Failed construction publishes no actor.");
     }
 
     void CheckIteration()
@@ -182,14 +187,14 @@ namespace
         const auto third = scene.CreateActor<TrackedActor>(counters);
         int visits = 0;
         int nestedVisits = 0;
-        ActorHandle spawned;
+        SharedPtr<Actor> spawned;
         scene.ForEachActor([&](Actor& actor)
         {
             ++visits;
-            if (actor.GetHandle() == first)
+            if (&actor == first.Get())
             {
                 Require(scene.DestroyActor(first) && scene.DestroyActor(second), "Delete self and a later actor.");
-                Require(!scene.IsAlive(first) && !scene.IsAlive(second) && counters.Destroyed == 0,
+                Require(!scene.ContainsActor(first) && !scene.ContainsActor(second) && counters.Destroyed == 0,
                     "Logical invalidation precedes physical destruction.");
                 actor.GetTransform().Position = Vector3f(1, 2, 3);
                 spawned = scene.CreateActor<TrackedActor>(counters);
@@ -197,9 +202,9 @@ namespace
                 readOnly.ForEachActor([&](const Actor& nested)
                 {
                     ++nestedVisits;
-                    Require(nested.GetHandle() == third || nested.GetHandle() == spawned,
+                    Require(&nested == third.Get() || &nested == spawned.Get(),
                         "Nested snapshot contains currently live actors, including newly created ones.");
-                    if (nested.GetHandle() == third)
+                    if (&nested == third.Get())
                     {
                         Require(scene.DestroyActor(third), "Delete during const iteration through a mutable owner alias.");
                     }
@@ -209,12 +214,12 @@ namespace
             }
         });
         Require(visits == 1 && nestedVisits == 2, "Skip deleted actors and exclude new actors from the outer snapshot.");
-        Require(scene.GetActorCount() == 1 && counters.Destroyed == 3 && scene.IsAlive(spawned), "Outermost completion flushes pending destruction.");
+        Require(scene.GetActorCount() == 1 && counters.Destroyed == 3 && scene.ContainsActor(spawned), "Outermost completion flushes pending destruction.");
         int laterVisits = 0;
         scene.ForEachActor([&](Actor& actor)
         {
             ++laterVisits;
-            Require(actor.GetHandle() == spawned, "Subsequent iteration sees the spawned actor.");
+            Require(&actor == spawned.Get(), "Subsequent iteration sees the spawned actor.");
         });
         Require(laterVisits == 1, "Single remaining actor.");
     }
@@ -227,13 +232,13 @@ namespace
         const auto first = scene.CreateActor();
         const auto hole = scene.CreateActor();
         const auto last = scene.CreateActor();
-        auto* firstPointer = scene.FindActor(first);
+        auto* firstPointer = first.Get();
         Require(scene.DestroyActor(hole), "Prepare a free slot ahead of the first visitor.");
         int visits = 0;
         scene.ForEachActor([&](Actor& actor)
         {
             ++visits;
-            if (actor.GetHandle() == first)
+            if (&actor == first.Get())
             {
                 for (int index = 0; index < 1024; ++index)
                 {
@@ -245,7 +250,7 @@ namespace
             }
             else
             {
-                Require(actor.GetHandle() == last, "Free-slot reuse cannot insert a new actor into the snapshot.");
+                Require(&actor == last.Get(), "Free-slot reuse cannot insert a new actor into the snapshot.");
             }
         });
         Require(visits == 2 && scene.GetActorCount() == 1026, "Snapshot excludes reused and newly appended slots.");
@@ -258,7 +263,7 @@ namespace
             {
                 scene.ForEachActor([&](Actor& inner)
                 {
-                    Require(scene.DestroyActor(inner.GetHandle()), "Delete within the nested callback.");
+                    Require(inner.Destroy(), "Delete within the nested callback.");
                     throw std::runtime_error("Nested visitor failure.");
                 });
             }
@@ -270,7 +275,7 @@ namespace
             Require(failed && counters.Destroyed == 0 && actor.GetScene() == &scene,
                 "Caught nested failures cannot flush a still-active outer borrow.");
         });
-        Require(counters.Destroyed == 1 && !scene.IsAlive(nested), "Nested exception cleanup flushes only at the outer boundary.");
+        Require(counters.Destroyed == 1 && !scene.ContainsActor(nested), "Nested exception cleanup flushes only at the outer boundary.");
     }
 
     void CheckClearAndExceptions()
@@ -280,25 +285,25 @@ namespace
         Scene scene;
         const auto original = scene.CreateActor<TrackedActor>(counters);
         (void)scene.CreateActor<TrackedActor>(counters);
-        ActorHandle survivor;
+        SharedPtr<Actor> survivor;
         int visits = 0;
         scene.ForEachActor([&](Actor& actor)
         {
             ++visits;
             scene.Clear();
-            Require(!scene.IsAlive(original) && scene.GetActorCount() == 0 && counters.Destroyed == 0,
+            Require(!scene.ContainsActor(original) && scene.GetActorCount() == 0 && counters.Destroyed == 0,
                 "Clear during iteration logically removes the entry population.");
             survivor = scene.CreateActor<TrackedActor>(counters);
             Require(actor.GetScene() == &scene, "Pending actor stays attached until physical destruction.");
         });
-        Require(visits == 1 && counters.Destroyed == 2 && scene.IsAlive(survivor), "Actors created after Clear survive its snapshot semantics.");
+        Require(visits == 1 && counters.Destroyed == 2 && scene.ContainsActor(survivor), "Actors created after Clear survive its snapshot semantics.");
         bool failed = false;
-        ActorHandle retainedAfterFailure;
+        SharedPtr<Actor> retainedAfterFailure;
         try
         {
             scene.ForEachActor([&](Actor& actor)
             {
-                Require(scene.DestroyActor(actor.GetHandle()), "Queue deletion before throwing.");
+                Require(actor.Destroy(), "Queue deletion before throwing.");
                 retainedAfterFailure = scene.CreateActor<TrackedActor>(counters);
                 throw std::runtime_error("Visitor failure.");
             });
@@ -308,13 +313,13 @@ namespace
             failed = true;
         }
 
-        Require(failed && counters.Destroyed == 3 && scene.GetActorCount() == 1 && !scene.IsAlive(survivor) &&
-            scene.IsAlive(retainedAfterFailure), "Visitor failure flushes deletion without rolling back successful creation.");
+        Require(failed && counters.Destroyed == 3 && scene.GetActorCount() == 1 && !scene.ContainsActor(survivor) &&
+            scene.ContainsActor(retainedAfterFailure), "Visitor failure flushes deletion without rolling back successful creation.");
         Require(scene.DestroyActor(retainedAfterFailure), "Remove the actor retained after visitor failure.");
         const auto next = scene.CreateActor();
         scene.ForEachActor([&](Actor& actor)
         {
-            Require(actor.GetHandle() == next, "Iteration remains usable after visitor failure.");
+            Require(&actor == next.Get(), "Iteration remains usable after visitor failure.");
         });
     }
 
@@ -357,11 +362,11 @@ namespace
         using namespace libe;
         auto scene = MakeShared<Scene>();
         Counters counters;
-        const auto rawHandle = scene->CreateActor<TrackedActor>(counters);
-        Require(scene->FindActor(rawHandle)->Destroy() && counters.Alive == 0 && scene->GetActorCount() == 0,
+        const auto rawReference = scene->CreateActor<TrackedActor>(counters);
+        Require(rawReference.Get()->Destroy() && counters.Alive == 0 && scene->GetActorCount() == 0,
             "Direct raw Destroy can release its only registry reference during notification.");
-        const auto siblingHandle = scene->CreateActor<TrackedActor>(counters);
-        auto sibling = scene->GetActorReference(siblingHandle);
+        const auto siblingReference = scene->CreateActor<TrackedActor>(counters);
+        SharedPtr<Actor> sibling = siblingReference;
         const auto trigger = scene->CreateActor<DestroySiblingOnRemoval>(sibling);
         Require(scene->DestroyActor(trigger) && !sibling && scene->GetActorCount() == 0 && counters.Alive == 0,
             "Direct sibling Destroy during cleanup still drains its registry slot.");
@@ -378,24 +383,34 @@ namespace
         using namespace libe;
         Counters counters;
         auto scene = MakeShared<Scene>();
-        const auto handle = scene->CreateActor<TrackedActor>(counters);
-        auto retained = scene->GetActorReference(handle);
+        const auto reference = scene->CreateActor<TrackedActor>(counters);
+        auto retained = reference;
         WeakPtr<Actor> weak = retained;
-        const auto readOnly = std::as_const(*scene).GetActorReference(handle);
-        Require(readOnly.Get() == retained.Get() && retained.GetStrongCount() == 3,
+        const auto readOnly = std::as_const(*scene).GetActorReference(*reference);
+        SharedPtr<Actor> selected;
+        scene->ForEachActor([&](Actor& current)
+        {
+            selected = scene->GetActorReference(current);
+            Require(selected == retained, "Visitors can retain the existing ownership group.");
+            const Scene other;
+            Require(!other.GetActorReference(current), "A foreign Scene cannot retain the Actor through its registry.");
+        });
+        selected.Reset();
+        Require(readOnly.Get() == retained.Get() && retained.GetStrongCount() == 4,
             "Registry and external const/mutable references share one control block.");
         scene->ForEachActor([&](Actor& actor)
         {
             Require(retained.Destroy(), "External Destroy removes the registered Actor.");
-            Require(!retained && weak.IsExpired() && !weak.Lock() && !scene->IsAlive(handle) &&
-                scene->GetActorCount() == 0 && !scene->GetActorReference(handle),
-                "Direct destruction invalidates every owning/identity view immediately.");
-            Require(counters.Alive == 1 && actor.GetHandle() == handle,
+            Require(!scene->GetActorReference(actor), "An invalidated visitor cannot obtain another live reference.");
+            Require(!retained && weak.IsExpired() && !weak.Lock() && !scene->ContainsActor(reference) &&
+                scene->GetActorCount() == 0 && !reference,
+                "Direct destruction invalidates every owning/reference view immediately.");
+            Require(counters.Alive == 1 && actor.GetScene() == scene.Get(),
                 "Current iteration retains physical lifetime and attachment metadata.");
         });
         Require(counters.Destroyed == 1 && counters.WasDetached && !readOnly,
             "External references cannot prolong an explicitly removed Actor.");
-        Require(!retained.Destroy() && !scene->DestroyActor(handle), "Repeated removal is harmless.");
+        Require(!retained.Destroy() && !scene->DestroyActor(reference), "Repeated removal is harmless.");
         bool rejected = false;
         try
         {
@@ -408,11 +423,11 @@ namespace
         Require(rejected, "Destroyed external references reject access.");
 
         const auto next = scene->CreateActor<TrackedActor>(counters);
-        auto child = scene->GetActorReference(next);
+        auto child = next;
         {
             auto call = child.Borrow();
             scene.Reset();
-            Require(!child && counters.Alive == 1 && call->GetScene() == nullptr && call->GetHandle().IsNull(),
+            Require(!child && counters.Alive == 1 && call->GetScene() == nullptr,
                 "Parent final release invalidates children and detaches surviving active calls.");
         }
         Require(counters.Alive == 0 && counters.Destroyed == 2, "Only an active call can delay physical destruction.");
@@ -458,14 +473,14 @@ namespace
         Require(counters.Destroyed == 1 && counters.WasDetached, "Scene destruction releases actors.");
         scene = std::construct_at(reinterpret_cast<Scene*>(storage.data()));
         const auto fresh = scene->CreateActor();
-        Require(!scene->IsAlive(stale) && fresh != stale, "A Scene at the same address cannot revive old handles.");
+        Require(!scene->ContainsActor(stale) && fresh != stale, "A Scene at the same address cannot revive expired references.");
         std::destroy_at(scene);
         CleanupResult result;
         Scene owner;
         const auto other = owner.CreateActor();
         const auto cleanup = owner.CreateActor<CleanupActor>(owner, other, result);
         Require(owner.DestroyActor(cleanup), "Cleanup probe removal.");
-        Require(result.CreateRejected && result.VisitRejected && result.DestroyRejected && owner.IsAlive(other),
+        Require(result.CreateRejected && result.VisitRejected && result.DestroyRejected && owner.ContainsActor(other),
             "Destructor mutation cannot reenter registry cleanup.");
         owner.Clear();
         Require(owner.GetActorCount() == 0, "Cleanup completes after rejected reentry.");
@@ -481,10 +496,8 @@ int main()
 {
     static_assert(std::is_base_of_v<libe::Object, libe::Scene>);
     static_assert(!std::is_copy_constructible_v<libe::Scene> && !std::is_move_constructible_v<libe::Scene>);
-    static_assert(sizeof(libe::ActorHandle) == 16);
-    static_assert(libe::ActorHandle().IsNull());
-    static_assert(std::is_same_v<decltype(std::declval<libe::Scene&>().FindActor(libe::ActorHandle())), libe::Actor*>);
-    static_assert(std::is_same_v<decltype(std::declval<const libe::Scene&>().FindActor(libe::ActorHandle())), const libe::Actor*>);
+    static_assert(std::is_same_v<decltype(std::declval<libe::Scene&>().CreateActor<TrackedActor>(
+        std::declval<Counters&>())), libe::SharedPtr<TrackedActor>>);
     try
     {
         CheckDestructionDuringCleanup();

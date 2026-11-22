@@ -1,8 +1,8 @@
 #pragma once
 
-#include "ComponentHandle.h"
 #include "Object.h"
 #include "ReflectionMacros.h"
+#include <cstdint>
 #include "Component.generated.h"
 
 namespace libe
@@ -24,9 +24,11 @@ namespace libe
 
         LIBEFUNCTION(Property)
         void SetTickEnabled(bool enabled) noexcept;
+
+        // Borrowed attachment metadata; IsAttached also accounts for logical invalidation.
         Actor* GetOwner() noexcept;
         const Actor* GetOwner() const noexcept;
-        ComponentHandle GetHandle() const noexcept;
+        bool IsAttached() const noexcept;
 
     protected:
         Component() noexcept;
@@ -36,6 +38,6 @@ namespace libe
         bool m_isTickEnabled = false;
         friend class Actor;
         Actor* m_owner = nullptr;
-        ComponentHandle m_handle;
+        uint32_t m_ownerIndex = 0;
     };
 }

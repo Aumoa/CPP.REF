@@ -7,7 +7,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <type_traits>
 #include <utility>
 #include <vector>
 #include "Scene.generated.h"
@@ -32,33 +31,21 @@ namespace libe
 
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
-        ActorHandle CreateActor(Arguments&&... arguments)
+        SharedPtr<ActorType> CreateActor(Arguments&&... arguments)
         {
             const auto lifetime = BorrowLifetime();
             EnsureCanCreate();
-            return AddActor(MakeShared<ActorType>(std::forward<Arguments>(arguments)...));
+            auto actor = MakeShared<ActorType>(std::forward<Arguments>(arguments)...);
+            AddActor(actor);
+            return actor;
         }
 
-        template<class Self>
-        auto FindActor(this Self& self, ActorHandle handle) noexcept
-        {
-            Actor* actor = FindActorInState(self.m_state.get(), handle);
-
-            if constexpr (std::is_const_v<Self>)
-            {
-                return static_cast<const Actor*>(actor);
-            }
-            else
-            {
-                return actor;
-            }
-        }
-        SharedPtr<Actor> GetActorReference(ActorHandle handle) noexcept;
-        SharedPtr<const Actor> GetActorReference(ActorHandle handle) const noexcept;
-        bool IsAlive(ActorHandle handle) const noexcept;
+        SharedPtr<Actor> GetActorReference(const Actor& actor) noexcept;
+        SharedPtr<const Actor> GetActorReference(const Actor& actor) const noexcept;
+        bool ContainsActor(const SharedPtr<const Actor>& actor) const noexcept;
         std::size_t GetActorCount() const noexcept;
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
-        bool DestroyActor(ActorHandle handle) noexcept;
+        bool DestroyActor(const SharedPtr<Actor>& actor) noexcept;
         void Clear() noexcept;
 
         void Tick(float deltaTime);
@@ -70,9 +57,9 @@ namespace libe
         {
             const IterationScope iteration(*this);
             const auto snapshot = SnapshotActors();
-            for (auto handle : snapshot)
+            for (const auto& reference : snapshot)
             {
-                if (auto* actor = FindActor(handle))
+                if (auto* actor = reference.Get())
                 {
                     std::invoke(visitor, *actor);
                 }
@@ -85,9 +72,9 @@ namespace libe
         {
             const IterationScope iteration(*this);
             const auto snapshot = SnapshotActors();
-            for (auto handle : snapshot)
+            for (const auto& reference : snapshot)
             {
-                if (const auto* actor = FindActor(handle))
+                if (const auto* actor = reference.Get())
                 {
                     std::invoke(visitor, *actor);
                 }
@@ -95,10 +82,10 @@ namespace libe
         }
 
     private:
-        static Actor* FindActorInState(const State* state, ActorHandle handle) noexcept;
         friend class Actor;
-        bool InvalidateActor(ActorHandle handle) noexcept;
-        bool TryBeginActorBorrow(ActorHandle handle) const noexcept;
+        const SharedPtr<Actor>* FindActorReference(const Actor& actor) const noexcept;
+        bool InvalidateActor(Actor& actor) noexcept;
+        bool TryBeginActorBorrow(const Actor& actor) const noexcept;
         void EndActorBorrow() const noexcept;
 
         class IterationScope final
@@ -116,8 +103,8 @@ namespace libe
 
         void EnsureCanCreate() const;
         virtual void OnDestroy() noexcept override;
-        ActorHandle AddActor(SharedPtr<Actor> actor);
-        std::vector<ActorHandle> SnapshotActors() const;
+        void AddActor(SharedPtr<Actor> actor);
+        std::vector<SharedPtr<Actor>> SnapshotActors() const;
         void FlushPending() const noexcept;
 
         std::unique_ptr<State> m_state;

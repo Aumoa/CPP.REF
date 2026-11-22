@@ -3,12 +3,12 @@
 `libe::Actor` (`Source/Runtime/Engine`) derives directly from `Object` and owns a
 `Transformf` value. `GetTransform()` provides mutable/const access;
 `SetTransform()` replaces that value. Object identity remains noncopyable and
-nonmovable. Scene can own actors, exposing borrowed GetScene() and value GetHandle()
-metadata; detached actors use MakeShared/SharedPtr as the default owning form. See [Scene.md](Scene.md) for ownership,
-stale-handle detection and iteration rules. Generated type metadata is implemented;
+nonmovable. Scene creates typed SharedPtr actors with borrowed GetScene() metadata;
+detached actors use MakeShared/SharedPtr as the default owning form. Keep WeakPtr for
+non-owning relationships. See [Scene.md](Scene.md) for ownership, invalidation and iteration rules. Generated type metadata is implemented;
 serialized properties, Actor parent/child relationships and gameplay lifecycle
 callbacks remain future work.
-Actor now owns Components through handles; see [Components.md](Components.md).
+Actor owns Components through SharedPtr; see [Components.md](Components.md).
 
 ## Numerics
 

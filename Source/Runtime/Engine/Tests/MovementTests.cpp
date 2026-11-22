@@ -26,10 +26,10 @@ int main()
     try
     {
         libe::Scene scene;
-        const auto actorHandle = scene.CreateActor();
-        auto* actor = scene.FindActor(actorHandle);
-        const auto handle = actor->AddComponent<libe::DebugCameraMovementComponent>();
-        auto* movement = actor->FindComponent<libe::DebugCameraMovementComponent>(handle);
+        const auto actorReference = scene.CreateActor();
+        auto* actor = actorReference.Get();
+        const auto reference = actor->AddComponent<libe::DebugCameraMovementComponent>();
+        auto* movement = reference.Get();
         const auto* movementType = movement->GetType();
         Require(movementType == libe::DebugCameraMovementComponent::StaticType() &&
             movementType->GetBaseType() == libe::MovementComponent::StaticType() &&

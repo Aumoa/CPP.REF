@@ -25,13 +25,13 @@ namespace
             SetTickEnabled(true);
         }
 
-        void Tick(float deltaTime) override
+        virtual void Tick(float deltaTime) override
         {
             Require(deltaTime == 0.25f, "Component receives frame delta in seconds.");
             m_calls.push_back(m_id);
             if (RemoveOwnerOnTick)
             {
-                GetOwner()->GetScene()->DestroyActor(GetOwner()->GetHandle());
+                GetOwner()->Destroy();
             }
         }
 
@@ -50,7 +50,7 @@ namespace
             SetTickEnabled(true);
         }
 
-        void Tick(float deltaTime) override
+        virtual void Tick(float deltaTime) override
         {
             Require(deltaTime == 0.25f, "Actor receives frame delta in seconds.");
             m_calls.push_back(1);
@@ -85,10 +85,10 @@ int main()
 
         libe::Scene scene;
         std::vector<int> calls;
-        const auto handle = scene.CreateActor<TickActor>(calls);
-        auto* actor = static_cast<TickActor*>(scene.FindActor(handle));
-        const auto componentHandle = actor->AddComponent<TickComponent>(calls, 2);
-        auto* component = actor->FindComponent<TickComponent>(componentHandle);
+        const auto reference = scene.CreateActor<TickActor>(calls);
+        auto* actor = static_cast<TickActor*>(reference.Get());
+        const auto componentReference = actor->AddComponent<TickComponent>(calls, 2);
+        auto* component = componentReference.Get();
         actor->AddComponentOnTick = true;
         Require(scene.HasTickableObjects(), "Enabled objects keep frames active.");
         scene.Tick(0.25f);
@@ -115,7 +115,7 @@ int main()
         actor->SetTickEnabled(false);
         component->RemoveOwnerOnTick = true;
         scene.Tick(0.25f);
-        Require(calls == std::vector<int>({2}) && !scene.IsAlive(handle),
+        Require(calls == std::vector<int>({2}) && !scene.ContainsActor(reference),
             "Removing the owner prevents later components from ticking.");
         Require(!scene.HasTickableObjects(), "An empty scene can wait for events.");
 

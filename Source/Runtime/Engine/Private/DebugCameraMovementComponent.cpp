@@ -23,7 +23,7 @@ namespace libe
     void DebugCameraMovementComponent::Tick(float deltaTime)
     {
         auto* owner = GetOwner();
-        if (owner == nullptr || !owner->IsComponentAlive(GetHandle()))
+        if (!IsAttached())
         {
             throw std::logic_error("A live attached debug camera movement component is required.");
         }

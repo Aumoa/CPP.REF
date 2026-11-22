@@ -1,7 +1,6 @@
 #include "Actor.h"
 #include "Scene.h"
 
-#include <atomic>
 #include <limits>
 
 namespace libe
@@ -9,24 +8,6 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInvalidComponent = std::numeric_limits<uint32_t>::max();
-
-        uint64_t AllocateComponentOwnerId()
-        {
-            static std::atomic<uint64_t> nextId(1);
-            auto value = nextId.load(std::memory_order_relaxed);
-            for (;;)
-            {
-                if (value == std::numeric_limits<uint64_t>::max())
-                {
-                    throw std::overflow_error("Component owner identity space is exhausted.");
-                }
-
-                if (nextId.compare_exchange_weak(value, value + 1, std::memory_order_relaxed))
-                {
-                    return value;
-                }
-            }
-        }
     }
 
     struct Actor::ComponentState
@@ -35,17 +16,10 @@ namespace libe
         {
             SharedPtr<Component> Value;
             std::optional<ObjectBorrow<Component>> Lifetime;
-            uint32_t Generation = 1;
             uint32_t Next = kInvalidComponent;
             bool IsPendingRemove = false;
         };
 
-        explicit ComponentState(uint64_t id) noexcept
-            : Id(id)
-        {
-        }
-
-        const uint64_t Id;
         std::vector<Slot> Slots;
         std::size_t Count = 0;
         uint32_t FirstFree = kInvalidComponent;
@@ -94,11 +68,6 @@ namespace libe
         return m_scene;
     }
 
-    ActorHandle Actor::GetHandle() const noexcept
-    {
-        return m_handle;
-    }
-
     Transformf& Actor::GetTransform() noexcept
     {
         return m_transform;
@@ -124,7 +93,7 @@ namespace libe
         }
 
         m_scene = owner.m_scene;
-        if (m_scene != nullptr && !m_scene->TryBeginActorBorrow(owner.m_handle))
+        if (m_scene != nullptr && !m_scene->TryBeginActorBorrow(owner))
         {
             return;
         }
@@ -159,10 +128,10 @@ namespace libe
 
     bool Actor::CanAccessComponents() const noexcept
     {
-        return !m_isDestroying && (m_scene == nullptr || m_scene->IsAlive(m_handle));
+        return !m_isDestroying;
     }
 
-    ComponentHandle Actor::InsertComponent(SharedPtr<Component> component)
+    void Actor::InsertComponent(SharedPtr<Component> component)
     {
         if (!CanAccessComponents())
         {
@@ -171,7 +140,7 @@ namespace libe
 
         if (!m_components)
         {
-            m_components = std::make_unique<ComponentState>(AllocateComponentOwnerId());
+            m_components = std::make_unique<ComponentState>();
         }
 
         auto index = m_components->FirstFree;
@@ -191,48 +160,42 @@ namespace libe
         }
 
         auto& slot = m_components->Slots[index];
-        const ComponentHandle handle(m_components->Id, index, slot.Generation);
         component->m_owner = this;
-        component->m_handle = handle;
+        component->m_ownerIndex = index;
         slot.Lifetime.emplace(component.Borrow());
         slot.Value = std::move(component);
         slot.IsPendingRemove = false;
         slot.Next = kInvalidComponent;
         ++m_components->Count;
-        return handle;
     }
 
-    Component* Actor::FindComponent(ComponentHandle handle) noexcept
+    const SharedPtr<Component>* Actor::FindComponentReference(const Component& component) const noexcept
     {
-        return const_cast<Component*>(std::as_const(*this).FindComponent(handle));
-    }
-
-    const Component* Actor::FindComponent(ComponentHandle handle) const noexcept
-    {
-        if (!CanAccessComponents() || !m_components || handle.m_ownerId != m_components->Id ||
-            handle.m_index >= m_components->Slots.size())
+        if (!CanAccessComponents() || component.m_owner != this)
         {
             return nullptr;
         }
 
-        const auto& slot = m_components->Slots[handle.m_index];
-        return slot.Generation == handle.m_generation && !slot.IsPendingRemove ? slot.Value.Get() : nullptr;
+        const auto& reference = m_components->Slots[component.m_ownerIndex].Value;
+        return reference ? &reference : nullptr;
     }
 
-    SharedPtr<Component> Actor::GetComponentReference(ComponentHandle handle) noexcept
+    SharedPtr<Component> Actor::GetComponentReference(const Component& component) noexcept
     {
-        return IsComponentAlive(handle) ? m_components->Slots[handle.m_index].Value : SharedPtr<Component>();
+        const auto* reference = FindComponentReference(component);
+        return reference != nullptr ? *reference : SharedPtr<Component>();
     }
 
-    SharedPtr<const Component> Actor::GetComponentReference(ComponentHandle handle) const noexcept
+    SharedPtr<const Component> Actor::GetComponentReference(const Component& component) const noexcept
     {
-        return IsComponentAlive(handle)
-            ? SharedPtr<const Component>(m_components->Slots[handle.m_index].Value) : SharedPtr<const Component>();
+        const auto* reference = FindComponentReference(component);
+        return reference != nullptr ? SharedPtr<const Component>(*reference) : SharedPtr<const Component>();
     }
 
-    bool Actor::IsComponentAlive(ComponentHandle handle) const noexcept
+    bool Actor::ContainsComponent(const SharedPtr<const Component>& component) const noexcept
     {
-        return FindComponent(handle) != nullptr;
+        const auto* pointer = component.Get();
+        return CanAccessComponents() && pointer != nullptr && pointer->m_owner == this;
     }
 
     std::size_t Actor::GetComponentCount() const noexcept
@@ -240,7 +203,7 @@ namespace libe
         return CanAccessComponents() && m_components ? m_components->Count : 0;
     }
 
-    void* Actor::FindComponentMatching(void* (*match)(Component&) noexcept) noexcept
+    SharedPtr<Component> Actor::FindComponentMatching(bool (*match)(Component&) noexcept) noexcept
     {
         if (CanAccessComponents() && m_components)
         {
@@ -248,9 +211,9 @@ namespace libe
             {
                 if (slot.Value && !slot.IsPendingRemove)
                 {
-                    if (auto* result = match(*slot.Value))
+                    if (match(*slot.Value))
                     {
-                        return result;
+                        return slot.Value;
                     }
                 }
             }
@@ -259,7 +222,7 @@ namespace libe
         return nullptr;
     }
 
-    const void* Actor::FindComponentMatching(const void* (*match)(const Component&) noexcept) const noexcept
+    SharedPtr<const Component> Actor::FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept
     {
         if (CanAccessComponents() && m_components)
         {
@@ -267,9 +230,9 @@ namespace libe
             {
                 if (slot.Value && !slot.IsPendingRemove)
                 {
-                    if (const auto* result = match(*slot.Value))
+                    if (match(*slot.Value))
                     {
-                        return result;
+                        return slot.Value;
                     }
                 }
             }
@@ -278,32 +241,33 @@ namespace libe
         return nullptr;
     }
 
-    bool Actor::RemoveComponent(ComponentHandle handle) noexcept
+    bool Actor::RemoveComponent(const SharedPtr<Component>& component) noexcept
     {
         if (m_isFlushingComponents || !CanAccessComponents())
         {
             return false;
         }
 
-        return InvalidateComponent(handle);
+        auto* const pointer = component.Get();
+        return pointer != nullptr && pointer->m_owner == this && InvalidateComponent(*pointer);
     }
 
-    bool Actor::InvalidateComponent(ComponentHandle handle) noexcept
+    bool Actor::InvalidateComponent(Component& component) noexcept
     {
         const ComponentScope scope(*this);
-        if (!m_components || handle.m_ownerId != m_components->Id ||
-            handle.m_index >= m_components->Slots.size())
+        const auto index = component.m_ownerIndex;
+        if (!m_components || component.m_owner != this || index >= m_components->Slots.size())
         {
             return false;
         }
 
-        const auto& slot = m_components->Slots[handle.m_index];
-        if (slot.Generation != handle.m_generation || !slot.Lifetime || slot.IsPendingRemove)
+        const auto& slot = m_components->Slots[index];
+        if (!slot.Lifetime || slot.IsPendingRemove)
         {
             return false;
         }
 
-        m_components->MarkForRemove(handle.m_index);
+        m_components->MarkForRemove(index);
         return true;
     }
 
@@ -349,16 +313,11 @@ namespace libe
             slot.Lifetime.reset();
             auto* component = lifetime->operator->();
             slot.IsPendingRemove = false;
-            slot.Next = kInvalidComponent;
-            if (slot.Generation != std::numeric_limits<uint32_t>::max())
-            {
-                ++slot.Generation;
-                slot.Next = m_components->FirstFree;
-                m_components->FirstFree = index;
-            }
+            slot.Next = m_components->FirstFree;
+            m_components->FirstFree = index;
 
             component->m_owner = nullptr;
-            component->m_handle = ComponentHandle();
+            component->m_ownerIndex = 0;
             lifetime.reset();
             reference.Reset();
         }
@@ -366,9 +325,9 @@ namespace libe
         m_isFlushingComponents = false;
     }
 
-    std::vector<ComponentHandle> Actor::SnapshotComponents() const
+    std::vector<SharedPtr<Component>> Actor::SnapshotComponents() const
     {
-        std::vector<ComponentHandle> snapshot;
+        std::vector<SharedPtr<Component>> snapshot;
         snapshot.reserve(GetComponentCount());
         if (m_components)
         {
@@ -377,7 +336,7 @@ namespace libe
                 const auto& slot = m_components->Slots[index];
                 if (slot.Value && !slot.IsPendingRemove)
                 {
-                    snapshot.push_back(ComponentHandle(m_components->Id, static_cast<uint32_t>(index), slot.Generation));
+                    snapshot.push_back(slot.Value);
                 }
             }
         }
@@ -390,7 +349,7 @@ namespace libe
         m_isDestroying = true;
         if (m_scene != nullptr)
         {
-            m_scene->InvalidateActor(m_handle);
+            m_scene->InvalidateActor(*this);
         }
 
         MarkAllComponents();

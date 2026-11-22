@@ -34,7 +34,7 @@ namespace
         explicit Tracked(Counts& counts)
             : m_counts(counts)
         {
-            Require(GetOwner() == nullptr && GetHandle().IsNull(), "Register only after component construction.");
+            Require(GetOwner() == nullptr, "Register only after component construction.");
             ++counts.Components;
         }
 
@@ -42,7 +42,7 @@ namespace
         {
             --m_counts.Components;
             ++m_counts.Destroyed;
-            m_counts.Detached &= GetOwner() == nullptr && GetHandle().IsNull();
+            m_counts.Detached &= GetOwner() == nullptr;
         }
 
         int Value = 42;
@@ -96,7 +96,7 @@ namespace
     class DeleteOwnerInConstructor final : public libe::Component
     {
     public:
-        DeleteOwnerInConstructor(libe::Scene& scene, libe::ActorHandle owner)
+        DeleteOwnerInConstructor(libe::Scene& scene, libe::SharedPtr<libe::Actor> owner)
         {
             Require(scene.DestroyActor(owner), "Constructor may request owner deletion through the Scene.");
         }
@@ -105,7 +105,7 @@ namespace
     class DeleteOwnerOnRemoval final : public libe::Component
     {
     public:
-        DeleteOwnerOnRemoval(libe::Scene& scene, libe::ActorHandle owner, bool& removed)
+        DeleteOwnerOnRemoval(libe::Scene& scene, libe::SharedPtr<libe::Actor> owner, bool& removed)
             : m_scene(scene)
             , m_owner(owner)
             , m_removed(removed)
@@ -119,7 +119,7 @@ namespace
 
     private:
         libe::Scene& m_scene;
-        libe::ActorHandle m_owner;
+        libe::SharedPtr<libe::Actor> m_owner;
         bool& m_removed;
     };
 
@@ -133,7 +133,7 @@ namespace
     class ReentrantCleanup final : public libe::Component
     {
     public:
-        ReentrantCleanup(libe::Actor& owner, libe::ComponentHandle other, Counts& counts, CleanupResult& result)
+        ReentrantCleanup(libe::Actor& owner, libe::SharedPtr<libe::Component> other, Counts& counts, CleanupResult& result)
             : m_owner(owner)
             , m_other(other)
             , m_counts(counts)
@@ -169,7 +169,7 @@ namespace
 
     private:
         libe::Actor& m_owner;
-        libe::ComponentHandle m_other;
+        libe::SharedPtr<libe::Component> m_other;
         Counts& m_counts;
         CleanupResult& m_result;
     };
@@ -213,10 +213,10 @@ namespace
         using namespace libe;
         auto scene = MakeShared<Scene>();
         Counts counts;
-        const auto actorHandle = scene->CreateActor<CountedActor>(counts);
-        auto actor = scene->GetActorReference(actorHandle);
-        const auto siblingHandle = actor->AddComponent<Tracked>(counts);
-        auto sibling = actor->GetComponentReference(siblingHandle);
+        const auto actorReference = scene->CreateActor<CountedActor>(counts);
+        auto actor = actorReference;
+        const auto siblingReference = actor->AddComponent<Tracked>(counts);
+        SharedPtr<Component> sibling = siblingReference;
         const auto trigger = actor->AddComponent<DestroySiblingOnRemoval>(sibling);
         Require(actor->RemoveComponent(trigger) && !sibling && actor->GetComponentCount() == 0 && counts.Components == 0,
             "Direct sibling Destroy during component cleanup cannot leak a pinned slot.");
@@ -232,38 +232,43 @@ namespace
         using namespace libe;
         Counts counts;
         auto scene = MakeShared<Scene>();
-        const auto handle = scene->CreateActor<CountedActor>(counts);
-        auto actor = scene->GetActorReference(handle);
-        const auto componentHandle = actor->AddComponent<MultiComponent>(counts);
-        auto component = actor->GetComponentReference(componentHandle);
-        const auto readOnly = std::as_const(*actor).GetComponentReference(componentHandle);
+        const auto reference = scene->CreateActor<CountedActor>(counts);
+        auto actor = reference;
+        const auto componentReference = actor->AddComponent<MultiComponent>(counts);
+        auto component = componentReference;
+        const auto readOnly = std::as_const(*actor).GetComponentReference(*componentReference);
         WeakPtr<Component> weak = component;
-        Require(component.Get() == actor->FindComponent(componentHandle) && readOnly.Get() == component.Get(),
+        Require(component.Get() == componentReference.Get() && readOnly.Get() == component.Get(),
             "Component references retain the same adjusted native object.");
         actor->ForEachComponent([&](Component& current)
         {
+            auto selected = actor->GetComponentReference(current);
+            Require(selected == component, "Component visitors can retain the existing ownership group.");
+            const Actor other;
+            Require(!other.GetComponentReference(current), "A foreign Actor cannot retain this Component.");
             Require(current.Destroy(), "Direct Object.Destroy notifies the component registry.");
+            Require(!actor->GetComponentReference(current), "An invalidated visitor cannot obtain another live reference.");
             Require(!component && !readOnly && weak.IsExpired() && !weak.Lock() &&
-                !actor->FindComponent(componentHandle) && actor->GetComponentCount() == 0 && counts.Components == 1,
+                !componentReference.Get() && actor->GetComponentCount() == 0 && counts.Components == 1,
                 "Direct component destruction invalidates references while the visitor is pinned.");
         });
-        Require(counts.Components == 0 && counts.Detached && !actor->RemoveComponent(componentHandle),
+        Require(counts.Components == 0 && counts.Detached && !actor->RemoveComponent(componentReference),
             "Removed components detach and die despite retained strong references.");
 
-        const auto childHandle = actor->AddComponent<Tracked>(counts);
-        auto child = actor->GetComponentReference(childHandle);
+        const auto childReference = actor->AddComponent<Tracked>(counts);
+        auto child = childReference;
         {
             auto childCall = child.Borrow();
             scene.Destroy();
             Require(!scene && !actor && !child && counts.ActorsDestroyed == 1 && counts.Components == 1 &&
-                childCall->GetOwner() == nullptr && childCall->GetHandle().IsNull(),
+                childCall->GetOwner() == nullptr,
                 "A borrowed child can finish after both parents die without dangling attachment metadata.");
         }
         Require(counts.Components == 0 && counts.Detached, "Final active child borrow releases the component.");
 
         auto detached = MakeShared<Actor>();
-        const auto detachedChildHandle = detached->AddComponent<Tracked>(counts);
-        auto detachedChild = detached->GetComponentReference(detachedChildHandle);
+        const auto detachedChildReference = detached->AddComponent<Tracked>(counts);
+        auto detachedChild = detachedChildReference;
         detached.Get()->ForEachComponent([&](Component& current)
         {
             detached.Reset();
@@ -274,7 +279,7 @@ namespace
 
         scene = MakeShared<Scene>();
         const auto callbackOwner = scene->CreateActor<CountedActor>(counts);
-        actor = scene->GetActorReference(callbackOwner);
+        actor = callbackOwner;
         (void)actor->AddComponent<Tracked>(counts);
         actor.Get()->ForEachComponent([&](Component&)
         {
@@ -290,32 +295,37 @@ namespace
         Counts counts;
         Actor actor;
         Actor other;
-        Require(actor.GetComponentCount() == 0 && !actor.RemoveComponent(ComponentHandle()), "Empty actor storage.");
-        const auto handle = actor.AddComponent<MultiComponent>(counts);
-        auto* component = actor.FindComponent<MultiComponent>(handle);
-        Require(component != nullptr && component->GetOwner() == &actor && component->GetHandle() == handle,
+        auto caller = actor.AddComponent<CameraComponent>();
+        WeakPtr<CameraComponent> observed = caller;
+        caller.Reset();
+        Require(actor.ContainsComponent(observed.Lock()), "Releasing the creation result leaves Actor ownership intact.");
+        Require(actor.RemoveComponent(observed.Lock()) && observed.IsExpired(), "Removing a weak selection invalidates it.");
+        Require(actor.GetComponentCount() == 0 && !actor.RemoveComponent(SharedPtr<Component>()), "Empty actor storage.");
+        const auto reference = actor.AddComponent<MultiComponent>(counts);
+        auto* component = reference.Get();
+        Require(component != nullptr && component->GetOwner() == &actor && component == reference.Get(),
             "Component ownership and typed lookup.");
-        Require(actor.GetComponent<MultiComponent>() == component && actor.GetComponent<Tracked>() == component &&
-            actor.GetComponent<Component>() == component, "Typed query supports base classes and pointer adjustment.");
+        Require(actor.GetComponent<MultiComponent>().Get() == component && actor.GetComponent<Tracked>().Get() == component &&
+            actor.GetComponent<Component>().Get() == static_cast<Component*>(component), "Typed query supports base classes and pointer adjustment.");
         Require(actor.GetComponent<CameraComponent>() == nullptr, "Unrelated component type is absent.");
         const Actor& readOnly = actor;
-        Require(readOnly.FindComponent<MultiComponent>(handle) == component && readOnly.GetComponent<Tracked>() == component,
+        Require(readOnly.GetComponent<MultiComponent>().Get() == component && readOnly.GetComponent<Tracked>().Get() == component,
             "Const lookup preserves type and pointer adjustment.");
-        const auto otherHandle = other.AddComponent<Tracked>(counts);
-        Require(!other.IsComponentAlive(handle) && !actor.IsComponentAlive(otherHandle), "Cross-actor handle rejection.");
-        Require(actor.RemoveComponent(handle) && counts.Destroyed == 1 && counts.Detached, "Removal destroys virtually and detaches first.");
-        Require(!actor.RemoveComponent(handle), "Repeated removal is harmless.");
+        const auto otherReference = other.AddComponent<Tracked>(counts);
+        Require(!other.ContainsComponent(reference) && !actor.ContainsComponent(otherReference), "Cross-actor reference rejection.");
+        Require(actor.RemoveComponent(reference) && counts.Destroyed == 1 && counts.Detached, "Removal destroys virtually and detaches first.");
+        Require(!actor.RemoveComponent(reference), "Repeated removal is harmless.");
         const auto replacement = actor.AddComponent<Tracked>(counts);
-        Require(replacement != handle && !actor.IsComponentAlive(handle), "Slot reuse preserves stale-handle invalidation.");
-        auto* stable = actor.FindComponent(replacement);
+        Require(replacement != reference && !actor.ContainsComponent(reference), "Slot reuse preserves invalid reference state.");
+        auto* stable = replacement.Get();
         for (int index = 0; index < 256; ++index)
         {
             (void)actor.AddComponent<Tracked>(counts);
         }
 
-        Require(actor.FindComponent(replacement) == stable, "Component addresses survive slot growth.");
+        Require(replacement.Get() == stable, "Component addresses survive slot growth.");
         actor.ClearComponents();
-        Require(actor.GetComponentCount() == 0 && !actor.IsComponentAlive(replacement), "Clear invalidates the registry.");
+        Require(actor.GetComponentCount() == 0 && !actor.ContainsComponent(replacement), "Clear invalidates the registry.");
         bool failed = false;
         try
         {
@@ -328,7 +338,7 @@ namespace
 
         Require(failed && actor.GetComponentCount() == 0, "Failed component construction publishes nothing.");
         const auto afterClear = actor.AddComponent<Tracked>(counts);
-        Require(!actor.IsComponentAlive(handle) && afterClear != replacement, "Clear preserves generation history.");
+        Require(!actor.ContainsComponent(reference) && afterClear != replacement, "References remain invalid after Clear and slot reuse.");
     }
 
     void CheckIterationAndExceptions()
@@ -339,22 +349,22 @@ namespace
         const auto first = actor.AddComponent<Tracked>(counts);
         const auto second = actor.AddComponent<Tracked>(counts);
         const auto third = actor.AddComponent<Tracked>(counts);
-        ComponentHandle spawned;
+        SharedPtr<Component> spawned;
         int visits = 0;
         int nestedVisits = 0;
         actor.ForEachComponent([&](Component& component)
         {
             ++visits;
-            if (component.GetHandle() == first)
+            if (&component == first.Get())
             {
                 Require(actor.RemoveComponent(first) && actor.RemoveComponent(second), "Remove self and a later component.");
-                Require(counts.Destroyed == 0 && !actor.IsComponentAlive(first), "Removal is logical until outer scope exits.");
+                Require(counts.Destroyed == 0 && !actor.ContainsComponent(first), "Removal is logical until outer scope exits.");
                 spawned = actor.AddComponent<Tracked>(counts);
                 const Actor& readOnly = actor;
                 readOnly.ForEachComponent([&](const Component& inner)
                 {
                     ++nestedVisits;
-                    if (inner.GetHandle() == third)
+                    if (&inner == third.Get())
                     {
                         Require(actor.RemoveComponent(third), "Remove through a mutable owner during const visitation.");
                     }
@@ -363,21 +373,21 @@ namespace
                     "Nested visitation does not invalidate the outer borrowed component.");
             }
         });
-        Require(visits == 1 && nestedVisits == 2 && counts.Destroyed == 3 && actor.IsComponentAlive(spawned),
+        Require(visits == 1 && nestedVisits == 2 && counts.Destroyed == 3 && actor.ContainsComponent(spawned),
             "Snapshot excludes later additions and skips removals.");
-        ComponentHandle survivor;
+        SharedPtr<Component> survivor;
         actor.ForEachComponent([&](Component&)
         {
             actor.ClearComponents();
             survivor = actor.AddComponent<Tracked>(counts);
         });
-        Require(actor.GetComponentCount() == 1 && actor.IsComponentAlive(survivor), "Addition after Clear survives its entry population.");
+        Require(actor.GetComponentCount() == 1 && actor.ContainsComponent(survivor), "Addition after Clear survives its entry population.");
         bool failed = false;
         try
         {
             actor.ForEachComponent([&](Component& component)
             {
-                Require(actor.RemoveComponent(component.GetHandle()), "Remove before throwing.");
+                Require(component.Destroy(), "Remove before throwing.");
                 throw std::runtime_error("Visitor failure.");
             });
         }
@@ -392,7 +402,7 @@ namespace
         actor.ForEachComponent([&](Component& component)
         {
             ++afterFailure;
-            Require(component.GetHandle() == next, "Registry remains usable after visitor failure.");
+            Require(&component == next.Get(), "Registry remains usable after visitor failure.");
         });
         Require(afterFailure == 1, "Visit after exception.");
         const auto hole = actor.AddComponent<Tracked>(counts);
@@ -402,7 +412,7 @@ namespace
         actor.ForEachComponent([&](Component& component)
         {
             ++growthVisits;
-            if (component.GetHandle() == next)
+            if (&component == next.Get())
             {
                 for (int index = 0; index < 256; ++index)
                 {
@@ -413,7 +423,7 @@ namespace
             }
             else
             {
-                Require(component.GetHandle() == tail, "Snapshot excludes reused slots and appended components.");
+                Require(&component == tail.Get(), "Snapshot excludes reused slots and appended components.");
             }
         });
         Require(growthVisits == 2 && actor.GetComponentCount() == 258, "Snapshot is stable across storage growth.");
@@ -426,7 +436,7 @@ namespace
             {
                 actor.ForEachComponent([&](Component& inner)
                 {
-                    Require(actor.RemoveComponent(inner.GetHandle()), "Nested removal before exception.");
+                    Require(inner.Destroy(), "Nested removal before exception.");
                     throw std::runtime_error("Nested component failure.");
                 });
             }
@@ -447,15 +457,15 @@ namespace
         Counts counts;
         bool requested = false;
         Scene scene;
-        const auto ownerHandle = scene.CreateActor<CountedActor>(counts);
-        auto* owner = scene.FindActor(ownerHandle);
+        const auto ownerReference = scene.CreateActor<CountedActor>(counts);
+        auto* owner = ownerReference.Get();
         const auto first = owner->AddComponent<Tracked>(counts);
         (void)owner->AddComponent<Tracked>(counts);
         owner->ForEachComponent([&](Component& component)
         {
-            Require(component.GetHandle() == first, "Only the first callback runs before deleting the owner.");
-            Require(scene.DestroyActor(ownerHandle), "Delete Actor from its component callback.");
-            Require(!scene.IsAlive(ownerHandle) && !owner->IsComponentAlive(first) && owner->GetComponentCount() == 0,
+            Require(&component == first.Get(), "Only the first callback runs before deleting the owner.");
+            Require(scene.DestroyActor(ownerReference), "Delete Actor from its component callback.");
+            Require(!scene.ContainsActor(ownerReference) && !owner->ContainsComponent(first) && owner->GetComponentCount() == 0,
                 "Owner deletion logically hides all components immediately.");
             Require(counts.Components == 2 && counts.ActorsDestroyed == 0 && static_cast<Tracked&>(component).Value == 42,
                 "Scene borrowing protects both Actor and Component until callback exit.");
@@ -463,7 +473,7 @@ namespace
         Require(counts.Components == 0 && counts.ActorsDestroyed == 1 && counts.ComponentsGoneBeforeActor && counts.Detached,
             "Scene-owned components die before the derived Actor destructor.");
         const auto secondOwner = scene.CreateActor<CountedActor>(counts);
-        (void)scene.FindActor(secondOwner)->AddComponent<Tracked>(counts);
+        (void)secondOwner.Get()->AddComponent<Tracked>(counts);
         scene.ForEachActor([&](Actor& actor)
         {
             actor.ForEachComponent([&](Component&)
@@ -477,28 +487,28 @@ namespace
         bool rejected = false;
         try
         {
-            (void)scene.FindActor(constructorOwner)->AddComponent<DeleteOwnerInConstructor>(scene, constructorOwner);
+            (void)constructorOwner.Get()->AddComponent<DeleteOwnerInConstructor>(scene, constructorOwner);
         }
         catch (const std::logic_error&)
         {
             rejected = true;
         }
 
-        Require(rejected && !scene.IsAlive(constructorOwner) && counts.ActorsDestroyed == 3,
+        Require(rejected && !scene.ContainsActor(constructorOwner) && counts.ActorsDestroyed == 3,
             "Component construction cannot publish into a deleted owner or use freed Actor memory.");
         const auto cleanupOwner = scene.CreateActor<CountedActor>(counts);
-        auto* cleanup = scene.FindActor(cleanupOwner);
+        auto* cleanup = cleanupOwner.Get();
         (void)cleanup->AddComponent<Tracked>(counts);
         const auto remover = cleanup->AddComponent<DeleteOwnerOnRemoval>(scene, cleanupOwner, requested);
         Require(cleanup->RemoveComponent(remover), "Remove a component whose destructor requests Actor deletion.");
-        Require(requested && !scene.IsAlive(cleanupOwner) && counts.Components == 0 && counts.ActorsDestroyed == 4,
+        Require(requested && !scene.ContainsActor(cleanupOwner) && counts.Components == 0 && counts.ActorsDestroyed == 4,
             "Owner deletion requested during component cleanup waits for cleanup to finish.");
         const auto throwingOwner = scene.CreateActor<CountedActor>(counts);
-        (void)scene.FindActor(throwingOwner)->AddComponent<Tracked>(counts);
+        (void)throwingOwner.Get()->AddComponent<Tracked>(counts);
         bool visitorFailed = false;
         try
         {
-            scene.FindActor(throwingOwner)->ForEachComponent([&](Component&)
+            throwingOwner.Get()->ForEachComponent([&](Component&)
             {
                 Require(scene.DestroyActor(throwingOwner), "Queue owner removal before throwing.");
                 throw std::runtime_error("Component callback failure after owner deletion.");
@@ -509,7 +519,7 @@ namespace
             visitorFailed = true;
         }
 
-        Require(visitorFailed && !scene.IsAlive(throwingOwner) && counts.Components == 0 && counts.ActorsDestroyed == 5,
+        Require(visitorFailed && !scene.ContainsActor(throwingOwner) && counts.Components == 0 && counts.ActorsDestroyed == 5,
             "Exception unwinding releases the owner borrow after component cleanup.");
     }
 
@@ -522,7 +532,7 @@ namespace
         const auto other = actor.AddComponent<Tracked>(counts);
         const auto reentrant = actor.AddComponent<ReentrantCleanup>(actor, other, counts, result);
         Require(actor.RemoveComponent(reentrant), "Remove cleanup probe.");
-        Require(result.AddRejected && result.VisitRejected && result.RemoveRejected && actor.IsComponentAlive(other),
+        Require(result.AddRejected && result.VisitRejected && result.RemoveRejected && actor.ContainsComponent(other),
             "Component destructors cannot reenter their component storage.");
         alignas(Actor) std::array<std::byte, sizeof(Actor)> storage;
         auto* reused = std::construct_at(reinterpret_cast<Actor*>(storage.data()));
@@ -530,7 +540,7 @@ namespace
         std::destroy_at(reused);
         reused = std::construct_at(reinterpret_cast<Actor*>(storage.data()));
         const auto fresh = reused->AddComponent<Tracked>(counts);
-        Require(!reused->IsComponentAlive(stale) && fresh != stale, "Actor address reuse cannot revive component identity.");
+        Require(!reused->ContainsComponent(stale) && fresh != stale, "Actor address reuse cannot revive component identity.");
         std::destroy_at(reused);
         const Actor empty;
         empty.ForEachComponent([](const Component&)
@@ -554,8 +564,8 @@ namespace
         {
             .VerticalFovRadians = 0.8f,
         };
-        const auto handle = owner.AddComponent<CameraComponent>(optics);
-        auto* camera = owner.FindComponent<CameraComponent>(handle);
+        const auto reference = owner.AddComponent<CameraComponent>(optics);
+        auto* camera = reference.Get();
         const Type* type = Component::StaticType();
         Require(type->GetBaseType() == Object::StaticType(), "Component reflection identifies its Object base.");
         Require(camera->GetType() == CameraComponent::StaticType() &&
@@ -588,7 +598,7 @@ namespace
         bool removedCameraRejected = false;
         owner.ForEachComponent([&](Component& component)
         {
-            Require(owner.RemoveComponent(component.GetHandle()), "Remove selected camera during its callback.");
+            Require(component.Destroy(), "Remove selected camera during its callback.");
             try
             {
                 (void)camera->CreateRenderView(viewport);
@@ -598,7 +608,7 @@ namespace
                 removedCameraRejected = true;
             }
         });
-        Require(removedCameraRejected && owner.FindComponent(handle) == nullptr,
+        Require(removedCameraRejected && reference.Get() == nullptr,
             "Logically removed camera rejects view creation before physical destruction.");
         Require(view.GetPosition() == pose.Position, "RenderView survives camera component destruction as owned values.");
         CameraComponent detached;
@@ -620,8 +630,9 @@ int main()
 {
     static_assert(std::is_base_of_v<libe::Object, libe::Component>);
     static_assert(!std::is_copy_constructible_v<libe::Component> && !std::is_move_constructible_v<libe::Component>);
-    static_assert(sizeof(libe::ComponentHandle) == 16 && libe::ComponentHandle().IsNull());
-    static_assert(std::is_same_v<decltype(std::declval<const libe::Actor&>().GetComponent<Tracked>()), const Tracked*>);
+    static_assert(std::is_same_v<decltype(std::declval<const libe::Actor&>().GetComponent<Tracked>()), libe::SharedPtr<const Tracked>>);
+    static_assert(std::is_same_v<decltype(std::declval<libe::Actor&>().AddComponent<MultiComponent>(
+        std::declval<Counts&>())), libe::SharedPtr<MultiComponent>>);
     try
     {
         CheckSharedCleanup();

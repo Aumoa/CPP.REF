@@ -352,6 +352,31 @@ namespace
         Require(base.GetStrongCount() == 4, "Invalid strong handles retain their control block until released.");
     }
 
+    void CheckDynamicCastsAndIdentity()
+    {
+        int destroyed = 0;
+        auto derived = libe::MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Value> base = derived;
+        auto cast = base.DynamicCast<Derived>();
+        auto readOnly = base.DynamicCast<const Derived>();
+        Require(cast.Get() == derived.Get() && readOnly.Get() == derived.Get() &&
+            base == derived && cast == readOnly && derived.GetStrongCount() == 4,
+            "RTTI casts preserve multiple/virtual-base adjustment and shared identity.");
+        Require(!base.DynamicCast<SelfWeak>() && derived.GetStrongCount() == 4,
+            "Failed casts do not retain the control block.");
+        libe::SharedPtr<Value> empty;
+        Require(!empty.DynamicCast<Derived>() && empty == libe::SharedPtr<Value>(), "Empty conversion and identity.");
+
+        libe::WeakPtr<Value> weak = base;
+        derived.Destroy();
+        Require(destroyed == 1 && !base.DynamicCast<Derived>() && !readOnly.DynamicCast<const Derived>() &&
+            weak.IsExpired() && !weak.Lock() && base == derived && base != empty && base == nullptr,
+            "Invalid references retain identity but cannot inspect freed RTTI or resurrect objects.");
+        auto replacement = libe::MakeShared<Derived>(destroyed);
+        Require(replacement != derived && !derived && replacement.GetStrongCount() == 1,
+            "New ownership groups never compare equal to retained invalid references.");
+    }
+
     void CheckBorrows()
     {
         int destroyed = 0;
@@ -497,6 +522,7 @@ int main(int argc, char** argv)
         CheckSharedRefs();
         CheckSharedRefInvalidationAndCalls();
         CheckForcedDestructionAndConversion();
+        CheckDynamicCastsAndIdentity();
         CheckBorrows();
         CheckReentrantBorrowAssignment();
         CheckConstructionAndCleanup();
