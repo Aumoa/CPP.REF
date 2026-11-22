@@ -48,6 +48,9 @@ namespace libe
             other.m_pointer = nullptr;
         }
 
+        template<class Other> requires std::convertible_to<Other*, T*>
+        SharedPtr(const SharedRef<Other>& other) noexcept;
+
         SharedPtr& operator=(SharedPtr other) noexcept
         {
             Swap(other);
@@ -102,6 +105,9 @@ namespace libe
         {
             return m_referencer != nullptr ? m_referencer->GetStrongCount() : 0;
         }
+
+        // Include SharedRef.h when using the nonempty owning view.
+        SharedRef<T> AsRef() const;
 
         ObjectBorrow<T> Borrow() const
         {

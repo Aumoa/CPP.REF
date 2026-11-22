@@ -1,3 +1,4 @@
+#include "SharedRef.h"
 #include "WeakPtr.h"
 #include <cstdlib>
 #include <exception>
@@ -41,7 +42,7 @@ namespace
         {
         }
 
-        ~Value() noexcept override
+        virtual ~Value() noexcept override
         {
             ++m_destroyed;
         }
@@ -64,6 +65,13 @@ namespace
             owner.Reset();
             Require(destroyed == 0, "Last strong release must preserve an active call.");
             Require(Read() == 42, "Call must remain usable after last release.");
+        }
+
+        void ReplaceRefInCall(libe::SharedRef<Value>& owner, libe::SharedRef<Value> replacement, int& destroyed)
+        {
+            owner = replacement;
+            Require(destroyed == 0, "Replacing the last SharedRef must preserve an active call.");
+            Require(Read() == 42, "A reference call remains usable after replacing its owner.");
         }
 
         void DestroyAndThrow()
@@ -100,7 +108,7 @@ namespace
         {
         }
 
-        ~SelfWeak() noexcept override
+        virtual ~SelfWeak() noexcept override
         {
             Require(Weak.IsExpired(), "Destruction must invalidate before derived cleanup.");
             Require(!Weak.Lock(), "A destructor must not resurrect its object.");
@@ -176,6 +184,137 @@ namespace
         {
             empty->Read();
         });
+    }
+
+    void CheckSharedRefs()
+    {
+        using Ref = libe::SharedRef<Value>;
+        static_assert(!std::is_default_constructible_v<Ref>);
+        static_assert(!std::is_constructible_v<Ref, std::nullptr_t>);
+        static_assert(!std::is_constructible_v<Ref, Value*>);
+        static_assert(!std::is_constructible_v<Ref, libe::SharedPtr<Value>>);
+        static_assert(!std::is_assignable_v<Ref&, std::nullptr_t>);
+        static_assert(!std::is_assignable_v<Ref&, libe::SharedPtr<Value>>);
+        static_assert(std::is_nothrow_move_constructible_v<Ref>);
+        static_assert(std::is_convertible_v<Ref, libe::SharedPtr<Value>>);
+        static_assert(std::is_convertible_v<libe::SharedRef<Derived>, Ref>);
+        static_assert(!std::is_convertible_v<Ref, libe::SharedRef<Derived>>);
+        static_assert(!std::is_convertible_v<libe::SharedRef<const Value>, Ref>);
+        static_assert(sizeof(Ref) == sizeof(libe::SharedPtr<Value>));
+
+        int destroyed = 0;
+        libe::WeakPtr<Value> weak;
+        {
+            auto pointer = libe::MakeShared<Value>(destroyed);
+            auto reference = pointer.AsRef();
+            Require(reference.GetStrongCount() == 2 && reference.Get() == pointer.Get(), "AsRef shares existing ownership.");
+            auto copy = reference;
+            auto moved = std::move(reference);
+            Require(reference && moved && reference.GetStrongCount() == 4, "Moving SharedRef preserves its source.");
+            libe::SharedRef<const Value> readOnly = moved;
+            libe::SharedPtr<Value> nullable = moved;
+            Require(nullable.Get() == moved.Get() && moved.GetStrongCount() == 6, "SharedRef converts implicitly to SharedPtr.");
+            nullable.Reset();
+            pointer.Reset();
+            copy = copy;
+            copy = std::move(copy);
+            Require(copy.GetStrongCount() == 4 && readOnly->Read() == 42, "Self-assignment preserves all reference owners.");
+            weak = moved;
+            Require(moved->GetReferencer()->GetWeakCount() == 1 && weak.Lock().Get() == moved.Get(),
+                "WeakPtr accepts SharedRef without adding permanent strong ownership.");
+            Require((*moved).Read() == 42, "Reference dereference exposes a borrowed view.");
+        }
+        Require(destroyed == 1 && weak.IsExpired(), "Last SharedRef release destroys once.");
+
+        libe::SharedPtr<Value> empty;
+        RequireInvalidAccess([&]()
+        {
+            (void)empty.AsRef();
+        });
+        Require(empty.GetStrongCount() == 0, "Failed AsRef must not acquire ownership.");
+
+        int firstDestroyed = 0;
+        int secondDestroyed = 0;
+        {
+            auto first = libe::MakeShared<Value>(firstDestroyed).AsRef();
+            auto second = libe::MakeShared<Value>(secondDestroyed).AsRef();
+            auto* firstObject = first.Get();
+            auto* secondObject = second.Get();
+            first.Swap(second);
+            Require(first.Get() == secondObject && second.Get() == firstObject, "Swap never empties a reference.");
+            first = second;
+            Require(secondDestroyed == 1 && first.GetStrongCount() == 2, "Assignment releases the previous object.");
+        }
+        Require(firstDestroyed == 1 && secondDestroyed == 1, "Reassigned references release exactly once.");
+    }
+
+    void CheckSharedRefInvalidationAndCalls()
+    {
+        int destroyed = 0;
+        auto derived = libe::MakeShared<Derived>(destroyed).AsRef();
+        libe::SharedRef<Value> base = derived;
+        libe::SharedRef<const Value> readOnly = std::move(base);
+        libe::SharedPtr<Value> nullable = derived;
+        libe::WeakPtr<const Value> weak = derived;
+        Require(base && readOnly.Get() == static_cast<Value*>(derived.Get()), "Reference conversion adjusts virtual bases and preserves source.");
+        {
+            auto borrow = base.Borrow();
+            Require(libe::Object::Destroy(derived) && !derived.Destroy(), "SharedRef supports explicit and repeated destruction.");
+            Require(!base && !readOnly && weak.IsExpired() && destroyed == 0, "Destroy invalidates reference views while a borrow pins lifetime.");
+            RequireInvalidAccess([&]()
+            {
+                (void)nullable.AsRef();
+            });
+            Require(nullable.GetStrongCount() == 4, "Failed AsRef of an invalidated pointer does not retain.");
+            RequireInvalidAccess([&]()
+            {
+                (void)base->Read();
+            });
+            RequireInvalidAccess([&]()
+            {
+                (void)*base;
+            });
+            RequireInvalidAccess([&]()
+            {
+                (void)base.Borrow();
+            });
+            Require(borrow->Read() == 42, "Existing reference borrows finish after logical destruction.");
+        }
+        Require(destroyed == 1 && base.Get() == nullptr, "Final borrow releases physical lifetime.");
+        auto invalidCopy = derived;
+        libe::SharedRef<Value> invalidBase = std::move(derived);
+        libe::SharedPtr<const Value> invalidPointer = derived;
+        libe::WeakPtr<Value> invalidWeak = derived;
+        Require(!invalidCopy && !invalidBase && !invalidPointer && !invalidWeak.Lock(),
+            "Copies and base conversions of destroyed references never inspect freed virtual-base data.");
+
+        int selfDestroyed = 0;
+        bool continued = false;
+        auto self = libe::MakeShared<Value>(selfDestroyed).AsRef();
+        self->DestroyInCall(continued, selfDestroyed);
+        Require(continued && selfDestroyed == 1 && !self, "SharedRef arrow pins a self-destroying call.");
+
+        int replacedDestroyed = 0;
+        int replacementDestroyed = 0;
+        {
+            auto owner = libe::MakeShared<Value>(replacedDestroyed).AsRef();
+            auto replacement = libe::MakeShared<Value>(replacementDestroyed).AsRef();
+            owner->ReplaceRefInCall(owner, replacement, replacedDestroyed);
+            Require(replacedDestroyed == 1 && owner.Get() == replacement.Get(), "Reference arrow survives replacing its own last owner.");
+        }
+        Require(replacementDestroyed == 1, "Replacement ownership releases once.");
+
+        int throwingDestroyed = 0;
+        auto throwing = libe::MakeShared<Value>(throwingDestroyed).AsRef();
+        try
+        {
+            throwing->DestroyAndThrow();
+            throw std::runtime_error("Expected a user exception.");
+        }
+        catch (const std::logic_error&)
+        {
+        }
+        Require(throwingDestroyed == 1 && !throwing, "Reference arrow releases its borrow on exception unwinding.");
     }
 
     void CheckForcedDestructionAndConversion()
@@ -318,6 +457,7 @@ int main(int argc, char** argv)
         int destroyed = 0;
         auto object = libe::MakeShared<Value>(destroyed);
         libe::WeakPtr<Value> weak = object;
+        auto reference = object.AsRef();
         const std::string_view mode(argv[1]);
         std::thread worker([&]()
         {
@@ -334,6 +474,14 @@ int main(int argc, char** argv)
             {
                 (void)weak.Lock();
             }
+            else if (mode == "--foreign-ref-access")
+            {
+                (void)reference.IsValid();
+            }
+            else if (mode == "--foreign-ref-copy")
+            {
+                auto copy = reference;
+            }
             else
             {
                 (void)object.IsValid();
@@ -346,6 +494,8 @@ int main(int argc, char** argv)
     try
     {
         CheckOwnership();
+        CheckSharedRefs();
+        CheckSharedRefInvalidationAndCalls();
         CheckForcedDestructionAndConversion();
         CheckBorrows();
         CheckReentrantBorrowAssignment();

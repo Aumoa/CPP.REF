@@ -1,6 +1,6 @@
 #pragma once
 
-#include "SharedPtr.h"
+#include "SharedRef.h"
 
 namespace libe
 {
@@ -19,6 +19,12 @@ namespace libe
             , m_pointer(other.Get())
         {
             Retain();
+        }
+
+        template<class Other> requires std::convertible_to<Other*, T*>
+        WeakPtr(const SharedRef<Other>& other) noexcept
+            : WeakPtr(other.m_pointer)
+        {
         }
 
         WeakPtr(const WeakPtr& other) noexcept

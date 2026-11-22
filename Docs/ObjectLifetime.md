@@ -25,6 +25,29 @@ SharedPtr copies retain a strong reference; moves transfer it. Reset/destruction
 
 Converting handles support public pointer-convertible base/const views, including multiple and virtual inheritance. The handles retain both the shared control block and an adjusted typed pointer. Conversion checks liveness before adjusting virtual bases, and no checked access relies on the cached pointer alone. Raw-pointer adoption, independent ownership groups and aliasing constructors are deliberately absent.
 
+## Nonempty strong references
+
+Include `"SharedRef.h"` to use `SharedRef<T>` and `SharedPtr<T>::AsRef()`. SharedRef is a nonempty owning handle over the same SharedPtr/control block, with no additional allocation, counter or ownership group. MakeShared remains the only object factory.
+
+```cpp
+#include "SharedRef.h"
+#include "WeakPtr.h"
+
+auto pointer = libe::MakeShared<MyObject>(arguments);
+auto reference = pointer.AsRef();
+libe::SharedRef<const MyObject> readOnly = reference;
+libe::SharedPtr<MyObject> nullable = reference;
+libe::WeakPtr<MyObject> weak = reference;
+```
+
+AsRef checks that its source is currently alive, throws std::runtime_error for empty/destroyed sources, and leaves the source unchanged on success or failure. It acquires one strong reference on success. There is no direct SharedPtr-to-SharedRef constructor, default/null/raw-pointer construction, null assignment or Reset. Use lexical lifetime, assignment from another reference or an explicit optional when a reference may be absent. Public pointer-convertible base/const views are supported, including multiple and virtual inheritance; downcasts and const removal are not implicit.
+
+Copies and moves of SharedRef both retain one strong reference and leave the source bound; moving is intentionally copy-like and noexcept. Assignment acquires its incoming ownership before releasing the previous object; self-copy/self-move and Swap preserve nonempty ownership. Implicit conversion to SharedPtr and construction of WeakPtr reuse the same control block. Moving a SharedRef into either handle does not empty the reference.
+
+Nonempty ownership does not guarantee perpetual liveness: Object::Destroy(reference), reference.Destroy() and destruction through another view still invalidate it immediately. IsValid/operator bool then return false and Get returns nullptr; dereference, arrow and new Borrow calls reject access just like SharedPtr. Existing borrows finish normally. Existing invalid references can be copied, moved, assigned and converted without inspecting freed virtual-base data; AsRef cannot create a new reference from an invalid SharedPtr. This distinction preserves normal invalidation behavior rather than interpreting SharedRef as an immortal or unchecked raw reference.
+
+SharedRef uses SharedPtr's full-expression arrow pin and explicit Borrow, including self-destruction, owner reassignment during a call and exception unwinding. It has the same owner-thread precondition and Debug diagnostics. These native types do not yet enable Object-valued binding parameters/results; that boundary support remains a separate change.
+
 ## Calls, invalidation and reentrancy
 
 SharedPtr::operator-> returns a move-only ObjectBorrow proxy. C++ keeps that proxy until the full expression ends, so a method call remains physically valid if it destroys itself or resets the calling SharedPtr. Logical invalidation is immediate: other SharedPtr access fails and WeakPtr::Lock returns empty even while the active call is completing. Checked arrow, dereference and Borrow on an empty/destroyed handle throw std::runtime_error.
@@ -61,7 +84,7 @@ The ObjectBinding bridge now uses this foundation for generated parameterless C#
 
 ## Validation
 
-`dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~ObjectLifetimeTests` builds and runs CoreObject/Tests/ObjectLifetimeTests.cpp through BuildTool in Debug and Release. It exercises reference counts, copy/move/self-assignment, last release, forced/repeated Destroy, stale access, weak expiration, const/multiple/virtual-base conversion before and after destruction, self-weak cleanup, failed construction, nested/moved borrows, self-destruction, release of the calling handle, exception unwinding and Debug owner-thread violations in isolated child processes. Release still runs every lifetime/invalid-access check; it does not intentionally violate the thread-affinity precondition. Tests, binaries and fixtures stay beneath Artifacts.
+`dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~ObjectLifetimeTests` builds and runs CoreObject/Tests/ObjectLifetimeTests.cpp through BuildTool in Debug and Release. It exercises SharedRef construction restrictions, checked AsRef, source-preserving moves, SharedPtr/WeakPtr/base/const conversions, swap/reassignment, invalidation and call pins, as well as reference counts, copy/move/self-assignment, last release, forced/repeated Destroy, stale access, weak expiration, const/multiple/virtual-base conversion before and after destruction, self-weak cleanup, failed construction, nested/moved borrows, self-destruction, release of the calling handle, exception unwinding and Debug owner-thread violations in isolated child processes. Release still runs every lifetime/invalid-access check; it does not intentionally violate the thread-affinity precondition. Tests, binaries and fixtures stay beneath Artifacts.
 
 The native lifetime probe also passes GCC 14 AddressSanitizer, UndefinedBehaviorSanitizer and leak detection on WSL Linux, with the control block, object implementation and test translation units instrumented. This complements the production MSVC/Clang Debug/Release builds.
 

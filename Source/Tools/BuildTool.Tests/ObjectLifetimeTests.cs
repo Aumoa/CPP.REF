@@ -39,6 +39,7 @@ public sealed class ObjectLifetimeTests
         foreach (var mode in new[]
         {
             "--foreign-access", "--foreign-release", "--foreign-lock",
+            "--foreign-ref-access", "--foreign-ref-copy",
         })
         {
             var start = new ProcessStartInfo(binary)

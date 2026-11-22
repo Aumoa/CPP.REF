@@ -7,6 +7,7 @@ namespace libe
 {
     class ObjectReferencer;
     template<class T> class SharedPtr;
+    template<class T> class SharedRef;
     template<class T> class ObjectBorrow;
 
     // Native root of all engine-managed classes. This bootstrap type is maintained
@@ -27,6 +28,9 @@ namespace libe
 
         template<class T>
         static bool Destroy(const SharedPtr<T>& object) noexcept;
+
+        template<class T>
+        static bool Destroy(const SharedRef<T>& object) noexcept;
 
         static const Type* StaticType() noexcept;
         virtual const Type* GetType() const noexcept;
