@@ -29,6 +29,7 @@ namespace libe
     private:
         friend class Object;
         template<class T> friend class SharedPtr;
+        template<class T> friend class SharedRef;
         template<class T> friend class WeakPtr;
         template<class T> friend class ObjectBorrow;
         template<class T, class... Arguments>

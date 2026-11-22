@@ -192,7 +192,10 @@ namespace
         static_assert(!std::is_default_constructible_v<Ref>);
         static_assert(!std::is_constructible_v<Ref, std::nullptr_t>);
         static_assert(!std::is_constructible_v<Ref, Value*>);
-        static_assert(!std::is_constructible_v<Ref, libe::SharedPtr<Value>>);
+        static_assert(std::is_constructible_v<Ref, libe::SharedPtr<Value>>);
+        static_assert(!std::is_convertible_v<libe::SharedPtr<Value>, Ref>);
+        static_assert(!std::is_convertible_v<Ref, bool>);
+        static_assert(!std::is_convertible_v<libe::SharedPtr<Value>, bool>);
         static_assert(!std::is_assignable_v<Ref&, std::nullptr_t>);
         static_assert(!std::is_assignable_v<Ref&, libe::SharedPtr<Value>>);
         static_assert(std::is_nothrow_move_constructible_v<Ref>);
@@ -352,29 +355,152 @@ namespace
         Require(base.GetStrongCount() == 4, "Invalid strong handles retain their control block until released.");
     }
 
-    void CheckDynamicCastsAndIdentity()
+    void CheckCastsAndIdentity()
     {
         int destroyed = 0;
         auto derived = libe::MakeShared<Derived>(destroyed);
         libe::SharedPtr<Value> base = derived;
-        auto cast = base.DynamicCast<Derived>();
-        auto readOnly = base.DynamicCast<const Derived>();
+        auto cast = libe::dynamic_pointer_cast<Derived>(base);
+        auto readOnly = libe::dynamic_pointer_cast<const Derived>(base);
         Require(cast.Get() == derived.Get() && readOnly.Get() == derived.Get() &&
             base == derived && cast == readOnly && derived.GetStrongCount() == 4,
             "RTTI casts preserve multiple/virtual-base adjustment and shared identity.");
-        Require(!base.DynamicCast<SelfWeak>() && derived.GetStrongCount() == 4,
+        Require(!libe::dynamic_pointer_cast<SelfWeak>(base) && derived.GetStrongCount() == 4,
             "Failed casts do not retain the control block.");
         libe::SharedPtr<Value> empty;
-        Require(!empty.DynamicCast<Derived>() && empty == libe::SharedPtr<Value>(), "Empty conversion and identity.");
+        Require(!libe::dynamic_pointer_cast<Derived>(empty) && empty == libe::SharedPtr<Value>(), "Empty conversion and identity.");
 
         libe::WeakPtr<Value> weak = base;
         derived.Destroy();
-        Require(destroyed == 1 && !base.DynamicCast<Derived>() && !readOnly.DynamicCast<const Derived>() &&
+        Require(destroyed == 1 && !libe::dynamic_pointer_cast<Derived>(base) && !libe::dynamic_pointer_cast<const Derived>(readOnly) &&
             weak.IsExpired() && !weak.Lock() && base == derived && base != empty && base == nullptr,
             "Invalid references retain identity but cannot inspect freed RTTI or resurrect objects.");
         auto replacement = libe::MakeShared<Derived>(destroyed);
         Require(replacement != derived && !derived && replacement.GetStrongCount() == 1,
             "New ownership groups never compare equal to retained invalid references.");
+    }
+
+    class EarlyReference final : public Value
+    {
+    public:
+        EarlyReference(int& destroyed, bool& rejected)
+            : Value(destroyed)
+        {
+            try
+            {
+                (void)AsRef();
+            }
+            catch (const std::logic_error&)
+            {
+                rejected = true;
+            }
+        }
+    };
+
+    void CheckObjectReferencesAndConversions()
+    {
+        using namespace libe;
+        static_assert(std::is_same_v<decltype(std::declval<Derived&>().AsRef()), SharedRef<Derived>>);
+        static_assert(std::is_same_v<decltype(std::declval<const Derived&>().AsRef()), SharedRef<const Derived>>);
+        static_assert(std::is_same_v<decltype(std::declval<Object&>().AsRef()), SharedRef<Object>>);
+        static_assert(std::is_constructible_v<SharedPtr<Value>, WeakPtr<Derived>>);
+        static_assert(!std::is_convertible_v<WeakPtr<Derived>, SharedPtr<Value>>);
+        static_assert(std::is_convertible_v<SharedRef<Derived>, SharedPtr<const Value>>);
+        static_assert(!std::is_convertible_v<SharedRef<const Derived>, SharedPtr<Value>>);
+
+        int destroyed = 0;
+        auto pointer = MakeShared<Derived>(destroyed);
+        auto reference = pointer->AsRef();
+        Require(reference == pointer && reference.GetStrongCount() == 2, "Object.AsRef reuses its existing ownership group.");
+        {
+            auto readOnly = std::as_const(*pointer).AsRef();
+            auto nullable = reference.AsPtr();
+            SharedPtr<const Value> implicit = reference;
+            auto explicitRef = static_cast<SharedRef<Value>>(pointer);
+            Require(readOnly == pointer && nullable == pointer && implicit == reference && explicitRef == reference &&
+                pointer.GetStrongCount() == 6, "Const/base, explicit nonempty and implicit nullable conversions retain once.");
+            WeakPtr<Derived> weak = reference;
+            SharedPtr<Value> promoted(weak);
+            Require(promoted == pointer && pointer.GetStrongCount() == 7, "Explicit weak promotion preserves adjusted ownership.");
+        }
+        Require(pointer.GetStrongCount() == 2, "Temporary conversion owners release exactly once.");
+        {
+            auto call = pointer.Borrow();
+            pointer.Destroy();
+            RequireInvalidAccess([&]()
+            {
+                (void)call->AsRef();
+            });
+            auto invalid = reference.AsPtr();
+            Require(!invalid && invalid == reference && reference.GetStrongCount() == 3,
+                "AsPtr preserves an invalid reference's group without resurrecting it.");
+        }
+        Require(destroyed == 1, "Object self references do not prevent explicit destruction.");
+        WeakPtr<Value> expired = reference;
+        try
+        {
+            SharedPtr<Value> rejected(expired);
+            throw std::runtime_error("Expected expired weak promotion to fail.");
+        }
+        catch (const std::bad_weak_ptr&)
+        {
+        }
+        int legacyDestroyed = 0;
+        Value legacy(legacyDestroyed);
+        try
+        {
+            (void)legacy.AsRef();
+            throw std::runtime_error("Expected unmanaged self-reference to fail.");
+        }
+        catch (const std::logic_error&)
+        {
+        }
+        bool earlyRejected = false;
+        auto early = MakeShared<EarlyReference>(legacyDestroyed, earlyRejected);
+        Require(earlyRejected && early->AsRef() == early, "Self retention is available after, not during, construction.");
+    }
+
+    void CheckPointerCastOwnership()
+    {
+        using namespace libe;
+        using std::static_pointer_cast;
+        using std::dynamic_pointer_cast;
+
+        int destroyed = 0;
+        auto derived = MakeShared<Derived>(destroyed);
+        auto base = static_pointer_cast<Value>(derived);
+        auto reference = derived->AsRef();
+        auto baseReference = static_pointer_cast<Value>(reference);
+        auto adjusted = dynamic_pointer_cast<Derived>(baseReference);
+        Require(base == derived && baseReference == reference && reference == derived && adjusted.Get() == derived.Get() &&
+            derived.GetStrongCount() == 5, "ADL casts preserve Ref/Ptr groups and virtual/multiple-base adjustment.");
+        auto moved = dynamic_pointer_cast<Derived>(std::move(base));
+        Require(base.GetStrongCount() == 0 && moved == derived && derived.GetStrongCount() == 5,
+            "Successful rvalue pointer casts transfer ownership without another retain.");
+        auto mismatch = dynamic_pointer_cast<SelfWeak>(std::move(moved));
+        Require(!mismatch && moved == derived && derived.GetStrongCount() == 5,
+            "Failed rvalue dynamic casts leave the source unchanged.");
+        auto movedUp = static_pointer_cast<Value>(std::move(moved));
+        Require(moved.GetStrongCount() == 0 && movedUp == derived && derived.GetStrongCount() == 5,
+            "Rvalue static casts transfer their source ownership.");
+        auto referenceCopy = static_pointer_cast<const Value>(std::move(baseReference));
+        Require(baseReference && referenceCopy == reference && derived.GetStrongCount() == 6,
+            "Casting a Ref keeps its source nonempty, including rvalues.");
+        derived.Destroy();
+        auto invalidUp = static_pointer_cast<const Value>(reference);
+        auto invalidMove = static_pointer_cast<const Value>(std::move(movedUp));
+        Require(destroyed == 1 && !invalidUp && !invalidMove && invalidMove == derived &&
+            movedUp.GetStrongCount() == 0 && !dynamic_pointer_cast<Derived>(reference) &&
+            !dynamic_pointer_cast<const Derived>(invalidMove), "Invalid casts never inspect freed virtual-base RTTI or resurrect objects.");
+
+        int simpleDestroyed = 0;
+        auto simple = MakeShared<BorrowHolder>(simpleDestroyed);
+        SharedPtr<Value> simpleBase = simple;
+        Require(static_pointer_cast<BorrowHolder>(simpleBase) == simple,
+            "Explicit static downcasts are available when the language permits them.");
+        auto standard = std::make_shared<int>(42);
+        Require(*static_pointer_cast<const int>(standard) == 42,
+            "The same unqualified cast spelling continues to select std overloads for std pointers.");
     }
 
     void CheckBorrows()
@@ -526,7 +652,9 @@ int main(int argc, char** argv)
         CheckSharedRefs();
         CheckSharedRefInvalidationAndCalls();
         CheckForcedDestructionAndConversion();
-        CheckDynamicCastsAndIdentity();
+        CheckCastsAndIdentity();
+        CheckObjectReferencesAndConversions();
+        CheckPointerCastOwnership();
         CheckBorrows();
         CheckReentrantBorrowAssignment();
         CheckConstructionAndCleanup();

@@ -29,7 +29,7 @@ GetComponent<T>() returns the first matching SharedPtr<T>, or SharedPtr<const T>
 Actor. Missing types return empty. Native RTTI supports subclasses and multiple/virtual
 inheritance with correct pointer adjustment; this is not reflection lookup. Querying scans
 allocated slots without allocating. Duplicates are allowed; keep the specific returned
-reference when selecting an instance. SharedPtr.DynamicCast<U>() provides a checked,
+reference when selecting an instance. libe::dynamic_pointer_cast<U>(pointer) provides a checked,
 retained RTTI conversion over the same control block and returns empty on mismatch or
 invalid input. It cannot remove constness or resurrect a destroyed object.
 

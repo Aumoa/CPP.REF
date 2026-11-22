@@ -65,6 +65,7 @@ namespace libe
     private:
         friend class Object;
         template<class Other> friend class SharedPtr;
+        template<class Other> friend class SharedRef;
 
         ObjectBorrow(ObjectReferencer* referencer, T* pointer)
             : m_referencer(referencer)

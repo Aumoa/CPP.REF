@@ -23,8 +23,10 @@ namespace libe
 
         template<class Other> requires std::convertible_to<Other*, T*>
         WeakPtr(const SharedRef<Other>& other) noexcept
-            : WeakPtr(other.m_pointer)
+            : m_referencer(other.m_referencer)
+            , m_pointer(other.Get())
         {
+            Retain();
         }
 
         WeakPtr(const WeakPtr& other) noexcept
@@ -104,6 +106,7 @@ namespace libe
 
     private:
         template<class Other> friend class WeakPtr;
+        template<class Other> friend class SharedPtr;
 
         void Retain() noexcept
         {
@@ -124,4 +127,19 @@ namespace libe
         ObjectReferencer* m_referencer = nullptr;
         T* m_pointer = nullptr;
     };
+
+    template<class T>
+    template<class Other> requires std::convertible_to<Other*, T*>
+    SharedPtr<T>::SharedPtr(const WeakPtr<Other>& other)
+        : m_referencer(other.m_referencer)
+        , m_pointer(nullptr)
+    {
+        if (m_referencer == nullptr || !m_referencer->TryAddStrong())
+        {
+            throw std::bad_weak_ptr();
+        }
+
+        m_pointer = other.m_pointer;
+    }
+
 }

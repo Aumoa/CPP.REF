@@ -48,8 +48,13 @@ namespace libe
             other.m_pointer = nullptr;
         }
 
+        // As with std::shared_ptr, promoting a weak view is an explicit, checked operation.
         template<class Other> requires std::convertible_to<Other*, T*>
-        SharedPtr(const SharedRef<Other>& other) noexcept;
+        explicit SharedPtr(const WeakPtr<Other>& other);
+
+        // Include SharedRef.h for the checked nullable-to-nonempty conversion.
+        template<class Other> requires std::convertible_to<T*, Other*>
+        explicit operator SharedRef<Other>() const;
 
         SharedPtr& operator=(SharedPtr other) noexcept
         {
@@ -114,23 +119,6 @@ namespace libe
             return m_referencer != nullptr ? m_referencer->GetStrongCount() : 0;
         }
 
-        template<class Other>
-            requires requires(T* pointer)
-            {
-                dynamic_cast<Other*>(pointer);
-            }
-        SharedPtr<Other> DynamicCast() const noexcept
-        {
-            auto* const pointer = dynamic_cast<Other*>(Get());
-            if (pointer == nullptr)
-            {
-                return SharedPtr<Other>();
-            }
-
-            m_referencer->AddStrong();
-            return SharedPtr<Other>(m_referencer, pointer);
-        }
-
         // Include SharedRef.h when using the nonempty owning view.
         SharedRef<T> AsRef() const;
 
@@ -164,9 +152,39 @@ namespace libe
 
     private:
         template<class Other> friend class SharedPtr;
+        template<class Other> friend class SharedRef;
         template<class Other> friend class WeakPtr;
         template<class Other, class... Arguments>
         friend SharedPtr<Other> MakeShared(Arguments&&... arguments);
+
+        template<class To, class From>
+        friend SharedPtr<To> static_pointer_cast(const SharedPtr<From>& source) noexcept;
+        template<class To, class From>
+        friend SharedPtr<To> static_pointer_cast(SharedPtr<From>&& source) noexcept;
+        template<class To, class From>
+        friend SharedPtr<To> dynamic_pointer_cast(const SharedPtr<From>& source) noexcept;
+        template<class To, class From>
+        friend SharedPtr<To> dynamic_pointer_cast(SharedPtr<From>&& source) noexcept;
+        template<class To, class From>
+        friend SharedPtr<To> dynamic_pointer_cast(const SharedRef<From>& source) noexcept;
+
+        // Private aliasing constructors reuse a group; they never adopt a raw object.
+        template<class Other>
+        SharedPtr(const SharedPtr<Other>& source, T* pointer) noexcept
+            : m_referencer(source.m_referencer)
+            , m_pointer(pointer)
+        {
+            Retain();
+        }
+
+        template<class Other>
+        SharedPtr(SharedPtr<Other>&& source, T* pointer) noexcept
+            : m_referencer(std::exchange(source.m_referencer, nullptr))
+            , m_pointer(pointer)
+        {
+            source.m_pointer = nullptr;
+            CheckThread();
+        }
 
         // The caller transfers one already-counted strong reference.
         SharedPtr(ObjectReferencer* referencer, T* pointer) noexcept
@@ -194,6 +212,34 @@ namespace libe
         ObjectReferencer* m_referencer = nullptr;
         T* m_pointer = nullptr;
     };
+
+    // Standard-style names support unqualified calls alongside the std overloads through ADL.
+    template<class To, class From>
+    SharedPtr<To> static_pointer_cast(const SharedPtr<From>& source) noexcept
+    {
+        return SharedPtr<To>(source, static_cast<To*>(source.Get()));
+    }
+
+    template<class To, class From>
+    SharedPtr<To> static_pointer_cast(SharedPtr<From>&& source) noexcept
+    {
+        auto* const pointer = static_cast<To*>(source.Get());
+        return SharedPtr<To>(std::move(source), pointer);
+    }
+
+    template<class To, class From>
+    SharedPtr<To> dynamic_pointer_cast(const SharedPtr<From>& source) noexcept
+    {
+        auto* const pointer = dynamic_cast<To*>(source.Get());
+        return pointer != nullptr ? SharedPtr<To>(source, pointer) : SharedPtr<To>();
+    }
+
+    template<class To, class From>
+    SharedPtr<To> dynamic_pointer_cast(SharedPtr<From>&& source) noexcept
+    {
+        auto* const pointer = dynamic_cast<To*>(source.Get());
+        return pointer != nullptr ? SharedPtr<To>(std::move(source), pointer) : SharedPtr<To>();
+    }
 
     template<class T, class... Arguments>
     SharedPtr<T> MakeShared(Arguments&&... arguments)

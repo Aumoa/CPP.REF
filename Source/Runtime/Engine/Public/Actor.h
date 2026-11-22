@@ -65,19 +65,19 @@ namespace libe
         template<std::derived_from<Component> ComponentType>
         SharedPtr<ComponentType> GetComponent() noexcept
         {
-            return FindComponentMatching([](Component& component) noexcept
+            return dynamic_pointer_cast<ComponentType>(FindComponentMatching([](Component& component) noexcept
             {
                 return dynamic_cast<ComponentType*>(&component) != nullptr;
-            }).template DynamicCast<ComponentType>();
+            }));
         }
 
         template<std::derived_from<Component> ComponentType>
         SharedPtr<const ComponentType> GetComponent() const noexcept
         {
-            return FindComponentMatching([](const Component& component) noexcept
+            return dynamic_pointer_cast<const ComponentType>(FindComponentMatching([](const Component& component) noexcept
             {
                 return dynamic_cast<const ComponentType*>(&component) != nullptr;
-            }).template DynamicCast<const ComponentType>();
+            }));
         }
 
         SharedPtr<Component> GetComponentReference(const Component& component) noexcept;

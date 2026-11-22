@@ -23,30 +23,92 @@ SharedPtr copies retain a strong reference; moves transfer it. Reset/destruction
 
 `Object::Destroy(shared)`, `shared.Destroy()` or a live object's `Destroy()` invalidate all views regardless of strong count. Invalid strong handles still retain their control block until reset/destruction; they can be copied or moved safely. GetStrongCount includes these handles and counts neither weak handles nor call borrows. The ObjectReferencer remains alive until the physical object, all strong/weak handles and all borrows are gone. GetReferencer returns a borrowed, read-only control-block pointer, valid only while the caller retains its lifetime. There is no global object registry.
 
-Converting handles support public pointer-convertible base/const views, including multiple and virtual inheritance. The handles retain both the shared control block and an adjusted typed pointer. Conversion checks liveness before adjusting virtual bases, and no checked access relies on the cached pointer alone. SharedPtr.DynamicCast<U>() performs an explicit RTTI cast, retains the same block on success, and returns empty for incompatible/invalid input. SharedPtr equality compares control-block identity, including invalid references; empty handles compare equal, while separately destroyed objects remain distinct. Null comparison and bool instead test liveness. Raw-pointer adoption, independent ownership groups and aliasing constructors are deliberately absent.
+Converting handles support public pointer-convertible base/const views, including multiple and virtual inheritance. The handles retain both the shared control block and an adjusted typed pointer. Conversion checks liveness before adjusting virtual bases, and no checked access relies on the cached pointer alone. libe::dynamic_pointer_cast<U>(pointer) performs a checked RTTI cast and returns empty for incompatible/invalid input. SharedPtr equality compares control-block identity, including invalid references; empty handles compare equal, while separately destroyed objects remain distinct. Null comparison and bool instead test liveness. Public raw-pointer adoption, independent ownership groups and public aliasing constructors are deliberately absent; cast helpers use private aliases over the existing group.
 
 ## Nonempty strong references
 
-Include `"SharedRef.h"` to use `SharedRef<T>` and `SharedPtr<T>::AsRef()`. SharedRef is a nonempty owning handle over the same SharedPtr/control block, with no additional allocation, counter or ownership group. MakeShared remains the only object factory.
+Include `"SharedRef.h"` for SharedRef, SharedPtr.AsRef and Object.AsRef definitions.
+SharedRef independently stores ObjectReferencer* plus an adjusted T*, manages its own
+retain/release operations and uses ObjectBorrow for calls. It contains no SharedPtr and
+adds no control block, allocation or ownership group. MakeShared remains the sole factory.
 
 ```cpp
 #include "SharedRef.h"
 #include "WeakPtr.h"
 
 auto pointer = libe::MakeShared<MyObject>(arguments);
-auto reference = pointer.AsRef();
-libe::SharedRef<const MyObject> readOnly = reference;
-libe::SharedPtr<MyObject> nullable = reference;
+auto reference = pointer->AsRef(); // SharedRef<MyObject>, inferred by explicit this.
+auto readOnly = std::as_const(*pointer).AsRef(); // SharedRef<const MyObject>.
+auto nullable = reference.AsPtr();
+libe::SharedPtr<libe::Object> base = reference; // Implicit Ref-to-Ptr upcast.
+auto checked = static_cast<libe::SharedRef<MyObject>>(nullable); // Explicit, checked.
 libe::WeakPtr<MyObject> weak = reference;
+libe::SharedPtr<MyObject> retained(weak); // Explicit promotion; expired throws bad_weak_ptr.
 ```
 
-AsRef checks that its source is currently alive, throws std::runtime_error for empty/destroyed sources, and leaves the source unchanged on success or failure. It acquires one strong reference on success. There is no direct SharedPtr-to-SharedRef constructor, default/null/raw-pointer construction, null assignment or Reset. Use lexical lifetime, assignment from another reference or an explicit optional when a reference may be absent. Public pointer-convertible base/const views are supported, including multiple and virtual inheritance; downcasts and const removal are not implicit.
+Object.AsRef uses its existing referencer and acquires one strong reference. The explicit
+this parameter preserves the caller's static derived type and const qualification; an
+Object& still produces SharedRef<Object>. There is no Object.AsPtr: use AsRef().AsPtr().
+Construction must have completed through MakeShared: stack/unique-owned Objects and
+constructor-time calls throw std::logic_error. Logically destroyed but physically borrowed
+objects cannot acquire a new self reference; they throw std::runtime_error.
 
-Copies and moves of SharedRef both retain one strong reference and leave the source bound; moving is intentionally copy-like and noexcept. Assignment acquires its incoming ownership before releasing the previous object; self-copy/self-move and Swap preserve nonempty ownership. Implicit conversion to SharedPtr and construction of WeakPtr reuse the same control block. Moving a SharedRef into either handle does not empty the reference.
+SharedPtr.AsRef and explicit Ptr-to-Ref conversion reject empty/destroyed sources with
+std::runtime_error, acquire exactly one strong reference on success and leave the source
+unchanged. Public base/const conversions are implicit; downcasts and const removal are
+not implicit. Bool conversion is explicit. No default/null/raw-pointer construction, null
+assignment or Reset is available on SharedRef; use optional when an owner may be absent.
+AsPtr and implicit Ref-to-Ptr conversion retain the same group even after invalidation,
+without resurrecting the object. WeakPtr construction retains only the control block.
+WeakPtr.Lock returns empty when expired; explicit SharedPtr construction instead throws
+std::bad_weak_ptr, matching the standard weak-promotion distinction.
 
-Nonempty ownership does not guarantee perpetual liveness: Object::Destroy(reference), reference.Destroy() and destruction through another view still invalidate it immediately. IsValid/operator bool then return false and Get returns nullptr; dereference, arrow and new Borrow calls reject access just like SharedPtr. Existing borrows finish normally. Existing invalid references can be copied, moved, assigned and converted without inspecting freed virtual-base data; AsRef cannot create a new reference from an invalid SharedPtr. This distinction preserves normal invalidation behavior rather than interpreting SharedRef as an immortal or unchecked raw reference.
+Copies and moves of SharedRef both retain one strong reference and leave the source bound;
+moving is intentionally copy-like and noexcept. Assignment acquires incoming ownership
+before releasing the old object; self-copy/self-move and Swap preserve nonempty ownership.
+SharedPtr moves transfer ownership and empty the source instead.
 
-SharedRef uses SharedPtr's full-expression arrow pin and explicit Borrow, including self-destruction, owner reassignment during a call and exception unwinding. It has the same owner-thread precondition and Debug diagnostics. These native types do not yet enable Object-valued binding parameters/results; that boundary support remains a separate change.
+Nonempty ownership does not guarantee perpetual liveness: explicit Destroy invalidates
+Ref/Ptr/Weak views regardless of counts. IsValid/bool become false and Get returns nullptr.
+New arrow/dereference/Borrow calls reject access, while active ObjectBorrow calls finish.
+Invalid references remain copyable/convertible without reading freed virtual-base data.
+SharedRef directly supplies the same full-expression borrow safety as SharedPtr, including
+self-destruction, owner replacement during a call and exception unwinding. Owner-thread
+requirements and Debug diagnostics apply equally. Object-valued bindings remain separate.
+
+## Standard-style pointer casts
+
+```cpp
+#include "SharedRef.h"
+#include <memory>
+
+using std::static_pointer_cast;
+using std::dynamic_pointer_cast;
+
+auto base = static_pointer_cast<libe::Object>(pointer); // libe overload through ADL.
+auto derived = dynamic_pointer_cast<MyObject>(base);   // Nullable SharedPtr<MyObject>.
+auto baseRef = static_pointer_cast<libe::Object>(reference); // SharedRef<Object>.
+auto checkedPtr = dynamic_pointer_cast<MyObject>(baseRef);  // Failure can be empty.
+auto stdPointer = std::make_shared<int>(42);
+auto stdConst = static_pointer_cast<const int>(stdPointer); // std overload.
+```
+
+The free functions live in libe, with standard spellings for ADL interoperability.
+Qualified std::static_pointer_cast/std::dynamic_pointer_cast still accept std::shared_ptr
+only. Adding custom overloads to namespace std is undefined behavior under the
+[C++ namespace rules](https://eel.is/c++draft/namespace.std); the engine does not do so.
+DynamicCast member functions have been removed.
+
+Static casts retain the owning kind: Ptr-to-Ptr and Ref-to-Ref. Static downcasts have the
+same type preconditions as native static_cast; they add no dynamic type checks. Dynamic
+casts always return nullable SharedPtr, including from Ref. Casts cannot remove const.
+Both kinds preserve adjusted pointers for multiple/virtual inheritance where the native
+cast is legal, and never inspect freed RTTI or virtual bases for invalid sources.
+
+Lvalue Ptr casts retain once. Rvalue Ptr static casts transfer the group and empty the
+source; successful rvalue dynamic casts do likewise, while failed dynamic casts leave the
+source unchanged. Ref casts preserve source ownership even for rvalues. Failed dynamic
+casts acquire no ownership. These operations do not adopt raw pointers or create groups.
 
 ## Calls, invalidation and reentrancy
 
@@ -93,6 +155,8 @@ Scene/Actor/Component migration validated on 2026-11-21: Windows MSVC and WSL Li
 Widget/Engine migration validation on 2026-11-21 additionally passed the 11 selected Widget/TextBlock/Scene/Actor/reflection checks on each Windows and WSL Linux, HeaderTool's 11 tests, and GCC 14 ASan/UBSan/leak checks instrumenting the Widget and Panel lifetime paths. Both Debug editors passed the actual visible-window output/resize/suspend/camera/close smoke probes. See SlateCore.md for the covered ownership cases.
 
 Actor/Component reference API unification validated on 2026-11-22: Windows and WSL Linux passed the focused lifetime, Scene, Component, Tick, Movement, Actor/numerics, constructor-binding and hosting checks, including native Debug/Release probes. HeaderTool's 47 tests passed on both hosts. The final Scene/Component probes also cover retaining borrowed visitor values through the owning registry and rejecting invalid/foreign values. Both editing projects were regenerated, and both actual Debug editors passed output, resize, suspension, camera movement and normal-close probes. GCC 14 ASan/UBSan with leak detection passed ObjectLifetime, Scene and Component probes with Object, ObjectReferencer, Actor, Scene and Component implementations instrumented; other linked engine/dependency archives used their normal Debug builds. This validates CPU ownership paths, not complete renderer instrumentation or performance.
+
+Independent SharedRef/self-reference/cast validation (2026-11-22): the shared NativeRuntimeTests suite passed Debug/Release on Windows MSVC and WSL Linux Clang, and both actual EditorEngine Debug targets built successfully. The lifetime probe covers derived/const explicit-this results, constructor/legacy/destroyed self-reference rejection, explicit nullable-to-nonempty and weak promotion, implicit Ref-to-Ptr views, Ref.AsPtr identity/counts, ADL coexistence with std pointers, virtual/multiple-base casts and rvalue transfer/failure semantics. GCC 14 ASan/UBSan with leak detection passed the ObjectLifetime, Scene and Component probes with their lifetime implementations instrumented and remaining normal Debug archives linked. No rendering behavior was changed; these checks do not claim a new GUI or performance result.
 
 ## Access cost and optimization
 

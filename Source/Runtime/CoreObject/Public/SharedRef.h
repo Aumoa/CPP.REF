@@ -4,8 +4,7 @@
 
 namespace libe
 {
-    // Nonempty strong ownership. Explicit Destroy may still invalidate the object.
-    // Construct through SharedPtr::AsRef; moving preserves the source ownership.
+    // Nonempty strong ownership. Moves preserve the source; Destroy can invalidate all views.
     template<class T>
     class SharedRef final
     {
@@ -13,17 +12,24 @@ namespace libe
         SharedRef() = delete;
         SharedRef(std::nullptr_t) = delete;
 
-        SharedRef(const SharedRef&) noexcept = default;
+        SharedRef(const SharedRef& other) noexcept
+            : m_referencer(other.m_referencer)
+            , m_pointer(other.m_pointer)
+        {
+            m_referencer->AddStrong();
+        }
 
         SharedRef(SharedRef&& other) noexcept
-            : m_pointer(other.m_pointer)
+            : SharedRef(other)
         {
         }
 
         template<class Other> requires std::convertible_to<Other*, T*>
         SharedRef(const SharedRef<Other>& other) noexcept
-            : m_pointer(other.m_pointer)
+            : m_referencer(other.m_referencer)
+            , m_pointer(other.Get())
         {
+            m_referencer->AddStrong();
         }
 
         SharedRef& operator=(SharedRef other) noexcept
@@ -32,16 +38,22 @@ namespace libe
             return *this;
         }
 
-        ~SharedRef() noexcept = default;
+        ~SharedRef() noexcept
+        {
+            m_referencer->ReleaseStrong();
+        }
 
         void Swap(SharedRef& other) noexcept
         {
-            m_pointer.Swap(other.m_pointer);
+            m_referencer->CheckThread();
+            other.m_referencer->CheckThread();
+            std::swap(m_referencer, other.m_referencer);
+            std::swap(m_pointer, other.m_pointer);
         }
 
         bool IsValid() const noexcept
         {
-            return m_pointer.IsValid();
+            return m_referencer->IsAlive();
         }
 
         explicit operator bool() const noexcept
@@ -49,68 +61,160 @@ namespace libe
             return IsValid();
         }
 
+        template<class Other>
+        bool operator==(const SharedRef<Other>& other) const noexcept
+        {
+            m_referencer->CheckThread();
+            other.m_referencer->CheckThread();
+            return m_referencer == other.m_referencer;
+        }
+
+        template<class Other>
+        bool operator==(const SharedPtr<Other>& other) const noexcept
+        {
+            m_referencer->CheckThread();
+            other.CheckThread();
+            return m_referencer == other.m_referencer;
+        }
+
+        bool operator==(std::nullptr_t) const noexcept
+        {
+            return !IsValid();
+        }
+
         // Borrowed pointer; nullptr only after explicit destruction.
         T* Get() const noexcept
         {
-            return m_pointer.Get();
+            return IsValid() ? m_pointer : nullptr;
         }
 
         std::size_t GetStrongCount() const noexcept
         {
-            return m_pointer.GetStrongCount();
+            return m_referencer->GetStrongCount();
+        }
+
+        SharedPtr<T> AsPtr() const noexcept
+        {
+            m_referencer->AddStrong();
+            return SharedPtr<T>(m_referencer, m_pointer);
+        }
+
+        template<class Other> requires std::convertible_to<T*, Other*>
+        operator SharedPtr<Other>() const noexcept
+        {
+            m_referencer->AddStrong();
+            return SharedPtr<Other>(m_referencer, Get());
         }
 
         ObjectBorrow<T> Borrow() const
         {
-            return m_pointer.Borrow();
+            return ObjectBorrow<T>(m_referencer, m_pointer);
         }
 
         ObjectBorrow<T> operator->() const
         {
-            return m_pointer.operator->();
+            return ObjectBorrow<T>(m_referencer, m_pointer);
         }
 
         // Returned references are borrowed. Use Borrow() for multi-statement work.
         T& operator*() const
         {
-            return *m_pointer;
+            T* const pointer = Get();
+            if (pointer == nullptr)
+            {
+                throw std::runtime_error("Cannot dereference a destroyed Object reference.");
+            }
+
+            return *pointer;
         }
 
         bool Destroy() const noexcept
         {
-            return m_pointer.Destroy();
+            return m_referencer->Destroy();
         }
 
     private:
+        friend class Object;
         template<class Other> friend class SharedPtr;
         template<class Other> friend class SharedRef;
         template<class Other> friend class WeakPtr;
+        template<class To, class From>
+        friend SharedRef<To> static_pointer_cast(const SharedRef<From>& source) noexcept;
+        template<class To, class From>
+        friend SharedPtr<To> dynamic_pointer_cast(const SharedRef<From>& source) noexcept;
 
-        // AsRef has already established a live reference on the owner thread.
-        explicit SharedRef(const SharedPtr<T>& pointer) noexcept
-            : m_pointer(pointer)
+        // The caller transfers one already-counted strong reference.
+        SharedRef(ObjectReferencer* referencer, T* pointer) noexcept
+            : m_referencer(referencer)
+            , m_pointer(pointer)
         {
         }
 
-        SharedPtr<T> m_pointer;
+        template<class Other>
+        SharedRef(const SharedRef<Other>& source, T* pointer) noexcept
+            : m_referencer(source.m_referencer)
+            , m_pointer(pointer)
+        {
+            m_referencer->AddStrong();
+        }
+
+        ObjectReferencer* m_referencer;
+        T* m_pointer;
     };
 
     template<class T>
-    SharedRef<T> SharedPtr<T>::AsRef() const
+    template<class Other> requires std::convertible_to<T*, Other*>
+    SharedPtr<T>::operator SharedRef<Other>() const
     {
-        if (!IsValid()) [[unlikely]]
+        if (m_referencer == nullptr || !m_referencer->TryAddStrong()) [[unlikely]]
         {
             throw std::runtime_error("Cannot create a SharedRef from an empty or destroyed Object pointer.");
         }
 
-        return SharedRef<T>(*this);
+        return SharedRef<Other>(m_referencer, m_pointer);
     }
 
     template<class T>
-    template<class Other> requires std::convertible_to<Other*, T*>
-    SharedPtr<T>::SharedPtr(const SharedRef<Other>& other) noexcept
-        : SharedPtr(other.m_pointer)
+    SharedRef<T> SharedPtr<T>::AsRef() const
     {
+        return static_cast<SharedRef<T>>(*this);
+    }
+
+    template<class Self>
+    SharedRef<Self> Object::AsRef(this Self& self)
+    {
+        auto* const referencer = static_cast<const Object&>(self).m_referencer;
+        if (referencer == nullptr) [[unlikely]]
+        {
+            throw std::logic_error("AsRef requires completed MakeShared construction.");
+        }
+        if (!referencer->TryAddStrong()) [[unlikely]]
+        {
+            ObjectReferencer::ThrowDestroyed();
+        }
+
+        return SharedRef<Self>(referencer, std::addressof(self));
+    }
+
+    template<class To, class From>
+    SharedRef<To> static_pointer_cast(const SharedRef<From>& source) noexcept
+    {
+        return SharedRef<To>(source, static_cast<To*>(source.Get()));
+    }
+
+    // A checked cast can fail, so its result is nullable even when its source is a Ref.
+    template<class To, class From>
+    SharedPtr<To> dynamic_pointer_cast(const SharedRef<From>& source) noexcept
+    {
+        auto* const pointer = dynamic_cast<To*>(source.Get());
+        if (pointer == nullptr)
+        {
+            return SharedPtr<To>();
+        }
+
+        SharedPtr<To> result(source.m_referencer, pointer);
+        result.Retain();
+        return result;
     }
 
     template<class T>

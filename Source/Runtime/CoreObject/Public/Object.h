@@ -32,6 +32,10 @@ namespace libe
         template<class T>
         static bool Destroy(const SharedRef<T>& object) noexcept;
 
+        // Include SharedRef.h. Available after MakeShared has completed construction.
+        template<class Self>
+        SharedRef<Self> AsRef(this Self& self);
+
         static const Type* StaticType() noexcept;
         virtual const Type* GetType() const noexcept;
 
