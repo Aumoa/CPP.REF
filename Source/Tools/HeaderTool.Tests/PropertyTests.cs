@@ -20,6 +20,23 @@ public sealed class PropertyTests
     }
 
     [Fact]
+    public void FactoriesIncludeHeadersThroughConfiguredPublicAndPrivateRoots()
+    {
+        var directory = Path.GetFullPath(Path.Combine("Artifacts", "Tests", "long path 한글"));
+        var types = new[]
+        {
+            new ManagedClassDefinition("PublicType", "PublicType", "libe.Object", false, true, "Api/Nested/PublicType.h"),
+            new ManagedClassDefinition("PrivateType", "PrivateType", "libe.Object", false, true, "Internal/PrivateType.h"),
+        };
+        var source = ObjectBindingGenerator.GenerateFactories(types, directory, "GetFactories",
+            [Path.Combine(directory, "Api"), Path.Combine(directory, "Internal")]);
+
+        Assert.Contains("#include \"Nested/PublicType.h\"", source);
+        Assert.Contains("#include \"PrivateType.h\"", source);
+        Assert.DoesNotContain("../", source);
+    }
+
+    [Fact]
     public void InfersNamesAndKeepsEachAccessorVisibility()
     {
         var type = Parse("""

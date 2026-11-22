@@ -38,7 +38,8 @@ internal static class NativeBindingGenerator
             functions.Add(name);
             if (selectedIds.Contains(pair.Module.Id))
             {
-                Write(path, HeaderTool.ObjectBindingGenerator.GenerateFactories(pair.Classes, pair.Module.Directory, path, name));
+                Write(path, HeaderTool.ObjectBindingGenerator.GenerateFactories(pair.Classes, pair.Module.Directory, name,
+                    pair.Module.PublicIncludes.Concat(pair.Module.PrivateIncludes).ToArray()));
                 result[pair.Module.Id] = [path];
             }
         }
