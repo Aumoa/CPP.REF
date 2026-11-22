@@ -14,44 +14,167 @@ namespace libe
         {
             return (static_cast<int>(options) & static_cast<int>(option)) != 0;
         }
+
+        std::u16string_view TrimUnits(std::u16string_view value) noexcept
+        {
+            const auto start = value.find_first_not_of(WhiteSpace);
+            if (start == std::u16string_view::npos)
+            {
+                return value.substr(value.size());
+            }
+            return value.substr(start, value.find_last_not_of(WhiteSpace) - start + 1);
+        }
+
+        template<typename Visitor>
+        void VisitSplit(std::u16string_view value, std::u16string_view separators,
+            bool any, StringSplitOptions options, Visitor visitor)
+        {
+            std::size_t start = 0;
+            while (true)
+            {
+                const auto match = any ? value.find_first_of(separators, start) : value.find(separators, start);
+                const auto end = match == String::NotFound ? value.size() : match;
+                auto entry = value.substr(start, end - start);
+                if (HasOption(options, StringSplitOptions::TrimEntries))
+                {
+                    entry = TrimUnits(entry);
+                }
+                if (!entry.empty() || !HasOption(options, StringSplitOptions::RemoveEmptyEntries))
+                {
+                    visitor(entry);
+                }
+                if (match == String::NotFound)
+                {
+                    break;
+                }
+                start = match + (any ? 1 : separators.size());
+            }
+        }
     }
 
-    String String::Trim() const
+    bool String::Contains(std::u16string_view value, std::size_t startIndex, std::size_t count) const noexcept
     {
-        return Trim(WhiteSpace);
+        return IndexOf(value, startIndex, count) != NotFound;
     }
 
-    String String::TrimStart() const
+    bool String::Contains(char16_t value, std::size_t startIndex, std::size_t count) const noexcept
     {
-        return TrimStart(WhiteSpace);
+        return IndexOf(value, startIndex, count) != NotFound;
     }
 
-    String String::TrimEnd() const
+    std::size_t String::IndexOf(std::u16string_view value, std::size_t startIndex, std::size_t count) const noexcept
     {
-        return TrimEnd(WhiteSpace);
+        if (startIndex > Length())
+        {
+            return NotFound;
+        }
+        const auto offset = View().substr(startIndex, count).find(value);
+        return offset == NotFound ? NotFound : startIndex + offset;
     }
 
-    String String::Trim(std::u16string_view characters) const
+    std::size_t String::IndexOf(char16_t value, std::size_t startIndex, std::size_t count) const noexcept
+    {
+        return IndexOf(std::u16string_view(&value, 1), startIndex, count);
+    }
+
+    std::size_t String::IndexOfAny(std::u16string_view values, std::size_t startIndex, std::size_t count) const noexcept
+    {
+        if (startIndex > Length())
+        {
+            return NotFound;
+        }
+        const auto offset = View().substr(startIndex, count).find_first_of(values);
+        return offset == NotFound ? NotFound : startIndex + offset;
+    }
+
+    std::size_t String::LastIndexOf(std::u16string_view value, std::size_t startIndex, std::size_t count) const noexcept
+    {
+        // Preserve rfind's empty-needle result without overflowing NotFound + 1.
+        if (value.empty())
+        {
+            return std::min(startIndex, Length());
+        }
+        if (IsEmpty() || count == 0)
+        {
+            return NotFound;
+        }
+        const auto end = std::min(startIndex, Length() - 1) + 1;
+        const auto begin = end - std::min(count, end);
+        const auto offset = View().substr(begin, end - begin).rfind(value);
+        return offset == NotFound ? NotFound : begin + offset;
+    }
+
+    std::size_t String::LastIndexOf(char16_t value, std::size_t startIndex, std::size_t count) const noexcept
+    {
+        return LastIndexOf(std::u16string_view(&value, 1), startIndex, count);
+    }
+
+    std::u16string_view String::TrimView() const & noexcept
+    {
+        return TrimView(WhiteSpace);
+    }
+
+    std::u16string_view String::TrimStartView() const & noexcept
+    {
+        return TrimStartView(WhiteSpace);
+    }
+
+    std::u16string_view String::TrimEndView() const & noexcept
+    {
+        return TrimEndView(WhiteSpace);
+    }
+
+    std::u16string_view String::TrimView(std::u16string_view characters) const & noexcept
     {
         const auto start = View().find_first_not_of(characters);
         if (start == NotFound)
         {
-            return String();
+            return View().substr(Length());
         }
         const auto end = View().find_last_not_of(characters);
-        return Substring(start, end - start + 1);
+        return View().substr(start, end - start + 1);
+    }
+
+    std::u16string_view String::TrimStartView(std::u16string_view characters) const & noexcept
+    {
+        const auto start = View().find_first_not_of(characters);
+        return View().substr(start == NotFound ? Length() : start);
+    }
+
+    std::u16string_view String::TrimEndView(std::u16string_view characters) const & noexcept
+    {
+        const auto end = View().find_last_not_of(characters);
+        return View().substr(0, end == NotFound ? 0 : end + 1);
+    }
+
+    String String::Trim() const
+    {
+        return String(TrimView());
+    }
+
+    String String::TrimStart() const
+    {
+        return String(TrimStartView());
+    }
+
+    String String::TrimEnd() const
+    {
+        return String(TrimEndView());
+    }
+
+    String String::Trim(std::u16string_view characters) const
+    {
+        return String(TrimView(characters));
     }
 
     String String::TrimStart(std::u16string_view characters) const
     {
-        const auto start = View().find_first_not_of(characters);
-        return start == NotFound ? String() : Substring(start);
+        return String(TrimStartView(characters));
     }
 
     String String::TrimEnd(std::u16string_view characters) const
     {
-        const auto end = View().find_last_not_of(characters);
-        return end == NotFound ? String() : Substring(0, end + 1);
+        return String(TrimEndView(characters));
     }
 
     bool String::IsWhiteSpace() const noexcept
@@ -138,29 +261,43 @@ namespace libe
         return SplitImpl(separators, true, options);
     }
 
+    std::vector<std::u16string_view> String::SplitView(char16_t separator, StringSplitOptions options) const &
+    {
+        return SplitViewsImpl(std::u16string_view(&separator, 1), false, options);
+    }
+
+    std::vector<std::u16string_view> String::SplitView(std::u16string_view separator, StringSplitOptions options) const &
+    {
+        if (separator.empty())
+        {
+            throw std::invalid_argument("separator must not be empty");
+        }
+        return SplitViewsImpl(separator, false, options);
+    }
+
+    std::vector<std::u16string_view> String::SplitAnyView(std::u16string_view separators, StringSplitOptions options) const &
+    {
+        return SplitViewsImpl(separators, true, options);
+    }
+
     std::vector<String> String::SplitImpl(std::u16string_view separators, bool any, StringSplitOptions options) const
     {
+        // Share splitting behavior without allocating an intermediate vector of borrowed views.
         std::vector<String> result;
-        std::size_t start = 0;
-        while (true)
+        VisitSplit(View(), separators, any, options, [&](std::u16string_view entry)
         {
-            const auto match = any ? View().find_first_of(separators, start) : View().find(separators, start);
-            const auto end = match == NotFound ? Length() : match;
-            String entry = Substring(start, end - start);
-            if (HasOption(options, StringSplitOptions::TrimEntries))
-            {
-                entry = entry.Trim();
-            }
-            if (!entry.IsEmpty() || !HasOption(options, StringSplitOptions::RemoveEmptyEntries))
-            {
-                result.push_back(std::move(entry));
-            }
-            if (match == NotFound)
-            {
-                break;
-            }
-            start = match + (any ? 1 : separators.size());
-        }
+            result.emplace_back(entry);
+        });
+        return result;
+    }
+
+    std::vector<std::u16string_view> String::SplitViewsImpl(std::u16string_view separators, bool any, StringSplitOptions options) const
+    {
+        std::vector<std::u16string_view> result;
+        VisitSplit(View(), separators, any, options, [&](std::u16string_view entry)
+        {
+            result.push_back(entry);
+        });
         return result;
     }
 

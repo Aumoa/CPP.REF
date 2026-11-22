@@ -4,9 +4,58 @@
 #endif
 #include <array>
 #include <cassert>
+#include <filesystem>
+#include <list>
+#include <ranges>
+#include <span>
+#include <type_traits>
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+namespace
+{
+    struct Printable
+    {
+        libe::String ToString() const
+        {
+            return libe::String(u"printable");
+        }
+    };
+
+    struct ThrowingPrintable
+    {
+        libe::String ToString() const
+        {
+            throw std::logic_error("ToString failure");
+        }
+    };
+
+    template<typename T>
+    concept CanBorrowSubstring = requires(T&& value)
+    {
+        std::forward<T>(value).SubstringView(0);
+    };
+
+    template<typename T>
+    concept CanBorrowTrim = requires(T&& value)
+    {
+        std::forward<T>(value).TrimView(u'-');
+    };
+
+    template<typename T>
+    concept CanBorrowSplit = requires(T&& value)
+    {
+        std::forward<T>(value).SplitView(u',');
+    };
+
+    static_assert(CanBorrowSubstring<const libe::String&>);
+    static_assert(CanBorrowTrim<libe::String&>);
+    static_assert(CanBorrowSplit<const libe::String&>);
+    static_assert(!CanBorrowSubstring<libe::String>);
+    static_assert(!CanBorrowTrim<const libe::String>);
+    static_assert(!CanBorrowSplit<libe::String>);
+}
 
 #if defined(LIBE_TEST_SUITE)
 int RunStringTests()
@@ -108,6 +157,130 @@ int main()
         rejectedIndex = true;
     }
     assert(rejectedIndex);
+
+    // Bounded searches never escape their selected range or overflow large counts.
+    const String repeated(u"abcabc");
+    assert(repeated.IndexOf(u"bc", 0, 2) == String::NotFound);
+    assert(repeated.IndexOf(u"bc", 1, 2) == 1);
+    assert(repeated.IndexOf(u'a', 1, String::NotFound) == 3);
+    assert(repeated.IndexOf(u"", repeated.Length(), 0) == repeated.Length());
+    assert(repeated.IndexOf(u"", String::NotFound, 0) == String::NotFound);
+    assert(repeated.Contains(u"bc", 3, 3) && !repeated.Contains(u'b', 2, 2));
+    assert(repeated.IndexOfAny(u"bc", 2, 2) == 2);
+    assert(repeated.IndexOfAny(u"bc", 3, 1) == String::NotFound);
+    assert(repeated.LastIndexOf(u"bc", String::NotFound, 3) == 4);
+    assert(repeated.LastIndexOf(u"bc", 4, 2) == String::NotFound);
+    assert(repeated.LastIndexOf(u'a', 4, 2) == 3);
+    assert(repeated.LastIndexOf(u'a', 4, 0) == String::NotFound);
+    assert(repeated.LastIndexOf(u"", String::NotFound, 0) == repeated.Length());
+    assert(empty.LastIndexOf(u'x', String::NotFound, String::NotFound) == String::NotFound);
+    assert(binary.IndexOf(u'\0', 0, 3) == 1);
+    assert(invalid.SubstringView(0)[0] == 0xd800);
+
+    // Views borrow the original bytes, while owning operations copy their results.
+    const String viewSource(u"  a, b, ,c,  ");
+    const auto trimmed = viewSource.TrimView();
+    assert(trimmed == u"a, b, ,c," && trimmed.data() == viewSource.Data() + 2);
+    assert(viewSource.TrimStartView().data() == viewSource.Data() + 2);
+    assert(viewSource.TrimEndView() == u"  a, b, ,c,");
+    const auto views = viewSource.SplitView(u',', libe::StringSplitOptions::TrimEntries);
+    const auto owned = viewSource.Split(u',', libe::StringSplitOptions::TrimEntries);
+    assert(views.size() == 5 && views[0].data() == viewSource.Data() + 2);
+    for (std::size_t index = 0; index < views.size(); ++index)
+    {
+        assert(views[index] == owned[index].View());
+    }
+    const auto nonempty = viewSource.SplitView(u',', libe::StringSplitOptions::TrimEntries
+        | libe::StringSplitOptions::RemoveEmptyEntries);
+    assert(nonempty.size() == 3 && nonempty[2] == u"c");
+    const String delimiters(u"a::b::");
+    const auto segments = delimiters.SplitView(u"::");
+    assert(segments.size() == 3 && segments.back().empty());
+    assert(empty.SplitView(u',').size() == 1);
+    assert(empty.TrimView().empty());
+    assert(viewSource.SubstringView(viewSource.Length()).empty());
+    bool badViewIndex = false;
+    try
+    {
+        (void)viewSource.SubstringView(viewSource.Length() + 1);
+    }
+    catch (const std::out_of_range&)
+    {
+        badViewIndex = true;
+    }
+    assert(badViewIndex);
+    bool emptyViewSeparator = false;
+    try
+    {
+        (void)viewSource.SplitView(u"");
+    }
+    catch (const std::invalid_argument&)
+    {
+        emptyViewSeparator = true;
+    }
+    assert(emptyViewSeparator);
+
+    const std::array<char16_t, 2> characterSet
+    {
+        u'-', u'+'
+    };
+    const String decorated(u"-+abc+-");
+    assert(decorated.Trim(characterSet).View() == u"abc");
+    assert(decorated.TrimView(u'-', u'+') == u"abc");
+    assert(decorated.TrimStart(u'-', u'+').View() == u"abc+-");
+    assert(decorated.TrimEndView(characterSet) == u"-+abc");
+    assert(decorated.IndexOfAny(characterSet, 2) == 5);
+    auto filteredCharacters = characterSet | std::views::filter([](char16_t character)
+    {
+        return character == u'-';
+    });
+    assert(decorated.Trim(filteredCharacters).View() == u"+abc+");
+    const String separated(u"a-b+c-");
+    assert(separated.Split(characterSet).size() == 4);
+    assert(separated.SplitView(characterSet).back().empty());
+    assert(separated.SplitAnyView(u"-+").size() == 4);
+    assert(separated.SplitAnyView(u"").size() == 1);
+
+    // Convenience APIs preserve UTF-16 lengths and owning String semantics.
+    String appended(u"ab");
+    appended += appended;
+    appended += u"c";
+    assert(appended.View() == u"ababc");
+    assert(String(u'X').View() == u"X");
+    assert(value.Insert(0, u'!').View() == u"!Hello");
+    assert(value.StartsWith(u'H') && value.EndsWith(u'o'));
+    assert(!static_cast<bool>(empty) && static_cast<bool>(value));
+    assert(static_cast<std::size_t>(binary) == 3);
+    assert(static_cast<const char16_t*>(binary) == binary.Data());
+    assert(static_cast<std::u16string>(binary).size() == 3);
+    assert(value.size() == value.Length() && value.length() == value.Length());
+    assert(value.c_str() == value.Data());
+    assert(static_cast<std::filesystem::path>(String(u"folder/file.txt")).generic_u16string() == u"folder/file.txt");
+    const std::list<std::u16string_view> parts
+    {
+        u"one", u"two", u"three"
+    };
+    assert(String::Concat(parts).View() == u"onetwothree");
+    assert(String::Join(u"/", parts).View() == u"one/two/three");
+    assert(String::Join(u"/", parts | std::views::take(2)).View() == u"one/two");
+    assert(String::Concat(value, u"!", binary).Length() == value.Length() + 1 + binary.Length());
+    assert(String::Join(u"/", value, u"world").View() == u"Hello/world");
+    assert(String::Concat(u"abc").View() == u"abc");
+    const std::array<String, 0> noParts;
+    assert(String::Join(u"/", noParts).IsEmpty());
+    assert(String::Format(u"{:>10}", Printable{}).View() == u" printable");
+    assert(fmt::format(u"[{:>7}]", value) == u"[  Hello]");
+    assert(fmt::format(u"{}", binary) == binary.View());
+    bool propagatedToString = false;
+    try
+    {
+        (void)String::Format(u"{}", ThrowingPrintable{});
+    }
+    catch (const std::logic_error&)
+    {
+        propagatedToString = true;
+    }
+    assert(propagatedToString);
 
     return 0;
 }
