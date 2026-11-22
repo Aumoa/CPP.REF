@@ -56,15 +56,25 @@ public static class CSharpGenerator
             }
             foreach (var function in type.Functions)
             {
+                result.Append('\n').Append(indent).Append("    private static readonly global::libe.NativeFunction ")
+                    .Append("s_").Append(function.GetBindingName(type.NativeName)).Append(" = new(\"")
+                    .Append(function.GetBindingName(type.NativeName)).Append("\", \"")
+                    .Append(function.GetBindingSignature(type.NativeName)).Append("\");\n");
+            }
+            var properties = PropertyModel.Create(type);
+            foreach (var function in type.Functions)
+            {
+                var methodName = function.PropertyName is null ? function.Name : PropertyModel.HelperName(function);
+                var methodAccess = function.PropertyName is null ? "public" : "private";
                 if (function.ReturnConversion is not null || function.Parameters.Any(parameter => parameter.Conversion is not null))
                 {
-                    AppendMappedFunction(result, indent, type, function);
+                    AppendMappedFunction(result, indent, type, function, methodName, methodAccess);
                     continue;
                 }
                 var arguments = function.Parameters.Select(parameter =>
                     Encode(parameter.Type, Escape(parameter.Name))).ToArray();
-                result.Append('\n').Append(indent).Append("    public ").Append(function.ReturnType).Append(' ')
-                    .Append(Escape(function.Name)).Append('(')
+                result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ').Append(function.ReturnType).Append(' ')
+                    .Append(Escape(methodName)).Append('(')
                     .Append(string.Join(", ", function.Parameters.Select(parameter => parameter.Type + " " + Escape(parameter.Name))))
                     .Append(")\n").Append(indent).Append("    {\n").Append(indent).Append("        ");
                 // Return directly, so native parameter names cannot collide with generated locals.
@@ -77,7 +87,7 @@ public static class CSharpGenerator
                         _ => "",
                     });
                 }
-                result.Append("base.InvokeNativeFunction(\"").Append(function.GetBindingName(type.NativeName)).Append('"');
+                result.Append("base.InvokeNativeFunction(global::").Append(Escape(type.ManagedName)).Append(".s_").Append(function.GetBindingName(type.NativeName));
                 if (arguments.Length > 0)
                 {
                     result.Append(", stackalloc uint[]\n").Append(indent).Append("        {\n");
@@ -95,6 +105,31 @@ public static class CSharpGenerator
                     _ => "",
                 });
                 result.Append(";\n").Append(indent).Append("    }\n");
+            }
+            foreach (var property in properties)
+            {
+                var propertyType = property.Type is "int" or "float" or "bool" ? property.Type : Managed(property.Type);
+                result.Append('\n').Append(indent).Append("    ").Append(property.Access).Append(' ').Append(propertyType)
+                    .Append(' ').Append(Escape(property.Name)).Append("\n").Append(indent).Append("    {\n");
+                void Accessor(ReflectedFunction? function, bool get)
+                {
+                    if (function is null)
+                    {
+                        return;
+                    }
+                    result.Append(indent).Append("        ");
+                    if (function.Access != property.Access)
+                    {
+                        result.Append(function.Access).Append(' ');
+                    }
+                    result.Append(get ? "get" : "set").Append("\n").Append(indent).Append("        {\n")
+                        .Append(indent).Append("            ").Append(get ? "return " : "")
+                        .Append(PropertyModel.HelperName(function)).Append(get ? "();\n" : "(value);\n")
+                        .Append(indent).Append("        }\n");
+                }
+                Accessor(property.Getter, true);
+                Accessor(property.Setter, false);
+                result.Append(indent).Append("    }\n");
             }
             result.Append(indent).Append("}\n");
             if (scope.Length > 0)
@@ -122,7 +157,7 @@ public static class CSharpGenerator
     private static string Managed(string name) => "global::" + Escape(name.Replace("global::", ""));
     private static string Adapter(ValueConversion conversion) => "LibeBindingValue_" + conversion.ContractId;
 
-    private static void AppendMappedFunction(StringBuilder result, string indent, ManagedClassDefinition type, ReflectedFunction function)
+    private static void AppendMappedFunction(StringBuilder result, string indent, ManagedClassDefinition type, ReflectedFunction function, string methodName, string methodAccess)
     {
         var used = function.Parameters.Select(parameter => parameter.Name).ToHashSet(StringComparer.Ordinal);
         string Local(string name)
@@ -138,7 +173,7 @@ public static class CSharpGenerator
         var slots = function.Parameters.Sum(parameter => parameter.Conversion is { } conversion ? (conversion.BoundarySize + 3) / 4 : 1);
         var outputSlots = function.ReturnConversion is { } output ? (output.BoundarySize + 3) / 4 : 1;
         var returnType = function.ReturnConversion is { } returns ? Managed(returns.ManagedType) : function.ReturnType;
-        result.Append('\n').Append(indent).Append("    public ").Append(returnType).Append(' ').Append(Escape(function.Name))
+        result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ').Append(returnType).Append(' ').Append(Escape(methodName))
             .Append('(').Append(string.Join(", ", function.Parameters.Select(parameter =>
                 (parameter.Conversion is { } conversion ? Managed(conversion.ManagedType) : parameter.Type) + " " + Escape(parameter.Name))))
             .Append(")\n").Append(indent).Append("    {\n");
@@ -164,7 +199,7 @@ public static class CSharpGenerator
             Line($"global::System.Span<uint> {returned} = stackalloc uint[{outputSlots}];");
         }
         Line("base.InvokeNativeFunction(");
-        Line($"    \"{function.GetBindingName(type.NativeName)}\",");
+        Line($"    global::{Escape(type.ManagedName)}.s_{function.GetBindingName(type.NativeName)},");
         Line($"    {arguments},");
         Line("    " + (function.ReturnType == "void" ? "default" : returned) + ");");
         if (function.ReturnConversion is { } resultConversion)

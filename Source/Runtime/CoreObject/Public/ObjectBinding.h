@@ -32,7 +32,7 @@ namespace libe
         void (*Invoke)(Object&, const uint32_t*, uint32_t*);
     };
 
-    using NativeObjectMethodLookup = void (*)(std::u16string_view, Object&, const uint32_t*, uint32_t*);
+    using NativeObjectMethodLookup = const NativeObjectMethod* (*)(std::u16string_view);
     using NativeObjectFactoryLookup = SharedPtr<Object> (*)(std::u16string_view);
 
     // Versioned C ABI: no C++ or CLR exception unwinds through these functions.
@@ -41,7 +41,8 @@ namespace libe
     // threads while active. The host serializes Stop against releases and prevents later calls;
     // all remaining leases become invalid at Stop. The C# session provides that gate.
     // ABI callers supply valid output pointers and live leases of the appropriate kind.
-    // Generated method names must belong to the receiver's native inheritance chain.
+    // Resolved method handles are immutable table entries valid while native code remains loaded.
+    // Generated method handles must belong to the receiver's native inheritance chain.
     // InvokeMethod arguments match the generated signature and remain valid for the call;
     // an empty argument sequence may be nullptr. A void result may also be nullptr.
     // Release consumes each lease exactly once; arbitrary/stale handles are not validated.
@@ -57,7 +58,8 @@ namespace libe
         int32_t (*Collect)() noexcept;
         int32_t (*Stop)() noexcept;
         const char* (*ErrorMessage)(void*, uint32_t*) noexcept;
-        int32_t (*InvokeMethod)(void*, const char16_t*, uint32_t, const uint32_t*, uint32_t*, void**) noexcept;
+        int32_t (*ResolveMethod)(const char16_t*, uint32_t, const NativeObjectMethod**, void**) noexcept;
+        int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
     };
 
     template<class T>

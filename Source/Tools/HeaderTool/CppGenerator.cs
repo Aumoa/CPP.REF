@@ -53,10 +53,17 @@ public static partial class MetadataGenerator
             var header = new StringBuilder("#pragma once\n#include \"ReflectionMacros.h\"\n#include \"Type.h\"\n");
             header.Append("#undef LIBE_REFLECTION_FILE_ID\n#define LIBE_REFLECTION_FILE_ID LIBE_REFLECTION_").Append(id).Append('\n');
 
+            foreach (var type in group.Where(type => type.Functions.Any(function => function.PropertyName is not null)))
+            {
+                header.Append("namespace libe::bindings::generated\n{\n    struct ")
+                    .Append(PropertyModel.AccessType(type.QualifiedName)).Append(";\n}\n");
+            }
             foreach (var type in group)
             {
                 header.Append("#define LIBE_REFLECTION_").Append(id).Append('_').Append(type.BodyLine)
-                    .Append(" public: static const ::libe::Type* StaticType() noexcept; ")
+                    .Append(type.Functions.Any(function => function.PropertyName is not null)
+                        ? " friend struct ::libe::bindings::generated::" + PropertyModel.AccessType(type.QualifiedName) + "; " : " ")
+                    .Append("public: static const ::libe::Type* StaticType() noexcept; ")
                     .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
                         "virtual const ::libe::Type* GetType() const noexcept override; ")
                     .Append(type.BodyAccess).Append(':').Append('\n');

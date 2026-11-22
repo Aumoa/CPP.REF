@@ -209,6 +209,10 @@ internal static class ManagedClassModel
                     }).ToImmutableArray(),
                 });
             }
+            foreach (var managedClass in classes)
+            {
+                PropertyModel.Create(managedClass);
+            }
             result.Add(pair with
             {
                 Classes = classes.ToImmutable(),

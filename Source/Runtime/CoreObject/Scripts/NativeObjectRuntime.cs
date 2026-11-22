@@ -19,7 +19,8 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<int> Collect;
         public delegate* unmanaged[Cdecl]<int> Stop;
         public delegate* unmanaged[Cdecl]<nint, uint*, byte*> ErrorMessage;
-        public delegate* unmanaged[Cdecl]<nint, char*, uint, uint*, uint*, nint*, int> InvokeMethod;
+        public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveMethod;
+        public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
     }
 
     private static readonly object s_gate = new();
@@ -47,13 +48,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 4)
+            if (header[0] != sizeof(Api) || header[1] != 5)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.InvokeMethod == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -156,17 +157,17 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         }
     }
 
-    internal uint InvokeMethod(NativeBindingHandle handle, string name, ReadOnlySpan<uint> arguments)
+    internal uint InvokeMethod(NativeBindingHandle handle, NativeFunction function, ReadOnlySpan<uint> arguments)
     {
         Span<uint> result = stackalloc uint[]
         {
             0u,
         };
-        InvokeMethod(handle, name, arguments, result);
+        InvokeMethod(handle, function, arguments, result);
         return result[0];
     }
 
-    internal void InvokeMethod(NativeBindingHandle handle, string name, ReadOnlySpan<uint> arguments, Span<uint> result)
+    internal void InvokeMethod(NativeBindingHandle handle, NativeFunction function, ReadOnlySpan<uint> arguments, Span<uint> result)
     {
         lock (s_gate)
         {
@@ -176,14 +177,12 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             {
                 handle.DangerousAddRef(ref retained);
                 nint error = 0;
-                fixed (char* method = name)
+                var method = function.Resolve(this);
+                fixed (uint* values = arguments)
                 {
-                    fixed (uint* values = arguments)
+                    fixed (uint* output = result)
                     {
-                        fixed (uint* output = result)
-                        {
-                            Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, (uint)name.Length, values, output, &error), error);
-                        }
+                        Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, values, output, &error), error);
                     }
                 }
             }
@@ -195,6 +194,26 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
                 }
             }
         }
+    }
+
+    // Called only under the active owner session gate, before the first invocation in this session.
+    internal nint ResolveMethod(string name, string diagnosticName)
+    {
+        nint method = 0;
+        nint error = 0;
+        fixed (char* text = name)
+        {
+            try
+            {
+                Check(m_api.ResolveMethod(text, (uint)name.Length, &method, &error), error);
+            }
+            catch (NativeException exception)
+            {
+                exception.Data["NativeFunction"] = diagnosticName;
+                throw;
+            }
+        }
+        return method;
     }
 
     internal void Release(nint handle)

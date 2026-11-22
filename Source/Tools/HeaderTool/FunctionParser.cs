@@ -33,9 +33,18 @@ public static partial class MetadataGenerator
             var line = tokens[index].Line;
             var end = FindCallEnd(tokens, index, sourcePath, "LIBEFUNCTION");
             var start = end + 1;
-            if (access != "public" || end != index + 2)
+            string? property = null;
+            if (end == index + 3 && tokens[index + 2].Text == "Property")
             {
-                throw Error(sourcePath, line, "LIBEFUNCTION() currently requires a public instance function.");
+                property = tokens[index + 2].Text;
+            }
+            else if (end != index + 2)
+            {
+                throw Error(sourcePath, line, "Expected LIBEFUNCTION() or LIBEFUNCTION(Property).");
+            }
+            if (property is null && access != "public")
+            {
+                throw Error(sourcePath, line, "LIBEFUNCTION() currently requires a public instance function; use LIBEFUNCTION(Property) for non-public accessors.");
             }
             if (start < close && tokens[start].Text == "virtual")
             {
@@ -50,6 +59,16 @@ public static partial class MetadataGenerator
             }
             var nameIndex = cursor;
             var name = tokens[nameIndex].Text;
+            if (property is not null)
+            {
+                var prefix = name.StartsWith("Is", StringComparison.Ordinal) ? 2 :
+                    name.StartsWith("Get", StringComparison.Ordinal) || name.StartsWith("Set", StringComparison.Ordinal) ? 3 : 0;
+                if (prefix == 0 || name.Length == prefix)
+                {
+                    throw Error(sourcePath, line, "LIBEFUNCTION(Property) requires an Is/Get/Set prefix and a nonempty property name.");
+                }
+                property = name[prefix..];
+            }
             if (!names.Add(name))
             {
                 throw Error(sourcePath, line, $"Overloaded LIBEFUNCTION {name} is not supported.");
@@ -78,6 +97,8 @@ public static partial class MetadataGenerator
                 returnType)
             {
                 Parameters = parameters,
+                Access = access,
+                PropertyName = property,
             });
             index = suffix - 1;
         }

@@ -40,7 +40,23 @@ public sealed record ReflectedParameter(string Type, string Name)
 
 public sealed record ReflectedFunction(string Name, int Line, bool IsConst = false, string ReturnType = "void")
 {
+    public string Access
+    {
+        get;
+        init;
+    } = "public";
+
+    public string? PropertyName
+    {
+        get;
+        init;
+    }
+
     public string GetBindingName(string nativeType) =>
+        "LibeFn_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(GetBindingSignature(nativeType)))).ToLowerInvariant();
+
+    public string GetBindingSignature(string nativeType) =>
         nativeType + "::" + Name + "(" + string.Join(",", Parameters.Select(parameter => parameter.Type)) + ")" +
         (IsConst ? " const" : "") + "->" + ReturnType + string.Concat(
             Parameters.Select(parameter => parameter.Conversion).Append(ReturnConversion)

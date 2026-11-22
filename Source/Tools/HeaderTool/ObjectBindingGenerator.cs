@@ -26,7 +26,21 @@ public static class ObjectBindingGenerator
             var path = Path.GetRelativePath(Path.GetDirectoryName(outputPath)!, Path.Combine(moduleDirectory, source)).Replace('\\', '/');
             result.Append("#include \"").Append(path).Append("\"\n");
         }
-        result.Append("\nnamespace libe::bindings::generated\n{\n    std::span<const NativeObjectFactory> ")
+        result.Append("\nnamespace libe::bindings::generated\n{\n");
+        foreach (var type in types.Where(type => type.Functions.Any(function => function.PropertyName is not null)))
+        {
+            result.Append("    struct ").Append(PropertyModel.AccessType(type.NativeName)).Append("\n    {\n");
+            foreach (var function in type.Functions.Where(function => function.PropertyName is not null))
+            {
+                result.Append("        static void ").Append(function.GetBindingName(type.NativeName)).Append("(Object& object, const uint32_t*")
+                    .Append(function.Parameters.IsEmpty ? "" : " arguments").Append(", uint32_t*")
+                    .Append(function.ReturnType == "void" ? "" : " output").Append(")\n        {\n");
+                AppendInvocation(result, type, function, "            ");
+                result.Append("        }\n");
+            }
+            result.Append("    };\n\n");
+        }
+        result.Append("    std::span<const NativeObjectFactory> ")
             .Append(functionName).Append("() noexcept\n    {\n        static const std::array<NativeObjectFactory, ")
             .Append(types.Length).Append("> factories\n        {\n");
         foreach (var type in types)
@@ -41,58 +55,72 @@ public static class ObjectBindingGenerator
         {
             foreach (var function in type.Functions)
             {
-                var signature = string.Join(", ", function.Parameters.Select(parameter => parameter.Type));
-                var offset = 0;
-                var arguments = function.Parameters.Select(parameter =>
+                result.Append("            NativeObjectMethod\n            {\n                u\"").Append(function.GetBindingName(type.NativeName));
+                if (function.PropertyName is not null)
                 {
-                    var conversion = parameter.Conversion;
-                    var read = $"libe::ReadBindingValue<{conversion?.NativeBoundaryType ?? "uint32_t"}>(arguments + {offset})";
-                    offset += conversion is null ? 1 : (conversion.BoundarySize + 3) / 4;
-                    return conversion is not null ? $"{conversion.NativeFromBoundary}({read})" : parameter.Type switch
-                    {
-                        "int" or "float" => $"std::bit_cast<{parameter.Type}>({read})",
-                        "bool" => $"{read} != 0",
-                        _ => throw new InvalidOperationException($"Unsupported binding parameter type {parameter.Type}."),
-                    };
-                }).ToArray();
-                result.Append("            NativeObjectMethod\n            {\n                u\"").Append(function.GetBindingName(type.NativeName))
-                    .Append("\", +[](Object& object, const uint32_t*")
+                    result.Append("\", &").Append(PropertyModel.AccessType(type.NativeName)).Append("::")
+                        .Append(function.GetBindingName(type.NativeName)).Append(",\n            },\n");
+                    continue;
+                }
+                result.Append("\", +[](Object& object, const uint32_t*")
                     .Append(function.Parameters.IsEmpty ? "" : " arguments").Append(", uint32_t*")
-                    .Append(function.ReturnType == "void" ? "" : " output").Append(")\n                {\n")
-                    .Append("                    const auto method = static_cast<").Append(function.ReturnType).Append(" (::")
-                    .Append(type.NativeName).Append("::*)(").Append(signature).Append(')')
-                    .Append(function.IsConst ? " const" : "").Append(">(\n                        &::")
-                    .Append(type.NativeName).Append("::").Append(function.Name).Append(");\n")
-                    .Append("                    auto& receiver = static_cast<::").Append(type.NativeName).Append("&>(object);\n\n")
-                    .Append("                    ").Append(function.ReturnType == "void" ? "" : "const auto result = ")
-                    .Append("(receiver.*method)(");
-                if (arguments.Length > 0)
-                {
-                    result.Append('\n');
-                    for (var index = 0; index < arguments.Length; index++)
-                    {
-                        result.Append("                        ").Append(arguments[index]);
-                        if (index + 1 < arguments.Length)
-                        {
-                            result.Append(',');
-                        }
-                        result.Append('\n');
-                    }
-                    result.Append("                    ");
-                }
-                result.Append(");\n");
-                if (function.ReturnType != "void")
-                {
-                    var encoded = function.ReturnConversion is { } conversion ? $"{conversion.NativeToBoundary}(result)" :
-                        function.ReturnType == "bool" ? "result ? 1u : 0u" : "std::bit_cast<uint32_t>(result)";
-                    result.Append("                    libe::WriteBindingValue<")
-                        .Append(function.ReturnConversion?.NativeBoundaryType ?? "uint32_t")
-                        .Append(">(output, ").Append(encoded).Append(");\n");
-                }
+                    .Append(function.ReturnType == "void" ? "" : " output").Append(")\n                {\n");
+                AppendInvocation(result, type, function);
                 result.Append("                },\n            },\n");
             }
         }
         return result.Append("        };\n        return methods;\n    }\n}\n").ToString();
+    }
+
+
+    private static void AppendInvocation(StringBuilder result, ManagedClassDefinition type, ReflectedFunction function, string indent = "                    ")
+    {
+        var body = new StringBuilder();
+        var signature = string.Join(", ", function.Parameters.Select(parameter => parameter.Type));
+        var offset = 0;
+        var arguments = function.Parameters.Select(parameter =>
+        {
+            var conversion = parameter.Conversion;
+            var read = $"libe::ReadBindingValue<{conversion?.NativeBoundaryType ?? "uint32_t"}>(arguments + {offset})";
+            offset += conversion is null ? 1 : (conversion.BoundarySize + 3) / 4;
+            return conversion is not null ? $"{conversion.NativeFromBoundary}({read})" : parameter.Type switch
+            {
+                "int" or "float" => $"std::bit_cast<{parameter.Type}>({read})",
+                "bool" => $"{read} != 0",
+                _ => throw new InvalidOperationException($"Unsupported binding parameter type {parameter.Type}."),
+            };
+        }).ToArray();
+        body.Append("                    const auto method = static_cast<").Append(function.ReturnType).Append(" (::")
+            .Append(type.NativeName).Append("::*)(").Append(signature).Append(')')
+            .Append(function.IsConst ? " const" : "").Append(">(\n                        &::")
+            .Append(type.NativeName).Append("::").Append(function.Name).Append(");\n")
+            .Append("                    auto& receiver = static_cast<::").Append(type.NativeName).Append("&>(object);\n\n")
+            .Append("                    ").Append(function.ReturnType == "void" ? "" : "const auto result = ")
+            .Append("(receiver.*method)(");
+        if (arguments.Length > 0)
+        {
+            body.Append('\n');
+            for (var index = 0; index < arguments.Length; index++)
+            {
+                body.Append("                        ").Append(arguments[index]);
+                if (index + 1 < arguments.Length)
+                {
+                    body.Append(',');
+                }
+                body.Append('\n');
+            }
+            body.Append("                    ");
+        }
+        body.Append(");\n");
+        if (function.ReturnType != "void")
+        {
+            var encoded = function.ReturnConversion is { } conversion ? $"{conversion.NativeToBoundary}(result)" :
+                function.ReturnType == "bool" ? "result ? 1u : 0u" : "std::bit_cast<uint32_t>(result)";
+            body.Append("                    libe::WriteBindingValue<")
+                .Append(function.ReturnConversion?.NativeBoundaryType ?? "uint32_t")
+                .Append(">(output, ").Append(encoded).Append(");\n");
+        }
+        result.Append(body.ToString().Replace("                    ", indent, StringComparison.Ordinal));
     }
 
     public static string GenerateTarget(IEnumerable<string> functions)
@@ -110,14 +138,14 @@ public static class ObjectBindingGenerator
             result.Append("        for (const auto& factory : ").Append(name).Append("())\n        {\n")
                 .Append("            if (factory.Name == name)\n            {\n                return factory.Create();\n            }\n        }\n");
         }
-        result.Append("        return nullptr;\n    }\n\n    void InvokeTargetMethod(std::u16string_view name, Object& object, const uint32_t* arguments, uint32_t* result)\n    {\n");
+        result.Append("        return nullptr;\n    }\n\n    const NativeObjectMethod* ResolveTargetMethod(std::u16string_view name)\n    {\n");
         foreach (var name in names)
         {
             result.Append("        for (const auto& method : ").Append(name).Append("Methods())\n        {\n")
-                .Append("            if (method.Name == name)\n            {\n                method.Invoke(object, arguments, result);\n                return;\n            }\n        }\n");
+                .Append("            if (method.Name == name)\n            {\n                return &method;\n            }\n        }\n");
         }
         return result.Append("        throw std::invalid_argument(\"No generated native function binding exists.\");\n    }\n}\n\n")
             .Append("extern \"C\" LIBE_BINDING_EXPORT const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept\n{\n")
-            .Append("    return libe::GetObjectBindingApi(libe::bindings::generated::CreateTargetObject, libe::bindings::generated::InvokeTargetMethod);\n}\n").ToString();
+            .Append("    return libe::GetObjectBindingApi(libe::bindings::generated::CreateTargetObject, libe::bindings::generated::ResolveTargetMethod);\n}\n").ToString();
     }
 }

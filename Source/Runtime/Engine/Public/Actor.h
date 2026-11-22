@@ -32,10 +32,10 @@ namespace libe
 
         // Tick is disabled by default and receives elapsed seconds.
         virtual void Tick(float deltaTime);
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         bool IsTickEnabled() const noexcept;
 
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         void SetTickEnabled(bool enabled) noexcept;
 
         Scene* GetScene() noexcept;

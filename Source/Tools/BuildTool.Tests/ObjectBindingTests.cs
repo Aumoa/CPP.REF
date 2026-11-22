@@ -334,6 +334,77 @@ public sealed class ObjectBindingTests
                 };
             }
             """);
+        var propertyHeader = Path.Combine(baseDirectory, "Public", "Base.h");
+        var accessors = new System.Text.StringBuilder();
+        foreach (var getter in new[] { "private", "protected", "public" })
+        {
+            foreach (var setter in new[] { "private", "protected", "public" })
+            {
+                var property = "Pair" + getter + setter;
+                accessors.Append($$"""
+                    {{getter}}:
+                        LIBEFUNCTION(Property)
+                        int Get{{property}}() const
+                        {
+                            return m_propertyValue;
+                        }
+                    {{setter}}:
+                        LIBEFUNCTION(Property)
+                        void Set{{property}}(int value)
+                        {
+                            m_propertyValue = value;
+                        }
+
+                    """);
+            }
+        }
+        foreach (var access in new[] { "private", "protected", "public" })
+        {
+            accessors.Append($$"""
+                {{access}}:
+                    LIBEFUNCTION(Property)
+                    int GetRead{{access}}() const
+                    {
+                        return m_propertyValue;
+                    }
+                    LIBEFUNCTION(Property)
+                    void SetWrite{{access}}(int value)
+                    {
+                        m_propertyValue = value;
+                    }
+
+                """);
+        }
+        accessors.Append("""
+            protected:
+                LIBEFUNCTION(Property)
+                bool IsActiveSelf() const
+                {
+                    return m_isActiveSelf;
+                }
+                LIBEFUNCTION(Property)
+                void SetPosition(const libe::Vector3f& value)
+                {
+                    m_position = value;
+                }
+            public:
+                LIBEFUNCTION(Property)
+                void SetActiveSelf(bool value)
+                {
+                    m_isActiveSelf = value;
+                }
+                LIBEFUNCTION(Property)
+                libe::Vector3f GetPosition() const
+                {
+                    return m_position;
+                }
+            private:
+                bool m_isActiveSelf = false;
+                libe::Vector3f m_position;
+
+            """);
+        File.WriteAllText(propertyHeader, File.ReadAllText(propertyHeader).Replace("int m_value = 0;",
+            "int m_value = 0;\n" + accessors + "\nprivate:\n    int m_propertyValue = 0;"));
         File.WriteAllText(Path.Combine(baseDirectory, "Public", "Mirror.h"), """
             #pragma once
             #include "Base.h"
@@ -364,7 +435,7 @@ public sealed class ObjectBindingTests
                 // Simulates an earlier generated wrapper for a now-changed native signature.
                 public void CallStaleSignature()
                 {
-                    base.InvokeNativeFunction("bindings::test::Base::EchoInt() const->int");
+                    base.InvokeNativeFunction(new global::libe.NativeFunction("LibeFn_stale", "bindings::test::Base::EchoInt() const->int"));
                 }
             }
             """);
@@ -379,6 +450,8 @@ public sealed class ObjectBindingTests
                 int s_destroyed = 0;
                 int s_wrongThread = 0;
                 int s_calls = 0;
+                int s_resolutions = 0;
+                const libe::NativeObjectApi* s_api = nullptr;
                 std::thread::id s_owner;
             }
             bindings::test::Base::Base()
@@ -420,6 +493,23 @@ public sealed class ObjectBindingTests
                 ++s_calls;
                 return value;
             }
+            extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
+
+            int32_t CountResolve(const char16_t* name, uint32_t length,
+                const libe::NativeObjectMethod** result, void** error) noexcept
+            {
+                ++s_resolutions;
+                return s_api->ResolveMethod(name, length, result, error);
+            }
+
+            extern "C" LIBE_BINDING_EXPORT const libe::NativeObjectApi* ProbeApi() noexcept
+            {
+                s_api = LibeGetObjectBindingApi();
+                static auto api = *s_api;
+                api.ResolveMethod = CountResolve;
+                return &api;
+            }
+
             extern "C" LIBE_BINDING_EXPORT int ProbeStats(int index) noexcept
             {
                 if (index == 0)
@@ -433,6 +523,10 @@ public sealed class ObjectBindingTests
                 if (index == 2)
                 {
                     return s_wrongThread;
+                }
+                if (index == 4)
+                {
+                    return s_resolutions;
                 }
                 return s_calls;
             }
@@ -496,6 +590,17 @@ public sealed class ObjectBindingTests
             """);
         Directory.CreateDirectory(Path.Combine(entryDirectory, "Scripts"));
         File.WriteAllText(Path.Combine(entryDirectory, "Scripts", "Probe.cs"), ManagedProbe);
+        File.WriteAllText(Path.Combine(entryDirectory, "Scripts", "Derived.cs"), """
+            namespace Bindings.Test;
+
+            public sealed partial class Derived
+            {
+                public bool ReadActiveSelf()
+                {
+                    return ActiveSelf;
+                }
+            }
+            """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
         var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
@@ -544,7 +649,7 @@ public sealed class ObjectBindingTests
         var context = new ScriptContext(ManagedPaths.OutputDirectory(project, name.ToString()));
         try
         {
-            var api = Marshal.GetDelegateForFunctionPointer<GetApi>(NativeLibrary.GetExport(library, "LibeGetObjectBindingApi"))();
+            var api = Marshal.GetDelegateForFunctionPointer<GetApi>(NativeLibrary.GetExport(library, "ProbeApi"))();
             var stats = NativeLibrary.GetExport(library, "ProbeStats");
             using var scriptStream = File.OpenRead(Path.Combine(ManagedPaths.OutputDirectory(project, name.ToString()), "test.Entry.dll"));
             var script = context.LoadFromStream(scriptStream);
@@ -557,6 +662,7 @@ public sealed class ObjectBindingTests
         }
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Bindings.h"), "#pragma once\n");
         File.Delete(Path.Combine(entryDirectory, "Scripts", "Probe.cs"));
+        File.Delete(Path.Combine(entryDirectory, "Scripts", "Derived.cs"));
         project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
         configuration = project.Configurations.Single(value => value.Name == name);
         generated = await NativeCompilation.GenerateReflectionAsync(project, name, configuration.Modules.Values.ToArray(), CancellationToken.None);
@@ -618,6 +724,42 @@ public sealed class ObjectBindingTests
                 Base alias = first;
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
                 Require(stats(0) == 1 && stats(1) == 0, "An inheritance chain must construct the most-derived native type once.");
+                var visibility = new[] { "private", "protected", "public" };
+                foreach (var getter in visibility)
+                {
+                    foreach (var setter in visibility)
+                    {
+                        var property = typeof(Base).GetProperty("Pair" + getter + setter,
+                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+                            ?? throw new InvalidOperationException("Accessor property was not generated.");
+                        static string Access(System.Reflection.MethodInfo method) => method.IsPublic ? "public" :
+                            method.IsFamily ? "protected" : method.IsPrivate ? "private" : "unexpected";
+                        Require(Access(property.GetGetMethod(true)!) == getter && Access(property.GetSetMethod(true)!) == setter,
+                            "Each accessor must retain its native accessibility.");
+                        property.SetValue(first, 29);
+                        Require((int)property.GetValue(first)! == 29, "Private/protected native accessor thunks must invoke real functions.");
+                    }
+                }
+                foreach (var access in visibility)
+                {
+                    var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+                    var read = typeof(Base).GetProperty("Read" + access, flags)!;
+                    var write = typeof(Base).GetProperty("Write" + access, flags)!;
+                    Require(read.CanRead && !read.CanWrite && !write.CanRead && write.CanWrite,
+                        "Single-accessor declarations must stay read-only/write-only properties.");
+                    write.SetValue(first, 37);
+                    Require((int)read.GetValue(first)! == 37, "Single accessors must retain native invocation.");
+                }
+                first.ActiveSelf = true;
+                Require(first.ReadActiveSelf(), "A derived managed class must be able to use a protected getter.");
+                var positionProperty = typeof(Base).GetProperty("Position")!;
+                Require(positionProperty.GetSetMethod(true)!.IsFamily, "Mapped setter accessibility must be preserved.");
+                positionProperty.SetValue(first, new Vector3f(2, 3, 4));
+                Require(first.Position == new Vector3f(2, 3, 4), "Mapped getter/setter types must combine through the same value converters.");
+                Require(typeof(Base).GetMethod("GetPosition") is null && typeof(Base).GetMethod("SetPosition") is null,
+                    "Property accessors must not also become public method bindings.");
                 Require(first.EchoInt(int.MinValue) == int.MinValue && first.EchoInt(int.MaxValue) == int.MaxValue &&
                     first.EchoInt(-1) == -1 && first.EchoInt(0) == 0, "Signed integer bits must round-trip exactly.");
                 uint[] floatBits =
@@ -691,6 +833,9 @@ public sealed class ObjectBindingTests
                 {
                     Require(error.Message == "mapped method failure", "Mapped call exceptions must use owned error tokens.");
                 }
+                var resolutions = stats(4);
+                Require(first.Not(false) && !alias.Not(true) && first.Not(false), "Cached calls must still execute.");
+                Require(stats(4) == resolutions + 1, "One function must resolve only once across receivers in a session.");
                 Require(first.Not(false) && !first.Not(true), "Boolean values must map to explicit 0/1 slots.");
                 first.SetValue(-12, 3.75f, true);
                 Require(first.GetValue() == -9, "Mixed arguments and void calls must update the native receiver.");
@@ -719,6 +864,8 @@ public sealed class ObjectBindingTests
                 catch (NativeException error)
                 {
                     Require(error.Message.Contains("No generated native function binding"), "Stale signatures must fail before reading their argument buffer.");
+                    Require((string?)error.Data["NativeFunction"] == "bindings::test::Base::EchoInt() const->int",
+                        "Resolution errors must retain a readable signature alongside the mangled identifier.");
                 }
                 first.Mark();
                 alias.Virtual();
@@ -817,6 +964,9 @@ public sealed class ObjectBindingTests
                 using (var restarted = NativeObjectRuntime.Initialize(api))
                 {
                     using var next = new Derived();
+                    var restartedResolutions = stats(4);
+                    Require(next.Not(false) && !next.Not(true), "A restarted session must invoke cached descriptors.");
+                    Require(stats(4) == restartedResolutions + 1, "A new session must resolve the descriptor again, exactly once.");
                     Require(next.IsAlive && !held.IsAlive, "An old wrapper must not revive in a new session.");
                     try
                     {

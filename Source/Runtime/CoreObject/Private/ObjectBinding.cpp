@@ -141,13 +141,23 @@ namespace libe
             });
         }
 
-        int32_t InvokeMethod(void* handle, const char16_t* name, uint32_t length,
+        int32_t ResolveMethod(const char16_t* name, uint32_t length,
+            const NativeObjectMethod** result, void** error) noexcept
+        {
+            *result = nullptr;
+            return Invoke(error, [&]
+            {
+                *result = State().Methods(std::u16string_view(name, length));
+            });
+        }
+
+        int32_t InvokeMethod(void* handle, const NativeObjectMethod* method,
             const uint32_t* arguments, uint32_t* result, void** error) noexcept
         {
             return Invoke(error, [&]
             {
                 const auto borrow = static_cast<Lease*>(handle)->Value.Borrow();
-                State().Methods(std::u16string_view(name, length), *borrow, arguments, result);
+                method->Invoke(*borrow, arguments, result);
             });
         }
 
@@ -236,7 +246,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 4, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, InvokeMethod,
+                sizeof(NativeObjectApi), 5, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod,
             };
             return &api;
         }
