@@ -8,7 +8,11 @@
 #include <string>
 #include <utility>
 
+#if defined(LIBE_TEST_SUITE)
+int RunStringTests()
+#else
 int main()
+#endif
 {
     using libe::String;
     String empty;
@@ -105,5 +109,6 @@ int main()
     }
     assert(rejectedIndex);
 
+    return 0;
 }
 

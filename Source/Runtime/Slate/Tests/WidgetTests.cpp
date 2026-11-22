@@ -66,7 +66,11 @@ namespace
 
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunWidgetTests()
+#else
 int main()
+#endif
 {
     static_assert(!std::is_copy_constructible_v<libe::Widget>);
     static_assert(!std::is_move_constructible_v<libe::Panel>);
@@ -241,4 +245,5 @@ int main()
     Require(!cleaning && candidate && candidate->GetParent() == nullptr && cleanupRejected);
 
     std::cout << "Widget tree checks passed.\n";
+    return 0;
 }

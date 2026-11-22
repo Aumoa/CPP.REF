@@ -21,7 +21,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunMovementTests()
+#else
 int main()
+#endif
 {
     try
     {

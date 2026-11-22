@@ -165,4 +165,41 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
         await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
     }
+
+    [MacOSFact]
+    public async Task AppleLinkerIncludesWholeArchiveWithoutReferencedSymbols()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry", "PrivateDependencies = [\"test.Registration\"],");
+        fixture.Module("Registration", "LinkWholeArchive = true,");
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Registration", "Private", "Registration.cpp"), """
+            #include <cstdlib>
+            namespace
+            {
+                struct Registration
+                {
+                    Registration()
+                    {
+                        setenv("LIBE_FORCE_LOAD_TEST", "registered", 1);
+                    }
+                };
+                Registration instance;
+            }
+            """);
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
+            #include <cstdlib>
+            #include <cstring>
+            int main()
+            {
+                const char* value = std::getenv("LIBE_FORCE_LOAD_TEST");
+                return value != nullptr && std::strcmp(value, "registered") == 0 ? 0 : 1;
+            }
+            """);
+        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", "Debug", "test.Entry", "test.Entry");
+        await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+    }
 }

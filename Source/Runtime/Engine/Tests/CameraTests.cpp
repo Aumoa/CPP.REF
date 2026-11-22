@@ -210,7 +210,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunCameraTests()
+#else
 int main()
+#endif
 {
     static_assert(std::is_copy_constructible_v<libe::RenderView>);
     static_assert(!std::is_default_constructible_v<libe::RenderView>);

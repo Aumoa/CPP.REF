@@ -18,7 +18,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunSlateNullRendererTests()
+#else
 int main()
+#endif
 {
     static_assert(std::is_base_of_v<libe::Renderer, libe::SlateRenderer>);
     static_assert(std::is_abstract_v<libe::SlateRenderer>);
@@ -121,4 +125,5 @@ int main()
     contract.Shutdown();
     Require(renderer.GetPreparedDraws().empty());
     std::cout << "Slate null renderer checks passed.\n";
+    return 0;
 }

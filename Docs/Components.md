@@ -97,7 +97,7 @@ clear/add semantics, construction failure, cleanup reentry, parent deletion duri
 callbacks/constructors/destructors, independent child borrows and camera view snapshots.
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~ComponentTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
 ```
 
 The C# xUnit fixture builds/runs the native probe in Debug and Release. Camera window/pixel

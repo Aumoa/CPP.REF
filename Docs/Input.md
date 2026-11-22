@@ -46,7 +46,7 @@ the engine can sleep indefinitely.
 Test frame ordering, focus and capture with:
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~InputTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
 ```
 
 Run `Scripts/BuildEditor.ps1 -Platform Windows -SmokeTest` or `-Platform Linux`

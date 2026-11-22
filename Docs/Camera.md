@@ -104,7 +104,7 @@ copying, ignored scale, viewport overflow and invalid settings. C# xUnit tests
 compile/run it through BuildTool in Debug and Release. Run:
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~CameraTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
 ./Scripts/BuildEditor.ps1 -Platform Windows -SmokeTest
 ./Scripts/BuildEditor.ps1 -Platform Linux -SmokeTest
 ```

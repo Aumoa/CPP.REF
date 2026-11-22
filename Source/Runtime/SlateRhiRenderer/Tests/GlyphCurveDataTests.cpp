@@ -51,7 +51,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunGlyphCurveDataTests()
+#else
 int main()
+#endif
 {
     try
     {

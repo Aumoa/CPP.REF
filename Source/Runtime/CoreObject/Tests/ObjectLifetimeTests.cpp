@@ -471,7 +471,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunObjectLifetimeTests(int argc, char** argv)
+#else
 int main(int argc, char** argv)
+#endif
 {
     if (argc > 1)
     {
@@ -533,4 +537,5 @@ int main(int argc, char** argv)
         std::cerr << exception.what() << '\n';
         return 1;
     }
+    return 0;
 }

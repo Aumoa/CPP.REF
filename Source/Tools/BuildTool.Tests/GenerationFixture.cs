@@ -162,7 +162,7 @@ internal sealed class GenerationFixture : IDisposable
         .Select(item => (string)item.Attribute("Include")!)
         .ToArray();
 
-    public async Task<CommandResult> GenerateAsync(string target = "Test", params string[] arguments)
+    public string WriteDefinitions()
     {
         foreach (var (relative, definition) in Targets)
         {
@@ -173,6 +173,12 @@ internal sealed class GenerationFixture : IDisposable
 
         var manifestPath = Path.Combine(Root, "libe.project.json");
         File.WriteAllText(manifestPath, Manifest.ToJsonString());
+        return manifestPath;
+    }
+
+    public async Task<CommandResult> GenerateAsync(string target = "Test", params string[] arguments)
+    {
+        var manifestPath = WriteDefinitions();
         var testAssembly = typeof(GenerationFixture).Assembly.Location;
         var start = new ProcessStartInfo("dotnet")
         {

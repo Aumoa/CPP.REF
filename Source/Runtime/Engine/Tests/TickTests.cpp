@@ -74,7 +74,11 @@ namespace
     };
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunTickTests()
+#else
 int main()
+#endif
 {
     try
     {

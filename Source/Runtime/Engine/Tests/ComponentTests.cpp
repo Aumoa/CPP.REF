@@ -626,7 +626,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunComponentTests()
+#else
 int main()
+#endif
 {
     static_assert(std::is_base_of_v<libe::Object, libe::Component>);
     static_assert(!std::is_copy_constructible_v<libe::Component> && !std::is_move_constructible_v<libe::Component>);

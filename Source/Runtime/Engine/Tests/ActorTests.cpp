@@ -309,7 +309,11 @@ namespace
 
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunActorTests()
+#else
 int main()
+#endif
 {
     static_assert(std::is_base_of_v<libe::Object, libe::Actor>);
     static_assert(!std::is_copy_constructible_v<libe::Actor>);

@@ -33,5 +33,5 @@ mutate a Scene: both the window and Scene are main-thread-only.
 Run the native integration checks through:
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~TickTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
 ```

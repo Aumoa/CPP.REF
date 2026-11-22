@@ -238,7 +238,11 @@ void RunChecks()
     std::cout << "TextBlock checks passed.\n";
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunTextBlockTests()
+#else
 int main()
+#endif
 {
     try
     {

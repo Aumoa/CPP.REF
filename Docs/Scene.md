@@ -98,7 +98,7 @@ constructor failure, direct destruction and cleanup reentry. It also covers reta
 strong/weak views, parent final release during callbacks and child borrows surviving parents.
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~SceneTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
 ```
 
 This C# xUnit fixture builds/runs the native probe in Debug and Release. GPU/window

@@ -39,7 +39,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunFontFaceTests()
+#else
 int main()
+#endif
 {
     try
     {

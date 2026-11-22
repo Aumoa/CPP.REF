@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../BuildTool/BuildTool.csproj" />
     <Compile Include="../../Runtime/CoreObject/Scripts/**/*.cs"
              Exclude="../../Runtime/CoreObject/Scripts/AssemblyInfo.cs"

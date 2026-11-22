@@ -15,7 +15,11 @@ namespace
     }
 }
 
+#if defined(LIBE_TEST_SUITE)
+int RunInputTests()
+#else
 int main()
+#endif
 {
     try
     {
