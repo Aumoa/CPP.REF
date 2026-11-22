@@ -1,5 +1,9 @@
 using System.Collections.Immutable;
 using HeaderTool;
+using BuildTool.Rules;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace BuildTool.ProjectModel;
 
@@ -23,6 +27,8 @@ internal static class ManagedClassModel
         {
             managedNames.TryAdd(entry.Value.ManagedName, entry.Key);
         }
+        var conversions = pairs.SelectMany(pair => pair.Module.Definition.BindingMappings.Select(mapping =>
+            (Pair: pair, Mapping: mapping))).ToDictionary(item => Key(item.Mapping.NativeType), StringComparer.Ordinal);
         var reflectedNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var pair in pairs)
         {
@@ -102,6 +108,54 @@ internal static class ManagedClassModel
                 }
             }
             Visit(pair.Module.Id);
+            var mappingInputs = pair.MappingInputs.ToHashSet(StringComparer.Ordinal);
+            (string Type, ValueConversion? Conversion) BindValue(string spelling, ReflectedType owner, int line, bool returns)
+            {
+                var readOnly = spelling.StartsWith("const ", StringComparison.Ordinal) && spelling.EndsWith('&');
+                var valueName = readOnly ? spelling[6..^1] : spelling;
+                if (valueName is "int" or "float" or "bool" || (returns && valueName == "void"))
+                {
+                    if (readOnly)
+                    {
+                        throw new InvalidOperationException($"{owner.Source}:{line}: Read-only reference parameters currently require a manual value mapping.");
+                    }
+                    return (spelling, null);
+                }
+                var scope = owner.QualifiedName.Split("::")[..^1];
+                for (var length = valueName.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; length--)
+                {
+                    var candidate = string.Join("::", scope.Take(length).Append(valueName.TrimStart(':')));
+                    if (!conversions.TryGetValue(Key(candidate), out var item))
+                    {
+                        continue;
+                    }
+                    var mapping = item.Mapping;
+                    void Error(string message) => throw new InvalidOperationException($"{pair.Module.Directory}/{owner.Source}:{line}: {message}");
+                    if (!reachable.Contains(item.Pair.Module.Id) || !reachable.Contains(mapping.ProviderModule))
+                    {
+                        Error($"Value mapping provider {mapping.ProviderModule} and declaring module {item.Pair.Module.Id} must be native dependencies.");
+                    }
+                    var form = returns ? BindingValueForms.ReturnValue : readOnly ? BindingValueForms.ReadOnlyReference : BindingValueForms.Value;
+                    if (mapping.NativeBoundaryType is null || mapping.BoundarySize <= 0 || mapping.BoundarySize > int.MaxValue - 3 ||
+                        mapping.Ownership != BindingOwnership.Value || mapping.IsObject ||
+                        mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null || (mapping.Forms & form) == 0)
+                    {
+                        Error($"Mapping {mapping.NativeType} requires complete value converters, a positive BoundarySize and support for {form}; resource cleanup/object ownership is not supported by value calls.");
+                    }
+                    if (!mapping.ProviderModule.Equals(pair.Module.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        references.Add(mapping.ProviderModule);
+                    }
+                    mappingInputs.UnionWith(item.Pair.MappingInputs);
+                    var contract = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(mapping))))[..24];
+                    var conversion = new ValueConversion(mapping.ManagedType, mapping.NativeBoundaryType!, mapping.ManagedBoundaryType!,
+                        mapping.NativeToBoundary!, mapping.NativeFromBoundary!, mapping.ManagedToBoundary!, mapping.ManagedFromBoundary!,
+                        mapping.NativeHeader, mapping.BoundarySize, contract);
+                    var native = "::" + Key(mapping.NativeType);
+                    return (readOnly ? "const " + native + "&" : native, conversion);
+                }
+                throw new InvalidOperationException($"{pair.Module.Directory}/{owner.Source}:{line}: No callable value mapping for {spelling}.");
+            }
             foreach (var type in pair.Module.ReflectedTypes)
             {
                 var identity = identities[Key(type.QualifiedName)];
@@ -128,11 +182,37 @@ internal static class ManagedClassModel
                         references.Add(baseIdentity.Provider);
                     }
                 }
-                classes.Add(new(type.QualifiedName, identity.ManagedName, baseName, type.IsFinal, IsObject(identity), type.Source));
+                var isObject = IsObject(identity);
+                if (!type.Functions.IsEmpty && !isObject)
+                {
+                    throw new InvalidOperationException($"{pair.Module.Directory}/{type.Source}:{type.Functions[0].Line}: LIBEFUNCTION bindings require an Object-derived class.");
+                }
+                classes.Add(new(type.QualifiedName, identity.ManagedName, baseName, type.IsFinal, isObject, type.Source)
+                {
+                    Functions = type.Functions.Select(function =>
+                    {
+                        var returns = BindValue(function.ReturnType, type, function.Line, true);
+                        return function with
+                        {
+                            ReturnType = returns.Type,
+                            ReturnConversion = returns.Conversion,
+                            Parameters = function.Parameters.Select(parameter =>
+                            {
+                                var value = BindValue(parameter.Type, type, function.Line, false);
+                                return parameter with
+                                {
+                                    Type = value.Type,
+                                    Conversion = value.Conversion,
+                                };
+                            }).ToImmutableArray(),
+                        };
+                    }).ToImmutableArray(),
+                });
             }
             result.Add(pair with
             {
                 Classes = classes.ToImmutable(),
+                MappingInputs = mappingInputs.Order(StringComparer.Ordinal).ToImmutableArray(),
                 References = references.Order(StringComparer.Ordinal).ToImmutableArray(),
             });
         }

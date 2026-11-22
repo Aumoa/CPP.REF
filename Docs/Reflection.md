@@ -19,7 +19,7 @@ namespace libe
 }
 ```
 
-`LIBECLASS` marks a class or struct for type metadata. `LIBEGBODY` marks the generated-code insertion point. By convention, put `LIBEGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. By convention, every engine-managed class derived from a managed class is marked for reflection; this is not enforced by the compiler or parser. `LIBEPROPERTY` and `LIBEFUNCTION` are reserved markers whose metadata is not generated yet.
+`LIBECLASS` marks a class or struct for type metadata. `LIBEGBODY` marks the generated-code insertion point. By convention, put `LIBEGBODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. By convention, every engine-managed class derived from a managed class is marked for reflection; this is not enforced by the compiler or parser. `LIBEFUNCTION` records supported public instance methods with primitive or explicitly mapped value parameters/results for C# bindings. `LIBEPROPERTY` remains reserved; runtime method enumeration is not implemented. See [bindings](Bindings.md#minimal-instance-method-bindings) for accepted signatures and diagnostics.
 
 Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The module must directly or transitively depend on `libe.CoreObject`; CoreObject itself bootstraps reflection. Core contains String and does not depend on the object system. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
 
@@ -37,7 +37,7 @@ BuildTool references HeaderTool directly and runs it for selected reflection-ena
 
 ## Managed class declarations
 
-HeaderTool also emits partial C# classes through BuildTool's managed generation path. Object-derived classes receive parameterless native constructor bindings, with per-module native factory tables compiled by BuildTool. The owning module's Script assembly receives the class, direct mapped base and `sealed` for a native `final` class. Manual Rules mappings override generation; Object and Core numerics remain authored C# types. Both public and private reflected headers participate. See [bindings](Bindings.md) for namespace mapping, provider references and type-only declarations. The constructor bridge uses the Core Object lifetime session; desktop Launch starts that session for a target declaring scriptEntryPoint. Ordinary member APIs and wrapping existing native objects remain future work.
+HeaderTool also emits partial C# classes through BuildTool's managed generation path. Object-derived classes receive parameterless native constructor bindings, with per-module native factory tables compiled by BuildTool. The owning module's Script assembly receives the class, direct mapped base and `sealed` for a native `final` class. Manual Rules mappings override generation; Object and Core numerics remain authored C# types. Both public and private reflected headers participate. See [bindings](Bindings.md) for namespace mapping, provider references and type-only declarations. The constructor bridge uses the Core Object lifetime session; desktop Launch starts that session for a target declaring scriptEntryPoint. Supported primitive/mapped-value instance methods marked LIBEFUNCTION also receive callable wrappers. Richer member signatures and wrapping existing native objects remain future work.
 
 ## Assemblies
 
@@ -65,7 +65,7 @@ HeaderTool also writes deterministic diagnostic JSON to:
 Artifacts/Generated/Reflection/<module-id-as-path>/TypeMetadata.json
 ```
 
-The document records schema version, module ID, reflected type name, qualified name, direct base spelling (unqualified names are prefixed with the enclosing namespace), source-relative header path, and marker line. Paths and type ordering are stable, and unchanged output keeps its timestamp.
+The document records schema version, module ID, reflected type name, qualified name, direct base spelling (unqualified names are prefixed with the enclosing namespace), source-relative header path, and marker line, plus supported function names, marker lines, const qualification, return types and ordered parameter types/names. Paths and type ordering are stable, and unchanged output keeps its timestamp.
 
 Run it from the engine or game project root:
 

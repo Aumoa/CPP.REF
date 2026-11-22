@@ -20,6 +20,19 @@ public abstract partial class Object : IDisposable
     public static bool Destroy(Object? value) => value?.m_native is { } handle &&
         handle.Runtime.Query(handle, destroy: true);
 
+    /// <summary>Used by generated public instance method wrappers.</summary>
+    protected uint InvokeNativeFunction(string name, ReadOnlySpan<uint> arguments = default)
+    {
+        var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+        return handle.Runtime.InvokeMethod(handle, name, arguments);
+    }
+
+    protected void InvokeNativeFunction(string name, ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+        handle.Runtime.InvokeMethod(handle, name, arguments, result);
+    }
+
     // Releasing a wrapper reference is distinct from forcibly destroying its native object.
     public void Dispose()
     {

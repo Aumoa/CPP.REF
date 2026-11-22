@@ -16,7 +16,48 @@ public sealed record ReflectedType(
     bool IsStruct = false,
     string BodyAccess = "private",
     [property: JsonIgnore] string? BaseTypeSpelling = null,
-    bool IsFinal = false);
+    bool IsFinal = false)
+{
+    public ImmutableArray<ReflectedFunction> Functions
+    {
+        get;
+        init;
+    } = [];
+}
+
+public sealed record ValueConversion(string ManagedType, string NativeBoundaryType, string ManagedBoundaryType,
+    string NativeToBoundary, string NativeFromBoundary, string ManagedToBoundary, string ManagedFromBoundary,
+    string NativeHeader, int BoundarySize, string ContractId);
+
+public sealed record ReflectedParameter(string Type, string Name)
+{
+    public ValueConversion? Conversion
+    {
+        get;
+        init;
+    }
+}
+
+public sealed record ReflectedFunction(string Name, int Line, bool IsConst = false, string ReturnType = "void")
+{
+    public string GetBindingName(string nativeType) =>
+        nativeType + "::" + Name + "(" + string.Join(",", Parameters.Select(parameter => parameter.Type)) + ")" +
+        (IsConst ? " const" : "") + "->" + ReturnType + string.Concat(
+            Parameters.Select(parameter => parameter.Conversion).Append(ReturnConversion)
+                .Where(conversion => conversion is not null).Select(conversion => "|" + conversion!.ContractId));
+
+    public ValueConversion? ReturnConversion
+    {
+        get;
+        init;
+    }
+
+    public ImmutableArray<ReflectedParameter> Parameters
+    {
+        get;
+        init;
+    } = [];
+}
 
 public sealed record ReflectionMetadata(
     int SchemaVersion,
@@ -139,6 +180,7 @@ public static partial class MetadataGenerator
         var tokens = CppTokenizer.Tokenize(source);
         var types = ImmutableArray.CreateBuilder<ReflectedType>();
         var namespaceScopes = NamespaceScopes.Create(tokens);
+        var parsedFunctions = new HashSet<int>();
 
         for (var index = 0; index < tokens.Length; index++)
         {
@@ -202,10 +244,20 @@ public static partial class MetadataGenerator
             }
 
             types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling,
-                tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final")));
+                tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final"))
+            {
+                Functions = ParseFunctions(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFunctions),
+            });
             index = annotationEnd;
         }
 
+        for (var index = 0; index < tokens.Length; index++)
+        {
+            if (tokens[index].Text == "LIBEFUNCTION" && !parsedFunctions.Contains(index))
+            {
+                throw Error(sourcePath, tokens[index].Line, "LIBEFUNCTION must annotate a member at reflected class scope.");
+            }
+        }
         return types.ToImmutable();
     }
 

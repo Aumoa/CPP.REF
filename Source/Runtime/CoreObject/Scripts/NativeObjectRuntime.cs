@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace libe;
 
-/// <summary>An explicitly initialized, owner-thread session for generated object constructors.</summary>
+/// <summary>An explicitly initialized, owner-thread session for generated object constructors and instance calls.</summary>
 /// <remarks>The host keeps the native API code loaded until this session is disposed.</remarks>
 public sealed unsafe class NativeObjectRuntime : IDisposable
 {
@@ -19,6 +19,7 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<int> Collect;
         public delegate* unmanaged[Cdecl]<int> Stop;
         public delegate* unmanaged[Cdecl]<nint, uint*, byte*> ErrorMessage;
+        public delegate* unmanaged[Cdecl]<nint, char*, uint, uint*, uint*, nint*, int> InvokeMethod;
     }
 
     private static readonly object s_gate = new();
@@ -46,13 +47,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 1)
+            if (header[0] != sizeof(Api) || header[1] != 4)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.InvokeMethod == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -155,6 +156,47 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         }
     }
 
+    internal uint InvokeMethod(NativeBindingHandle handle, string name, ReadOnlySpan<uint> arguments)
+    {
+        Span<uint> result = stackalloc uint[]
+        {
+            0u,
+        };
+        InvokeMethod(handle, name, arguments, result);
+        return result[0];
+    }
+
+    internal void InvokeMethod(NativeBindingHandle handle, string name, ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        lock (s_gate)
+        {
+            RequireOwner();
+            var retained = false;
+            try
+            {
+                handle.DangerousAddRef(ref retained);
+                nint error = 0;
+                fixed (char* method = name)
+                {
+                    fixed (uint* values = arguments)
+                    {
+                        fixed (uint* output = result)
+                        {
+                            Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, (uint)name.Length, values, output, &error), error);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                if (retained)
+                {
+                    handle.DangerousRelease();
+                }
+            }
+        }
+    }
+
     internal void Release(nint handle)
     {
         lock (s_gate)
@@ -196,7 +238,7 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             lease = new NativeBindingHandle(error, this);
             uint length = 0;
             var text = m_api.ErrorMessage(error, &length);
-            var message = text == null ? "Native constructor failed." : Marshal.PtrToStringUTF8((nint)text, checked((int)length))!;
+            var message = text == null ? "Native binding call failed." : Marshal.PtrToStringUTF8((nint)text, checked((int)length))!;
             var exception = new NativeException(message, lease);
             transferred = true;
             throw exception;

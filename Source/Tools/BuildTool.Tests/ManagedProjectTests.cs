@@ -745,6 +745,86 @@ public sealed class ManagedProjectTests
         Assert.False(File.Exists(action.StatePath));
     }
 
+    [Theory]
+    [InlineData("double", "", "No callable value mapping")]
+    [InlineData("game::Value", "", "No callable value mapping")]
+    [InlineData("game::Value", "typeOnly", "complete value converters")]
+    [InlineData("game::Value", "noSize", "BoundarySize")]
+    [InlineData("game::Value", "noReturn", "ReturnValue")]
+    [InlineData("game::Value", "cleanup", "resource cleanup")]
+    public async Task UnsupportedValueMappingsAreDiagnosedAtTheFunction(string valueType, string kind, string message)
+    {
+        using var fixture = new GenerationFixture();
+        var valueMapping = kind.Length == 0 ? "" : """
+            new()
+            {
+                NativeType = "game::Value",
+                ManagedType = "Example.Value",
+                ProviderModule = "libe.CoreObject",
+                NativeHeader = "Value.h",
+            CONVERTERS
+            },
+            """.Replace("CONVERTERS", kind == "typeOnly" ? "" : $$"""
+                NativeBoundaryType = "WireValue",
+                ManagedBoundaryType = "Example.WireValue",
+                NativeToBoundary = "ToWire",
+                NativeFromBoundary = "FromWire",
+                ManagedToBoundary = "Example.Convert.ToWire",
+                ManagedFromBoundary = "Example.Convert.FromWire",
+                BoundarySize = {{(kind == "noSize" ? 0 : 4)}},
+                Forms = BindingValueForms.Value{{(kind == "noReturn" ? "" : " | BindingValueForms.ReturnValue")}},
+                {{(kind == "cleanup" ? "NativeCleanup = \"FreeWire\"," : "")}}
+                """);
+        Core(fixture, $$"""
+            BindingMappings =
+            [
+                new()
+                {
+                    NativeType = "libe::Object",
+                    ManagedType = "libe.Object",
+                    ProviderModule = "libe.CoreObject",
+                    NativeHeader = "Object.h",
+                    IsObject = true,
+                },
+                {{valueMapping}}
+            ],
+            """);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h"), $$"""
+            LIBECLASS()
+            class Entry : public libe::Object
+            {
+                LIBEGBODY()
+            public:
+                LIBEFUNCTION() {{valueType}} Echo({{valueType}} value);
+            };
+            """);
+        var result = await fixture.GenerateAsync();
+        result.AssertFailure(message);
+        result.AssertFailure("Public/Entry.h:6:");
+    }
+
+    [Fact]
+    public async Task MemberBindingsRequireObjectAncestry()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h"), """
+            LIBECLASS()
+            class Entry
+            {
+                LIBEGBODY()
+            public:
+                LIBEFUNCTION() void Execute();
+            };
+            """);
+        var result = await fixture.GenerateAsync();
+        result.AssertFailure("Public/Entry.h:6:");
+        result.AssertFailure("Object-derived class");
+        Assert.False(File.Exists(fixture.SolutionPath));
+    }
+
     [Fact]
     public async Task GeneratedManagedNameCollisionsAreDiagnosed()
     {

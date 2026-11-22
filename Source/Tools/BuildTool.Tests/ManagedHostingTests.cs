@@ -54,6 +54,28 @@ public sealed class ManagedHostingTests
             Assert.Equal("11.0.0", json.RootElement.GetProperty("runtimeOptions").GetProperty("framework").GetProperty("version").GetString());
         }
         Assert.Equal(new BuildResult(0, 0, 0, 0), await Build());
+
+        // A reused evaluated project must refresh both halves when an annotated method changes.
+        var header = Path.Combine(module, "Public", "Entry.h");
+        var renamedHeader = NativeHeader.Replace("bool Execute(int count, float step, bool enabled)",
+            "int Renamed(float step, int count, bool enabled)").Replace("return Calls == 1;", "return Calls;");
+        var renamedStartup = ManagedStartup.Replace("!marker.Execute(-1, 2.75f, true)",
+            "marker.Renamed(2.75f, -1, true) != 1");
+        File.WriteAllText(header, renamedHeader);
+        File.WriteAllText(startup, renamedStartup);
+        var renamed = await Build();
+        Assert.True(renamed.Compiled > 0 && renamed.Managed > 0);
+        Assert.Contains("Host lifecycle passed.", await command.RunAsync(token));
+        File.WriteAllText(header, NativeHeader);
+        File.WriteAllText(startup, ManagedStartup);
+        var restored = await Build();
+        Assert.True(restored.Compiled > 0 && restored.Managed > 0);
+        Assert.Contains("Host lifecycle passed.", await command.RunAsync(token));
+        var generated = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, "x64",
+            name.ToString(), "Managed", "test.Entry", "Headers", "Public", "Entry.g.cs");
+        Assert.DoesNotContain("Renamed", File.ReadAllText(generated));
+        Assert.Equal(new BuildResult(0, 0, 0, 0), await Build());
+
         var library = Path.Combine(Path.GetDirectoryName(binary)!, OperatingSystem.IsWindows() ? "nethost.dll" : "libnethost.so");
         File.Delete(library);
         using var log = new StringWriter();
@@ -107,7 +129,12 @@ public sealed class ManagedHostingTests
 
             public static void Start()
             {
-                s_held = new Marker();
+                var marker = new Marker();
+                s_held = marker;
+                if (!marker.Execute(-1, 2.75f, true))
+                {
+                    throw new InvalidOperationException("The scalar native method did not execute correctly.");
+                }
                 if (!s_held.IsAlive)
                 {
                     throw new InvalidOperationException("The native Marker was not created.");
@@ -130,6 +157,7 @@ public sealed class ManagedHostingTests
             extern int Created;
             extern int Destroyed;
             extern int WrongThread;
+            extern int Calls;
             extern std::thread::id Owner;
 
             LIBECLASS()
@@ -141,6 +169,13 @@ public sealed class ManagedHostingTests
                 Marker()
                 {
                     ++Created;
+                }
+
+                LIBEFUNCTION()
+                bool Execute(int count, float step, bool enabled) noexcept
+                {
+                    Calls += enabled ? count + static_cast<int>(step) : 0;
+                    return Calls == 1;
                 }
 
                 virtual ~Marker() noexcept override
@@ -166,6 +201,7 @@ public sealed class ManagedHostingTests
             int Created = 0;
             int Destroyed = 0;
             int WrongThread = 0;
+            int Calls = 0;
             std::thread::id Owner;
         }
 
@@ -173,7 +209,7 @@ public sealed class ManagedHostingTests
 
         int32_t Run(void*) noexcept
         {
-            return demo::Created == 1 && demo::Destroyed == 0 ? 0 : 2;
+            return demo::Created == 1 && demo::Destroyed == 0 && demo::Calls == 1 ? 0 : 2;
         }
 
         int main()

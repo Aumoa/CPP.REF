@@ -32,7 +32,10 @@ namespace libe
 
         // Tick is disabled by default and receives elapsed seconds.
         virtual void Tick(float deltaTime);
+        LIBEFUNCTION()
         bool IsTickEnabled() const noexcept;
+
+        LIBEFUNCTION()
         void SetTickEnabled(bool enabled) noexcept;
 
         Scene* GetScene() noexcept;
@@ -41,6 +44,7 @@ namespace libe
 
         Transformf& GetTransform() noexcept;
         const Transformf& GetTransform() const noexcept;
+        LIBEFUNCTION()
         void SetTransform(const Transformf& transform) noexcept;
 
         template<class ComponentType, class... Arguments>
@@ -94,6 +98,7 @@ namespace libe
         bool IsComponentAlive(ComponentHandle handle) const noexcept;
         std::size_t GetComponentCount() const noexcept;
         bool RemoveComponent(ComponentHandle handle) noexcept;
+        LIBEFUNCTION()
         void ClearComponents() noexcept;
 
         template<class Visitor>

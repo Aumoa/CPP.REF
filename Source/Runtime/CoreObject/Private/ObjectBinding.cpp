@@ -21,6 +21,7 @@ namespace libe
         struct BindingState
         {
             NativeObjectFactoryLookup Lookup = nullptr;
+            NativeObjectMethodLookup Methods = nullptr;
             std::thread::id Owner;
             std::unordered_set<Lease*> Leases;
             std::atomic<Lease*> Pending = nullptr;
@@ -140,6 +141,16 @@ namespace libe
             });
         }
 
+        int32_t InvokeMethod(void* handle, const char16_t* name, uint32_t length,
+            const uint32_t* arguments, uint32_t* result, void** error) noexcept
+        {
+            return Invoke(error, [&]
+            {
+                const auto borrow = static_cast<Lease*>(handle)->Value.Borrow();
+                State().Methods(std::u16string_view(name, length), *borrow, arguments, result);
+            });
+        }
+
         // Called at most once per owned lease, including from a CLR finalizer thread.
         // Queue nodes are allocated during Create/error capture, never during Release.
         void Release(void* handle) noexcept
@@ -211,19 +222,21 @@ namespace libe
         }
     }
 
-    const NativeObjectApi* GetObjectBindingApi(NativeObjectFactoryLookup lookup) noexcept
+    const NativeObjectApi* GetObjectBindingApi(NativeObjectFactoryLookup lookup, NativeObjectMethodLookup methods) noexcept
     {
         try
         {
             auto& state = State();
-            if (lookup == nullptr || (state.IsActive && state.Lookup != lookup))
+            if (lookup == nullptr || methods == nullptr ||
+                (state.IsActive && (state.Lookup != lookup || state.Methods != methods)))
             {
                 return nullptr;
             }
             state.Lookup = lookup;
+            state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 1, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage,
+                sizeof(NativeObjectApi), 4, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, InvokeMethod,
             };
             return &api;
         }

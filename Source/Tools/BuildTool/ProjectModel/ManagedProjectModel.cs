@@ -74,14 +74,14 @@ internal sealed record ManagedProjectModel(
                     mapping.NativeFromBoundary, mapping.ManagedToBoundary, mapping.ManagedFromBoundary,
                 };
                 var hasConverters = converters.Any(value => value is not null) || mapping.Forms != 0 ||
-                    mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null;
+                    mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null || mapping.BoundarySize != 0;
                 if (hasConverters && (converters.Any(string.IsNullOrWhiteSpace) ||
                     converters.Any(value => value!.Contains('\n') || value.Contains('\r')) || mapping.Forms == 0))
                 {
                     Error("Invalid manual binding conversion declaration; specify all boundary types, converters and forms.");
                 }
                 if (values.Any(string.IsNullOrWhiteSpace) || values.Any(value => value.Contains('\n') || value.Contains('\r')) ||
-                    !Enum.IsDefined(mapping.Ownership) ||
+                    !Enum.IsDefined(mapping.Ownership) || mapping.BoundarySize < 0 ||
                     (mapping.Forms & ~(BindingValueForms.Value | BindingValueForms.ReadOnlyReference |
                         BindingValueForms.MutableReference | BindingValueForms.ReturnValue)) != 0 || mapping.InputFiles.IsDefault ||
                     mapping.NativeCleanup is not null && string.IsNullOrWhiteSpace(mapping.NativeCleanup) ||

@@ -35,12 +35,128 @@ public sealed class ObjectBindingTests
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        fixture.Module("Base", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        var valuesRule = fixture.Module("Values", """
+            PublicDependencies = ["libe.CoreObject"],
+            BindingMappings =
+            [
+                new()
+                {
+                    NativeType = "game::Payload",
+                    ManagedType = "Example.Payload",
+                    ProviderModule = "test.Values",
+                    NativeHeader = "PayloadBinding.h",
+                    NativeBoundaryType = "game::PayloadWire",
+                    ManagedBoundaryType = "Example.PayloadWire",
+                    BoundarySize = 8,
+                    NativeToBoundary = "game::ToWire",
+                    NativeFromBoundary = "game::FromWire",
+                    ManagedToBoundary = "Example.PayloadConverter.ToWire",
+                    ManagedFromBoundary = "Example.PayloadConverter.FromWire",
+                    Forms = BindingValueForms.Value | BindingValueForms.ReadOnlyReference | BindingValueForms.ReturnValue,
+                    InputFiles = ["Public/PayloadBinding.h", "Scripts/Payload.cs"],
+                },
+            ],
+            """);
+        var valuesDirectory = Path.GetDirectoryName(valuesRule)!;
+        File.WriteAllText(Path.Combine(valuesDirectory, "Public", "Values.h"), """
+            #pragma once
+            namespace game
+            {
+                struct alignas(64) Payload
+                {
+                    int Count;
+                    float Position;
+                };
+            }
+            """);
+        File.WriteAllText(Path.Combine(valuesDirectory, "Public", "PayloadBinding.h"), """
+            #pragma once
+            #include "Values.h"
+            #include <stdexcept>
+
+            namespace game
+            {
+                struct PayloadWire
+                {
+                    float Position;
+                    int Count;
+                };
+
+                inline Payload FromWire(PayloadWire value)
+                {
+                    if (value.Count == -757)
+                    {
+                        throw std::runtime_error("native input conversion failed");
+                    }
+                    return Payload
+                    {
+                        .Count = value.Count - 20,
+                        .Position = (value.Position - 100) * 2,
+                    };
+                }
+
+                inline PayloadWire ToWire(const Payload& value)
+                {
+                    if (value.Count == 99)
+                    {
+                        throw std::runtime_error("native output conversion failed");
+                    }
+                    return PayloadWire
+                    {
+                        .Position = value.Position / 2 + 100,
+                        .Count = value.Count + 20,
+                    };
+                }
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(valuesDirectory, "Scripts"));
+        File.WriteAllText(Path.Combine(valuesDirectory, "Scripts", "Payload.cs"), """
+            using System.Runtime.InteropServices;
+            namespace Example;
+
+            public readonly record struct Payload(float Position, int Count);
+
+            [StructLayout(LayoutKind.Sequential, Pack = 4)]
+            public struct PayloadWire
+            {
+                public float Position;
+                public int Count;
+            }
+
+            public static class PayloadConverter
+            {
+                public static PayloadWire ToWire(Payload value)
+                {
+                    if (value.Count == int.MinValue)
+                    {
+                        throw new ArgumentException("managed input conversion failed");
+                    }
+                    return new PayloadWire
+                    {
+                        Position = value.Position + 100,
+                        Count = value.Count + 20,
+                    };
+                }
+
+                public static Payload FromWire(PayloadWire value)
+                {
+                    if (value.Count == 78)
+                    {
+                        throw new ArgumentException("managed output conversion failed");
+                    }
+                    return new Payload(value.Position - 100, value.Count - 20);
+                }
+            }
+            """);
+        fixture.Module("Base", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\", \"libe.Numerics\", \"test.Values\"],");
         var baseDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Base");
         File.WriteAllText(Path.Combine(baseDirectory, "Public", "Base.h"), """
             #pragma once
             #include "Object.h"
             #include "ReflectionMacros.h"
+            #include "Transform.h"
+            #include "Values.h"
+            #include <stdexcept>
             #include "Base.generated.h"
 
             namespace bindings::test
@@ -53,7 +169,203 @@ public sealed class ObjectBindingTests
                 public:
                     Base();
                     virtual ~Base() noexcept override;
+
+                    LIBEFUNCTION()
+                    void Mark();
+
+                    LIBEFUNCTION()
+                    virtual void Virtual();
+
+                    LIBEFUNCTION()
+                    void Fail() const;
+
+                    void Fail()
+                    {
+                        throw std::runtime_error("wrong unmarked overload");
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector3f SelfDestroy(libe::Vector3f value);
+
+                    LIBEFUNCTION()
+                    game::Payload EchoPayload(const game::Payload& value) const
+                    {
+                        return game::Payload
+                        {
+                            .Count = value.Count + 3,
+                            .Position = value.Position + 2,
+                        };
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector3f EchoVector(libe::Vector3f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector3f Offset(const libe::Vector3f& value, float scale, int count, bool enabled) const
+                    {
+                        return enabled ? value * scale + libe::Vector3f(static_cast<float>(count)) : value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector3f FailVector(libe::Vector3f)
+                    {
+                        throw std::runtime_error("mapped method failure");
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector2f EchoVector2f(libe::Vector2f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector4f EchoVector4f(libe::Vector4f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Quaternionf EchoQuaternionf(libe::Quaternionf value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Matrix2x2f EchoMatrix2x2f(libe::Matrix2x2f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Matrix3x2f EchoMatrix3x2f(libe::Matrix3x2f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Matrix3x3f EchoMatrix3x3f(libe::Matrix3x3f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Matrix4x4f EchoMatrix4x4f(libe::Matrix4x4f value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Transformf EchoTransformf(libe::Transformf value) const noexcept
+                    {
+                        return value;
+                    }
+
+
+                    LIBEFUNCTION()
+                    int EchoInt(int value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    float EchoFloat(float value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    bool Not(bool value) const noexcept
+                    {
+                        return !value;
+                    }
+
+                    LIBEFUNCTION()
+                    void SetValue(const int value, float const factor, bool enabled)
+                    {
+                        m_value = enabled ? value + static_cast<int>(factor) : 0;
+                    }
+
+                    LIBEFUNCTION()
+                    int GetValue() const noexcept
+                    {
+                        return m_value;
+                    }
+
+                    LIBEFUNCTION()
+                    virtual int Calculate(int value, float scale, bool negate) const
+                    {
+                        return static_cast<int>(value * scale) * (negate ? -1 : 1);
+                    }
+
+                    LIBEFUNCTION()
+                    int FailWithValue(int code)
+                    {
+                        throw std::runtime_error(code == -7 ? "scalar method failure" : "wrong argument");
+                    }
+
+                    LIBEFUNCTION()
+                    float Overloaded(float value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    float Overloaded(int) const noexcept
+                    {
+                        return -999.0f;
+                    }
+
+                    LIBEFUNCTION()
+                    int Sum(int result, int arguments, int name, int stackalloc, int event, int global) const noexcept
+                    {
+                        return result + arguments + name + stackalloc + event + global;
+                    }
+
+                    LIBEFUNCTION()
+                    int Ignored(int, bool enabled) const noexcept
+                    {
+                        return enabled ? 73 : -73;
+                    }
+
+                private:
+                    int m_value = 0;
                 };
+            }
+            """);
+        File.WriteAllText(Path.Combine(baseDirectory, "Public", "Mirror.h"), """
+            #pragma once
+            #include "Base.h"
+            #include "Mirror.generated.h"
+
+            namespace bindings::test
+            {
+                LIBECLASS()
+                class Mirror : public Base
+                {
+                    LIBEGBODY()
+
+                public:
+                    LIBEFUNCTION()
+                    libe::Vector3f Echo(const libe::Vector3f& value) const
+                    {
+                        return value;
+                    }
+                };
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(baseDirectory, "Scripts"));
+        File.WriteAllText(Path.Combine(baseDirectory, "Scripts", "Stale.cs"), """
+            namespace Bindings.Test;
+
+            public partial class Base
+            {
+                // Simulates an earlier generated wrapper for a now-changed native signature.
+                public void CallStaleSignature()
+                {
+                    base.InvokeNativeFunction("bindings::test::Base::EchoInt() const->int");
+                }
             }
             """);
         File.WriteAllText(Path.Combine(baseDirectory, "Private", "Base.cpp"), """
@@ -66,6 +378,7 @@ public sealed class ObjectBindingTests
                 int s_created = 0;
                 int s_destroyed = 0;
                 int s_wrongThread = 0;
+                int s_calls = 0;
                 std::thread::id s_owner;
             }
             bindings::test::Base::Base()
@@ -84,6 +397,29 @@ public sealed class ObjectBindingTests
                     ++s_wrongThread;
                 }
             }
+            void bindings::test::Base::Mark()
+            {
+                ++s_calls;
+            }
+            void bindings::test::Base::Virtual()
+            {
+                s_calls += 100;
+            }
+            void bindings::test::Base::Fail() const
+            {
+                throw std::runtime_error("native method failure");
+            }
+            libe::Vector3f bindings::test::Base::SelfDestroy(libe::Vector3f value)
+            {
+                const auto destroyed = s_destroyed;
+                Destroy();
+                if (s_destroyed != destroyed)
+                {
+                    throw std::runtime_error("The active native method lost its lifetime pin.");
+                }
+                ++s_calls;
+                return value;
+            }
             extern "C" LIBE_BINDING_EXPORT int ProbeStats(int index) noexcept
             {
                 if (index == 0)
@@ -94,10 +430,14 @@ public sealed class ObjectBindingTests
                 {
                     return s_destroyed;
                 }
-                return s_wrongThread;
+                if (index == 2)
+                {
+                    return s_wrongThread;
+                }
+                return s_calls;
             }
             """);
-        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"test.Base\"],");
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"test.Base\"], ManagedReferences = [\"test.Values\"],");
         var entryDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Entry.cpp"), "#include \"Bindings.h\"\n");
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Bindings.h"), """
@@ -112,6 +452,24 @@ public sealed class ObjectBindingTests
                 class Derived final : public Base
                 {
                     LIBEGBODY()
+
+                public:
+                    virtual void Virtual() override
+                    {
+                        Mark();
+                        Mark();
+                    }
+
+                    virtual int Calculate(int value, float scale, bool negate) const override
+                    {
+                        return value + static_cast<int>(scale) + (negate ? -100 : 100);
+                    }
+
+                    LIBEFUNCTION()
+                    void Forward() noexcept
+                    {
+                        Mark();
+                    }
                 };
 
                 LIBECLASS()
@@ -142,6 +500,8 @@ public sealed class ObjectBindingTests
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
         var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
         var configuration = project.Configurations.Single(value => value.Name == name);
+        Assert.Contains("test.Values", ManagedProjectModel.Create(project, configuration)
+            .Single(pair => pair.Module.Id == "test.Base").References);
         var modules = configuration.Modules.Values.ToArray();
         var generated = await NativeCompilation.GenerateReflectionAsync(project, name, modules, CancellationToken.None);
         var factoryPath = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, "x64",
@@ -258,13 +618,144 @@ public sealed class ObjectBindingTests
                 Base alias = first;
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
                 Require(stats(0) == 1 && stats(1) == 0, "An inheritance chain must construct the most-derived native type once.");
+                Require(first.EchoInt(int.MinValue) == int.MinValue && first.EchoInt(int.MaxValue) == int.MaxValue &&
+                    first.EchoInt(-1) == -1 && first.EchoInt(0) == 0, "Signed integer bits must round-trip exactly.");
+                uint[] floatBits =
+                [
+                    0u, 0x80000000u, 0x3f800000u, 0xbf800000u, 1u, 0x007fffffu,
+                    0x7f7fffffu, 0x7f800000u, 0xff800000u, 0x7fc12345u, 0xffc54321u,
+                ];
+                foreach (var bits in floatBits)
+                {
+                    var value = BitConverter.UInt32BitsToSingle(bits);
+                    Require(BitConverter.SingleToUInt32Bits(first.EchoFloat(value)) == bits,
+                        "Floating-point slots must preserve signed zero, subnormals, infinities and NaN payloads.");
+                }
+                try
+                {
+                    BindingValue.ValidateLayout<Example.PayloadWire>(12);
+                    throw new InvalidOperationException("An incompatible managed boundary size was accepted.");
+                }
+                catch (TypeLoadException)
+                {
+                }
+                Require(first.EchoPayload(new Example.Payload(3, 7)) == new Example.Payload(4, 10),
+                    "User Rules mappings must infer provider references and invoke all converters, independent of native size/alignment.");
+                foreach (var count in new[] { int.MinValue, -777, 96, 55 })
+                {
+                    try
+                    {
+                        _ = first.EchoPayload(new Example.Payload(3, count));
+                        throw new InvalidOperationException("A converter exception was lost.");
+                    }
+                    catch (ArgumentException error)
+                    {
+                        Require(error.Message.Contains("managed"), "Managed conversion failures must remain managed exceptions.");
+                    }
+                    catch (NativeException error)
+                    {
+                        Require(error.Message.Contains("native"), "Native conversion failures must cross through owned error tokens.");
+                    }
+                }
+                var vector = new Vector3f(2, -3, 4);
+                Require(first.EchoVector(vector) == vector && first.Offset(vector, 2, -1, true) == new Vector3f(3, -7, 7) &&
+                    first.Offset(vector, 9, 7, false) == vector, "Mapped values and read-only references must mix with scalar arguments and results.");
+                foreach (var bits in floatBits)
+                {
+                    var input = new Vector3f(BitConverter.UInt32BitsToSingle(bits), 5, -2);
+                    var echoed = first.EchoVector(input);
+                    Require(BitConverter.SingleToUInt32Bits(echoed.X) == bits && echoed.Y == 5 && echoed.Z == -2,
+                        "Vector converters must preserve component bits independently of native layout.");
+                }
+                Require(first.EchoVector2f(new Vector2f(1, 2)) == new Vector2f(1, 2), "Vector2f conversion failed.");
+                Require(first.EchoVector4f(new Vector4f(1, 2, 3, 4)) == new Vector4f(1, 2, 3, 4), "Vector4f conversion failed.");
+                var rotation = new Quaternionf(1, 2, 3, 4);
+                Require(first.EchoQuaternionf(rotation) == rotation, "Quaternion conversion must preserve XYZW order.");
+                var matrix2 = new Matrix2x2f(new Vector2f(1, 2), new Vector2f(3, 4));
+                var matrix32 = new Matrix3x2f(new Vector2f(1, 2), new Vector2f(3, 4), new Vector2f(5, 6));
+                var matrix3 = new Matrix3x3f(new Vector3f(1, 2, 3), new Vector3f(4, 5, 6), new Vector3f(7, 8, 9));
+                var matrix4 = new Matrix4x4f(new Vector4f(1, 2, 3, 4), new Vector4f(5, 6, 7, 8),
+                    new Vector4f(9, 10, 11, 12), new Vector4f(13, 14, 15, 16));
+                Require(first.EchoMatrix2x2f(matrix2) == matrix2 && first.EchoMatrix3x2f(matrix32) == matrix32 &&
+                    first.EchoMatrix3x3f(matrix3) == matrix3 && first.EchoMatrix4x4f(matrix4) == matrix4,
+                    "Matrix conversion must preserve row-major components without copying native SIMD padding.");
+                var transform = new Transformf(vector, rotation, new Vector3f(5, 6, 7));
+                Require(first.EchoTransformf(transform) == transform && first.EchoTransformf(default) == default(Transformf),
+                    "Transform conversion must preserve all fields, including zero/default values.");
+                try
+                {
+                    _ = first.FailVector(vector);
+                    throw new InvalidOperationException("A mapped native method failure was lost.");
+                }
+                catch (NativeException error)
+                {
+                    Require(error.Message == "mapped method failure", "Mapped call exceptions must use owned error tokens.");
+                }
+                Require(first.Not(false) && !first.Not(true), "Boolean values must map to explicit 0/1 slots.");
+                first.SetValue(-12, 3.75f, true);
+                Require(first.GetValue() == -9, "Mixed arguments and void calls must update the native receiver.");
+                first.SetValue(12, 9.5f, false);
+                Require(first.GetValue() == 0, "False arguments must reach the native function.");
+                Require(alias.Calculate(-7, 2.5f, true) == -105 && alias.Calculate(7, -2.5f, false) == 105,
+                    "Scalar arguments and results must preserve native virtual dispatch.");
+                Require(first.Overloaded(1.25f) == 1.25f, "An unmarked overload must not change the selected native signature.");
+                Require(first.Sum(1, 2, 3, 4, 5, 6) == 21, "Generated locals and keywords must not collide with parameter names.");
+                Require(first.Ignored(int.MinValue, true) == 73 && first.Ignored(0, false) == -73,
+                    "Unnamed native parameters must have usable managed names.");
+                try
+                {
+                    _ = first.FailWithValue(-7);
+                    throw new InvalidOperationException("A scalar native method failure was lost.");
+                }
+                catch (NativeException error)
+                {
+                    Require(error.Message == "scalar method failure", "Scalar method exceptions must use owned error tokens.");
+                }
+                try
+                {
+                    first.CallStaleSignature();
+                    throw new InvalidOperationException("An obsolete signature invoked the native function with missing arguments.");
+                }
+                catch (NativeException error)
+                {
+                    Require(error.Message.Contains("No generated native function binding"), "Stale signatures must fail before reading their argument buffer.");
+                }
+                first.Mark();
+                alias.Virtual();
+                first.Forward();
+                Require(stats(3) == 4, "Generated inherited, virtual and private-header methods must reach the native instance.");
+                try
+                {
+                    first.Fail();
+                    throw new InvalidOperationException("A native method failure was lost.");
+                }
+                catch (NativeException error)
+                {
+                    Require(error.Message == "native method failure", "Native method exceptions must use owned error tokens.");
+                }
                 first.Dispose();
+                try
+                {
+                    _ = first.EchoInt(7);
+                    throw new InvalidOperationException("A disposed wrapper invoked native code.");
+                }
+                catch (ObjectDisposedException)
+                {
+                }
                 Require(!first.IsAlive && stats(1) == 1, "Owner-thread Dispose must release the native strong reference.");
                 Require(!Object.Destroy(first), "Destroy of a released wrapper must be harmless.");
 
                 using var second = new Derived();
                 Require(Object.Destroy(second) && !Object.Destroy(second), "Forced Destroy must happen once.");
                 Require(!second.IsAlive && stats(1) == 2, "Forced Destroy must invalidate the wrapper immediately.");
+                try
+                {
+                    _ = second.EchoFloat(2.5f);
+                    throw new InvalidOperationException("A destroyed object was invoked.");
+                }
+                catch (NativeException)
+                {
+                }
 
                 var foreign = new Derived();
                 var releaseThread = new Thread(() => foreign.Dispose());
@@ -311,7 +802,7 @@ public sealed class ObjectBindingTests
                 {
                     try
                     {
-                        _ = held.IsAlive;
+                        _ = held.Not(true);
                     }
                     catch (InvalidOperationException)
                     {
@@ -327,9 +818,24 @@ public sealed class ObjectBindingTests
                 {
                     using var next = new Derived();
                     Require(next.IsAlive && !held.IsAlive, "An old wrapper must not revive in a new session.");
+                    try
+                    {
+                        _ = held.Not(true);
+                        throw new InvalidOperationException("An old wrapper called into a restarted session.");
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
                 }
                 held.Dispose();
                 Require(stats(0) == 7 && stats(1) == 7 && stats(2) == 0, "All native instances must be destroyed once on the owner thread.");
+                using (var restarted = NativeObjectRuntime.Initialize(api))
+                {
+                    using var dying = new Derived();
+                    Require(dying.SelfDestroy(vector) == vector, "A self-destroying method must still deliver its converted return value.");
+                    Require(!dying.IsAlive && stats(0) == 8 && stats(1) == 8 && stats(3) == 5,
+                        "Self-destruction must invalidate immediately and defer physical deletion until the call returns.");
+                }
             }
         }
         """;

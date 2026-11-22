@@ -19,7 +19,7 @@ public enum BindingOwnership
 }
 
 // Describes a manual bridge. Converter names refer to authored code, never executable Rules delegates.
-// Type identity is sufficient for class generation; optional converters describe a future callable bridge.
+// Type identity is sufficient for class generation; optional converters describe an explicit value boundary.
 public sealed record BindingTypeMapping
 {
     public required string NativeType
@@ -48,6 +48,13 @@ public sealed record BindingTypeMapping
     }
 
     public required string NativeHeader
+    {
+        get;
+        init;
+    }
+
+    // Exact shared wire size; required when a value conversion is used by a function.
+    public int BoundarySize
     {
         get;
         init;
