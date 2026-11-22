@@ -51,7 +51,7 @@ public static class PropertyModel
                 }
             }
             var first = getter ?? setter!;
-            if (group.Key == type.ManagedName.Split('.')[^1] || group.Key is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" ||
+            if (group.Key == type.ManagedName.Split('.')[^1] || group.Key is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject" ||
                 type.Functions.Any(function => function.PropertyName is null && function.Name == group.Key))
             {
                 Error(first, "The property name conflicts with a generated member or Object API.");
@@ -63,8 +63,8 @@ public static class PropertyModel
                 "System.Boolean" => "bool",
                 var value => value,
             };
-            static string GetterType(ReflectedFunction function) => Normalize(function.ReturnConversion?.ManagedType ?? function.ReturnType);
-            static string SetterType(ReflectedFunction function) => Normalize(function.Parameters[0].Conversion?.ManagedType ?? function.Parameters[0].Type);
+            static string GetterType(ReflectedFunction function) => Normalize(function.ReturnObject?.ManagedSpelling ?? function.ReturnConversion?.ManagedType ?? function.ReturnType);
+            static string SetterType(ReflectedFunction function) => Normalize(function.Parameters[0].ObjectConversion?.ManagedSpelling ?? function.Parameters[0].Conversion?.ManagedType ?? function.Parameters[0].Type);
             if (getter is not null && setter is not null && GetterType(getter) != SetterType(setter))
             {
                 Error(setter, "Getter and setter managed types must match.");

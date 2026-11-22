@@ -13,6 +13,34 @@ public abstract partial class Object : IDisposable
     protected Object(string nativeType)
     {
         m_native = NativeObjectRuntime.Create(nativeType);
+        m_native.Runtime.RegisterWrapper(this, m_native);
+    }
+
+    /// <summary>Adopts an existing lease without constructing another native object.</summary>
+    protected Object(NativeObjectReference reference)
+    {
+        m_native = reference.Take();
+        m_native.Runtime.RegisterWrapper(this, m_native);
+    }
+
+    internal NativeBindingHandle? NativeHandle => m_native;
+
+    protected NativeObjectArgument RetainNativeObject(Object? value, bool required)
+    {
+        var receiver = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+        return receiver.Runtime.RetainArgument(value, required);
+    }
+
+    protected T? ReceiveNativeObject<T>(nint lease, bool required) where T : Object
+    {
+        try
+        {
+            return m_native!.Runtime.ReceiveObject<T>(lease, required);
+        }
+        finally
+        {
+            GC.KeepAlive(this);
+        }
     }
 
     ~Object()

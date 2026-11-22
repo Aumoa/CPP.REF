@@ -1,4 +1,7 @@
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Reflection;
 
 namespace libe;
 
@@ -6,6 +9,16 @@ namespace libe;
 /// <remarks>The host keeps the native API code loaded until this session is disposed.</remarks>
 public sealed unsafe class NativeObjectRuntime : IDisposable
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectInfo
+    {
+        public nint Identity;
+        public char* NativeName;
+        public char* ManagedName;
+        public uint NativeLength;
+        public uint ManagedLength;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct Api
     {
@@ -21,10 +34,20 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<nint, uint*, byte*> ErrorMessage;
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveMethod;
         public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
+        public delegate* unmanaged[Cdecl]<nint, ObjectInfo*, nint*, int> GetInfo;
     }
 
     private static readonly object s_gate = new();
     private static NativeObjectRuntime? s_current;
+    private static readonly Dictionary<string, Func<NativeObjectReference, Object>> s_factories = new()
+    {
+        ["libe::Object"] = static reference => new RootWrapper(reference),
+    };
+    private readonly Dictionary<nint, WeakReference<Object>> m_wrappers = new();
+
+    private sealed class RootWrapper(NativeObjectReference reference) : Object(reference)
+    {
+    }
     private readonly Api m_api;
     private readonly int m_ownerThread = Environment.CurrentManagedThreadId;
     private bool m_isActive = true;
@@ -48,13 +71,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 5)
+            if (header[0] != sizeof(Api) || header[1] != 6)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -93,8 +116,143 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             {
                 throw new InvalidOperationException("The native object binding session could not stop.");
             }
+            m_wrappers.Clear();
             m_isActive = false;
             s_current = null;
+        }
+    }
+
+    /// <summary>Registers a wrapper factory, including for publicly declared manual Object mappings.</summary>
+    /// <remarks>The factory must consume the supplied reference in its base constructor exactly once.</remarks>
+    public static void RegisterType(string nativeType, Func<NativeObjectReference, Object> factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        lock (s_gate)
+        {
+            if (!s_factories.TryAdd(nativeType, factory))
+            {
+                throw new TypeLoadException($"A wrapper factory is already registered for {nativeType}.");
+            }
+        }
+    }
+
+    private ObjectInfo ReadInfo(NativeBindingHandle handle)
+    {
+        ObjectInfo info = default;
+        nint error = 0;
+        Check(m_api.GetInfo(handle.DangerousGetHandle(), &info, &error), error);
+        return info;
+    }
+
+    internal void RegisterWrapper(Object wrapper, NativeBindingHandle handle)
+    {
+        lock (s_gate)
+        {
+            RequireOwner();
+            var info = ReadInfo(handle);
+            handle.Identity = info.Identity;
+            m_wrappers[info.Identity] = new WeakReference<Object>(wrapper);
+        }
+    }
+
+    internal NativeObjectArgument RetainArgument(Object? value, bool required)
+    {
+        lock (s_gate)
+        {
+            RequireOwner();
+            if (value is null)
+            {
+                if (required)
+                {
+                    throw new ArgumentNullException(nameof(value), "SharedRef arguments cannot be null.");
+                }
+                return new NativeObjectArgument(null, null);
+            }
+            var handle = value.NativeHandle ?? throw new InvalidOperationException("The object has no native instance.");
+            if (handle.Runtime != this)
+            {
+                throw new InvalidOperationException("The object belongs to a different native session.");
+            }
+            var retained = false;
+            handle.DangerousAddRef(ref retained);
+            return new NativeObjectArgument(value, handle);
+        }
+    }
+
+    internal T? ReceiveObject<T>(nint lease, bool required) where T : Object
+    {
+        lock (s_gate)
+        {
+            RequireOwner();
+            if (lease == 0)
+            {
+                if (required)
+                {
+                    throw new InvalidOperationException("A SharedRef result cannot be null.");
+                }
+                return null;
+            }
+            NativeBindingHandle? handle = null;
+            var transferred = false;
+            try
+            {
+                handle = new NativeBindingHandle(lease, this);
+                var info = ReadInfo(handle);
+                if (m_wrappers.TryGetValue(info.Identity, out var weak) && weak.TryGetTarget(out var existing)
+                    && existing.NativeHandle is { IsClosed: false })
+                {
+                    return (T)existing;
+                }
+                var nativeName = new string(info.NativeName, 0, checked((int)info.NativeLength));
+                if (!s_factories.TryGetValue(nativeName, out var factory))
+                {
+                    var managedName = new string(info.ManagedName, 0, checked((int)info.ManagedLength));
+                    var type = Type.GetType(managedName, ResolveWrapperAssembly, null, throwOnError: true)!;
+                    RuntimeHelpers.RunModuleConstructor(type.Module.ModuleHandle);
+                    if (!s_factories.TryGetValue(nativeName, out factory))
+                    {
+                        throw new TypeLoadException($"No wrapper factory registered for {nativeName}. Manual mappings must call RegisterType.");
+                    }
+                }
+                var wrapper = factory(new NativeObjectReference(handle));
+                if (!ReferenceEquals(wrapper.NativeHandle, handle))
+                {
+                    throw new InvalidOperationException("A wrapper factory must adopt the supplied native reference.");
+                }
+                var result = (T)wrapper;
+                transferred = true;
+                return result;
+            }
+            finally
+            {
+                if (!transferred)
+                {
+                    if (handle is not null)
+                    {
+                        handle.Dispose();
+                    }
+                    else
+                    {
+                        Release(lease);
+                    }
+                }
+            }
+        }
+    }
+
+    private static Assembly ResolveWrapperAssembly(AssemblyName name)
+    {
+        var core = typeof(Object).Assembly;
+        var context = AssemblyLoadContext.GetLoadContext(core)!;
+        try
+        {
+            return context.LoadFromAssemblyName(name);
+        }
+        catch (FileNotFoundException) when (core.Location.Length != 0)
+        {
+            // Target assemblies share the Core output directory, even without a CLR reference edge.
+            var path = Path.Combine(Path.GetDirectoryName(core.Location)!, name.Name + ".dll");
+            return context.LoadFromAssemblyPath(path);
         }
     }
 
@@ -216,12 +374,17 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         return method;
     }
 
-    internal void Release(nint handle)
+    internal void Release(nint handle, nint identity = 0)
     {
         lock (s_gate)
         {
             if (m_isActive)
             {
+                if (identity != 0 && m_wrappers.TryGetValue(identity, out var weak) &&
+                    (!weak.TryGetTarget(out var wrapper) || wrapper.NativeHandle?.DangerousGetHandle() == handle))
+                {
+                    m_wrappers.Remove(identity);
+                }
                 m_api.Release(handle);
                 if (m_ownerThread == Environment.CurrentManagedThreadId)
                 {
@@ -292,11 +455,17 @@ internal sealed class NativeBindingHandle : SafeHandle
         SetHandle(value);
     }
 
+    internal nint Identity
+    {
+        get;
+        set;
+    }
+
     public override bool IsInvalid => handle == 0;
 
     protected override bool ReleaseHandle()
     {
-        Runtime.Release(handle);
+        Runtime.Release(handle, Identity);
         return true;
     }
 }

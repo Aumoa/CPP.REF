@@ -29,8 +29,19 @@ public sealed record ValueConversion(string ManagedType, string NativeBoundaryTy
     string NativeToBoundary, string NativeFromBoundary, string ManagedToBoundary, string ManagedFromBoundary,
     string NativeHeader, int BoundarySize, string ContractId);
 
+public sealed record ObjectConversion(string NativeType, string ManagedType, bool IsRequired, string? NativeHeader = null)
+{
+    public string ManagedSpelling => ManagedType + (IsRequired ? "" : "?");
+}
+
 public sealed record ReflectedParameter(string Type, string Name)
 {
+    public ObjectConversion? ObjectConversion
+    {
+        get;
+        init;
+    }
+
     public ValueConversion? Conversion
     {
         get;
@@ -60,7 +71,16 @@ public sealed record ReflectedFunction(string Name, int Line, bool IsConst = fal
         nativeType + "::" + Name + "(" + string.Join(",", Parameters.Select(parameter => parameter.Type)) + ")" +
         (IsConst ? " const" : "") + "->" + ReturnType + string.Concat(
             Parameters.Select(parameter => parameter.Conversion).Append(ReturnConversion)
-                .Where(conversion => conversion is not null).Select(conversion => "|" + conversion!.ContractId));
+                .Where(conversion => conversion is not null).Select(conversion => "|" + conversion!.ContractId)) + string.Concat(
+            Parameters.Select(parameter => parameter.ObjectConversion).Append(ReturnObject)
+                .OfType<ObjectConversion>().Select(conversion => "|object-v1:" + conversion.NativeType + ":" +
+                    conversion.ManagedSpelling));
+
+    public ObjectConversion? ReturnObject
+    {
+        get;
+        init;
+    }
 
     public ValueConversion? ReturnConversion
     {

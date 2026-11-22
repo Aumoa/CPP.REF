@@ -26,7 +26,14 @@ internal static class NativeBindingGenerator
         foreach (var pair in pairs)
         {
             var path = Path.Combine(DirectoryFor(pair.Module.Id), "ObjectFactories.gen.cpp");
-            if (!pair.Classes.Any(type => type.HasObjectBinding))
+            var manual = pair.Module.Definition.BindingMappings.Where(mapping => mapping.IsObject).Select(mapping =>
+                new HeaderTool.ManagedClassDefinition(string.Concat(mapping.NativeType.Where(character => !char.IsWhiteSpace(character))).TrimStart(':'),
+                    mapping.ManagedType.Replace("global::", ""), null, false,
+                    true, mapping.NativeHeader)
+                {
+                    ManagedAssembly = pairs.Single(provider => provider.Module.Id.Equals(mapping.ProviderModule, StringComparison.OrdinalIgnoreCase)).AssemblyName,
+                }).ToArray();
+            if (!pair.Classes.Any(type => type.HasObjectBinding) && manual.Length == 0)
             {
                 if (File.Exists(path))
                 {
@@ -39,7 +46,7 @@ internal static class NativeBindingGenerator
             if (selectedIds.Contains(pair.Module.Id))
             {
                 Write(path, HeaderTool.ObjectBindingGenerator.GenerateFactories(pair.Classes, pair.Module.Directory, name,
-                    pair.Module.PublicIncludes.Concat(pair.Module.PrivateIncludes).ToArray()));
+                    pair.Module.PublicIncludes.Concat(pair.Module.PrivateIncludes).ToArray(), manual));
                 result[pair.Module.Id] = [path];
             }
         }

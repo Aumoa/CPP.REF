@@ -95,7 +95,27 @@ public sealed class FunctionParserTests
         Assert.Equal("const ::libe::Vector3f&", function.Parameters[0].Type);
     }
 
+    [Fact]
+    public void ParsesObjectSmartPointersWithoutExpandingGeneralTemplates()
+    {
+        var type = Assert.Single(MetadataGenerator.ParseHeader("""
+            LIBECLASS()
+            struct Example
+            {
+                LIBEGBODY()
+                LIBEFUNCTION()
+                libe::SharedRef<Node> Pass(const ::libe::SharedPtr<Node>& value, SharedRef<Node> required);
+            };
+            """, "Example.h"));
+        var function = Assert.Single(type.Functions);
+        Assert.Equal("libe::SharedRef<Node>", function.ReturnType);
+        Assert.Equal("const ::libe::SharedPtr<Node>&", function.Parameters[0].Type);
+        Assert.Equal("SharedRef<Node>", function.Parameters[1].Type);
+    }
+
     [Theory]
+    [InlineData("void Set(libe::SharedPtr<Node>& value);")]
+    [InlineData("const libe::SharedRef<Node>& Ref();")]
     [InlineData("void Set(int& value);")]
     [InlineData("void Set(float* value);")]
     [InlineData("void Set(bool value = true);")]
@@ -110,6 +130,8 @@ public sealed class FunctionParserTests
     [InlineData("void Conditional() noexcept(true);")]
     [InlineData("void Removed() = delete;")]
     [InlineData("void Dispose();")]
+    [InlineData("void RetainNativeObject();")]
+    [InlineData("void ReceiveNativeObject();")]
     [InlineData("void Execute(); LIBEFUNCTION() void Execute() const;")]
     public void RejectsUnsupportedAnnotatedSignatures(string declaration)
     {

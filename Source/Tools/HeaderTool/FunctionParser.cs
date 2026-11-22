@@ -89,7 +89,7 @@ public static partial class MetadataGenerator
             {
                 throw Error(sourcePath, line, $"Unsupported LIBEFUNCTION declaration for {name}; only const/noexcept/override/final qualifiers are supported.");
             }
-            if (name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction")
+            if (name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject")
             {
                 throw Error(sourcePath, line, $"LIBEFUNCTION {name} conflicts with the managed Object API.");
             }
@@ -160,7 +160,7 @@ public static partial class MetadataGenerator
         return result.ToImmutable();
     }
     private static string ParseValueType(ImmutableArray<CppToken> tokens, ref int index, int end,
-        string sourcePath, int line)
+        string sourcePath, int line, bool preserveConst = false)
     {
         var isConst = index < end && tokens[index].Text == "const";
         if (isConst)
@@ -183,6 +183,16 @@ public static partial class MetadataGenerator
             name += "::" + tokens[index + 1].Text;
             index += 2;
         }
+        if (index < end && tokens[index].Text == "<")
+        {
+            index++;
+            var argument = ParseValueType(tokens, ref index, end, sourcePath, line, preserveConst: true);
+            if (index >= end || tokens[index++].Text != ">")
+            {
+                throw Error(sourcePath, line, "LIBEFUNCTION expects one smart-pointer template argument.");
+            }
+            name += "<" + argument + ">";
+        }
         if (index < end && tokens[index].Text == "const")
         {
             isConst = true;
@@ -197,7 +207,7 @@ public static partial class MetadataGenerator
             }
             return "const " + name + "&";
         }
-        return name;
+        return isConst && preserveConst ? "const " + name : name;
     }
 
 }

@@ -6,6 +6,12 @@ namespace HeaderTool;
 public sealed record ManagedClassDefinition(string NativeName, string ManagedName, string? BaseType, bool IsSealed,
     bool HasObjectBinding = false, string? Source = null)
 {
+    public string? ManagedAssembly
+    {
+        get;
+        init;
+    }
+
     public ImmutableArray<ReflectedFunction> Functions
     {
         get;
@@ -47,6 +53,9 @@ public static class CSharpGenerator
                 result.Append(indent).Append("    public ").Append(Escape(name)).Append("() : base(\"")
                     .Append(type.NativeName).Append("\")\n").Append(indent).Append("    {\n")
                     .Append(indent).Append("    }\n");
+                result.Append('\n').Append(indent).Append(type.IsSealed ? "    internal " : "    protected internal ")
+                    .Append(Escape(name)).Append("(global::libe.NativeObjectReference reference) : base(reference)\n")
+                    .Append(indent).Append("    {\n").Append(indent).Append("    }\n");
                 if (!type.IsSealed)
                 {
                     result.Append('\n').Append(indent).Append("    protected ").Append(Escape(name))
@@ -66,7 +75,8 @@ public static class CSharpGenerator
             {
                 var methodName = function.PropertyName is null ? function.Name : PropertyModel.HelperName(function);
                 var methodAccess = function.PropertyName is null ? "public" : "private";
-                if (function.ReturnConversion is not null || function.Parameters.Any(parameter => parameter.Conversion is not null))
+                if (function.ReturnConversion is not null || function.ReturnObject is not null ||
+                    function.Parameters.Any(parameter => parameter.Conversion is not null || parameter.ObjectConversion is not null))
                 {
                     AppendMappedFunction(result, indent, type, function, methodName, methodAccess);
                     continue;
@@ -151,6 +161,18 @@ public static class CSharpGenerator
                 .Append($"    public static {value} FromBoundary({boundary} value)\n    {{\n")
                 .Append($"        return {Managed(conversion.ManagedFromBoundary)}(value);\n    }}\n}}\n");
         }
+        var wrappers = definitions.Where(type => type.HasObjectBinding).ToArray();
+        if (wrappers.Length > 0)
+        {
+            result.Append("\nfile static class LibeGeneratedObjectWrappers\n{\n")
+                .Append("    [global::System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Register()\n    {\n");
+            foreach (var type in wrappers)
+            {
+                result.Append("        global::libe.NativeObjectRuntime.RegisterType(\"").Append(type.NativeName)
+                    .Append("\", static reference => new global::").Append(Escape(type.ManagedName)).Append("(reference));\n");
+            }
+            result.Append("    }\n}\n");
+        }
         return result.ToString();
     }
 
@@ -170,19 +192,27 @@ public static class CSharpGenerator
         }
         var arguments = Local("bindingArguments");
         var returned = Local("bindingResult");
-        var slots = function.Parameters.Sum(parameter => parameter.Conversion is { } conversion ? (conversion.BoundarySize + 3) / 4 : 1);
-        var outputSlots = function.ReturnConversion is { } output ? (output.BoundarySize + 3) / 4 : 1;
-        var returnType = function.ReturnConversion is { } returns ? Managed(returns.ManagedType) : function.ReturnType;
+        var slots = function.Parameters.Sum(parameter => parameter.ObjectConversion is not null ? 2 : parameter.Conversion is { } conversion ? (conversion.BoundarySize + 3) / 4 : 1);
+        var outputSlots = function.ReturnObject is not null ? 2 : function.ReturnConversion is { } output ? (output.BoundarySize + 3) / 4 : 1;
+        var returnType = function.ReturnObject is { } objectReturn ? Managed(objectReturn.ManagedSpelling) : function.ReturnConversion is { } returns ? Managed(returns.ManagedType) : function.ReturnType;
         result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ').Append(returnType).Append(' ').Append(Escape(methodName))
             .Append('(').Append(string.Join(", ", function.Parameters.Select(parameter =>
-                (parameter.Conversion is { } conversion ? Managed(conversion.ManagedType) : parameter.Type) + " " + Escape(parameter.Name))))
+                (parameter.ObjectConversion is { } objectType ? Managed(objectType.ManagedSpelling) :
+                    parameter.Conversion is { } conversion ? Managed(conversion.ManagedType) : parameter.Type) + " " + Escape(parameter.Name))))
             .Append(")\n").Append(indent).Append("    {\n");
         void Line(string text) => result.Append(indent).Append("        ").Append(text).Append('\n');
         Line($"global::System.Span<uint> {arguments} = stackalloc uint[{slots}];");
         var offset = 0;
         foreach (var parameter in function.Parameters)
         {
-            if (parameter.Conversion is { } conversion)
+            if (parameter.ObjectConversion is { } objectType)
+            {
+                var retained = Local("bindingObject");
+                Line($"using var {retained} = base.RetainNativeObject({Escape(parameter.Name)}, {(objectType.IsRequired ? "true" : "false")});");
+                Line($"global::libe.BindingValue.Write({arguments}.Slice({offset}), {retained}.Handle);");
+                offset += 2;
+            }
+            else if (parameter.Conversion is { } conversion)
             {
                 Line("global::libe.BindingValue.Write(");
                 Line($"    {arguments}.Slice({offset}),");
@@ -202,7 +232,12 @@ public static class CSharpGenerator
         Line($"    global::{Escape(type.ManagedName)}.s_{function.GetBindingName(type.NativeName)},");
         Line($"    {arguments},");
         Line("    " + (function.ReturnType == "void" ? "default" : returned) + ");");
-        if (function.ReturnConversion is { } resultConversion)
+        if (function.ReturnObject is { } returnedObject)
+        {
+            Line($"return base.ReceiveNativeObject<{Managed(returnedObject.ManagedType)}>(");
+            Line($"    global::libe.BindingValue.Read<nint>({returned}), {(returnedObject.IsRequired ? "true" : "false")}){(returnedObject.IsRequired ? "!" : "")};");
+        }
+        else if (function.ReturnConversion is { } resultConversion)
         {
             Line($"return global::{Adapter(resultConversion)}.FromBoundary(");
             Line($"    global::libe.BindingValue.Read<{Managed(resultConversion.ManagedBoundaryType)}>({returned}));");

@@ -746,6 +746,9 @@ public sealed class ManagedProjectTests
     }
 
     [Theory]
+    [InlineData("libe::WeakPtr<libe::Object>", "", "No callable value mapping")]
+    [InlineData("libe::SharedPtr<double>", "", "No Object mapping")]
+    [InlineData("libe::SharedRef<const libe::Object>", "", "No Object mapping")]
     [InlineData("double", "", "No callable value mapping")]
     [InlineData("game::Value", "", "No callable value mapping")]
     [InlineData("game::Value", "typeOnly", "complete value converters")]

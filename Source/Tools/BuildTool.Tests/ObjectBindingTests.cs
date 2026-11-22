@@ -36,9 +36,19 @@ public sealed class ObjectBindingTests
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         var valuesRule = fixture.Module("Values", """
+            GenerateReflection = true,
             PublicDependencies = ["libe.CoreObject"],
             BindingMappings =
             [
+                new()
+                {
+                    NativeType = "game::Manual",
+                    ManagedType = "Example.Manual",
+                    ProviderModule = "test.Values",
+                    NativeHeader = "Manual.h",
+                    IsObject = true,
+                    InputFiles = ["Public/Manual.h", "Scripts/Manual.cs"],
+                },
                 new()
                 {
                     NativeType = "game::Payload",
@@ -58,6 +68,42 @@ public sealed class ObjectBindingTests
             ],
             """);
         var valuesDirectory = Path.GetDirectoryName(valuesRule)!;
+        File.WriteAllText(Path.Combine(valuesDirectory, "Public", "Manual.h"), """
+            #pragma once
+            #include "Object.h"
+            #include "ReflectionMacros.h"
+            #include "Manual.generated.h"
+            namespace game
+            {
+                LIBECLASS()
+                class Manual final : public libe::Object
+                {
+                    LIBEGBODY()
+                public:
+                    Manual() = default;
+                };
+            }
+            """);
+        Directory.CreateDirectory(Path.Combine(valuesDirectory, "Scripts"));
+        File.WriteAllText(Path.Combine(valuesDirectory, "Scripts", "Manual.cs"), """
+            namespace Example;
+            public sealed class Manual : global::libe.Object
+            {
+                public Manual() : base("game::Manual")
+                {
+                }
+
+                private Manual(global::libe.NativeObjectReference reference) : base(reference)
+                {
+                }
+
+                [global::System.Runtime.CompilerServices.ModuleInitializer]
+                internal static void Register()
+                {
+                    global::libe.NativeObjectRuntime.RegisterType("game::Manual", static reference => new Manual(reference));
+                }
+            }
+            """);
         File.WriteAllText(Path.Combine(valuesDirectory, "Public", "Values.h"), """
             #pragma once
             namespace game
@@ -156,6 +202,8 @@ public sealed class ObjectBindingTests
             #include "ReflectionMacros.h"
             #include "Transform.h"
             #include "Values.h"
+            #include "SharedRef.h"
+            #include "Manual.h"
             #include <stdexcept>
             #include "Base.generated.h"
 
@@ -169,6 +217,56 @@ public sealed class ObjectBindingTests
                 public:
                     Base();
                     virtual ~Base() noexcept override;
+
+                    LIBEFUNCTION()
+                    libe::SharedPtr<Base> EchoObject(libe::SharedPtr<Base> value) const
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedRef<Base> EchoReference(const libe::SharedRef<Base>& value) const
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION(Property)
+                    libe::SharedPtr<Base> GetStored() const
+                    {
+                        return m_stored;
+                    }
+
+                    LIBEFUNCTION(Property)
+                    void SetStored(const libe::SharedPtr<Base>& value)
+                    {
+                        m_stored = value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedRef<Base> SelfReference()
+                    {
+                        return AsRef();
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedPtr<libe::Object> EchoRoot(libe::SharedPtr<libe::Object> value)
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedRef<game::Manual> MakeManual()
+                    {
+                        return libe::MakeShared<game::Manual>();
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedPtr<Base> DestroyAndReturn(libe::SharedPtr<Base> value)
+                    {
+                        value.Destroy();
+                        return value;
+                    }
+
 
                     LIBEFUNCTION()
                     void Mark();
@@ -268,6 +366,12 @@ public sealed class ObjectBindingTests
                     int CheckGcLifetime() const;
 
                     LIBEFUNCTION()
+                    int CheckArgumentGc(libe::SharedRef<Base> value) const;
+
+                    LIBEFUNCTION()
+                    bool DestroyArgument(libe::SharedRef<Base> value) const;
+
+                    LIBEFUNCTION()
                     int EchoInt(int value) const noexcept
                     {
                         return value;
@@ -333,6 +437,7 @@ public sealed class ObjectBindingTests
                     }
 
                 private:
+                    libe::SharedPtr<Base> m_stored;
                     int m_value = 0;
                 };
             }
@@ -478,6 +583,18 @@ public sealed class ObjectBindingTests
             {
                 return s_collectCallback();
             }
+            int bindings::test::Base::CheckArgumentGc(libe::SharedRef<Base> value) const
+            {
+                const auto before = s_destroyed;
+                const auto rooted = s_collectCallback();
+                return rooted != 0 && value && before == s_destroyed ? 1 : 0;
+            }
+            bool bindings::test::Base::DestroyArgument(libe::SharedRef<Base> value) const
+            {
+                const auto before = s_destroyed;
+                value.Destroy();
+                return before == s_destroyed;
+            }
             extern "C" LIBE_BINDING_EXPORT void ProbeGcCallback(int (*callback)()) noexcept
             {
                 s_collectCallback = callback;
@@ -543,12 +660,28 @@ public sealed class ObjectBindingTests
                 return s_calls;
             }
             """);
-        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"test.Base\"], ManagedReferences = [\"test.Values\"],");
+        fixture.Module("Hidden", "GenerateReflection = true, PublicDependencies = [\"test.Base\"],");
+        var hiddenDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Hidden");
+        File.WriteAllText(Path.Combine(hiddenDirectory, "Public", "Hidden.h"), """
+            #pragma once
+            #include "Base.h"
+            #include "Hidden.generated.h"
+            namespace bindings::hidden
+            {
+                LIBECLASS()
+                class Hidden final : public test::Base
+                {
+                    LIBEGBODY()
+                };
+            }
+            """);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"test.Base\", \"test.Hidden\"], ManagedReferences = [\"test.Values\"],");
         var entryDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Entry.cpp"), "#include \"Bindings.h\"\n");
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Bindings.h"), """
             #pragma once
             #include "Base.h"
+            #include "Hidden.h"
             #include <stdexcept>
             #include "Bindings.generated.h"
 
@@ -569,6 +702,18 @@ public sealed class ObjectBindingTests
                     virtual int Calculate(int value, float scale, bool negate) const override
                     {
                         return value + static_cast<int>(scale) + (negate ? -100 : 100);
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedRef<Base> CreateHidden() const
+                    {
+                        return libe::MakeShared<bindings::hidden::Hidden>();
+                    }
+
+                    LIBEFUNCTION()
+                    libe::SharedRef<Base> CreateSibling() const
+                    {
+                        return libe::MakeShared<Derived>();
                     }
 
                     LIBEFUNCTION()
@@ -725,7 +870,7 @@ public sealed class ObjectBindingTests
             private static int CollectDuringCall()
             {
                 GC.Collect();
-                return s_callReceiver!.IsAlive ? 1 : 0;
+                return s_callReceiver is null || s_callReceiver.IsAlive ? 1 : 0;
             }
 
             [MethodImpl(MethodImplOptions.NoInlining)]
@@ -734,6 +879,20 @@ public sealed class ObjectBindingTests
                 var value = new Derived();
                 s_callReceiver = new WeakReference(value);
                 return value.CheckGcLifetime();
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static int InvokeArgumentWithCollection(Base owner)
+            {
+                var argument = new Derived();
+                s_callReceiver = new WeakReference(argument);
+                return owner.CheckArgumentGc(argument);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static WeakReference AbandonResult(Derived owner)
+            {
+                return new WeakReference(owner.CreateSibling());
             }
 
             public static void Run(nint api, nint statsAddress, nint collectCallbackAddress)
@@ -763,6 +922,9 @@ public sealed class ObjectBindingTests
                 }
 
                 using var runtime = NativeObjectRuntime.Initialize(api);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                Volatile.Write(ref Derived.FinalizerCalls, 0);
                 var first = new Derived();
                 Base alias = first;
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
@@ -1055,6 +1217,101 @@ public sealed class ObjectBindingTests
                         s_callReceiver = null;
                     }
                 }
+
+                using (var objects = NativeObjectRuntime.Initialize(api))
+                {
+                    using var owner = new Derived();
+                    using var argument = new Derived();
+                    Require(owner.EchoObject(null) is null, "A null SharedPtr must round-trip as null.");
+                    Require(ReferenceEquals(owner.EchoObject(argument), argument), "Object return must reuse the existing wrapper.");
+                    Require(ReferenceEquals(owner.EchoReference(argument), argument), "SharedRef must preserve non-null wrapper identity.");
+                    Require(ReferenceEquals(owner.SelfReference(), owner), "Returning this must reuse the receiver wrapper.");
+                    Require(ReferenceEquals(owner.EchoRoot(argument), argument), "Root-typed results must preserve their derived CLR type.");
+                    owner.Stored = argument;
+                    Require(ReferenceEquals(owner.Stored, argument), "Object accessor properties must share the function conversion path.");
+                    argument.Dispose();
+                    var createdBeforeRewrap = stats(0);
+                    using var replacement = owner.Stored!;
+                    Require(replacement is Derived && !ReferenceEquals(replacement, argument) && replacement.IsAlive && stats(0) == createdBeforeRewrap,
+                        "A disposed wrapper must be replaced without constructing another native object.");
+                    var context = global::System.Runtime.Loader.AssemblyLoadContext.GetLoadContext(typeof(Object).Assembly)!;
+                    Require(!context.Assemblies.Any(assembly => assembly.GetName().Name == "test.Hidden"),
+                        "The unrelated managed wrapper module must remain unloaded until a native result needs it.");
+                    using var hidden = owner.CreateHidden();
+                    Require(hidden.GetType().FullName == "Bindings.Hidden.Hidden",
+                        "A native result must load its actual wrapper module without a managed reference edge.");
+                    using var sibling = owner.CreateSibling();
+                    Require(sibling is Derived && !ReferenceEquals(sibling, owner), "A new native result must use its actual derived wrapper type.");
+                    using var doomedArgument = new Derived();
+                    Require(owner.DestroyArgument(doomedArgument) && !doomedArgument.IsAlive,
+                        "Object arguments must remain physically borrowed through explicit native destruction.");
+                    var setCallback = (delegate* unmanaged[Cdecl]<nint, void>)collectCallbackAddress;
+                    setCallback((nint)(delegate* unmanaged[Cdecl]<int>)&CollectDuringCall);
+                    try
+                    {
+                        Require(InvokeArgumentWithCollection(owner) == 1,
+                            "A temporary object argument must remain reachable while native code forces GC.");
+                    }
+                    finally
+                    {
+                        setCallback(0);
+                        s_callReceiver = null;
+                    }
+                    using var manual = owner.MakeManual();
+                    Require(manual.IsAlive && ReferenceEquals(owner.EchoRoot(manual), manual),
+                        "Public manual Object mappings must use their registered wrapper factory.");
+                    var abandonedResult = AbandonResult(owner);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    objects.Collect();
+                    Require(!abandonedResult.IsAlive, "The identity registry must not root returned wrappers.");
+                    owner.Stored = null;
+                    Require(owner.Stored is null, "Nullable object properties must support clearing ownership.");
+                    try
+                    {
+                        owner.EchoReference(null!);
+                        throw new InvalidOperationException("A null SharedRef argument was accepted.");
+                    }
+                    catch (ArgumentNullException)
+                    {
+                    }
+                    try
+                    {
+                        owner.EchoObject(argument);
+                        throw new InvalidOperationException("A disposed object argument was accepted.");
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                    try
+                    {
+                        owner.DestroyAndReturn(sibling);
+                        throw new InvalidOperationException("An invalid object result became null.");
+                    }
+                    catch (NativeException)
+                    {
+                    }
+                    Require(!sibling.IsAlive, "Destroy must invalidate every wrapper alias.");
+                    try
+                    {
+                        owner.EchoObject(sibling);
+                        throw new InvalidOperationException("A destroyed object argument was accepted.");
+                    }
+                    catch (NativeException)
+                    {
+                    }
+                    try
+                    {
+                        owner.EchoObject(held);
+                        throw new InvalidOperationException("An old-session object argument was accepted.");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                }
+                Require(stats(0) == stats(1) && stats(2) == 0,
+                    "All object argument/result leases must be released on the owner thread.");
             }
         }
         """;

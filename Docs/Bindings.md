@@ -1,6 +1,6 @@
 # Native and Managed Bindings Plan
 
-Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; C# class identities and explicit manual type mappings are implemented. Generated parameterless Object construction, wrapper retention, deferred finalizer releases and native constructor errors are implemented through an explicitly initialized ABI session. Minimal desktop runtime hosting and public instance method bindings with int/float/bool and explicitly mapped values are implemented; richer callable signatures remain planned. Native lifetime contracts remain authoritative; targets declaring scriptEntryPoint initialize .NET and run their C# startup through Launch. See Docs/BuildTool.md for available APIs and paths.
+Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; C# class identities and explicit manual type mappings are implemented. Generated parameterless Object construction, wrapper retention, deferred finalizer releases and native constructor errors are implemented through an explicitly initialized ABI session. Minimal desktop runtime hosting and public instance method bindings with int/float/bool, explicitly mapped values and Object shared references are implemented; richer callable signatures remain planned. Native lifetime contracts remain authoritative; targets declaring scriptEntryPoint initialize .NET and run their C# startup through Launch. See Docs/BuildTool.md for available APIs and paths.
 
 ## Scope and project model
 
@@ -22,7 +22,7 @@ C# Core (`libe.Core`, generated editing project `libe.Core.Script.csproj`) owns 
 
 The authored types are:
 
-- `Object`: abstract partial inheritance root. A generated constructor forwards its native type name through protected constructors to `Object(string nativeType)`, which creates one native instance. `IsAlive`, static `Destroy(Object)` and `Dispose()` expose the implemented lifetime contract below. The protected parameterless constructor remains managed-only for hand-written CLR types. `System.Object.GetType()` retains its CLR meaning. Wrapping an existing native object and a wrapper lookup registry are not implemented.
+- `Object`: abstract partial inheritance root. A generated constructor forwards its native type name through protected constructors to `Object(string nativeType)`, which creates one native instance. `IsAlive`, static `Destroy(Object)` and `Dispose()` expose the implemented lifetime contract below. The protected parameterless constructor remains managed-only for hand-written CLR types. `System.Object.GetType()` retains its CLR meaning. Existing native results are wrapped through registered factories and a session-local weak identity registry.
 - `Vector2f`, `Vector3f`, `Vector4f`: mutable component values, bounds-checked indexers, arithmetic, dot/cross products, norms, normalization and approximate comparison.
 - `Quaternionf`: imaginary vector plus W, normalization, conjugation/inversion, axis-angle in radians and Hamilton multiplication (right rotation first).
 - `Matrix2x2f`, `Matrix3x2f`, `Matrix3x3f`, `Matrix4x4f`: row-major values with named rows, checked element access, row-vector multiplication, identity and approximate comparison. Square matrices support transpose and pivoted inversion; 4x4 also supports affine TRS construction and point/direction transforms. This is an initial useful subset of native Matrix APIs, not complete API parity.
@@ -103,9 +103,9 @@ public:
 
 HeaderTool records the function name, marker line, const qualification, return type and ordered parameter types/names. It uses the existing token stream and class access/scope tracking, skipping unmarked methods, comments and bodies. Both declarations and inline definitions are accepted. Supported parameter types are the C++ built-ins `int`, `float` and `bool`, passed by value; return types are those three plus `void`. Explicitly mapped value types are also supported as values/returns and as const-reference inputs when Forms allows them. Parameter names are preserved (and escaped for C# keywords); unnamed native parameters receive collision-free `argN` names. Top-level const value parameters and `(void)` empty lists are accepted; `const`, plain `noexcept`, native virtual/override/final and pure virtual declarations are accepted. Native virtual dispatch is preserved; no managed virtual override/callback is synthesized. An explicitly typed member pointer selects the annotated const/non-const overload even when an unmarked overload exists.
 
-Unmapped types/aliases, Object/string ownership conversions, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
+Unmapped types/aliases, string ownership conversions, unsupported object ownership forms, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
 
-The method is emitted into its existing per-header `.g.cs` beside the constructor. Module `ObjectFactories.gen.cpp` now also owns immutable method-signature/thunk tables. Target aggregation references those tables explicitly through the existing static-link build graph. NativeObjectApi version 5 separates ResolveMethod from InvokeMethod and uses an argument word buffer and a variable-size result output buffer (the table is 88 bytes on supported 64-bit hosts); both sides validate the ABI header once at session initialization. No per-module P/Invoke library is required. Each function has a deterministic binding-specific mangled identifier: LibeFn_ followed by the full lowercase SHA-256 of its canonical qualified signature and consumed mapping contract IDs. This is independent of compiler-specific C++ symbol mangling, platform and table order. The canonical signature remains available for diagnostics.
+The method is emitted into its existing per-header `.g.cs` beside the constructor. Module `ObjectFactories.gen.cpp` now also owns immutable method-signature/thunk tables. Target aggregation references those tables explicitly through the existing static-link build graph. NativeObjectApi version 6 separates ResolveMethod from InvokeMethod and adds GetInfo for object identity/type information and uses an argument word buffer and a variable-size result output buffer (the table is 96 bytes on supported 64-bit hosts); both sides validate the ABI header once at session initialization. No per-module P/Invoke library is required. Each function has a deterministic binding-specific mangled identifier: LibeFn_ followed by the full lowercase SHA-256 of its canonical qualified signature and consumed mapping contract IDs. This is independent of compiler-specific C++ symbol mangling, platform and table order. The canonical signature remains available for diagnostics.
 
 Generated wrappers share one static NativeFunction descriptor per declaring function. Its first call in a session resolves the mangled name to an opaque pointer to an immutable native table entry. Subsequent calls pass that pointer directly, without string pinning, dictionary access or native table search. Resolution failures occur before argument-buffer reads and include the readable signature in NativeException.Data["NativeFunction"]. Failed resolution is not cached. A descriptor reconnects on first use in a new session; the owner-thread session gate and SafeHandle retention reject old wrappers before resolving or invoking. Native code must remain loaded through session disposal, as for the rest of the ABI. Handles are internal trusted binding inputs, not arbitrary user pointers or persistent cross-process IDs. Lazy connection avoids requiring unused functions during startup; this is not eager whole-target registration.
 
@@ -245,3 +245,111 @@ On 2026-11-21, Windows and WSL Linux passed Debug/Release CPU integration tests 
 On 2026-11-22, Windows passed 71 selected managed-build/generation/constructor/hosting checks. WSL Linux passed seven hosting/constructor checks, including real native-host execution in Debug and Release. The project-free hosting fixture uses a path containing spaces and Korean characters and an unrelated working directory. It verifies C# startup, a native instance retained through the native callback and destroyed on the owner thread at session shutdown, managed startup failure cleanup with UTF-8 diagnostics, no-op rebuilds, restoration of deleted nethost/runtimeconfig outputs and malformed/missing-host entrypoint diagnostics. Linux runtime selection was corrected for coexisting global .NET 9 and per-user .NET 11 installations.
 
 Both actual Debug editors logged `Managed startup: created libe.Actor.` and passed visible triangle/FPS pixel, resize, suspend/restore, camera, idle-wait and normal-close probes. Windows Visual Studio and Linux VS Code editing projects were regenerated. These checks establish minimal desktop startup and constructor lifetime, not general member bindings, managed callbacks or nested original-exception transport.
+
+
+## Object parameters and results
+
+LIBEFUNCTION supports engine `SharedPtr<T>` and `SharedRef<T>` where T resolves to an
+Object-derived reflected class or a public manual mapping with IsObject. The native class
+mapping remains authoritative; no new per-module opt-in or hidden mapping table is used.
+
+| Native spelling | C# spelling | Contract |
+| --- | --- | --- |
+| `SharedPtr<T>` | `T?` | Empty is null; a destroyed or disposed object is an error |
+| `SharedRef<T>` | `T` | Null input is rejected; explicit native Destroy can still invalidate it |
+| `const SharedPtr<T>&`, `const SharedRef<T>&` parameters | Same as above | Read-only handle borrow for the synchronous invocation |
+
+These conversions work with ordinary functions, accessor properties, primitive arguments
+and manual value converters. Object providers become managed references through the same
+native dependency validation as value providers. Property getter/setter CLR types and
+nullability must agree. Native/managed canonical object conversion identity contributes to
+the mangled function key. Pointer-to-const objects are not exposed as mutable CLR wrappers.
+WeakPtr, raw Object pointers/references, mutable/rvalue handle references, handle reference
+returns, containers and arbitrary C++ templates remain unsupported and are diagnosed.
+
+The wire value is an opaque session-owned lease, copied with pointer-sized memcpy through
+two 32-bit slots on the currently supported 64-bit targets. It is never an Object address
+or the in-memory layout of a smart pointer. Generated C# argument scopes retain SafeHandles
+and keep their finalizable wrappers reachable. Native argument adapters acquire an adjusted
+typed SharedPtr through RTTI and retain an ObjectBorrow through invocation and result encoding.
+Thus explicit Destroy during a call invalidates the object immediately while physical memory
+survives until the call borrows finish. Native result leases transfer ownership to the managed
+receiver; cache reuse and failed wrapper construction release surplus leases. Invalid results
+throw instead of silently becoming null. All native errors stay inside the existing owned-error
+protocol; this does not add reverse managed callbacks or original-exception round trips.
+
+GetInfo returns control-block identity plus immutable native/managed type names; the ABI's
+ObjectInfo is 32 bytes on supported 64-bit targets. Identity is meaningful only within one
+runtime session and while its leases retain the control block. The CLR registry uses weak
+references, releases entries as wrapper handles close, and is cleared on shutdown. Returning
+the same live object reuses its existing undisposed wrapper; a disposed or collected wrapper
+can be recreated when another native owner remains. Session/owner checks reject stale-session
+and foreign-thread arguments before using their leases. Session shutdown still drains all
+native leases, including abandoned wrapper/error results.
+
+Every generated class has a constructor taking NativeObjectReference that forwards through
+its mapped base chain without constructing a native instance. Per-header module initializers
+register wrapper factories. A native result's GetType metadata chooses its actual CLR wrapper,
+including when the declared return type is a base. On a desktop cache miss, the runtime resolves
+the mapped assembly in the Core assembly's load context, loads its module initializer and then
+calls the registered factory. Target assemblies share the Core output directory; it is the
+fallback search location when the normal context resolver has no CLR dependency edge. Assembly
+resolution occurs only for an unregistered type, not every function invocation. Unreflected
+native subclasses still report their nearest reflected ancestor; reflection conventions apply.
+Registration follows the assembly load-context lifetime; hot reload is not implemented.
+
+Manual Object mappings use the same public NativeType/ManagedType/ProviderModule/NativeHeader
+and IsObject declarations. Their native GetType must identify the mapped type, normally through
+LIBECLASS/LIBEGBODY. The authored CLR proxy supplies a reference constructor and registers its
+factory, for example:
+
+```csharp
+namespace Game;
+
+public class Custom : global::libe.Object
+{
+    public Custom() : base("game::Custom")
+    {
+    }
+
+    protected Custom(global::libe.NativeObjectReference reference) : base(reference)
+    {
+    }
+
+    [global::System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void RegisterWrapper()
+    {
+        global::libe.NativeObjectRuntime.RegisterType("game::Custom", static reference => new Custom(reference));
+    }
+}
+```
+
+The factory must consume its supplied reference once through the Object base constructor;
+calling the ordinary native-construction constructor would create a second object and is
+rejected. NativeObjectReference and NativeObjectArgument are generated-binding plumbing:
+do not retain a reference token beyond the factory or copy an argument scope. No native
+reference is adopted from a raw pointer. Native value-converter declarations remain separate
+from Object lease ownership.
+
+C++ function templates are not expanded automatically. A future AddComponent<T>/GetComponent<T>
+managed generic API should call a supported non-template native entry receiving runtime type
+information. This change provides object transport, wrapper identity and lifetime, not those
+type-driven construction/lookup APIs.
+
+
+## Shared object binding validation
+
+Windows passed the focused CoreScript/managed-model/object-binding checks (47 cases),
+followed by the final expanded object argument/result fixture in both Debug and Release
+and five native-host checks. WSL Linux passed 16 CoreScript/object-binding/native-host
+cases, including real Debug/Release object exchange and loading an otherwise-unreferenced
+wrapper module. HeaderTool passed 52 cases on both hosts. Integration coverage includes
+null/required arguments, pointer/reference results and const-handle inputs, object accessor
+properties, Root/base/derived identity, disposed-wrapper replacement without native
+reconstruction, public manual factories, weak cache collection, argument GC/destruction,
+invalid results and stale sessions. Tests extend the existing per-configuration native
+fixture rather than creating one engine build for every scenario.
+
+Both actual EditorEngine Debug targets build, including all eight managed assemblies.
+Windows Visual Studio and Linux VS Code editing projects were regenerated. These are
+CPU/hosting/build checks; no new GPU/window behavior or mobile integration is claimed.

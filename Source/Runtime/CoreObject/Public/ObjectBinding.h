@@ -20,6 +20,7 @@ namespace libe
     {
         std::u16string_view Name;
         SharedPtr<Object> (*Create)();
+        std::u16string_view ManagedName;
     };
 
     // Scalar call slots preserve 32-bit int/float bits; bool is explicitly encoded as 0/1.
@@ -33,7 +34,7 @@ namespace libe
     };
 
     using NativeObjectMethodLookup = const NativeObjectMethod* (*)(std::u16string_view);
-    using NativeObjectFactoryLookup = SharedPtr<Object> (*)(std::u16string_view);
+    using NativeObjectFactoryLookup = const NativeObjectFactory* (*)(std::u16string_view);
 
     // Versioned C ABI: no C++ or CLR exception unwinds through these functions.
     // Handles are owned opaque leases, never Object pointers or independently adopted references.
@@ -46,6 +47,15 @@ namespace libe
     // InvokeMethod arguments match the generated signature and remain valid for the call;
     // an empty argument sequence may be nullptr. A void result may also be nullptr.
     // Release consumes each lease exactly once; arbitrary/stale handles are not validated.
+    struct NativeObjectInfo
+    {
+        const void* Identity;
+        const char16_t* NativeName;
+        const char16_t* ManagedName;
+        uint32_t NativeLength;
+        uint32_t ManagedLength;
+    };
+
     struct NativeObjectApi
     {
         uint32_t Size;
@@ -60,6 +70,7 @@ namespace libe
         const char* (*ErrorMessage)(void*, uint32_t*) noexcept;
         int32_t (*ResolveMethod)(const char16_t*, uint32_t, const NativeObjectMethod**, void**) noexcept;
         int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
+        int32_t (*GetInfo)(void*, NativeObjectInfo*, void**) noexcept;
     };
 
     template<class T>
@@ -77,6 +88,48 @@ namespace libe
         static_assert(std::is_trivial_v<T> && std::is_standard_layout_v<T>);
         std::memcpy(destination, &value, sizeof(T));
     }
+
+    // Generated stubs supply session-owned leases, not native Object pointers.
+    SharedPtr<Object> ResolveBindingObject(void* handle);
+    void* RetainBindingObject(const SharedPtr<Object>& object);
+
+    template<class T>
+    class BindingObjectArgument final
+    {
+    public:
+        BindingObjectArgument(const uint32_t* words, bool required)
+        {
+            const auto handle = ReadBindingValue<uintptr_t>(words);
+            auto object = ResolveBindingObject(reinterpret_cast<void*>(handle));
+            m_value = dynamic_pointer_cast<T>(object);
+            if (object && !m_value)
+            {
+                throw std::invalid_argument("The object argument has an incompatible native type.");
+            }
+            if (m_value)
+            {
+                m_borrow.emplace(m_value.Borrow());
+            }
+            else if (required)
+            {
+                throw std::invalid_argument("SharedRef arguments cannot be null.");
+            }
+        }
+
+        const SharedPtr<T>& GetPointer() const noexcept
+        {
+            return m_value;
+        }
+
+        SharedRef<T> GetReference() const
+        {
+            return m_value.AsRef();
+        }
+
+    private:
+        SharedPtr<T> m_value;
+        std::optional<ObjectBorrow<T>> m_borrow;
+    };
 
     const NativeObjectApi* GetObjectBindingApi(NativeObjectFactoryLookup lookup, NativeObjectMethodLookup methods) noexcept;
 

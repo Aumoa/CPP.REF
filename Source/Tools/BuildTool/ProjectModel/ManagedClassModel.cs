@@ -109,7 +109,7 @@ internal static class ManagedClassModel
             }
             Visit(pair.Module.Id);
             var mappingInputs = pair.MappingInputs.ToHashSet(StringComparer.Ordinal);
-            (string Type, ValueConversion? Conversion) BindValue(string spelling, ReflectedType owner, int line, bool returns)
+            (string Type, ValueConversion? Conversion, ObjectConversion? Object) BindValue(string spelling, ReflectedType owner, int line, bool returns)
             {
                 var readOnly = spelling.StartsWith("const ", StringComparison.Ordinal) && spelling.EndsWith('&');
                 var valueName = readOnly ? spelling[6..^1] : spelling;
@@ -119,7 +119,49 @@ internal static class ManagedClassModel
                     {
                         throw new InvalidOperationException($"{owner.Source}:{line}: Read-only reference parameters currently require a manual value mapping.");
                     }
-                    return (spelling, null);
+                    return (spelling, null, null);
+                }
+                var compact = Key(valueName);
+                var smart = System.Text.RegularExpressions.Regex.Match(compact, @"^(?:(?:::)?libe::)?(SharedPtr|SharedRef)<([\w:]+)>$");
+                if (smart.Success)
+                {
+                    var requested = smart.Groups[2].Value;
+                    var ownerScope = owner.QualifiedName.Split("::")[..^1];
+                    for (var length = requested.StartsWith("::", StringComparison.Ordinal) ? 0 : ownerScope.Length; length >= 0; length--)
+                    {
+                        var candidate = string.Join("::", ownerScope.Take(length).Append(requested.TrimStart(':')));
+                        if (!identities.TryGetValue(candidate, out var objectType) || !IsObject(objectType))
+                        {
+                            continue;
+                        }
+                        if (!reachable.Contains(objectType.Provider))
+                        {
+                            throw new InvalidOperationException($"{owner.Source}:{line}: Object provider {objectType.Provider} must be a native dependency.");
+                        }
+                        if (!objectType.Provider.Equals(pair.Module.Id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            references.Add(objectType.Provider);
+                        }
+                        string header;
+                        if (objectType.Type is { } reflected)
+                        {
+                            header = Path.GetFullPath(reflected.Source, byId[objectType.Provider].Module.Directory).Replace('\\', '/');
+                        }
+                        else
+                        {
+                            var declaration = conversions[Key(candidate)];
+                            if (!reachable.Contains(declaration.Pair.Module.Id))
+                            {
+                                throw new InvalidOperationException($"{owner.Source}:{line}: Object mapping declaration must be a native dependency.");
+                            }
+                            mappingInputs.UnionWith(declaration.Pair.MappingInputs);
+                            header = declaration.Mapping.NativeHeader;
+                        }
+                        var native = "::libe::" + smart.Groups[1].Value + "<::" + candidate + ">";
+                        return (readOnly ? "const " + native + "&" : native, null,
+                            new ObjectConversion(candidate, objectType.ManagedName, smart.Groups[1].Value == "SharedRef", header));
+                    }
+                    throw new InvalidOperationException($"{owner.Source}:{line}: No Object mapping for {requested}.");
                 }
                 var scope = owner.QualifiedName.Split("::")[..^1];
                 for (var length = valueName.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; length--)
@@ -152,7 +194,7 @@ internal static class ManagedClassModel
                         mapping.NativeToBoundary!, mapping.NativeFromBoundary!, mapping.ManagedToBoundary!, mapping.ManagedFromBoundary!,
                         mapping.NativeHeader, mapping.BoundarySize, contract);
                     var native = "::" + Key(mapping.NativeType);
-                    return (readOnly ? "const " + native + "&" : native, conversion);
+                    return (readOnly ? "const " + native + "&" : native, conversion, null);
                 }
                 throw new InvalidOperationException($"{pair.Module.Directory}/{owner.Source}:{line}: No callable value mapping for {spelling}.");
             }
@@ -189,6 +231,7 @@ internal static class ManagedClassModel
                 }
                 classes.Add(new(type.QualifiedName, identity.ManagedName, baseName, type.IsFinal, isObject, type.Source)
                 {
+                    ManagedAssembly = pair.AssemblyName,
                     Functions = type.Functions.Select(function =>
                     {
                         var returns = BindValue(function.ReturnType, type, function.Line, true);
@@ -196,6 +239,7 @@ internal static class ManagedClassModel
                         {
                             ReturnType = returns.Type,
                             ReturnConversion = returns.Conversion,
+                            ReturnObject = returns.Object,
                             Parameters = function.Parameters.Select(parameter =>
                             {
                                 var value = BindValue(parameter.Type, type, function.Line, false);
@@ -203,6 +247,7 @@ internal static class ManagedClassModel
                                 {
                                     Type = value.Type,
                                     Conversion = value.Conversion,
+                                    ObjectConversion = value.Object,
                                 };
                             }).ToImmutableArray(),
                         };

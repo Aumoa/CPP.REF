@@ -112,13 +112,13 @@ namespace libe
                 {
                     throw std::invalid_argument("A native class name is required.");
                 }
-                auto object = State().Lookup(std::u16string_view(name, length));
-                if (!object)
+                const auto* factory = State().Lookup(std::u16string_view(name, length));
+                if (factory == nullptr)
                 {
                     throw std::invalid_argument("No generated native constructor binding exists for this class.");
                 }
                 auto lease = std::make_unique<Lease>();
-                lease->Value = std::move(object);
+                lease->Value = factory->Create();
                 *result = Store(std::move(lease));
             });
         }
@@ -158,6 +158,26 @@ namespace libe
             {
                 const auto borrow = static_cast<Lease*>(handle)->Value.Borrow();
                 method->Invoke(*borrow, arguments, result);
+            });
+        }
+
+        int32_t GetInfo(void* handle, NativeObjectInfo* result, void** error) noexcept
+        {
+            return Invoke(error, [&]
+            {
+                const auto& object = static_cast<Lease*>(handle)->Value;
+                const auto borrow = object.Borrow();
+                const auto& name = borrow->GetType()->GetFullName();
+                const auto* factory = State().Lookup(name.View());
+                if (factory == nullptr || factory->ManagedName.empty())
+                {
+                    throw std::invalid_argument("No managed wrapper mapping exists for the native type.");
+                }
+                *result = NativeObjectInfo
+                {
+                    object->GetReferencer(), name.Data(), factory->ManagedName.data(),
+                    static_cast<uint32_t>(name.Length()), static_cast<uint32_t>(factory->ManagedName.size()),
+                };
             });
         }
 
@@ -232,6 +252,39 @@ namespace libe
         }
     }
 
+    SharedPtr<Object> ResolveBindingObject(void* handle)
+    {
+        if (handle == nullptr)
+        {
+            return nullptr;
+        }
+        const auto& object = static_cast<Lease*>(handle)->Value;
+        if (!object)
+        {
+            throw std::runtime_error("The object argument has been destroyed.");
+        }
+        return object;
+    }
+
+    void* RetainBindingObject(const SharedPtr<Object>& object)
+    {
+        if (!object)
+        {
+            if (object.GetStrongCount() != 0)
+            {
+                throw std::runtime_error("Cannot return a destroyed native object.");
+            }
+            return nullptr;
+        }
+        auto lease = std::make_unique<Lease>(Lease
+        {
+            .Value = object,
+            .Error = std::exception_ptr(),
+            .Message = std::string(),
+        });
+        return Store(std::move(lease));
+    }
+
     const NativeObjectApi* GetObjectBindingApi(NativeObjectFactoryLookup lookup, NativeObjectMethodLookup methods) noexcept
     {
         try
@@ -246,7 +299,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 5, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod,
+                sizeof(NativeObjectApi), 6, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo,
             };
             return &api;
         }
