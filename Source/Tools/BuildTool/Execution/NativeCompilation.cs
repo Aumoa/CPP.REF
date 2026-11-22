@@ -22,9 +22,14 @@ internal static class NativeCompilation
             generatedSources[module.Id] = await HeaderTool.MetadataGenerator.GenerateCppAsync(
                 project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken,
                 module.PublicIncludes.Concat(module.PrivateIncludes).Where(path => !Path.GetRelativePath(project.Root, path)
-                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray());
+                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray(), module.ReflectedTypes);
         }
 
+        var configuration = project.Configurations.Single(value => value.Name == configurationName);
+        foreach (var pair in Generation.NativeBindingGenerator.Generate(project, configuration, modules))
+        {
+            generatedSources[pair.Key] = generatedSources.GetValueOrDefault(pair.Key, []).AddRange(pair.Value);
+        }
         return generatedSources;
     }
 

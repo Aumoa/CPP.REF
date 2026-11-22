@@ -15,6 +15,7 @@ internal static class ManagedProjectGenerator
         foreach (var configuration in project.Configurations)
         {
             ManagedBindingGenerator.Generate(project, configuration.Name, models[configuration.Name]);
+            NativeBindingGenerator.Generate(project, configuration, configuration.Modules.Values);
         }
         var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in models[project.Configurations[0].Name])

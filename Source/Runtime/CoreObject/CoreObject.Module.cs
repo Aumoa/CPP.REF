@@ -18,6 +18,7 @@ public sealed class CoreObject : ModuleRules
             new()
             {
                 NativeType = "libe::Object",
+                IsObject = true,
                 ManagedType = "libe.Object",
                 ProviderModule = "libe.CoreObject",
                 NativeHeader = "Object.h",

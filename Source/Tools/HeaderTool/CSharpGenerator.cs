@@ -2,9 +2,10 @@ using System.Text;
 
 namespace HeaderTool;
 
-public sealed record ManagedClassDefinition(string NativeName, string ManagedName, string? BaseType, bool IsSealed);
+public sealed record ManagedClassDefinition(string NativeName, string ManagedName, string? BaseType, bool IsSealed,
+    bool HasObjectBinding = false, string? Source = null);
 
-// Class identity only. No native calls, fields, constructors or lifetime bridge are emitted.
+// Class identity plus parameterless native construction for Object-derived types.
 public static class CSharpGenerator
 {
     public static string Generate(IEnumerable<ManagedClassDefinition> classes)
@@ -31,7 +32,20 @@ public static class CSharpGenerator
             {
                 result.Append(" : global::").Append(Escape(type.BaseType));
             }
-            result.Append('\n').Append(indent).Append("{\n").Append(indent).Append("}\n");
+            result.Append('\n').Append(indent).Append("{\n");
+            if (type.HasObjectBinding)
+            {
+                result.Append(indent).Append("    public ").Append(Escape(name)).Append("() : base(\"")
+                    .Append(type.NativeName).Append("\")\n").Append(indent).Append("    {\n")
+                    .Append(indent).Append("    }\n");
+                if (!type.IsSealed)
+                {
+                    result.Append('\n').Append(indent).Append("    protected ").Append(Escape(name))
+                        .Append("(string nativeType) : base(nativeType)\n")
+                        .Append(indent).Append("    {\n").Append(indent).Append("    }\n");
+                }
+            }
+            result.Append(indent).Append("}\n");
             if (scope.Length > 0)
             {
                 result.Append("}\n");

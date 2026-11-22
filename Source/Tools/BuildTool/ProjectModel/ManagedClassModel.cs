@@ -5,7 +5,7 @@ namespace BuildTool.ProjectModel;
 
 internal static class ManagedClassModel
 {
-    private sealed record Identity(string ManagedName, string Provider, ReflectedType? Type);
+    private sealed record Identity(string ManagedName, string Provider, ReflectedType? Type, bool IsObject = false);
 
     public static ImmutableArray<ManagedProjectModel> Apply(ImmutableArray<ManagedProjectModel> pairs)
     {
@@ -16,7 +16,7 @@ internal static class ManagedClassModel
         {
             foreach (var mapping in pair.Module.Definition.BindingMappings)
             {
-                identities.Add(Key(mapping.NativeType), new(mapping.ManagedType.Replace("global::", ""), mapping.ProviderModule, null));
+                identities.Add(Key(mapping.NativeType), new(mapping.ManagedType.Replace("global::", ""), mapping.ProviderModule, null, mapping.IsObject));
             }
         }
         foreach (var entry in identities)
@@ -46,6 +46,41 @@ internal static class ManagedClassModel
                 managedNames.Add(name, key);
                 identities.Add(key, new(name, pair.Module.Id, type));
             }
+        }
+
+        Identity? ResolveBase(ReflectedType type)
+        {
+            var spelling = type.BaseTypeSpelling ?? type.BaseType;
+            if (spelling is null)
+            {
+                return null;
+            }
+            var scope = type.QualifiedName.Split("::")[..^1];
+            for (var length = spelling.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; length--)
+            {
+                var candidate = string.Join("::", scope.Take(length).Append(spelling.TrimStart(':')));
+                if (identities.TryGetValue(candidate, out var identity))
+                {
+                    return identity;
+                }
+            }
+            return null;
+        }
+        var ancestry = new HashSet<string>(StringComparer.Ordinal);
+        bool IsObject(Identity identity)
+        {
+            if (identity.Type is null)
+            {
+                return identity.IsObject;
+            }
+            if (!ancestry.Add(identity.Type.QualifiedName))
+            {
+                throw new InvalidOperationException($"Cyclic reflected inheritance at {identity.Type.QualifiedName}.");
+            }
+            var parent = ResolveBase(identity.Type);
+            var result = parent is not null && IsObject(parent);
+            ancestry.Remove(identity.Type.QualifiedName);
+            return result;
         }
 
         var byId = pairs.ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
@@ -78,16 +113,7 @@ internal static class ManagedClassModel
                 if (type.BaseType is not null)
                 {
                     var spelling = type.BaseTypeSpelling ?? type.BaseType;
-                    Identity? baseIdentity = null;
-                    var scope = type.QualifiedName.Split("::")[..^1];
-                    for (var length = spelling.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; length--)
-                    {
-                        var candidate = string.Join("::", scope.Take(length).Append(spelling.TrimStart(':')));
-                        if (identities.TryGetValue(candidate, out baseIdentity))
-                        {
-                            break;
-                        }
-                    }
+                    var baseIdentity = ResolveBase(type);
                     if (baseIdentity is null)
                     {
                         throw new InvalidOperationException($"{pair.Module.Directory}/{type.Source}:{type.Line}: No managed type mapping for base {spelling} of {type.QualifiedName}.");
@@ -102,7 +128,7 @@ internal static class ManagedClassModel
                         references.Add(baseIdentity.Provider);
                     }
                 }
-                classes.Add(new(type.QualifiedName, identity.ManagedName, baseName, type.IsFinal));
+                classes.Add(new(type.QualifiedName, identity.ManagedName, baseName, type.IsFinal, IsObject(identity), type.Source));
             }
             result.Add(pair with
             {

@@ -38,7 +38,8 @@ public static partial class MetadataGenerator
         string module,
         string moduleDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyList<string>? includePaths = null)
+        IReadOnlyList<string>? includePaths = null,
+        ImmutableArray<ReflectedType> suppliedTypes = default)
     {
         projectRoot = Path.GetFullPath(projectRoot);
         moduleDirectory = Path.GetFullPath(moduleDirectory);
@@ -51,6 +52,21 @@ public static partial class MetadataGenerator
         }
 
         var includeDirectories = includePaths ?? [Path.Combine(moduleDirectory, "Public"), Path.Combine(moduleDirectory, "Private")];
+        var types = suppliedTypes.IsDefault
+            ? await ReadTypesAsync(moduleDirectory, includeDirectories, cancellationToken)
+            : suppliedTypes;
+
+        var metadata = new ReflectionMetadata(1, module, types);
+        var modulePath = module.Replace('.', Path.DirectorySeparatorChar);
+        var outputPath = Path.Combine(projectRoot, "Artifacts", "Generated", "Reflection", modulePath, "TypeMetadata.json");
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(metadata, JsonOptions);
+        await WriteIfChangedAsync(outputPath, serialized, cancellationToken);
+        return new(outputPath, metadata);
+    }
+
+    public static async Task<ImmutableArray<ReflectedType>> ReadTypesAsync(string moduleDirectory,
+        IReadOnlyList<string> includeDirectories, CancellationToken cancellationToken = default)
+    {
         var headers = includeDirectories.SelectMany(EnumerateHeaders)
             .Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         var discovered = new ConcurrentBag<ReflectedType>();
@@ -82,12 +98,7 @@ public static partial class MetadataGenerator
             throw new InvalidOperationException($"Duplicate reflected type '{duplicate.Key}'.");
         }
 
-        var metadata = new ReflectionMetadata(1, module, types);
-        var modulePath = module.Replace('.', Path.DirectorySeparatorChar);
-        var outputPath = Path.Combine(projectRoot, "Artifacts", "Generated", "Reflection", modulePath, "TypeMetadata.json");
-        var serialized = JsonSerializer.SerializeToUtf8Bytes(metadata, JsonOptions);
-        await WriteIfChangedAsync(outputPath, serialized, cancellationToken);
-        return new(outputPath, metadata);
+        return types;
     }
 
     private static IEnumerable<string> EnumerateHeaders(string includeDirectory)

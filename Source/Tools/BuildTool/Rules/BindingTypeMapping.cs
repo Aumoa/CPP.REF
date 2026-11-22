@@ -40,6 +40,13 @@ public sealed record BindingTypeMapping
         init;
     }
 
+    // Object mappings support the protected Object(string nativeType) construction chain.
+    public bool IsObject
+    {
+        get;
+        init;
+    }
+
     public required string NativeHeader
     {
         get;

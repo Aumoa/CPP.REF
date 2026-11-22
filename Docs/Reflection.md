@@ -37,7 +37,7 @@ BuildTool references HeaderTool directly and runs it for selected reflection-ena
 
 ## Managed class declarations
 
-HeaderTool also emits empty partial C# classes through BuildTool's managed generation path. The owning module's Script assembly receives the class, direct mapped base and `sealed` for a native `final` class. Manual Rules mappings override generation; Object and Core numerics remain authored C# types. Both public and private reflected headers participate. See [bindings](Bindings.md) for namespace mapping, provider references and type-only declarations. No member APIs or native instance/lifetime bridge are emitted.
+HeaderTool also emits partial C# classes through BuildTool's managed generation path. Object-derived classes receive parameterless native constructor bindings, with per-module native factory tables compiled by BuildTool. The owning module's Script assembly receives the class, direct mapped base and `sealed` for a native `final` class. Manual Rules mappings override generation; Object and Core numerics remain authored C# types. Both public and private reflected headers participate. See [bindings](Bindings.md) for namespace mapping, provider references and type-only declarations. The constructor bridge uses the Core Object lifetime session; ordinary member APIs, wrapping existing native objects and automatic desktop hosting remain future work.
 
 ## Assemblies
 

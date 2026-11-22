@@ -367,31 +367,8 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException("An executable entry module cannot request whole-archive linking for itself.");
             }
 
-            var reflected = selected.Values.Where(module => module.Definition.GenerateReflection).ToArray();
-            var parsed = new EvaluatedModule[reflected.Length];
-            await Parallel.ForEachAsync(Enumerable.Range(0, reflected.Length), new ParallelOptions
-            {
-                MaxDegreeOfParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8)),
-                CancellationToken = cancellationToken,
-            }, async (index, token) =>
-            {
-                var module = reflected[index];
-                var types = ImmutableArray.CreateBuilder<HeaderTool.ReflectedType>();
-                foreach (var header in module.Headers.Where(path => Path.GetExtension(path) is ".h" or ".hpp")
-                    .Where(path => module.PublicIncludes.Concat(module.PrivateIncludes)
-                        .Where(include => !Path.GetRelativePath(root, include).StartsWith(
-                            "Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).Any(include =>
-                        path.StartsWith(include + Path.DirectorySeparatorChar, StringComparison.Ordinal))))
-                {
-                    types.AddRange(HeaderTool.MetadataGenerator.ParseHeader(await File.ReadAllTextAsync(header, token),
-                        Path.GetRelativePath(module.Directory, header).Replace('\\', '/')));
-                }
-                parsed[index] = module with
-                {
-                    ReflectedTypes = types.OrderBy(type => type.QualifiedName, StringComparer.Ordinal).ToImmutableArray(),
-                };
-            });
-            foreach (var module in parsed)
+            var refreshed = await ReadReflectionAsync(root, selected.Values, cancellationToken);
+            foreach (var module in refreshed)
             {
                 selected[module.Id] = module;
             }
@@ -423,6 +400,48 @@ internal sealed record EvaluatedProject(
         }
 
         return project;
+    }
+
+    public async Task<EvaluatedProject> RefreshReflectionAsync(BuildConfiguration name, CancellationToken cancellationToken)
+    {
+        var configuration = Configurations.Single(value => value.Name == name);
+        var modules = configuration.Modules.ToBuilder();
+        foreach (var module in await ReadReflectionAsync(Root, modules.Values, cancellationToken))
+        {
+            modules[module.Id] = module;
+        }
+        return this with
+        {
+            Configurations = Configurations.Select(value => value.Name == name
+                ? value with
+                {
+                    Modules = modules.ToImmutable(),
+                }
+                : value).ToImmutableArray(),
+        };
+    }
+
+    private static async Task<EvaluatedModule[]> ReadReflectionAsync(string root, IEnumerable<EvaluatedModule> modules,
+        CancellationToken cancellationToken)
+    {
+        var reflected = modules.Where(module => module.Definition.GenerateReflection).ToArray();
+        var parsed = new EvaluatedModule[reflected.Length];
+        await Parallel.ForEachAsync(Enumerable.Range(0, reflected.Length), new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Max(1, Math.Min(Environment.ProcessorCount, 8)),
+            CancellationToken = cancellationToken,
+        }, async (index, token) =>
+        {
+            var module = reflected[index];
+            var paths = module.PublicIncludes.Concat(module.PrivateIncludes)
+                .Where(path => !Path.GetRelativePath(root, path).StartsWith(
+                    "Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray();
+            parsed[index] = module with
+            {
+                ReflectedTypes = await HeaderTool.MetadataGenerator.ReadTypesAsync(module.Directory, paths, token),
+            };
+        });
+        return parsed;
     }
 
     private static ImmutableArray<string> ResolveSolutionFiles(string root, string directory, string rulesPath,

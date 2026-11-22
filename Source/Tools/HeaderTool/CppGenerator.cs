@@ -12,10 +12,11 @@ public static partial class MetadataGenerator
         string moduleDirectory,
         string outputDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyList<string>? includePaths = null)
+        IReadOnlyList<string>? includePaths = null,
+        ImmutableArray<ReflectedType> suppliedTypes = default)
     {
         var includeDirectories = includePaths ?? [Path.Combine(moduleDirectory, "Public"), Path.Combine(moduleDirectory, "Private")];
-        var result = await GenerateAsync(projectRoot, module, moduleDirectory, cancellationToken, includeDirectories);
+        var result = await GenerateAsync(projectRoot, module, moduleDirectory, cancellationToken, includeDirectories, suppliedTypes);
         string IncludePath(string source)
         {
             var fullPath = Path.GetFullPath(source, moduleDirectory);

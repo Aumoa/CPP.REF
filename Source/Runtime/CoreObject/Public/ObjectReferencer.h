@@ -3,7 +3,6 @@
 #include "Object.h"
 #include <cstddef>
 #include <exception>
-#include <limits>
 #include <thread>
 
 namespace libe
@@ -60,10 +59,6 @@ namespace libe
             if (!m_isAlive) [[unlikely]]
             {
                 ThrowDestroyed();
-            }
-            if (m_borrowCount == std::numeric_limits<std::size_t>::max()) [[unlikely]]
-            {
-                std::terminate();
             }
 
             ++m_borrowCount;

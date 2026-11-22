@@ -1,23 +1,9 @@
 #include "ObjectReferencer.h"
 #include <exception>
-#include <limits>
 #include <stdexcept>
 
 namespace libe
 {
-    namespace
-    {
-        void Increment(std::size_t& count) noexcept
-        {
-            if (count == std::numeric_limits<std::size_t>::max())
-            {
-                std::terminate();
-            }
-
-            ++count;
-        }
-    }
-
     ObjectReferencer::ObjectReferencer(Object& object) noexcept
         : m_object(&object)
     {
@@ -40,7 +26,7 @@ namespace libe
     {
         CheckThread();
         // Copying an invalid strong handle retains its control block, not its object.
-        Increment(m_strongCount);
+        ++m_strongCount;
     }
 
     bool ObjectReferencer::TryAddStrong() noexcept
@@ -51,7 +37,7 @@ namespace libe
             return false;
         }
 
-        Increment(m_strongCount);
+        ++m_strongCount;
         return true;
     }
 
@@ -70,7 +56,7 @@ namespace libe
     void ObjectReferencer::AddWeak() noexcept
     {
         CheckThread();
-        Increment(m_weakCount);
+        ++m_weakCount;
     }
 
     void ObjectReferencer::ReleaseWeak() noexcept

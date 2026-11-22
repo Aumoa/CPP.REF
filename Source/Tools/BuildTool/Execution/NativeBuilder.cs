@@ -55,6 +55,8 @@ internal static class NativeBuilder
             }
         }
 
+        project = await project.RefreshReflectionAsync(configurationName, cancellationToken);
+        configuration = project.Configurations.Single(value => value.Name == configurationName);
         var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
         output.WriteLine($"Toolchain: {installation.Name}");
         var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(installation.Tools, cancellationToken)));

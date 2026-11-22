@@ -22,6 +22,12 @@ public sealed class CoreScriptTests
         Assert.NotEqual(first, second);
         Assert.Equal(typeof(TestObject), alias.GetType());
         Assert.True(typeof(Object).IsAbstract);
+        Assert.False(Object.Destroy(null));
+        Assert.False(Object.Destroy(first));
+        Assert.False(first.IsAlive);
+        first.Dispose();
+        first.Dispose();
+        Assert.False(Object.Destroy(first));
     }
 
     [Fact]
