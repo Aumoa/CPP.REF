@@ -67,7 +67,7 @@ internal static class ManagedBindingGenerator
                 [assembly: global::System.Reflection.AssemblyInformationalVersion("1.0.0")]
                 [assembly: global::System.Reflection.AssemblyConfiguration("{{configuration}}")]
                 """ + "\n");
-            Write(Path.Combine(directory, "ReflectedClasses.g.cs"), HeaderTool.CSharpGenerator.Generate(pair.Classes));
+            GenerateHeaderClasses(directory, pair);
             var manifest = new
             {
                 SchemaVersion = 1,
@@ -90,6 +90,49 @@ internal static class ManagedBindingGenerator
                     new JsonStringEnumConverter(),
                 },
             }) + "\n");
+        }
+    }
+
+    private static void GenerateHeaderClasses(string directory, ManagedProjectModel pair)
+    {
+        var root = Path.Combine(directory, "Headers");
+        var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var outputs = new Dictionary<string, string>(comparison);
+        foreach (var group in pair.Classes.GroupBy(type => type.Source!, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var path = Path.GetFullPath(Path.Combine(root, Path.ChangeExtension(group.Key, ".g.cs")));
+            var relative = Path.GetRelativePath(root, path);
+            if (Path.IsPathRooted(relative) || relative == ".." ||
+                relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"{pair.Module.RulesPath}: Reflected binding header must be inside its module: {group.Key}");
+            }
+            if (!outputs.TryAdd(path, HeaderTool.CSharpGenerator.Generate(group)))
+            {
+                throw new InvalidOperationException($"{pair.Module.RulesPath}: Binding output collision: {path}");
+            }
+        }
+        foreach (var (path, content) in outputs)
+        {
+            Write(path, content);
+        }
+
+        // This subtree belongs exclusively to per-header bindings. Preserve module/common inputs.
+        if (Directory.Exists(root))
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*.g.cs", SearchOption.AllDirectories))
+            {
+                if (!outputs.ContainsKey(Path.GetFullPath(path)))
+                {
+                    File.Delete(path);
+                }
+            }
+        }
+        var legacy = Path.Combine(directory, "ReflectedClasses.g.cs");
+        if (File.Exists(legacy))
+        {
+            File.Delete(legacy);
         }
     }
 

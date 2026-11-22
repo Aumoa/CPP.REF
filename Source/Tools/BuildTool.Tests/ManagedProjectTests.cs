@@ -570,7 +570,7 @@ public sealed class ManagedProjectTests
         {
             context.Unload();
         }
-        var generated = Path.Combine(ManagedPaths.GeneratedDirectory(project, name, entry), "ReflectedClasses.g.cs");
+        var generated = Path.Combine(ManagedPaths.GeneratedDirectory(project, name, entry), "Headers", "Public", "Entry.g.cs");
         var timestamp = File.GetLastWriteTimeUtc(generated);
         Assert.Empty(await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None));
         Assert.Equal(timestamp, File.GetLastWriteTimeUtc(generated));
@@ -579,7 +579,124 @@ public sealed class ManagedProjectTests
         project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
         configuration = project.Configurations.Single(item => item.Name == name);
         Assert.Single(await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None));
-        Assert.DoesNotContain("class Player", File.ReadAllText(generated));
+        Assert.False(File.Exists(generated));
+    }
+
+    [Fact]
+    public async Task ClassFilesFollowHeadersAndPreserveCommonInputsAndUnchangedFiles()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        var module = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
+        var first = Path.Combine(module, "Public", "Nested", "Types.h");
+        var second = Path.Combine(module, "Private", "Types.h");
+        Directory.CreateDirectory(Path.GetDirectoryName(first)!);
+        File.WriteAllText(first, """
+            LIBECLASS()
+            class First
+            {
+                LIBEGBODY()
+            };
+
+            LIBECLASS()
+            class Second
+            {
+                LIBEGBODY()
+            };
+            """);
+        File.WriteAllText(second, """
+            LIBECLASS()
+            class PrivateType
+            {
+                LIBEGBODY()
+            };
+            """);
+        var project = await LoadAsync(fixture);
+        var configuration = project.Configurations.Single(item => item.Name == BuildConfiguration.Debug);
+        var entry = ManagedProjectModel.Create(project, configuration).Single(pair => pair.Module.Id == "test.Entry");
+        ManagedProjectGenerator.Generate(project);
+        var directory = ManagedPaths.GeneratedDirectory(project, configuration.Name, entry);
+        var firstOutput = Path.Combine(directory, "Headers", "Public", "Nested", "Types.g.cs");
+        var secondOutput = Path.Combine(directory, "Headers", "Private", "Types.g.cs");
+        Assert.Contains("class First", File.ReadAllText(firstOutput));
+        Assert.Contains("class Second", File.ReadAllText(firstOutput));
+        Assert.DoesNotContain("PrivateType", File.ReadAllText(firstOutput));
+        Assert.Contains("class PrivateType", File.ReadAllText(secondOutput));
+        Assert.True(File.Exists(Path.Combine(directory, "ModuleIdentity.g.cs")));
+        Assert.True(File.Exists(Path.Combine(directory, "CompilationDefaults.g.cs")));
+
+        var legacy = Path.Combine(directory, "ReflectedClasses.g.cs");
+        File.WriteAllText(legacy, "invalid legacy output");
+        var other = Path.Combine(directory, "Fixture.g.cs");
+        File.WriteAllText(other, "// Other generator-owned input.");
+        File.SetLastWriteTimeUtc(secondOutput, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var timestamp = File.GetLastWriteTimeUtc(secondOutput);
+        await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        Assert.False(File.Exists(legacy));
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(secondOutput));
+
+        // A changed header only rewrites its own generated class file.
+        File.WriteAllText(first, File.ReadAllText(first).Replace("class First", "class Renamed"));
+        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        configuration = project.Configurations.Single(item => item.Name == BuildConfiguration.Debug);
+        await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        Assert.Contains("class Renamed", File.ReadAllText(firstOutput));
+        Assert.Equal(timestamp, File.GetLastWriteTimeUtc(secondOutput));
+
+        var renamed = Path.Combine(Path.GetDirectoryName(first)!, "Renamed.h");
+        File.Move(first, renamed);
+        File.Delete(second);
+        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        configuration = project.Configurations.Single(item => item.Name == BuildConfiguration.Debug);
+        var actions = await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
+        Assert.False(File.Exists(firstOutput));
+        Assert.False(File.Exists(secondOutput));
+        Assert.True(File.Exists(Path.Combine(directory, "Headers", "Public", "Nested", "Renamed.g.cs")));
+        Assert.True(File.Exists(other));
+        foreach (var action in actions)
+        {
+            await ManagedBuilder.ExecuteAsync(action, CancellationToken.None);
+        }
+        var binary = ManagedPaths.Binary(project, configuration.Name, entry);
+        var context = new BindingLoadContext(binary);
+        try
+        {
+            using var stream = File.OpenRead(binary);
+            var assembly = context.LoadFromStream(stream);
+            Assert.NotNull(assembly.GetType("Renamed"));
+            Assert.NotNull(assembly.GetType("Second"));
+            Assert.Null(assembly.GetType("First"));
+            Assert.Null(assembly.GetType("PrivateType"));
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
+    [Fact]
+    public async Task ConflictingHeaderOutputNamesAreDiagnosed()
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        var root = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public");
+        File.WriteAllText(Path.Combine(root, "Types.h"), """
+            LIBECLASS()
+            class First
+            {
+                LIBEGBODY()
+            };
+            """);
+        File.WriteAllText(Path.Combine(root, "Types.hpp"), """
+            LIBECLASS()
+            class Second
+            {
+                LIBEGBODY()
+            };
+            """);
+        (await fixture.GenerateAsync()).AssertFailure("Binding output collision");
     }
 
     [Theory]
