@@ -154,8 +154,6 @@ namespace libe
         template<class Other> friend class SharedPtr;
         template<class Other> friend class SharedRef;
         template<class Other> friend class WeakPtr;
-        template<class Other, class... Arguments>
-        friend SharedPtr<Other> MakeShared(Arguments&&... arguments);
 
         template<class To, class From>
         friend SharedPtr<To> static_pointer_cast(const SharedPtr<From>& source) noexcept;
@@ -239,17 +237,6 @@ namespace libe
     {
         auto* const pointer = dynamic_cast<To*>(source.Get());
         return pointer != nullptr ? SharedPtr<To>(std::move(source), pointer) : SharedPtr<To>();
-    }
-
-    template<class T, class... Arguments>
-    SharedPtr<T> MakeShared(Arguments&&... arguments)
-    {
-        static_assert(std::derived_from<T, Object> && std::constructible_from<T, Arguments...>,
-            "MakeShared requires a constructible Object subclass.");
-        auto object = std::make_unique<T>(std::forward<Arguments>(arguments)...);
-        auto* const referencer = new ObjectReferencer(*object);
-        T* const pointer = object.release();
-        return SharedPtr<T>(referencer, pointer);
     }
 
     template<class T>

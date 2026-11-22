@@ -135,6 +135,8 @@ namespace libe
 
     private:
         friend class Object;
+        template<class Other, class... Arguments>
+        friend SharedRef<Other> MakeShared(Arguments&&... arguments);
         template<class Other> friend class SharedPtr;
         template<class Other> friend class SharedRef;
         template<class Other> friend class WeakPtr;
@@ -161,6 +163,17 @@ namespace libe
         ObjectReferencer* m_referencer;
         T* m_pointer;
     };
+
+    template<class T, class... Arguments>
+    SharedRef<T> MakeShared(Arguments&&... arguments)
+    {
+        static_assert(std::derived_from<T, Object> && std::constructible_from<T, Arguments...>,
+            "MakeShared requires a constructible Object subclass.");
+        auto object = std::make_unique<T>(std::forward<Arguments>(arguments)...);
+        auto* const referencer = new ObjectReferencer(*object);
+        T* const pointer = object.release();
+        return SharedRef<T>(referencer, pointer);
+    }
 
     template<class T>
     template<class Other> requires std::convertible_to<T*, Other*>

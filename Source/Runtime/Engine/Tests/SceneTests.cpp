@@ -132,7 +132,7 @@ namespace
         Scene scene;
         Scene other;
         Actor detached;
-        auto caller = scene.CreateActor();
+        SharedPtr<Actor> caller = scene.CreateActor();
         WeakPtr<Actor> observed = caller;
         caller.Reset();
         Require(scene.ContainsActor(observed.Lock()), "Releasing the creation result leaves Scene ownership intact.");
@@ -360,7 +360,7 @@ namespace
     void CheckDestructionDuringCleanup()
     {
         using namespace libe;
-        auto scene = MakeShared<Scene>();
+        libe::SharedPtr<Scene> scene = MakeShared<Scene>();
         Counters counters;
         const auto rawReference = scene->CreateActor<TrackedActor>(counters);
         Require(rawReference.Get()->Destroy() && counters.Alive == 0 && scene->GetActorCount() == 0,
@@ -382,26 +382,16 @@ namespace
     {
         using namespace libe;
         Counters counters;
-        auto scene = MakeShared<Scene>();
+        libe::SharedPtr<Scene> scene = MakeShared<Scene>();
         const auto reference = scene->CreateActor<TrackedActor>(counters);
         auto retained = reference;
         WeakPtr<Actor> weak = retained;
-        const auto readOnly = std::as_const(*scene).GetActorReference(*reference);
-        SharedPtr<Actor> selected;
-        scene->ForEachActor([&](Actor& current)
-        {
-            selected = scene->GetActorReference(current);
-            Require(selected == retained, "Visitors can retain the existing ownership group.");
-            const Scene other;
-            Require(!other.GetActorReference(current), "A foreign Scene cannot retain the Actor through its registry.");
-        });
-        selected.Reset();
+        const auto readOnly = std::as_const(*reference).AsRef();
         Require(readOnly.Get() == retained.Get() && retained.GetStrongCount() == 4,
             "Registry and external const/mutable references share one control block.");
         scene->ForEachActor([&](Actor& actor)
         {
             Require(retained.Destroy(), "External Destroy removes the registered Actor.");
-            Require(!scene->GetActorReference(actor), "An invalidated visitor cannot obtain another live reference.");
             Require(!retained && weak.IsExpired() && !weak.Lock() && !scene->ContainsActor(reference) &&
                 scene->GetActorCount() == 0 && !reference,
                 "Direct destruction invalidates every owning/reference view immediately.");
@@ -501,7 +491,7 @@ int main()
     static_assert(std::is_base_of_v<libe::Object, libe::Scene>);
     static_assert(!std::is_copy_constructible_v<libe::Scene> && !std::is_move_constructible_v<libe::Scene>);
     static_assert(std::is_same_v<decltype(std::declval<libe::Scene&>().CreateActor<TrackedActor>(
-        std::declval<Counters&>())), libe::SharedPtr<TrackedActor>>);
+        std::declval<Counters&>())), libe::SharedRef<TrackedActor>>);
     try
     {
         CheckDestructionDuringCleanup();

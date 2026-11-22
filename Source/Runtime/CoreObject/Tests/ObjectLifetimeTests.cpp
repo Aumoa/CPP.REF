@@ -144,12 +144,13 @@ namespace
 
     void CheckOwnership()
     {
+        static_assert(std::is_same_v<decltype(libe::MakeShared<Value>(std::declval<int&>())), libe::SharedRef<Value>>);
         static_assert(!std::is_constructible_v<libe::SharedPtr<Value>, Value*>);
         static_assert(!std::is_copy_constructible_v<libe::ObjectBorrow<Value>>);
         int destroyed = 0;
         libe::WeakPtr<Value> weak;
         {
-            auto first = libe::MakeShared<Value>(destroyed);
+            libe::SharedPtr<Value> first = libe::MakeShared<Value>(destroyed);
             Require(first.GetStrongCount() == 1, "Initial strong count.");
             Require(first->GetReferencer() != nullptr, "Object must know its control block.");
             weak = first;
@@ -208,7 +209,7 @@ namespace
         int destroyed = 0;
         libe::WeakPtr<Value> weak;
         {
-            auto pointer = libe::MakeShared<Value>(destroyed);
+            libe::SharedPtr<Value> pointer = libe::MakeShared<Value>(destroyed);
             auto reference = pointer.AsRef();
             Require(reference.GetStrongCount() == 2 && reference.Get() == pointer.Get(), "AsRef shares existing ownership.");
             auto copy = reference;
@@ -239,8 +240,8 @@ namespace
         int firstDestroyed = 0;
         int secondDestroyed = 0;
         {
-            auto first = libe::MakeShared<Value>(firstDestroyed).AsRef();
-            auto second = libe::MakeShared<Value>(secondDestroyed).AsRef();
+            auto first = libe::MakeShared<Value>(firstDestroyed);
+            auto second = libe::MakeShared<Value>(secondDestroyed);
             auto* firstObject = first.Get();
             auto* secondObject = second.Get();
             first.Swap(second);
@@ -254,7 +255,7 @@ namespace
     void CheckSharedRefInvalidationAndCalls()
     {
         int destroyed = 0;
-        auto derived = libe::MakeShared<Derived>(destroyed).AsRef();
+        auto derived = libe::MakeShared<Derived>(destroyed);
         libe::SharedRef<Value> base = derived;
         libe::SharedRef<const Value> readOnly = std::move(base);
         libe::SharedPtr<Value> nullable = derived;
@@ -293,22 +294,22 @@ namespace
 
         int selfDestroyed = 0;
         bool continued = false;
-        auto self = libe::MakeShared<Value>(selfDestroyed).AsRef();
+        auto self = libe::MakeShared<Value>(selfDestroyed);
         self->DestroyInCall(continued, selfDestroyed);
         Require(continued && selfDestroyed == 1 && !self, "SharedRef arrow pins a self-destroying call.");
 
         int replacedDestroyed = 0;
         int replacementDestroyed = 0;
         {
-            auto owner = libe::MakeShared<Value>(replacedDestroyed).AsRef();
-            auto replacement = libe::MakeShared<Value>(replacementDestroyed).AsRef();
+            auto owner = libe::MakeShared<Value>(replacedDestroyed);
+            auto replacement = libe::MakeShared<Value>(replacementDestroyed);
             owner->ReplaceRefInCall(owner, replacement, replacedDestroyed);
             Require(replacedDestroyed == 1 && owner.Get() == replacement.Get(), "Reference arrow survives replacing its own last owner.");
         }
         Require(replacementDestroyed == 1, "Replacement ownership releases once.");
 
         int throwingDestroyed = 0;
-        auto throwing = libe::MakeShared<Value>(throwingDestroyed).AsRef();
+        auto throwing = libe::MakeShared<Value>(throwingDestroyed);
         try
         {
             throwing->DestroyAndThrow();
@@ -323,7 +324,7 @@ namespace
     void CheckForcedDestructionAndConversion()
     {
         int destroyed = 0;
-        auto derived = libe::MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Derived> derived = libe::MakeShared<Derived>(destroyed);
         libe::SharedPtr<Value> base = derived;
         libe::SharedPtr<const Value> readOnly = base;
         libe::WeakPtr<Derived> weakDerived = derived;
@@ -358,7 +359,7 @@ namespace
     void CheckCastsAndIdentity()
     {
         int destroyed = 0;
-        auto derived = libe::MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Derived> derived = libe::MakeShared<Derived>(destroyed);
         libe::SharedPtr<Value> base = derived;
         auto cast = libe::dynamic_pointer_cast<Derived>(base);
         auto readOnly = libe::dynamic_pointer_cast<const Derived>(base);
@@ -375,7 +376,7 @@ namespace
         Require(destroyed == 1 && !libe::dynamic_pointer_cast<Derived>(base) && !libe::dynamic_pointer_cast<const Derived>(readOnly) &&
             weak.IsExpired() && !weak.Lock() && base == derived && base != empty && base == nullptr,
             "Invalid references retain identity but cannot inspect freed RTTI or resurrect objects.");
-        auto replacement = libe::MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Derived> replacement = libe::MakeShared<Derived>(destroyed);
         Require(replacement != derived && !derived && replacement.GetStrongCount() == 1,
             "New ownership groups never compare equal to retained invalid references.");
     }
@@ -409,7 +410,7 @@ namespace
         static_assert(!std::is_convertible_v<SharedRef<const Derived>, SharedPtr<Value>>);
 
         int destroyed = 0;
-        auto pointer = MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Derived> pointer = MakeShared<Derived>(destroyed);
         auto reference = pointer->AsRef();
         Require(reference == pointer && reference.GetStrongCount() == 2, "Object.AsRef reuses its existing ownership group.");
         {
@@ -456,7 +457,7 @@ namespace
         {
         }
         bool earlyRejected = false;
-        auto early = MakeShared<EarlyReference>(legacyDestroyed, earlyRejected);
+        libe::SharedPtr<EarlyReference> early = MakeShared<EarlyReference>(legacyDestroyed, earlyRejected);
         Require(earlyRejected && early->AsRef() == early, "Self retention is available after, not during, construction.");
     }
 
@@ -467,7 +468,7 @@ namespace
         using std::dynamic_pointer_cast;
 
         int destroyed = 0;
-        auto derived = MakeShared<Derived>(destroyed);
+        libe::SharedPtr<Derived> derived = MakeShared<Derived>(destroyed);
         auto base = static_pointer_cast<Value>(derived);
         auto reference = derived->AsRef();
         auto baseReference = static_pointer_cast<Value>(reference);
@@ -494,7 +495,7 @@ namespace
             !dynamic_pointer_cast<const Derived>(invalidMove), "Invalid casts never inspect freed virtual-base RTTI or resurrect objects.");
 
         int simpleDestroyed = 0;
-        auto simple = MakeShared<BorrowHolder>(simpleDestroyed);
+        libe::SharedPtr<BorrowHolder> simple = MakeShared<BorrowHolder>(simpleDestroyed);
         SharedPtr<Value> simpleBase = simple;
         Require(static_pointer_cast<BorrowHolder>(simpleBase) == simple,
             "Explicit static downcasts are available when the language permits them.");
@@ -507,7 +508,7 @@ namespace
     {
         int destroyed = 0;
         bool continued = false;
-        auto object = libe::MakeShared<Value>(destroyed);
+        libe::SharedPtr<Value> object = libe::MakeShared<Value>(destroyed);
         libe::WeakPtr<Value> weak = object;
         object->DestroyInCall(continued, destroyed);
         Require(continued && destroyed == 1 && weak.IsExpired(), "Arrow proxy pins a self-destroying call.");
@@ -547,9 +548,9 @@ namespace
         int holderDestroyed = 0;
         int valueDestroyed = 0;
         {
-            auto holder = libe::MakeShared<BorrowHolder>(holderDestroyed);
+            libe::SharedPtr<BorrowHolder> holder = libe::MakeShared<BorrowHolder>(holderDestroyed);
             libe::SharedPtr<Value> base = holder;
-            auto value = libe::MakeShared<Value>(valueDestroyed);
+            libe::SharedPtr<Value> value = libe::MakeShared<Value>(valueDestroyed);
             holder->Call.emplace(value.Borrow());
             auto& incoming = *holder->Call;
             auto outgoing = base.Borrow();
@@ -570,13 +571,13 @@ namespace
     {
         int destroyed = 0;
         {
-            auto selfWeak = libe::MakeShared<SelfWeak>(destroyed);
+            libe::SharedPtr<SelfWeak> selfWeak = libe::MakeShared<SelfWeak>(destroyed);
             selfWeak->Weak = selfWeak;
         }
         Require(destroyed == 1, "Releasing a self-weak member must not reclaim an executing control block.");
         try
         {
-            auto throwing = libe::MakeShared<Throwing>(destroyed);
+            libe::SharedPtr<Throwing> throwing = libe::MakeShared<Throwing>(destroyed);
             throw std::runtime_error("Expected construction failure.");
         }
         catch (const std::logic_error&)
@@ -610,7 +611,7 @@ int main(int argc, char** argv)
             std::_Exit(91);
         });
         int destroyed = 0;
-        auto object = libe::MakeShared<Value>(destroyed);
+        libe::SharedPtr<Value> object = libe::MakeShared<Value>(destroyed);
         libe::WeakPtr<Value> weak = object;
         auto reference = object.AsRef();
         const std::string_view mode(argv[1]);

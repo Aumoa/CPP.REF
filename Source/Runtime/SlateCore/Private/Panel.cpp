@@ -17,7 +17,7 @@ namespace libe
         ClearChildren();
     }
 
-    SharedPtr<Widget> Panel::AddChild(const SharedPtr<Widget>& child)
+    SharedRef<Widget> Panel::AddChild(const SharedRef<Widget>& child)
     {
         const auto lifetime = BorrowLifetime();
         ValidateChild(child.Get());
@@ -40,7 +40,7 @@ namespace libe
 
         if (!child || child->m_parent != nullptr)
         {
-            throw std::invalid_argument("Child must be non-null and detached.");
+            throw std::invalid_argument("Child must be live and detached.");
         }
 
         for (const Widget* ancestor = this; ancestor != nullptr; ancestor = ancestor->GetParent())
@@ -111,16 +111,6 @@ namespace libe
     Widget* Panel::GetChild(std::size_t index) noexcept
     {
         return index < m_children.size() ? m_children[index].Value.Get() : nullptr;
-    }
-
-    SharedPtr<Widget> Panel::GetChildReference(std::size_t index) noexcept
-    {
-        return index < m_children.size() ? m_children[index].Value : SharedPtr<Widget>();
-    }
-
-    SharedPtr<const Widget> Panel::GetChildReference(std::size_t index) const noexcept
-    {
-        return index < m_children.size() ? SharedPtr<const Widget>(m_children[index].Value) : SharedPtr<const Widget>();
     }
 
     const Widget* Panel::GetChild(std::size_t index) const noexcept

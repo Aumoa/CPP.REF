@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Actor.h"
-#include "SharedPtr.h"
+#include "SharedRef.h"
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -31,7 +31,7 @@ namespace libe
 
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
-        SharedPtr<ActorType> CreateActor(Arguments&&... arguments)
+        SharedRef<ActorType> CreateActor(Arguments&&... arguments)
         {
             const auto lifetime = BorrowLifetime();
             EnsureCanCreate();
@@ -40,8 +40,6 @@ namespace libe
             return actor;
         }
 
-        SharedPtr<Actor> GetActorReference(const Actor& actor) noexcept;
-        SharedPtr<const Actor> GetActorReference(const Actor& actor) const noexcept;
         bool ContainsActor(const SharedPtr<const Actor>& actor) const noexcept;
         std::size_t GetActorCount() const noexcept;
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
@@ -83,7 +81,6 @@ namespace libe
 
     private:
         friend class Actor;
-        const SharedPtr<Actor>* FindActorReference(const Actor& actor) const noexcept;
         bool InvalidateActor(Actor& actor) noexcept;
         bool TryBeginActorBorrow(const Actor& actor) const noexcept;
         void EndActorBorrow() const noexcept;
@@ -103,7 +100,7 @@ namespace libe
 
         void EnsureCanCreate() const;
         virtual void OnDestroy() noexcept override;
-        void AddActor(SharedPtr<Actor> actor);
+        void AddActor(const SharedRef<Actor>& actor);
         std::vector<SharedPtr<Actor>> SnapshotActors() const;
         void FlushPending() const noexcept;
 

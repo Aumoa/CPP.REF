@@ -47,7 +47,7 @@ namespace
         {
             try
             {
-                m_owner->AddChild(m_candidate);
+                m_owner->AddChild(m_candidate.AsRef());
             }
             catch (const std::logic_error&)
             {
@@ -134,54 +134,47 @@ int main()
     {
         1, 1, 1, 1,
     };
-    const auto hinted = libe::MakeShared<libe::GlyphWidget>(outline, 16, white);
+    const libe::SharedPtr<libe::GlyphWidget> hinted = libe::MakeShared<libe::GlyphWidget>(outline, 16, white);
     const auto glyphRect = hinted->Paint(10, 20);
     Require(std::abs(glyphRect.SourceBounds[0] * 16 + 2) < 0.0001f);
     Require(std::abs(glyphRect.SourceBounds[1] * 16 + 13) < 0.0001f);
     try
     {
-        const auto wrongSize = libe::MakeShared<libe::GlyphWidget>(outline, 24, white);
+        const libe::SharedPtr<libe::GlyphWidget> wrongSize = libe::MakeShared<libe::GlyphWidget>(outline, 24, white);
         throw std::runtime_error("Hinted outline was rescaled.");
     }
     catch (const std::invalid_argument&)
     {
     }
 
+    static_assert(std::is_same_v<decltype(std::declval<libe::Panel&>().AddChild(
+        std::declval<const libe::SharedRef<libe::Widget>&>())), libe::SharedRef<libe::Widget>>);
+
     bool destroyedDetached = false;
-    auto root = libe::MakeShared<libe::Panel>();
-    auto child = libe::MakeShared<TrackedWidget>(destroyedDetached);
+    libe::SharedPtr<libe::Panel> root = libe::MakeShared<libe::Panel>();
+    libe::SharedPtr<TrackedWidget> child = libe::MakeShared<TrackedWidget>(destroyedDetached);
     auto* borrowed = child.Get();
-    Require(root->AddChild(child).Get() == borrowed);
+    Require(root->AddChild(child.AsRef()).Get() == borrowed);
     Require(child && root->GetChildCount() == 1 && root->GetChild(0) == borrowed);
     Require(borrowed->GetParent() == root.Get() && root->GetChild(1) == nullptr);
-    const auto readOnly = std::as_const(*root).GetChildReference(0);
+    const auto readOnly = std::as_const(*borrowed).AsRef();
     libe::WeakPtr<libe::Widget> weak = child;
     Require(readOnly.Get() == borrowed && weak.Lock().Get() == borrowed);
 
-    auto other = libe::MakeShared<libe::Panel>();
+    libe::SharedPtr<libe::Panel> other = libe::MakeShared<libe::Panel>();
     Require(!other->RemoveChild(*borrowed));
     auto detached = root->RemoveChild(*borrowed);
     Require(detached.Get() == borrowed && borrowed->GetParent() == nullptr && root->GetChildCount() == 0);
-    other->AddChild(detached);
+    other->AddChild(detached.AsRef());
     other->ClearChildren();
     Require(destroyedDetached && !child && !detached && !readOnly && weak.IsExpired() && other->GetChildCount() == 0);
 
-    libe::SharedPtr<libe::Widget> empty;
+    libe::SharedPtr<libe::Panel> ancestor = libe::MakeShared<libe::Panel>();
+    libe::SharedPtr<libe::Panel> nested = libe::MakeShared<libe::Panel>();
+    ancestor->AddChild(nested.AsRef());
     try
     {
-        root->AddChild(empty);
-        throw std::runtime_error("Null child accepted.");
-    }
-    catch (const std::invalid_argument&)
-    {
-    }
-
-    auto ancestor = libe::MakeShared<libe::Panel>();
-    auto nested = libe::MakeShared<libe::Panel>();
-    ancestor->AddChild(nested);
-    try
-    {
-        nested->AddChild(ancestor);
+        nested->AddChild(ancestor.AsRef());
         throw std::runtime_error("Widget cycle accepted.");
     }
     catch (const std::invalid_argument&)
@@ -191,7 +184,7 @@ int main()
 
     try
     {
-        other->AddChild(nested);
+        other->AddChild(nested.AsRef());
         throw std::runtime_error("Parented child accepted.");
     }
     catch (const std::invalid_argument&)
@@ -203,8 +196,8 @@ int main()
     ancestor->AddChild(libe::MakeShared<TrackedWidget>(lastDetached));
     Require(ancestor->GetChild(1)->Destroy());
     Require(lastDetached && ancestor->GetChildCount() == 1);
-    auto grandchild = libe::MakeShared<libe::Widget>();
-    nested->AddChild(grandchild);
+    libe::SharedPtr<libe::Widget> grandchild = libe::MakeShared<libe::Widget>();
+    nested->AddChild(grandchild.AsRef());
     {
         auto call = nested.Borrow();
         ancestor.Reset();
@@ -212,8 +205,8 @@ int main()
     }
 
     bool pinnedDestroyed = false;
-    auto pinned = libe::MakeShared<TrackedWidget>(pinnedDestroyed);
-    root->AddChild(pinned);
+    libe::SharedPtr<TrackedWidget> pinned = libe::MakeShared<TrackedWidget>(pinnedDestroyed);
+    root->AddChild(pinned.AsRef());
     {
         auto call = pinned.Borrow();
         Require(pinned.Destroy());
@@ -229,16 +222,16 @@ int main()
     {
     }
     bool legacyDetached = false;
-    auto legacyChild = libe::MakeShared<TrackedWidget>(legacyDetached);
+    libe::SharedPtr<TrackedWidget> legacyChild = libe::MakeShared<TrackedWidget>(legacyDetached);
     {
         // Legacy stack parents remain supported, but engine ownership defaults to MakeShared.
         libe::Panel legacy;
-        legacy.AddChild(legacyChild);
+        legacy.AddChild(legacyChild.AsRef());
     }
     Require(legacyDetached && !legacyChild);
 
-    auto cleaning = libe::MakeShared<libe::Panel>();
-    const auto candidate = libe::MakeShared<libe::Widget>();
+    libe::SharedPtr<libe::Panel> cleaning = libe::MakeShared<libe::Panel>();
+    const libe::SharedPtr<libe::Widget> candidate = libe::MakeShared<libe::Widget>();
     bool cleanupRejected = false;
     cleaning->AddChild(libe::MakeShared<CleanupWidget>(cleaning, candidate, cleanupRejected));
     cleaning.Get()->ClearChildren();

@@ -2,7 +2,7 @@
 
 ## Available behavior
 
-CoreObject provides owner-thread reference ownership for native objects created with `MakeShared<T>(arguments...)`. The factory constructs T completely, allocates a separate ObjectReferencer, attaches it to Object and returns one strong SharedPtr<T>. Failed constructors/allocation unwind normally. Object remains noncopyable/nonmovable; its protected noexcept constructor performs no allocation. Constructors cannot obtain a shared handle to themselves: attachment occurs after construction.
+CoreObject provides owner-thread reference ownership for native objects created with `MakeShared<T>(arguments...)`. The factory constructs T completely, allocates a separate ObjectReferencer, attaches it to Object and returns one strong SharedRef<T> (include "SharedRef.h"). Failed constructors/allocation unwind normally. Object remains noncopyable/nonmovable; its protected noexcept constructor performs no allocation. Constructors cannot obtain a shared handle to themselves: attachment occurs after construction.
 
 ```cpp
 #include "WeakPtr.h"
@@ -30,13 +30,14 @@ Converting handles support public pointer-convertible base/const views, includin
 Include `"SharedRef.h"` for SharedRef, SharedPtr.AsRef and Object.AsRef definitions.
 SharedRef independently stores ObjectReferencer* plus an adjusted T*, manages its own
 retain/release operations and uses ObjectBorrow for calls. It contains no SharedPtr and
-adds no control block, allocation or ownership group. MakeShared remains the sole factory.
+adds no control block, allocation or ownership group. MakeShared remains the sole factory and directly creates SharedRef<T> without an intermediate SharedPtr or checked promotion.
 
 ```cpp
 #include "SharedRef.h"
 #include "WeakPtr.h"
 
-auto pointer = libe::MakeShared<MyObject>(arguments);
+auto created = libe::MakeShared<MyObject>(arguments);
+libe::SharedPtr<MyObject> pointer = created; // Nullable storage is explicit.
 auto reference = pointer->AsRef(); // SharedRef<MyObject>, inferred by explicit this.
 auto readOnly = std::as_const(*pointer).AsRef(); // SharedRef<const MyObject>.
 auto nullable = reference.AsPtr();
@@ -130,7 +131,7 @@ The control block marks invalidity before invoking any destructor and pins itsel
 
 On the first forced Destroy or last strong release, ObjectReferencer marks the object invalid and invokes Object.OnDestroy exactly once before physical deletion. This protected virtual is reserved for infrastructure bookkeeping, not gameplay callbacks. The control block pins itself and the object through the notification, including recursive Destroy and registry reference release. Actor and Component seal their overrides so subclasses cannot skip registry detachment or child invalidation.
 
-Scene strongly owns Actors; Actor strongly owns Components. CreateActor/AddComponent return typed SharedPtr values and GetComponent returns retained const/mutable typed views. Engine selections and other retained non-owning relationships use WeakPtr; ActorHandle/ComponentHandle and their IDs/generations have been removed. Their removal APIs and direct Object.Destroy converge on the same pending-slot lists. Each occupied slot also retains one physical-lifetime borrow, released only after attachment metadata is cleared at the existing outer operation boundary. This pin is not a strong reference and cannot make a destroyed SharedPtr valid. External strong references retain only the control block after removal. A separately active child call may finish after its parent is physically gone; its attachment metadata has already been cleared.
+Scene strongly owns Actors; Actor strongly owns Components. CreateActor/AddComponent return typed SharedRef values and GetComponent returns retained const/mutable typed views. Engine selections and other retained non-owning relationships use WeakPtr; ActorHandle/ComponentHandle and their IDs/generations have been removed. Their removal APIs and direct Object.Destroy converge on the same pending-slot lists. Each occupied slot also retains one physical-lifetime borrow, released only after attachment metadata is cleared at the existing outer operation boundary. This pin is not a strong reference and cannot make a destroyed SharedPtr valid. External strong references retain only the control block after removal. A separately active child call may finish after its parent is physically gone; its attachment metadata has already been cleared.
 
 Protected BorrowLifetime supplies an optional physical pin for registry operations on MakeShared-owned parents. Legacy stack/unique-owned parents have no referencer and require caller-managed lifetime. The optional pin does not establish another ownership group. Registry back-pointers remain borrowed attachment metadata rather than owning references; clearing them before releasing slot pins prevents cycles and dangling parent access. WeakPtr remains available for application relationships retained outside the registry.
 
@@ -140,7 +141,7 @@ Panel strongly owns shared Widget children, with a borrowed parent pointer. AddC
 
 All handle operations, dereferences, destruction and final releases involving a nonempty control block must occur on its creation thread. Debug builds (without NDEBUG) diagnose violations by terminating, including in noexcept handle destructors. Release builds omit this diagnostic; thread affinity remains a required precondition and wrong-thread access has no safety guarantee. Counters are intentionally non-atomic. This catches incorrect use rather than implying synchronized access. Moving a handle does not transfer thread ownership. Empty handles have no owner thread. The owner thread must outlive its nonempty handles and borrows. SharedPtr itself still has no foreign-thread release operation; the ObjectBinding bridge queues separate preallocated leases and releases their SharedPtr values on the owner thread.
 
-Legacy stack Objects and ordinary unique_ptr Objects have no referencer and member Destroy rejects them with std::logic_error. MakeShared/SharedPtr is the default for engine-owned Object-derived instances, including Widget trees, root Scenes and FPS text; legacy forms remain focused compatibility tests. Scene and Actor registries instead create their children with MakeShared and retain them through SharedPtr; see Scene.md and Components.md. Do not wrap/adopt them or manually delete a MakeShared-owned object. Shared objects are exclusively destroyed through reference release/Destroy; raw external deletion cannot honor in-progress calls. Object's destructor invalidates a surviving block defensively, but this is not an external-deletion ownership API.
+Legacy stack Objects and ordinary unique_ptr Objects have no referencer and member Destroy rejects them with std::logic_error. MakeShared returns SharedRef for new engine-owned Object-derived instances; SharedPtr is used for nullable ownership, including Widget trees, root Scenes and FPS text; legacy forms remain focused compatibility tests. Scene and Actor registries instead create their children with MakeShared and retain them through SharedPtr; see Scene.md and Components.md. Do not wrap/adopt them or manually delete a MakeShared-owned object. Shared objects are exclusively destroyed through reference release/Destroy; raw external deletion cannot honor in-progress calls. Object's destructor invalidates a surviving block defensively, but this is not an external-deletion ownership API.
 
 The ObjectBinding bridge now uses this foundation for generated parameterless C# constructors. SafeHandle leases retain SharedPtr values, support forced Destroy, enqueue finalizer/foreign-thread releases, and drain on the owner thread through Collect or session shutdown. It does not change SharedPtr thread affinity. Each new native instance has its own wrapper; wrapping existing native objects and managed callbacks remain future work. Desktop Launch now initializes the session around Script startup and the native engine loop, draining it before Engine shutdown. See Bindings.md for explicit initialization and error-token ownership.
 
@@ -182,3 +183,28 @@ Illustrative game-code estimates, using the measured post-change arrow-minus-raw
 | Dense getter loop with 1,000,000 accesses | 21.34 ms | 0.48 ms |
 
 These are arithmetic projections, not measured engine frequencies or FPS. Scene/Actor child registries, Widget trees and Engine-owned root Scene/FPS TextBlock now use SharedPtr. Calls such as actor->Tick(deltaTime), movement updates reading owner state, AI target queries or widget property access illustrate possible consumers. A method doing 100 ns of useful work would add roughly 0.5% for the measured Release proxy overhead; a 1 us method about 0.05%, assuming the same access conditions. Actual math, animation, physics, allocation and memory/cache behavior require their own measurements. Avoid weakening normal object lifetime to save sub-nanosecond costs by default; use explicit operation-level borrows or data-oriented value loops when a measured dense loop warrants it. Debug bulk getter loops can still be expensive.
+
+
+## Nonempty API contracts
+
+Successful creation/insertion APIs use SharedRef: MakeShared<T>, Scene.CreateActor<T>,
+Actor.AddComponent<T> and Panel.AddChild. Creation failure throws; none returns an empty
+result. Panel.AddChild accepts a SharedRef and retains it without consuming the caller.
+Object.Destroy can still invalidate these references later. Nullable queries (GetComponent,
+WeakPtr.Lock, Engine.GetScene after shutdown), detachment that may fail, registry holes and
+resettable lifecycle storage retain SharedPtr. Convert a nullable value with AsRef only
+when the caller requires a live nonempty object; convert a Ref with AsPtr or its implicit
+Ptr conversion when nullable storage is needed.
+
+Retain an existing borrowed object through Object.AsRef, preserving its static/const type.
+GetActorReference, GetComponentReference and GetChildReference have been removed rather
+than duplicating that operation. Parent membership is a separate ContainsActor/ContainsComponent
+query; indexed child access remains GetChild. Tests exercise these production contracts
+without requiring extra public rewrapping helpers.
+
+
+Validation for the nonempty API transition: the shared native runtime suite passes in
+Windows and Linux Debug/Release; generated constructor/lease bindings pass in Windows
+Debug/Release. Actual EditorEngine Debug targets build on both platforms. GCC ASan/UBSan
+and leak detection pass the Scene, Component, ObjectLifetime and Widget standalone probes.
+No source membership changed, so editing project regeneration was unnecessary.

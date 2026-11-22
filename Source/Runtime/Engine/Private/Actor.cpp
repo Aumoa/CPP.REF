@@ -131,7 +131,7 @@ namespace libe
         return !m_isDestroying;
     }
 
-    void Actor::InsertComponent(SharedPtr<Component> component)
+    void Actor::InsertComponent(const SharedRef<Component>& component)
     {
         if (!CanAccessComponents())
         {
@@ -163,33 +163,10 @@ namespace libe
         component->m_owner = this;
         component->m_ownerIndex = index;
         slot.Lifetime.emplace(component.Borrow());
-        slot.Value = std::move(component);
+        slot.Value = component;
         slot.IsPendingRemove = false;
         slot.Next = kInvalidComponent;
         ++m_components->Count;
-    }
-
-    const SharedPtr<Component>* Actor::FindComponentReference(const Component& component) const noexcept
-    {
-        if (!CanAccessComponents() || component.m_owner != this)
-        {
-            return nullptr;
-        }
-
-        const auto& reference = m_components->Slots[component.m_ownerIndex].Value;
-        return reference ? &reference : nullptr;
-    }
-
-    SharedPtr<Component> Actor::GetComponentReference(const Component& component) noexcept
-    {
-        const auto* reference = FindComponentReference(component);
-        return reference != nullptr ? *reference : SharedPtr<Component>();
-    }
-
-    SharedPtr<const Component> Actor::GetComponentReference(const Component& component) const noexcept
-    {
-        const auto* reference = FindComponentReference(component);
-        return reference != nullptr ? SharedPtr<const Component>(*reference) : SharedPtr<const Component>();
     }
 
     bool Actor::ContainsComponent(const SharedPtr<const Component>& component) const noexcept

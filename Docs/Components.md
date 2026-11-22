@@ -20,7 +20,7 @@ actor->RemoveComponent(camera);
 // camera and firstCamera are invalid; selectedCamera.Lock() is empty.
 ```
 
-AddComponent<T>(arguments...) returns SharedPtr<T>, preserving the actual requested type.
+AddComponent<T>(arguments...) returns SharedRef<T>, preserving the actual requested type.
 Construction runs detached; successful registration attaches borrowed GetOwner() metadata.
 A throwing constructor, or one that destroys its owner, cannot publish a Component.
 Actor creates new Components only; raw adoption and cross-owner transfer are not supported.
@@ -33,9 +33,10 @@ reference when selecting an instance. libe::dynamic_pointer_cast<U>(pointer) pro
 retained RTTI conversion over the same control block and returns empty on mismatch or
 invalid input. It cannot remove constness or resurrect a destroyed object.
 
-GetComponentReference(component) retains a borrowed visitor value through its owning Actor;
-the const overload returns SharedPtr<const Component>. Foreign/invalid children return empty.
-No raw-pointer adoption or new ownership group is involved.
+Retain a live borrowed Component through component.AsRef(); it preserves the borrowed
+Component's const qualification and reuses the same control block. Use AsPtr when nullable
+storage is needed and ContainsComponent for parent membership. There is no separate
+GetComponentReference rewrapping API.
 
 ContainsComponent tests live membership in this Actor. RemoveComponent accepts a shared
 Component reference and rejects empty, invalid or foreign-owner values. ClearComponents,

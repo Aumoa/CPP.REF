@@ -78,7 +78,7 @@ namespace libe
         }
     }
 
-    void Scene::AddActor(SharedPtr<Actor> actor)
+    void Scene::AddActor(const SharedRef<Actor>& actor)
     {
         EnsureCanCreate();
         uint32_t index = m_state->FirstFree;
@@ -101,33 +101,10 @@ namespace libe
         actor->m_scene = this;
         actor->m_sceneIndex = index;
         slot.Lifetime.emplace(actor.Borrow());
-        slot.Value = std::move(actor);
+        slot.Value = actor;
         slot.Next = kInvalidIndex;
         slot.IsPendingDestroy = false;
         ++m_state->ActorCount;
-    }
-
-    const SharedPtr<Actor>* Scene::FindActorReference(const Actor& actor) const noexcept
-    {
-        if (actor.m_scene != this || m_state->IsClosing)
-        {
-            return nullptr;
-        }
-
-        const auto& reference = m_state->Slots[actor.m_sceneIndex].Value;
-        return reference ? &reference : nullptr;
-    }
-
-    SharedPtr<Actor> Scene::GetActorReference(const Actor& actor) noexcept
-    {
-        const auto* reference = FindActorReference(actor);
-        return reference != nullptr ? *reference : SharedPtr<Actor>();
-    }
-
-    SharedPtr<const Actor> Scene::GetActorReference(const Actor& actor) const noexcept
-    {
-        const auto* reference = FindActorReference(actor);
-        return reference != nullptr ? SharedPtr<const Actor>(*reference) : SharedPtr<const Actor>();
     }
 
     bool Scene::ContainsActor(const SharedPtr<const Actor>& actor) const noexcept

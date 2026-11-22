@@ -33,7 +33,7 @@ namespace libe
         template<class T> friend class WeakPtr;
         template<class T> friend class ObjectBorrow;
         template<class T, class... Arguments>
-        friend SharedPtr<T> MakeShared(Arguments&&... arguments);
+        friend SharedRef<T> MakeShared(Arguments&&... arguments);
 
         explicit ObjectReferencer(Object& object) noexcept;
         ~ObjectReferencer() noexcept = default;

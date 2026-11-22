@@ -24,7 +24,7 @@ scene->DestroyActor(actor);
 // actor is invalid; selected.IsExpired() is true.
 ```
 
-CreateActor<T>(arguments...) returns SharedPtr<T>. It constructs the Actor completely
+CreateActor<T>(arguments...) returns SharedRef<T>. It constructs the Actor completely
 before registering it and attaching its borrowed GetScene() metadata. Failed construction
 publishes nothing; constructor side effects are not transactional. Detached Actors remain
 supported. There is no adoption of raw/stack/externally allocated Actors.
@@ -32,7 +32,7 @@ supported. There is no adoption of raw/stack/externally allocated Actors.
 DestroyActor accepts SharedPtr<Actor>, including implicitly converted derived references.
 It returns false for empty, destroyed or other-Scene Actors. ContainsActor accepts a const
 Actor shared view and tests membership, independently of whether another detached Actor
-is alive. Reset only releases that caller's ownership: the Scene still owns its Actor.
+is alive. A SharedPtr converted from the result can be reset to release only that caller's ownership: the Scene still owns its Actor.
 DestroyActor, Clear, direct Object::Destroy and parent destruction invalidate retained
 references regardless of their strong count. Repeated removal is harmless.
 
@@ -47,9 +47,9 @@ or network IDs.
 
 ForEachActor supplies Actor&, or const Actor& from a const Scene. It snapshots strong
 references to the entry population and checks liveness immediately before each callback.
-GetActorReference(actor) can retain a borrowed visitor value from its owning Scene; the
-const overload returns SharedPtr<const Actor>, and foreign/invalid Actors return empty.
-It reuses existing ownership rather than adopting a raw pointer.
+Retain a live borrowed visitor value with actor.AsRef(), or AsRef().AsPtr() for nullable
+storage. The explicit-this API preserves const from the borrowed Actor. Check membership
+separately with ContainsActor; no parent-specific rewrapping helper is needed.
 Snapshots keep control blocks, not logically destroyed Actors, alive. An invalidated
 Actor is skipped even when its slot has already been reused by a new instance.
 

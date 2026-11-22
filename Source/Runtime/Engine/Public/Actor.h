@@ -4,7 +4,7 @@
 #include "Object.h"
 #include "ReflectionMacros.h"
 #include "Transform.h"
-#include "SharedPtr.h"
+#include "SharedRef.h"
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -49,7 +49,7 @@ namespace libe
 
         template<class ComponentType, class... Arguments>
             requires std::derived_from<ComponentType, Component> && std::constructible_from<ComponentType, Arguments...>
-        SharedPtr<ComponentType> AddComponent(Arguments&&... arguments)
+        SharedRef<ComponentType> AddComponent(Arguments&&... arguments)
         {
             const ComponentScope scope(*this);
             if (!scope.IsActive())
@@ -80,8 +80,6 @@ namespace libe
             }));
         }
 
-        SharedPtr<Component> GetComponentReference(const Component& component) noexcept;
-        SharedPtr<const Component> GetComponentReference(const Component& component) const noexcept;
         bool ContainsComponent(const SharedPtr<const Component>& component) const noexcept;
         std::size_t GetComponentCount() const noexcept;
         bool RemoveComponent(const SharedPtr<Component>& component) noexcept;
@@ -132,7 +130,6 @@ namespace libe
         bool m_isTickEnabled = false;
         friend class Scene;
         friend class Component;
-        const SharedPtr<Component>* FindComponentReference(const Component& component) const noexcept;
         bool InvalidateComponent(Component& component) noexcept;
         class ComponentScope final
         {
@@ -157,7 +154,7 @@ namespace libe
 
         bool CanAccessComponents() const noexcept;
         virtual void OnDestroy() noexcept final;
-        void InsertComponent(SharedPtr<Component> component);
+        void InsertComponent(const SharedRef<Component>& component);
         SharedPtr<Component> FindComponentMatching(bool (*match)(Component&) noexcept) noexcept;
         SharedPtr<const Component> FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept;
         std::vector<SharedPtr<Component>> SnapshotComponents() const;

@@ -211,7 +211,7 @@ namespace
     void CheckSharedCleanup()
     {
         using namespace libe;
-        auto scene = MakeShared<Scene>();
+        libe::SharedPtr<Scene> scene = MakeShared<Scene>();
         Counts counts;
         const auto actorReference = scene->CreateActor<CountedActor>(counts);
         auto actor = actorReference;
@@ -231,23 +231,18 @@ namespace
     {
         using namespace libe;
         Counts counts;
-        auto scene = MakeShared<Scene>();
+        libe::SharedPtr<Scene> scene = MakeShared<Scene>();
         const auto reference = scene->CreateActor<CountedActor>(counts);
         auto actor = reference;
         const auto componentReference = actor->AddComponent<MultiComponent>(counts);
         auto component = componentReference;
-        const auto readOnly = std::as_const(*actor).GetComponentReference(*componentReference);
+        const auto readOnly = std::as_const(*componentReference).AsRef();
         WeakPtr<Component> weak = component;
         Require(component.Get() == componentReference.Get() && readOnly.Get() == component.Get(),
             "Component references retain the same adjusted native object.");
         actor->ForEachComponent([&](Component& current)
         {
-            auto selected = actor->GetComponentReference(current);
-            Require(selected == component, "Component visitors can retain the existing ownership group.");
-            const Actor other;
-            Require(!other.GetComponentReference(current), "A foreign Actor cannot retain this Component.");
             Require(current.Destroy(), "Direct Object.Destroy notifies the component registry.");
-            Require(!actor->GetComponentReference(current), "An invalidated visitor cannot obtain another live reference.");
             Require(!component && !readOnly && weak.IsExpired() && !weak.Lock() &&
                 !componentReference.Get() && actor->GetComponentCount() == 0 && counts.Components == 1,
                 "Direct component destruction invalidates references while the visitor is pinned.");
@@ -266,7 +261,7 @@ namespace
         }
         Require(counts.Components == 0 && counts.Detached, "Final active child borrow releases the component.");
 
-        auto detached = MakeShared<Actor>();
+        libe::SharedPtr<Actor> detached = MakeShared<Actor>();
         const auto detachedChildReference = detached->AddComponent<Tracked>(counts);
         auto detachedChild = detachedChildReference;
         detached.Get()->ForEachComponent([&](Component& current)
@@ -295,7 +290,7 @@ namespace
         Counts counts;
         Actor actor;
         Actor other;
-        auto caller = actor.AddComponent<CameraComponent>();
+        SharedPtr<CameraComponent> caller = actor.AddComponent<CameraComponent>();
         WeakPtr<CameraComponent> observed = caller;
         caller.Reset();
         Require(actor.ContainsComponent(observed.Lock()), "Releasing the creation result leaves Actor ownership intact.");
@@ -636,7 +631,7 @@ int main()
     static_assert(!std::is_copy_constructible_v<libe::Component> && !std::is_move_constructible_v<libe::Component>);
     static_assert(std::is_same_v<decltype(std::declval<const libe::Actor&>().GetComponent<Tracked>()), libe::SharedPtr<const Tracked>>);
     static_assert(std::is_same_v<decltype(std::declval<libe::Actor&>().AddComponent<MultiComponent>(
-        std::declval<Counts&>())), libe::SharedPtr<MultiComponent>>);
+        std::declval<Counts&>())), libe::SharedRef<MultiComponent>>);
     try
     {
         CheckSharedCleanup();
