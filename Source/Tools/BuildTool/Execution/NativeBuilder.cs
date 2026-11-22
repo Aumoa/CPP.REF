@@ -162,13 +162,17 @@ internal static class NativeBuilder
         }
 
         var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken);
-        var progress = new BuildProgress(shaders.Length + pendingCompilation.Length + archives.Count + (link is null ? 0 : 1) + managed.Length, output);
+        var deployment = entry is null ? null : await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken);
+        var total = shaders.Length + pendingCompilation.Length + archives.Count +
+            (link is null ? 0 : 1) + managed.Length + (deployment is null ? 0 : 1);
+        var progress = new BuildProgress(total, output);
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
         var shadersCompiled = 0;
         var compiled = 0;
         var archived = 0;
         var linked = 0;
         var managedCompiled = 0;
+        var staged = 0;
 
         async Task RunOutputAsync(OutputAction action, CancellationToken token)
         {
@@ -184,6 +188,14 @@ internal static class NativeBuilder
         try
         {
             var actions = new List<NativeBuildAction>();
+            if (deployment is not null)
+            {
+                actions.Add(new(deployment.Output, [deployment.Source], async token =>
+                {
+                    await progress.RunAsync("Stage", Path.GetFileName(deployment.Output), () => deployment.ExecuteAsync(token));
+                    Interlocked.Increment(ref staged);
+                }));
+            }
             foreach (var action in managed)
             {
                 actions.Add(new(action.Output, action.Inputs, async token =>
@@ -250,11 +262,11 @@ internal static class NativeBuilder
         }
         catch
         {
-            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
             throw;
         }
 
-        output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed in {elapsed.Elapsed.TotalSeconds:F2}s."));
+        output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
         return new(compiled, archived, linked, managedCompiled);
     }
 

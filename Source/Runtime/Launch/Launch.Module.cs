@@ -11,7 +11,7 @@ public sealed class Launch : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.Platform"],
+        PublicDependencies = ["libe.Platform", "libe.ManagedHost"],
         PrivateDependencies = ["libe.Engine"],
         SourceDirectories =
         [

@@ -1,24 +1,81 @@
 #include "Launch.h"
 
 #include "Engine.h"
+#include "ManagedHost.h"
 #include "PlatformProcess.h"
 #include <exception>
+#include <stdexcept>
+
+extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
 namespace libe
 {
+    namespace
+    {
+        struct Application
+        {
+            Engine Instance;
+            const NativeObjectApi* Objects = nullptr;
+            std::exception_ptr Failure;
+        };
+
+        int32_t RunNative(void* context) noexcept
+        {
+            auto& application = *static_cast<Application*>(context);
+            try
+            {
+                application.Instance.Initialize(GetApplicationWindowDesc());
+                while (application.Instance.Tick())
+                {
+                    if (application.Objects != nullptr)
+                    {
+                        application.Objects->Collect();
+                    }
+                }
+
+                return 0;
+            }
+            catch (...)
+            {
+                application.Failure = std::current_exception();
+                return 1;
+            }
+        }
+    }
+
     int LaunchApplication() noexcept
     {
         try
         {
-            const auto desc = GetApplicationWindowDesc();
-            Engine engine;
-            engine.Initialize(desc);
-            while (engine.Tick())
+            Application application;
+            const auto managed = GetManagedApplicationDesc();
+            int result = 0;
+            if (managed.AssemblyName != nullptr)
             {
+                application.Objects = LibeGetObjectBindingApi();
+                if (application.Objects == nullptr)
+                {
+                    throw std::runtime_error("The target native object binding API could not be initialized.");
+                }
+
+                result = RunManagedApplication(managed, *application.Objects, RunNative, &application);
+            }
+            else
+            {
+                result = RunNative(&application);
             }
 
-            engine.Shutdown();
-            return 0;
+            // The managed binding session has drained before Engine destroys native resources.
+            if (application.Failure)
+            {
+                std::rethrow_exception(application.Failure);
+            }
+            if (result != 0)
+            {
+                throw std::runtime_error("The managed application failed without a diagnostic.");
+            }
+
+            return result;
         }
         catch (const std::exception& exception)
         {

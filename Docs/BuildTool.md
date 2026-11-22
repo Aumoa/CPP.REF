@@ -288,3 +288,9 @@ Direct managed compiler validation (2026-11-21): Windows and WSL Linux passed 74
 ScriptsPath validation (2026-11-21): Windows and WSL Linux each passed 54 managed-project/generation tests, including the Scripts default, missing default directory, Add/Clear selection, ignored unregistered locations and invalid explicit inputs. EditorEngine Debug builds and explicit Visual Studio/VS Code regeneration passed on both hosts. CoreObject authored metadata moved to Scripts/AssemblyInfo.cs. macOS was unavailable due to SSH timeout.
 
 Generated Visual Studio solutions mark the selected target's native entry module with `DefaultStartup="true"`, including game-owned targets. Script pairs remain excluded from default solution builds. Visual Studio uses this as the default startup project; an existing user startup selection takes precedence ([upstream behavior](https://github.com/microsoft/vs-solutionpersistence/issues/107)).
+
+## Desktop managed entrypoint
+
+Executable target JSON supports optional `"scriptEntryPoint": "libe.EditorStartup"`. The named public static type in the entry Script assembly supplies `public static void Start()`. A Script pair and libe.ManagedHost dependency are required; Launch exports the latter contract. Compilation checks the actual type/method. Pair eligibility still follows CoreObject dependencies automatically.
+
+BuildTool generates the unmanaged managed-entry stub, emits the entry assembly's .NET 11 runtimeconfig alongside DLL/PDB/deps output and stages the installed target host pack's nethost library beside the executable. Stage is included in the shared task counter and summary and participates in content/output cache validation. No target build uses an SDK command or generated project. The application needs an installed .NET 11 runtime. See Bindings.md for initialization order, cleanup and current exception limits.

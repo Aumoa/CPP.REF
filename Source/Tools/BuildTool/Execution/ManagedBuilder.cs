@@ -8,7 +8,8 @@ namespace BuildTool.Execution;
 
 internal sealed record ManagedBuildAction(string Output, string[] Inputs, string[] Outputs,
     string StatePath, string Signature, string AssemblyName, BuildConfiguration Configuration,
-    string[] Sources, string[] References, ManagedFramework Framework, string DependencyManifest, string[] ManualTypes);
+    string[] Sources, string[] References, ManagedFramework Framework, string DependencyManifest, string[] ManualTypes,
+    string? RuntimeConfiguration);
 
 internal static class ManagedBuilder
 {
@@ -67,6 +68,21 @@ internal static class ManagedBuilder
             var inputs = sources.Concat(pair.MappingInputs).Append(Path.Combine(generated, "BindingMappings.json"))
                 .Concat(references).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             string[] outputs = [binary, Path.ChangeExtension(binary, ".pdb"), Path.ChangeExtension(binary, ".deps.json")];
+            var runtimeConfiguration = project.Target.ScriptEntryPoint is not null &&
+                pair.Module.Id.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase)
+                ? """
+                    {
+                      "runtimeOptions": {
+                        "tfm": "net11.0",
+                        "framework": { "name": "Microsoft.NETCore.App", "version": "11.0.0" },
+                        "rollForward": "LatestPatch"
+                      }
+                    }
+                    """ + "\n" : null;
+            if (runtimeConfiguration is not null)
+            {
+                outputs = [.. outputs, Path.ChangeExtension(binary, ".runtimeconfig.json")];
+            }
             var dependencies = DependencyManifest(pair, pairs);
             var manualTypes = pairs.Values.SelectMany(item => item.Module.Definition.BindingMappings)
                 .Where(mapping => mapping.ProviderModule.Equals(id, StringComparison.OrdinalIgnoreCase))
@@ -81,13 +97,14 @@ internal static class ManagedBuilder
                 Symbols = ManagedCompiler.Symbols(configuration.Name),
                 Inputs = inputs,
                 dependencies,
+                runtimeConfiguration,
                 manualTypes,
             }));
             if (pair.References.Any(pending.Contains) || !await ActionCache.IsCurrentAsync(state, signature, inputs, outputs, cancellationToken))
             {
                 pending.Add(id);
                 actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, configuration.Name,
-                    sources, references, framework, dependencies, manualTypes));
+                    sources, references, framework, dependencies, manualTypes, runtimeConfiguration));
             }
         }
         foreach (var id in selectedIds)
@@ -165,6 +182,14 @@ internal static class ManagedBuilder
             await File.WriteAllBytesAsync(action.Output, result.Assembly, cancellationToken);
             await File.WriteAllBytesAsync(Path.ChangeExtension(action.Output, ".pdb"), result.Pdb, cancellationToken);
             await File.WriteAllTextAsync(Path.ChangeExtension(action.Output, ".deps.json"), action.DependencyManifest, cancellationToken);
+            if (action.RuntimeConfiguration is not null)
+            {
+                await File.WriteAllTextAsync(Path.ChangeExtension(action.Output, ".runtimeconfig.json"), action.RuntimeConfiguration, cancellationToken);
+            }
+            else
+            {
+                File.Delete(Path.ChangeExtension(action.Output, ".runtimeconfig.json"));
+            }
             await ActionCache.SaveAsync(action.StatePath, action.Signature, action.Inputs, action.Outputs, cancellationToken);
             return result.Diagnostics;
         }

@@ -123,3 +123,9 @@ The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/To
 BuildTool's C# tests evaluate the real Launch rules in Runtime products for Windows GUI/console and Linux targets, preserve the Core static-library target, reject invalid whole-archive requests, and cover executable linking through transitive/diamond dependencies, header-only handling, platform-specific graph/source selection, portable diagnostic paths, configuration isolation, and stable generation. They do not substitute for native builds and GUI smoke tests. A WSLg pass validates this Linux/X11 path, not every Linux desktop or GPU driver.
 
 References: [WSL GUI support](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps), [Xlib reference](https://www.x.org/releases/current/doc/libX11/libX11/libX11.html).
+
+## Managed startup
+
+EditorEngine declares `scriptEntryPoint: libe.EditorStartup` in its Target. Launch hosts installed .NET 11 through nethost/hostfxr, enters the generated C# entrypoint and starts the native engine loop only after C# startup completes. The startup creates a detached Actor through its generated constructor and emits `Managed startup: created libe.Actor.`. This log should appear in editor smoke-test diagnostics before successful close.
+
+BuildTool stages nethost beside the executable and writes runtimeconfig/deps and Script assemblies under the sibling Managed directory. Start the native editor executable; do not run the Script DLL with dotnet. Runtime files resolve relative to that executable rather than the current directory. The binding session drains on the owner thread before Engine shuts down native resources. An installed .NET 11 runtime is required; CLR unloading, hot reload, scene insertion and general managed gameplay callbacks remain future work. See Bindings.md.

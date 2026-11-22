@@ -2,5 +2,6 @@
   "schemaVersion": 1,
   "name": "EditorEngine",
   "outputKind": "WindowedExecutable",
-  "entryModule": "libe.EditorEngine"
+  "entryModule": "libe.EditorEngine",
+  "scriptEntryPoint": "libe.EditorStartup"
 }

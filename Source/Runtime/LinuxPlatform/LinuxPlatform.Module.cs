@@ -12,6 +12,6 @@ public sealed class LinuxPlatform : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
-        SystemLibraries = ["X11"],
+        SystemLibraries = ["X11", "dl"],
     };
 }
