@@ -72,6 +72,13 @@ When source files are added, removed, renamed, or moved, or another change affec
 - Keep BuildTool independently bootstrappable: production tools must not depend on test projects or test packages. Solution builds compile tests; execute tests explicitly with `dotnet test <test-project.csproj>` or Visual Studio Test Explorer.
 - Keep test binaries, intermediates, temporary fixtures, and test results under `Artifacts/`. Isolate fixtures and validate their paths before recursive cleanup.
 
+## Validation and Runtime Cost
+
+- Do not add runtime checks merely to defend against clear violations of an explicit API precondition or internal invariant. Debug-only assertions and diagnostics are optional; Development and Release must not spend resources solely detecting such misuse. This policy does not add a new build configuration.
+- Validate likely accidental misuse when API behavior, documentation or ownership rules leave room for misunderstanding. Weigh the likelihood of the mistake, its consequences, check frequency and cost: use minimal validation for unlikely mistakes, and favor useful checks for reasonably likely mistakes. Clarify the contract where possible rather than accumulating defensive checks.
+- Distinguish build configurations deliberately. Debug may run more extensive diagnostics; Development and Release retain checks needed for likely mistakes and required behavior without unnecessary performance cost. Do not assume that a useful Debug diagnostic must also run in optimized builds.
+- Preserve checks that implement supported behavior or handle normal runtime state, such as object invalidation, repeated destruction/disposal, session shutdown and supported concurrency. These are not redundant misuse checks. Avoid repeating validation once an internal call path has already established the same precondition and it cannot change before use.
+
 ## Code Formatting and Readability
 
 - Include project-owned headers with double quotes (`"..."`) and external headers, including standard library, OS SDK and third-party headers, with angle brackets (`<...>`). Project-owned includes cover all engine and game modules regardless of the including module, as well as generated project headers. Apply this to generated C++ and code examples too.
