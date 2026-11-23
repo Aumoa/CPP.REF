@@ -29,6 +29,9 @@ namespace libe
         Scene(Scene&&) = delete;
         Scene& operator=(Scene&&) = delete;
 
+        LIBEFUNCTION()
+        SharedRef<Actor> CreateActor(const Type& type);
+
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
         SharedRef<ActorType> CreateActor(Arguments&&... arguments)
@@ -43,7 +46,9 @@ namespace libe
         bool ContainsActor(const SharedPtr<const Actor>& actor) const noexcept;
         std::size_t GetActorCount() const noexcept;
         // Logical deletion is immediate; physical destruction waits for outermost iteration.
+        LIBEFUNCTION()
         bool DestroyActor(const SharedPtr<Actor>& actor) noexcept;
+        LIBEFUNCTION()
         void Clear() noexcept;
 
         void Tick(float deltaTime);

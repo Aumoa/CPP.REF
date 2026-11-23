@@ -17,6 +17,8 @@
 - Serialize Scene access on its owning thread. Operation scopes pin shared Scenes through callbacks; legacy parents require caller-managed lifetime. Native destructors may not mutate/iterate registry cleanup: reject creation/visits, return false for DestroyActor and ignore reentrant Clear. Keep destruction/guard cleanup allocation-free. See `Docs/Scene.md` for costs and contracts.
 - Engine's diagnostic triangle uses a Scene-owned Actor retained through WeakPtr. Clear Scene before graphics/window teardown, including implicit member destruction order. Actor-owned Components and CameraComponent are implemented. Hierarchy, gameplay callbacks and a general scene renderer remain future work.
 
+- Scene.CreateActor(const Type&) uses reflection ancestry and the shared parameterless creation callback, then the existing AddActor path. Its C# overload takes System.Type; authored CreateActor<T>() passes typeof(T), and CreateActor() chooses Actor. Keep the Scene borrowed through construction and recheck registration state afterward. Scene.DestroyActor/Clear and Actor.RemoveComponent are generated bindings using existing shared-object transport; normal boundary rejection of invalid wrappers still applies. See ../Scene.md.
+
 ## Components
 
 - Component derives from Object, is marked with LIBECLASS/LIBEGBODY for type metadata, and is strongly owned by Actor through SharedPtr. Keep Transform on Actor and Camera optics independent. Serialization, lifecycle hooks, activation, component transforms and hierarchy remain unimplemented. Constructors run detached; attach only after successful construction and detach before derived Component destruction.

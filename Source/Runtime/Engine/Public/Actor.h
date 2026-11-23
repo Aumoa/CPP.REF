@@ -88,6 +88,7 @@ namespace libe
 
         bool ContainsComponent(const SharedPtr<const Component>& component) const noexcept;
         std::size_t GetComponentCount() const noexcept;
+        LIBEFUNCTION()
         bool RemoveComponent(const SharedPtr<Component>& component) noexcept;
         LIBEFUNCTION()
         void ClearComponents() noexcept;

@@ -78,6 +78,20 @@ namespace libe
         }
     }
 
+    SharedRef<Actor> Scene::CreateActor(const Type& type)
+    {
+        const auto lifetime = BorrowLifetime();
+        EnsureCanCreate();
+        if (!Actor::StaticType()->IsAssignableFrom(type))
+        {
+            throw std::invalid_argument("The requested type must derive from Actor.");
+        }
+
+        auto actor = static_pointer_cast<Actor>(type.CreateInstance());
+        AddActor(actor);
+        return actor;
+    }
+
     void Scene::AddActor(const SharedRef<Actor>& actor)
     {
         EnsureCanCreate();

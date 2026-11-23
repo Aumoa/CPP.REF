@@ -139,6 +139,9 @@ parameterized-only types can be queried, but cannot be added without an accessib
 parameterless constructor. Duplicates remain supported. Dispose releases a wrapper, while
 Actor ownership preserves the component; queries can recreate a disposed proxy. Destroy,
 ClearComponents and Actor destruction invalidate all retained wrappers as before.
+RemoveComponent is also available through generated bindings; null or live foreign
+components return false, while disposed/destroyed arguments follow the normal Object
+boundary rejection rules. Successful removal invalidates retained component wrappers.
 
 Non-generic C# overloads take System.Type, for example actor.AddComponent(typeof(CameraComponent)).
 Authored generics pass typeof(T) to exactly the same overloads. CoreObject declares the

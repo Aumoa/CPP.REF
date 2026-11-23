@@ -6,12 +6,54 @@ internal static class ManagedComponentFixture
         #pragma once
         #include "Actor.h"
         #include "Component.h"
+        #include "Scene.h"
         #include "WeakPtr.h"
         #include <stdexcept>
         #include "ManagedComponents.generated.h"
 
         namespace libe::tests
         {
+            LIBECLASS()
+            class SampleActor : public Actor
+            {
+                LIBEGBODY()
+            public:
+                LIBEFUNCTION()
+                bool HasScene() const noexcept
+                {
+                    return GetScene() != nullptr;
+                }
+            };
+
+            LIBECLASS()
+            class FailingActor final : public Actor
+            {
+                LIBEGBODY()
+            public:
+                FailingActor()
+                {
+                    throw std::runtime_error("actor constructor failed");
+                }
+            };
+
+            LIBECLASS()
+            class AbstractActor : public Actor
+            {
+                LIBEGBODY()
+            public:
+                virtual void Execute() = 0;
+            };
+
+            LIBECLASS()
+            class ParameterizedActor final : public Actor
+            {
+                LIBEGBODY()
+            public:
+                explicit ParameterizedActor(int)
+                {
+                }
+            };
+
             LIBECLASS()
             class SampleComponent : public Component
             {
@@ -73,11 +115,31 @@ internal static class ManagedComponentFixture
                 LIBEGBODY()
             public:
                 inline static WeakPtr<Actor> Target;
+                inline static WeakPtr<Scene> SceneTarget;
 
                 LIBEFUNCTION()
                 void SetTarget(SharedRef<Actor> actor)
                 {
                     Target = actor;
+                }
+
+                LIBEFUNCTION()
+                void SetSceneTarget(SharedRef<Scene> scene)
+                {
+                    SceneTarget = scene;
+                }
+            };
+
+            LIBECLASS()
+            class DestroyingActor final : public Actor
+            {
+                LIBEGBODY()
+            public:
+                DestroyingActor()
+                {
+                    auto scene = Control::SceneTarget.Lock();
+                    scene.Destroy();
+                    Control::SceneTarget.Reset();
                 }
             };
 
@@ -107,6 +169,10 @@ internal static class ManagedComponentFixture
             {
             }
 
+            private sealed class UnregisteredActor : SampleActor
+            {
+            }
+
             private static void Require(bool value, string message)
             {
                 if (!value)
@@ -130,6 +196,7 @@ internal static class ManagedComponentFixture
 
             public static void Start()
             {
+                CheckScene();
                 using var actor = new Actor();
                 Require(actor.GetComponent<SampleComponent>() is null, "Missing component must be null.");
                 var type = typeof(DerivedComponent);
@@ -169,6 +236,52 @@ internal static class ManagedComponentFixture
                 control.SetTarget(invalidatedOwner);
                 Reject<NativeException>(() => invalidatedOwner.AddComponent<DestroyingComponent>());
                 Require(!invalidatedOwner.IsAlive, "Constructor-driven owner destruction must reject insertion safely.");
+            }
+
+            private static void CheckScene()
+            {
+                using var scene = new Scene();
+                using var otherScene = new Scene();
+                using var actor = scene.CreateActor<SampleActor>();
+                using var defaultActor = scene.CreateActor();
+                using var runtimeActor = scene.CreateActor(typeof(SampleActor));
+                Require(actor.HasScene() && runtimeActor is SampleActor typed && typed.HasScene(),
+                    "Generic and runtime creation must attach and return the mapped Actor type.");
+                Require(!otherScene.DestroyActor(actor) && !scene.DestroyActor(null),
+                    "Foreign and null Actors must not be removed.");
+                Reject<NativeException>(() => scene.CreateActor(typeof(Component)));
+                Reject<ArgumentNullException>(() => scene.CreateActor(null!));
+                Reject<ArgumentException>(() => scene.CreateActor<UnregisteredActor>());
+                Reject<NativeException>(() => scene.CreateActor<FailingActor>());
+                Reject<NativeException>(() => scene.CreateActor<AbstractActor>());
+                Reject<NativeException>(() => scene.CreateActor<ParameterizedActor>());
+                Require(actor.HasScene() && defaultActor.IsAlive && runtimeActor.IsAlive,
+                    "Failed creation must preserve existing Actors.");
+
+                using var child = actor.AddComponent<SampleComponent>();
+                using var foreignChild = defaultActor.AddComponent<SampleComponent>();
+                Require(!actor.RemoveComponent(foreignChild) && !actor.RemoveComponent(null),
+                    "Foreign and null Components must not be removed.");
+                Require(actor.RemoveComponent(child) && !child.IsAlive,
+                    "RemoveComponent must invalidate retained wrappers.");
+                using var retainedChild = actor.AddComponent<SampleComponent>();
+                Require(scene.DestroyActor(actor) && !actor.IsAlive && !retainedChild.IsAlive,
+                    "DestroyActor must invalidate the Actor and its Components.");
+                scene.Clear();
+                Require(!defaultActor.IsAlive && !runtimeActor.IsAlive && !foreignChild.IsAlive,
+                    "Scene.Clear must invalidate all remaining children.");
+                scene.Clear();
+                using var afterClear = scene.CreateActor<SampleActor>();
+                Object.Destroy(scene);
+                Require(!afterClear.IsAlive, "Scene destruction must invalidate runtime-created Actors.");
+                Reject<NativeException>(() => scene.CreateActor<SampleActor>());
+
+                using var invalidatedScene = new Scene();
+                using var control = new Control();
+                control.SetSceneTarget(invalidatedScene);
+                Reject<NativeException>(() => invalidatedScene.CreateActor<DestroyingActor>());
+                Require(!invalidatedScene.IsAlive,
+                    "Constructor-driven Scene destruction must reject registration safely.");
             }
         }
         """;

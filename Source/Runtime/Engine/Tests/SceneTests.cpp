@@ -1,4 +1,5 @@
 #include "Scene.h"
+#include "CameraComponent.h"
 #include "Engine.h"
 #include "WeakPtr.h"
 
@@ -16,6 +17,28 @@ namespace
         {
             throw std::runtime_error(message);
         }
+    }
+
+    void CheckRuntimeCreation()
+    {
+        using namespace libe;
+        auto scene = MakeShared<Scene>();
+        auto actor = scene->CreateActor(*Actor::StaticType());
+        Require(scene->ContainsActor(actor) && actor->GetScene() == scene.Get(),
+            "Runtime creation must attach the Actor to its Scene.");
+        bool rejected = false;
+        try
+        {
+            scene->CreateActor(*Component::StaticType());
+        }
+        catch (const std::invalid_argument&)
+        {
+            rejected = true;
+        }
+        Require(rejected && scene->GetActorCount() == 1, "Unrelated runtime types cannot alter the Scene.");
+        auto component = actor->AddComponent(*CameraComponent::StaticType());
+        Require(scene->DestroyActor(actor) && !actor && !component,
+            "Runtime-created Actors retain normal child invalidation.");
     }
 
     struct Counters
@@ -495,6 +518,7 @@ int main()
     try
     {
         CheckDestructionDuringCleanup();
+        CheckRuntimeCreation();
         CheckEngineOwnership();
         CheckSharedOwnership();
         CheckOwnershipAndIdentity();

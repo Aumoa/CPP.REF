@@ -333,7 +333,10 @@ from Object lease ownership.
 
 C++ function templates are not expanded automatically. Actor now exposes non-template
 runtime-Type component APIs; authored C# AddComponent<T>/GetComponent<T> wrappers call their
-generated bindings. See Components.md for creation, lookup and lifetime contracts.
+generated bindings. Scene uses the same path for CreateActor(System.Type), with authored
+CreateActor<T>() and default Actor convenience overloads. Scene.DestroyActor/Clear and
+Actor.RemoveComponent use existing Object parameter bindings. See Components.md and Scene.md
+for creation, lookup and lifetime contracts.
 
 
 ## Shared object binding validation

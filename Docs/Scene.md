@@ -29,6 +29,13 @@ before registering it and attaching its borrowed GetScene() metadata. Failed con
 publishes nothing; constructor side effects are not transactional. Detached Actors remain
 supported. There is no adoption of raw/stack/externally allocated Actors.
 
+The non-template CreateActor(const Type&) follows the same registration path and returns
+SharedRef<Actor>. It requires Actor or a reflected descendant with an accessible concrete
+parameterless native constructor. Reflection ancestry is checked before construction.
+The Scene is borrowed through construction and registration, and AddActor checks cleanup
+state again afterward; a constructor that destroys its Scene cannot publish an Actor.
+Native templates retain their constructor arguments and support unreflected native subclasses.
+
 DestroyActor accepts SharedPtr<Actor>, including implicitly converted derived references.
 It returns false for empty, destroyed or other-Scene Actors. ContainsActor accepts a const
 Actor shared view and tests membership, independently of whether another detached Actor
@@ -42,6 +49,32 @@ reference. WeakPtr stores a non-owning relationship; Lock returns empty after in
 without needing a live Scene. SharedPtr equality compares control-block identity even
 after destruction; use bool/IsValid for liveness. These identities are not serialization
 or network IDs.
+
+## C# creation and removal
+
+```csharp
+using var scene = new libe.Scene();
+using var actor = scene.CreateActor<libe.Actor>();
+using var camera = actor.AddComponent<libe.CameraComponent>();
+using var runtimeActor = scene.CreateActor(typeof(libe.Actor));
+
+actor.RemoveComponent(camera);
+scene.DestroyActor(actor);
+scene.Clear();
+```
+
+Generated CreateActor(System.Type) uses the public TypeBinding mapping and the existing
+session-local address Dictionary. Authored CreateActor<T>() passes typeof(T), without a
+CLR new() constraint; CreateActor() creates Actor. Returned wrappers use the registered
+most-derived factory and existing shared native leases. Unregistered CLR-only subclasses,
+unrelated types, abstract classes and missing parameterless constructors are rejected.
+
+Scene.DestroyActor and Clear plus Actor.RemoveComponent are generated instance bindings.
+For live receivers, null or live foreign children return false on removal. Other argument
+rules follow the common Object boundary: disposed or destroyed wrappers are rejected,
+rather than treated as null. Dispose releases that wrapper's lease; explicit removal,
+Clear and parent destruction invalidate children regardless of external leases. New Actors
+can be created after Clear while the Scene is alive.
 
 ## Iteration and mutation
 
@@ -103,3 +136,12 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 This C# xUnit fixture builds/runs the native probe in Debug and Release. GPU/window
 validation is separate; see PlatformBootstrap.md.
+The shared ManagedComponents mode also exercises Scene generic/runtime/default creation,
+native constructor failure and unsupported types, child removal and parent invalidation,
+including a constructor that destroys its Scene. It reuses the common target build.
+
+Windows and WSL Linux Debug/Release shared runtime suites passed with the native runtime-Type
+creation probe and real C# Scene/component calls. Actual EditorEngine Debug builds and
+editing-project regeneration passed on both hosts. The focused Linux Scene probe passed
+AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, instrumenting Object,
+ObjectReferencer, Type, Actor, Scene and Component. These are CPU/hosting/build checks.
