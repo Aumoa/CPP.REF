@@ -62,7 +62,8 @@ public static class ObjectBindingGenerator
         {
             result.Append("            NativeObjectFactory\n            {\n                u\"").Append(type.NativeName)
                 .Append("\", &CreateBindingObject<::").Append(type.NativeName).Append(">, u\"")
-                .Append(type.ManagedName).Append(", ").Append(type.ManagedAssembly).Append("\",\n            },\n");
+                .Append(type.ManagedName).Append(", ").Append(type.ManagedAssembly).Append("\", &::")
+                .Append(type.NativeName).Append("::StaticType,\n            },\n");
         }
         result.Append("        };\n        return factories;\n    }\n\n    std::span<const NativeObjectMethod> ")
             .Append(functionName).Append("Methods() noexcept\n    {\n        static const std::array<NativeObjectMethod, ")

@@ -17,6 +17,23 @@ public sealed class CoreObject : ModuleRules
         [
             new()
             {
+                NativeType = "libe::Type",
+                ManagedType = "System.Type",
+                ProviderModule = "libe.CoreObject",
+                NativeHeader = "NativeTypeBinding.h",
+                NativeBoundaryType = "const libe::Type*",
+                ManagedBoundaryType = "System.IntPtr",
+                BoundarySize = 8,
+                NativeToBoundary = "libe::bindings::TypeToBoundary",
+                NativeFromBoundary = "libe::bindings::TypeFromBoundary",
+                ManagedToBoundary = "libe.TypeBinding.ToBoundary",
+                ManagedFromBoundary = "libe.TypeBinding.FromBoundary",
+                Ownership = BindingOwnership.Value,
+                Forms = BindingValueForms.ReadOnlyReference,
+                InputFiles = ["Public/Type.h", "Public/NativeTypeBinding.h", "Scripts/TypeBinding.cs"],
+            },
+            new()
+            {
                 NativeType = "libe::Object",
                 IsObject = true,
                 ManagedType = "libe.Object",

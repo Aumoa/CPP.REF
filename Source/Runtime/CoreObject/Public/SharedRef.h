@@ -176,6 +176,19 @@ namespace libe
     }
 
     template<class T>
+    SharedRef<Object> CreateObjectInstance()
+    {
+        if constexpr (std::derived_from<T, Object> && std::is_default_constructible_v<T>)
+        {
+            return MakeShared<T>();
+        }
+        else
+        {
+            throw std::invalid_argument("The native class has no accessible concrete parameterless constructor.");
+        }
+    }
+
+    template<class T>
     template<class Other> requires std::convertible_to<T*, Other*>
     SharedPtr<T>::operator SharedRef<Other>() const
     {

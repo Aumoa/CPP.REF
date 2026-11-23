@@ -1,4 +1,5 @@
 #include "ObjectBinding.h"
+#include "NativeTypeBinding.h"
 #include <atomic>
 #include <exception>
 #include <memory>
@@ -181,6 +182,26 @@ namespace libe
             });
         }
 
+        int32_t ResolveType(const char16_t* name, uint32_t length, const Type** result, void** error) noexcept
+        {
+            *result = nullptr;
+            return Invoke(error, [&]
+            {
+                const std::u16string_view requested(name, length);
+                const auto* factory = State().Lookup(requested);
+                if (factory == nullptr)
+                {
+                    throw std::invalid_argument("No registered native type exists in this target.");
+                }
+                const auto* type = factory->GetType();
+                if (type->GetFullName().View() != requested)
+                {
+                    throw std::invalid_argument("The mapped class requires its own reflection type metadata.");
+                }
+                *result = bindings::TypeToBoundary(*type);
+            });
+        }
+
         // Called at most once per owned lease, including from a CLR finalizer thread.
         // Queue nodes are allocated during Create/error capture, never during Release.
         void Release(void* handle) noexcept
@@ -299,7 +320,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 6, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo,
+                sizeof(NativeObjectApi), 7, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType,
             };
             return &api;
         }

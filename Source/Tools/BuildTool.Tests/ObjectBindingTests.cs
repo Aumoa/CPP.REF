@@ -100,7 +100,7 @@ public sealed class ObjectBindingTests
                 [global::System.Runtime.CompilerServices.ModuleInitializer]
                 internal static void Register()
                 {
-                    global::libe.NativeObjectRuntime.RegisterType("game::Manual", static reference => new Manual(reference));
+                    global::libe.NativeObjectRuntime.RegisterType(typeof(Manual), "game::Manual", static reference => new Manual(reference));
                 }
             }
             """);
@@ -771,7 +771,7 @@ public sealed class ObjectBindingTests
             }
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        fixture.WriteDefinitions();
         var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
         var configuration = project.Configurations.Single(value => value.Name == name);
         Assert.Contains("test.Values", ManagedProjectModel.Create(project, configuration)
@@ -1151,6 +1151,10 @@ public sealed class ObjectBindingTests
                 }
 
                 var held = new Derived();
+                var type = typeof(Derived);
+                var address = TypeBinding.ToBoundary(type);
+                Require(address != 0 && address == TypeBinding.ToBoundary(type), "Type addresses must resolve consistently within a session.");
+                Require(TypeBinding.ToBoundary(typeof(Example.Manual)) != 0, "Public manual mappings must register type identities.");
                 var foreignRejected = false;
                 var accessThread = new Thread(() =>
                 {
@@ -1168,9 +1172,18 @@ public sealed class ObjectBindingTests
                 Require(foreignRejected, "Wrong-thread access must be rejected before native access.");
                 runtime.Dispose();
                 Require(!held.IsAlive && stats(1) == 6, "Shutdown must release outstanding wrapper references.");
+                try
+                {
+                    TypeBinding.ToBoundary(type);
+                    throw new InvalidOperationException("Type conversion without a session was accepted.");
+                }
+                catch (InvalidOperationException error) when (error.Message.Contains("not initialized"))
+                {
+                }
                 using (var restarted = NativeObjectRuntime.Initialize(api))
                 {
                     using var next = new Derived();
+                    Require(TypeBinding.ToBoundary(type) != 0, "The same System.Type must reconnect in a new session.");
                     var restartedResolutions = stats(4);
                     Require(next.Not(false) && !next.Not(true), "A restarted session must invoke cached descriptors.");
                     Require(stats(4) == restartedResolutions + 1, "A new session must resolve the descriptor again, exactly once.");

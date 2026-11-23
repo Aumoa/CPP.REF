@@ -21,6 +21,7 @@ namespace libe
         std::u16string_view Name;
         SharedPtr<Object> (*Create)();
         std::u16string_view ManagedName;
+        const Type* (*GetType)() noexcept;
     };
 
     // Scalar call slots preserve 32-bit int/float bits; bool is explicitly encoded as 0/1.
@@ -71,6 +72,7 @@ namespace libe
         int32_t (*ResolveMethod)(const char16_t*, uint32_t, const NativeObjectMethod**, void**) noexcept;
         int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
         int32_t (*GetInfo)(void*, NativeObjectInfo*, void**) noexcept;
+        int32_t (*ResolveType)(const char16_t*, uint32_t, const Type**, void**) noexcept;
     };
 
     template<class T>
@@ -136,13 +138,6 @@ namespace libe
     template<class T>
     SharedPtr<Object> CreateBindingObject()
     {
-        if constexpr (std::derived_from<T, Object> && std::is_default_constructible_v<T>)
-        {
-            return MakeShared<T>();
-        }
-        else
-        {
-            throw std::invalid_argument("The native class has no accessible concrete parameterless constructor.");
-        }
+        return CreateObjectInstance<T>();
     }
 }

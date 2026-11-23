@@ -70,7 +70,7 @@ public static partial class MetadataGenerator
             }
 
             var source = new StringBuilder();
-            source.Append("#include \"").Append(relative).Append("\"\n\n")
+            source.Append("#include \"").Append(relative).Append("\"\n#include \"SharedRef.h\"\n\n")
                 .Append("namespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
                 .Append("() noexcept;\n}\n\n");
             foreach (var type in group)
@@ -85,7 +85,8 @@ public static partial class MetadataGenerator
                     .Append("    static const ::libe::Type type(::libe::String(u\"").Append(namespaceName).Append("\"), ::libe::String(u\"")
                     .Append(type.Name).Append("\"), ::libe::String(u\"").Append(type.QualifiedName)
                     .Append("\"), &::libe::reflection::").Append(assemblyFunction)
-                    .Append(type.BaseTypeSpelling is null ? "" : ", &" + type.BaseTypeSpelling + "::StaticType")
+                    .Append(type.BaseTypeSpelling is null ? ", nullptr" : ", &" + type.BaseTypeSpelling + "::StaticType")
+                    .Append(", &::libe::CreateObjectInstance<::").Append(type.QualifiedName).Append('>')
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")

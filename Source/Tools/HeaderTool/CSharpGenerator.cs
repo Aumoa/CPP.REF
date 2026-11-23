@@ -22,6 +22,24 @@ public sealed record ManagedClassDefinition(string NativeName, string ManagedNam
 // Class identity, native construction and supported instance calls for Object-derived types.
 public static class CSharpGenerator
 {
+    public static string GenerateTypeMappings(IEnumerable<ManagedClassDefinition> classes)
+    {
+        var definitions = classes.OrderBy(type => type.NativeName, StringComparer.Ordinal).ToArray();
+        if (definitions.Length == 0)
+        {
+            return "";
+        }
+        var result = new StringBuilder("\nfile static class LibeGeneratedTypeMappings\n{\n")
+            .Append("    [global::System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Register()\n    {\n");
+        foreach (var type in definitions)
+        {
+            result.Append("        global::libe.NativeObjectRuntime.RegisterType(typeof(global::").Append(Escape(type.ManagedName))
+                .Append("), \"").Append(type.NativeName).Append("\");\n");
+        }
+        result.Append("    }\n}\n");
+        return result.ToString();
+    }
+
     public static string Generate(IEnumerable<ManagedClassDefinition> classes)
     {
         var definitions = classes.ToArray();
@@ -168,7 +186,8 @@ public static class CSharpGenerator
                 .Append("    [global::System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Register()\n    {\n");
             foreach (var type in wrappers)
             {
-                result.Append("        global::libe.NativeObjectRuntime.RegisterType(\"").Append(type.NativeName)
+                result.Append("        global::libe.NativeObjectRuntime.RegisterType(typeof(global::").Append(Escape(type.ManagedName))
+                    .Append("), \"").Append(type.NativeName)
                     .Append("\", static reference => new global::").Append(Escape(type.ManagedName)).Append("(reference));\n");
             }
             result.Append("    }\n}\n");

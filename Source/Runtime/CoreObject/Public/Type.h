@@ -7,16 +7,25 @@
 
 namespace libe
 {
+    class Object;
+    template<class T> class SharedRef;
+
     // Immutable metadata with owned UTF-16 names.
     class Type final
     {
     public:
         Type(String namespaceName, String name, String fullName,
-            const Assembly* (*getAssembly)() noexcept, const Type* (*getBaseType)() noexcept = nullptr) noexcept
+            const Assembly* (*getAssembly)() noexcept, const Type* (*getBaseType)() noexcept = nullptr,
+            SharedRef<Object> (*createInstance)() = nullptr) noexcept
             : m_namespace(std::move(namespaceName)), m_name(std::move(name)), m_fullName(std::move(fullName)),
-              m_getAssembly(getAssembly), m_getBaseType(getBaseType)
+              m_getAssembly(getAssembly), m_getBaseType(getBaseType), m_createInstance(createInstance)
         {
         }
+
+        Type(const Type&) = delete;
+        Type(Type&&) = delete;
+        Type& operator=(const Type&) = delete;
+        Type& operator=(Type&&) = delete;
 
         const String& GetNamespace() const noexcept
         {
@@ -43,11 +52,15 @@ namespace libe
             return m_getBaseType == nullptr ? nullptr : m_getBaseType();
         }
 
+        bool IsAssignableFrom(const Type& candidate) const noexcept;
+        SharedRef<Object> CreateInstance() const;
+
     private:
         String m_namespace;
         String m_name;
         String m_fullName;
         const Assembly* (*m_getAssembly)() noexcept;
         const Type* (*m_getBaseType)() noexcept;
+        SharedRef<Object> (*m_createInstance)();
     };
 }

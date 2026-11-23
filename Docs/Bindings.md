@@ -105,7 +105,7 @@ HeaderTool records the function name, marker line, const qualification, return t
 
 Unmapped types/aliases, string ownership conversions, unsupported object ownership forms, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
 
-The method is emitted into its existing per-header `.g.cs` beside the constructor. Module `ObjectFactories.gen.cpp` now also owns immutable method-signature/thunk tables. Target aggregation references those tables explicitly through the existing static-link build graph. NativeObjectApi version 6 separates ResolveMethod from InvokeMethod and adds GetInfo for object identity/type information and uses an argument word buffer and a variable-size result output buffer (the table is 96 bytes on supported 64-bit hosts); both sides validate the ABI header once at session initialization. No per-module P/Invoke library is required. Each function has a deterministic binding-specific mangled identifier: LibeFn_ followed by the full lowercase SHA-256 of its canonical qualified signature and consumed mapping contract IDs. This is independent of compiler-specific C++ symbol mangling, platform and table order. The canonical signature remains available for diagnostics.
+The method is emitted into its existing per-header `.g.cs` beside the constructor. Module `ObjectFactories.gen.cpp` now also owns immutable method-signature/thunk tables. Target aggregation references those tables explicitly through the existing static-link build graph. NativeObjectApi version 7 separates ResolveMethod from InvokeMethod and provides GetInfo for object identity and ResolveType for runtime metadata. Calls use an argument word buffer and a variable-size result output buffer (the table is 104 bytes on supported 64-bit hosts); both sides validate the ABI header once at session initialization. No per-module P/Invoke library is required. Each function has a deterministic binding-specific mangled identifier: LibeFn_ followed by the full lowercase SHA-256 of its canonical qualified signature and consumed mapping contract IDs. This is independent of compiler-specific C++ symbol mangling, platform and table order. The canonical signature remains available for diagnostics.
 
 Generated wrappers share one static NativeFunction descriptor per declaring function. Its first call in a session resolves the mangled name to an opaque pointer to an immutable native table entry. Subsequent calls pass that pointer directly, without string pinning, dictionary access or native table search. Resolution failures occur before argument-buffer reads and include the readable signature in NativeException.Data["NativeFunction"]. Failed resolution is not cached. A descriptor reconnects on first use in a new session; the owner-thread session gate and SafeHandle retention reject old wrappers before resolving or invoking. Native code must remain loaded through session disposal, as for the rest of the ABI. Handles are internal trusted binding inputs, not arbitrary user pointers or persistent cross-process IDs. Lazy connection avoids requiring unused functions during startup; this is not eager whole-target registration.
 
@@ -319,7 +319,7 @@ public class Custom : global::libe.Object
     [global::System.Runtime.CompilerServices.ModuleInitializer]
     internal static void RegisterWrapper()
     {
-        global::libe.NativeObjectRuntime.RegisterType("game::Custom", static reference => new Custom(reference));
+        global::libe.NativeObjectRuntime.RegisterType(typeof(Custom), "game::Custom", static reference => new Custom(reference));
     }
 }
 ```
@@ -331,10 +331,9 @@ do not retain a reference token beyond the factory or copy an argument scope. No
 reference is adopted from a raw pointer. Native value-converter declarations remain separate
 from Object lease ownership.
 
-C++ function templates are not expanded automatically. A future AddComponent<T>/GetComponent<T>
-managed generic API should call a supported non-template native entry receiving runtime type
-information. This change provides object transport, wrapper identity and lifetime, not those
-type-driven construction/lookup APIs.
+C++ function templates are not expanded automatically. Actor now exposes non-template
+runtime-Type component APIs; authored C# AddComponent<T>/GetComponent<T> wrappers call their
+generated bindings. See Components.md for creation, lookup and lifetime contracts.
 
 
 ## Shared object binding validation
@@ -353,3 +352,25 @@ fixture rather than creating one engine build for every scenario.
 Both actual EditorEngine Debug targets build, including all eight managed assemblies.
 Windows Visual Studio and Linux VS Code editing projects were regenerated. These are
 CPU/hosting/build checks; no new GPU/window behavior or mobile integration is claimed.
+
+
+## Runtime type arguments
+
+ABI 7 adds ResolveType to the object catalog. Factories also expose their stable StaticType
+getter; resolving metadata does not construct an Object. C# NativeObjectRuntime resolves
+exact CLR types using dictionaries populated by generated module initializers. Automatic
+wrapper registration supplies System.Type, native name and wrapper factory together. Public
+manual IsObject mappings generate identity registration in their provider; an authored
+factory uses the same RegisterType API. Repeating an identical identity is allowed, while
+conflicting identities and duplicate factories are rejected. Root Object has a hand-written
+bootstrap identity and fallback factory.
+
+CoreObject publicly maps native const Type& to System.Type using TypeBinding.ToBoundary.
+Actor's non-generic overloads accept System.Type, and generic wrappers simply pass typeof(T).
+Each runtime caches native addresses by System.Type after the first native-name resolution;
+module initialization is ensured on a cache miss if the CLR type is not yet registered.
+No attribute scan or generic static cache is used. Shutdown discards addresses; registrations
+survive so the same CLR Type resolves again in a new session. Conversion without an active
+owner-thread session is rejected. The mapping enables read-only inputs only; the paired
+FromBoundary converter rejects unsupported native-to-managed use. Native ABI 7 is unchanged.
+There is no expansion of arbitrary C++ template bindings.

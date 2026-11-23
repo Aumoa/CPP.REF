@@ -37,6 +37,12 @@ public sealed class NativeRuntimeTests(NativeRuntimeFixture fixture, ITestOutput
             output.WriteLine(diagnostics);
         }
 
+        output.WriteLine($"Running {configuration}/ManagedComponents");
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+        {
+            output.WriteLine(await fixture.Command(configuration, ["ManagedComponents"]).RunAsync(timeout.Token));
+        }
+
         // Debug diagnoses these contract violations; optimized builds need not check them.
         if (configuration == BuildConfiguration.Debug)
         {
@@ -78,7 +84,7 @@ public sealed class NativeRuntimeTests(NativeRuntimeFixture fixture, ITestOutput
             }
         }
 
-        output.WriteLine($"{configuration}: {NativeRuntimeFixture.Probes.Length} probes passed in {elapsed.Elapsed.TotalSeconds:F2}s.");
+        output.WriteLine($"{configuration}: {NativeRuntimeFixture.Probes.Length + 1} probes passed in {elapsed.Elapsed.TotalSeconds:F2}s.");
     }
 }
 
@@ -111,10 +117,13 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
     {
         m_fixture.CopyEngineRuntime();
         m_fixture.Module("Entry", """
-            PrivateDependencies = ["libe.Engine", "libe.Font", "libe.Slate", "libe.SlateNullRenderer", "ThirdParty.Abel", "ThirdParty.FreeType"],
+            GenerateReflection = true,
+            ManagedReferences = ["libe.Engine"],
+            PrivateDependencies = ["libe.ManagedHost", "libe.Engine", "libe.Font", "libe.Slate", "libe.SlateNullRenderer", "ThirdParty.Abel", "ThirdParty.FreeType"],
             PrivateDefinitions = ["LIBE_TEST_SUITE=1"],
             """);
         m_fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        m_fixture.Targets["Targets/Test.Target.json"]["scriptEntryPoint"] = "libe.Tests.ComponentProbe";
         var entry = Path.Combine(m_fixture.Root, "Source", "Runtime", "Entry", "Private");
         foreach (var (module, name) in Probes)
         {
@@ -129,6 +138,10 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         {
             File.Copy(Path.Combine(m_fixture.Root, "Source", "Runtime", module, "Private", name), Path.Combine(entry, name));
         }
+        File.WriteAllText(Path.Combine(entry, "ManagedComponents.h"), ManagedComponentFixture.Header);
+        var scripts = Path.Combine(Path.GetDirectoryName(entry)!, "Scripts");
+        Directory.CreateDirectory(scripts);
+        File.WriteAllText(Path.Combine(scripts, "ComponentProbe.cs"), ManagedComponentFixture.Script);
         File.WriteAllText(Path.Combine(entry, "Entry.cpp"), GenerateDriver());
 
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
@@ -156,7 +169,8 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
 
     private static string GenerateDriver()
     {
-        var source = new StringBuilder("#include <iostream>\n#include <string_view>\n\n");
+        var source = new StringBuilder("#include \"ManagedHost.h\"\n#include <iostream>\n#include <string_view>\n\n");
+        source.AppendLine("extern \"C\" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;");
         foreach (var (_, name) in Probes)
         {
             source.Append("int Run").Append(name)
@@ -173,6 +187,26 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
                 }
 
                 const std::string_view name(argv[1]);
+                if (name == "ManagedComponents")
+                {
+                    try
+                    {
+                        const libe::ManagedApplicationDesc desc
+                        {
+                            .AssemblyName = "test.Entry",
+                        };
+                        return libe::RunManagedApplication(desc, *LibeGetObjectBindingApi(),
+                            +[](void*) noexcept -> int32_t
+                            {
+                                return 0;
+                            }, nullptr);
+                    }
+                    catch (const std::exception& error)
+                    {
+                        std::cerr << error.what() << '\n';
+                        return 1;
+                    }
+                }
             """);
         foreach (var (_, name) in Probes)
         {

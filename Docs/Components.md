@@ -103,3 +103,76 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 The C# xUnit fixture builds/runs the native probe in Debug and Release. Camera window/pixel
 validation is separate; see PlatformBootstrap.md. Generated binaries/captures stay in Artifacts.
+
+
+## Runtime types and C# generics
+
+Native Actor also exposes `AddComponent(const Type&)` returning SharedRef<Component>,
+and mutable/const `GetComponent(const Type&)` returning retained Component/const Component
+views. The argument must describe Component or a reflected descendant; unrelated types
+are rejected before creation or lookup. Runtime lookup follows Type's base chain, scans
+existing slots without snapshot allocation and returns the first live matching entry.
+The native templates keep constructor arguments and RTTI behavior for existing native code,
+including legacy unreflected test subclasses.
+
+Type metadata owns an optional parameterless Object factory emitted by HeaderTool. It is
+noncopyable/nonmovable, so address identity is stable. Type.IsAssignableFrom includes the
+type itself and its reflected base chain. Type.CreateInstance returns SharedRef<Object>;
+abstract types, inaccessible/missing parameterless constructors and non-Object types fail
+with a normal native exception. Actor uses its existing ComponentScope and InsertComponent
+path, preserving deferred deletion and rejecting a constructor that invalidates its owner.
+
+The Engine Script assembly includes an authored partial Actor wrapper:
+
+```csharp
+using var actor = new libe.Actor();
+var camera = actor.AddComponent<libe.CameraComponent>();
+var sameCamera = actor.GetComponent<libe.CameraComponent>();
+var anyComponent = actor.GetComponent<libe.Component>();
+```
+
+AddComponent<T>() requires T : Component and returns T; GetComponent<T>() returns T? when
+no match exists. No CLR new() constraint is imposed: native constructor availability is
+checked by the native factory. Types must have an exact declared native Object mapping;
+a CLR-only subclass does not silently map to its base. Root Component and abstract or
+parameterized-only types can be queried, but cannot be added without an accessible native
+parameterless constructor. Duplicates remain supported. Dispose releases a wrapper, while
+Actor ownership preserves the component; queries can recreate a disposed proxy. Destroy,
+ClearComponents and Actor destruction invalidate all retained wrappers as before.
+
+Non-generic C# overloads take System.Type, for example actor.AddComponent(typeof(CameraComponent)).
+Authored generics pass typeof(T) to exactly the same overloads. CoreObject declares the
+const Type& to System.Type mapping publicly in its Rules, using a pointer-sized wire value
+and TypeBinding.ToBoundary. Generated module initializers register exact CLR/native names:
+automatic wrappers register their identity and factory together; public manual Object
+mappings also generate identity registration in the provider assembly. No attribute search,
+public native descriptor or generic-specific static cache is required.
+
+NativeObjectRuntime owns the System.Type-to-address Dictionary. On first use it resolves
+the registered native name without constructing an Object, then caches the address for the
+active owner-thread session. Stopping the session clears addresses but retains CLR/native
+name registrations; the same System.Type reconnects on first use in a later session.
+Unregistered CLR-only subclasses never fall back to a registered base. The mapping supports
+read-only inputs on the currently supported 64-bit targets; its required reverse converter
+rejects use, and native type results remain unsupported. Metadata has no Object lease or
+GC ownership; native addresses must not escape the active session or loaded target.
+
+Validation uses the shared NativeRuntimeTests build: its existing Component probe checks
+native runtime/const lookup and its ManagedComponents process enters the real .NET host
+and exercises the generated overloads plus the authored generics. It covers base/exact/missing
+queries, duplicate additions, constructor failures, constructor-driven owner destruction,
+wrapper disposal/recreation, direct destruction and Clear/parent invalidation. The existing
+object-binding fixture checks repeated address resolution, public manual type registration,
+conversion rejection without a session and reconnection of the same System.Type after a
+session restart. No separate full-engine fixture is built for each scenario.
+The object-binding fixture writes/evaluates its authored definitions directly; it does not
+launch IDE generation as setup. Editing-project generation is validated separately.
+
+The Windows focused BuildTool suite passed 40 cases, including the shared Debug/Release
+runtime and object-binding fixtures; the corresponding four native/interop cases passed
+on WSL Linux. HeaderTool's 52 cases passed on both hosts. Actual EditorEngine Debug builds
+and editing-project generation passed on Windows and Linux, including all eight Script
+assemblies. These checks exercise CPU behavior, hosting and builds; they do not claim new
+window or GPU validation.
+The focused Linux Component probe also passed AddressSanitizer and UndefinedBehaviorSanitizer
+with leak detection, instrumenting Object, ObjectReferencer, Type, Actor, Scene and Component.

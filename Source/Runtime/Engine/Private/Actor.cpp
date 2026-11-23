@@ -2,6 +2,7 @@
 #include "Scene.h"
 
 #include <limits>
+#include <type_traits>
 
 namespace libe
 {
@@ -24,6 +25,21 @@ namespace libe
         std::size_t Count = 0;
         uint32_t FirstFree = kInvalidComponent;
         uint32_t FirstPending = kInvalidComponent;
+
+        template<class Self, class Predicate>
+        auto Find(this Self& self, Predicate match) noexcept
+        {
+            using View = std::conditional_t<std::is_const_v<Self>, const Component, Component>;
+            for (auto& slot : self.Slots)
+            {
+                auto* component = static_cast<View*>(slot.Value.Get());
+                if (component != nullptr && !slot.IsPendingRemove && match(*component))
+                {
+                    return SharedPtr<View>(slot.Value);
+                }
+            }
+            return SharedPtr<View>();
+        }
 
         void MarkForRemove(uint32_t index) noexcept
         {
@@ -180,42 +196,63 @@ namespace libe
         return CanAccessComponents() && m_components ? m_components->Count : 0;
     }
 
-    SharedPtr<Component> Actor::FindComponentMatching(bool (*match)(Component&) noexcept) noexcept
+    SharedRef<Component> Actor::AddComponent(const Type& type)
     {
-        if (CanAccessComponents() && m_components)
+        const ComponentScope scope(*this);
+        if (!scope.IsActive())
         {
-            for (auto& slot : m_components->Slots)
-            {
-                if (slot.Value && !slot.IsPendingRemove)
-                {
-                    if (match(*slot.Value))
-                    {
-                        return slot.Value;
-                    }
-                }
-            }
+            throw std::logic_error("Cannot add components to an unavailable or cleaning Actor.");
+        }
+        if (!Component::StaticType()->IsAssignableFrom(type))
+        {
+            throw std::invalid_argument("The requested type must derive from Component.");
         }
 
-        return nullptr;
+        auto component = static_pointer_cast<Component>(type.CreateInstance());
+        InsertComponent(component);
+        return component;
+    }
+
+    SharedPtr<Component> Actor::GetComponent(const Type& type)
+    {
+        if (!Component::StaticType()->IsAssignableFrom(type))
+        {
+            throw std::invalid_argument("The requested type must derive from Component.");
+        }
+        if (!CanAccessComponents() || !m_components)
+        {
+            return nullptr;
+        }
+        return m_components->Find([&type](const Component& component) noexcept
+        {
+            return type.IsAssignableFrom(*component.GetType());
+        });
+    }
+
+    SharedPtr<const Component> Actor::GetComponent(const Type& type) const
+    {
+        if (!Component::StaticType()->IsAssignableFrom(type))
+        {
+            throw std::invalid_argument("The requested type must derive from Component.");
+        }
+        if (!CanAccessComponents() || !m_components)
+        {
+            return nullptr;
+        }
+        return std::as_const(*m_components).Find([&type](const Component& component) noexcept
+        {
+            return type.IsAssignableFrom(*component.GetType());
+        });
+    }
+
+    SharedPtr<Component> Actor::FindComponentMatching(bool (*match)(Component&) noexcept) noexcept
+    {
+        return CanAccessComponents() && m_components ? m_components->Find(match) : SharedPtr<Component>();
     }
 
     SharedPtr<const Component> Actor::FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept
     {
-        if (CanAccessComponents() && m_components)
-        {
-            for (const auto& slot : m_components->Slots)
-            {
-                if (slot.Value && !slot.IsPendingRemove)
-                {
-                    if (match(*slot.Value))
-                    {
-                        return slot.Value;
-                    }
-                }
-            }
-        }
-
-        return nullptr;
+        return CanAccessComponents() && m_components ? std::as_const(*m_components).Find(match) : SharedPtr<const Component>();
     }
 
     bool Actor::RemoveComponent(const SharedPtr<Component>& component) noexcept

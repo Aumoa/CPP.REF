@@ -35,6 +35,7 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveMethod;
         public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
         public delegate* unmanaged[Cdecl]<nint, ObjectInfo*, nint*, int> GetInfo;
+        public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveType;
     }
 
     private static readonly object s_gate = new();
@@ -43,7 +44,12 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
     {
         ["libe::Object"] = static reference => new RootWrapper(reference),
     };
+    private static readonly Dictionary<global::System.Type, string> s_typeNames = new()
+    {
+        [typeof(Object)] = "libe::Object",
+    };
     private readonly Dictionary<nint, WeakReference<Object>> m_wrappers = new();
+    private readonly Dictionary<global::System.Type, nint> m_types = new();
 
     private sealed class RootWrapper(NativeObjectReference reference) : Object(reference)
     {
@@ -71,13 +77,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 6)
+            if (header[0] != sizeof(Api) || header[1] != 7)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -117,22 +123,68 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
                 throw new InvalidOperationException("The native object binding session could not stop.");
             }
             m_wrappers.Clear();
+            m_types.Clear();
             m_isActive = false;
             s_current = null;
         }
     }
 
+    internal static nint TypeAddress(global::System.Type managedType)
+    {
+        ArgumentNullException.ThrowIfNull(managedType);
+        lock (s_gate)
+        {
+            var runtime = s_current ?? throw new InvalidOperationException("The native object runtime is not initialized.");
+            runtime.RequireOwner();
+            if (runtime.m_types.TryGetValue(managedType, out var existing))
+            {
+                return existing;
+            }
+            if (!s_typeNames.TryGetValue(managedType, out var nativeName))
+            {
+                RuntimeHelpers.RunModuleConstructor(managedType.Module.ModuleHandle);
+                if (!s_typeNames.TryGetValue(managedType, out nativeName))
+                {
+                    throw new ArgumentException("The CLR type must have a declared native Object mapping.", nameof(managedType));
+                }
+            }
+            nint address = 0;
+            nint error = 0;
+            fixed (char* name = nativeName)
+            {
+                runtime.Check(runtime.m_api.ResolveType(name, (uint)nativeName.Length, &address, &error), error);
+            }
+            runtime.m_types.Add(managedType, address);
+            return address;
+        }
+    }
+
+    /// <summary>Registers an exact CLR/native type identity from a public Object mapping.</summary>
+    public static void RegisterType(global::System.Type managedType, string nativeType)
+    {
+        lock (s_gate)
+        {
+            if (s_typeNames.TryGetValue(managedType, out var existing) && existing != nativeType)
+            {
+                throw new TypeLoadException($"A different native type is already registered for {managedType}.");
+            }
+            s_typeNames[managedType] = nativeType;
+        }
+    }
+
     /// <summary>Registers a wrapper factory, including for publicly declared manual Object mappings.</summary>
     /// <remarks>The factory must consume the supplied reference in its base constructor exactly once.</remarks>
-    public static void RegisterType(string nativeType, Func<NativeObjectReference, Object> factory)
+    public static void RegisterType(global::System.Type managedType, string nativeType, Func<NativeObjectReference, Object> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
         lock (s_gate)
         {
-            if (!s_factories.TryAdd(nativeType, factory))
+            if (s_factories.ContainsKey(nativeType))
             {
                 throw new TypeLoadException($"A wrapper factory is already registered for {nativeType}.");
             }
+            RegisterType(managedType, nativeType);
+            s_factories.Add(nativeType, factory);
         }
     }
 

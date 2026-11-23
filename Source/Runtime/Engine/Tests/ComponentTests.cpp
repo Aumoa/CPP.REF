@@ -544,6 +544,40 @@ namespace
         });
     }
 
+    void CheckRuntimeTypes()
+    {
+        using namespace libe;
+        auto actor = MakeShared<Actor>();
+        const auto& cameraType = *CameraComponent::StaticType();
+        const auto& componentType = *Component::StaticType();
+        Require(componentType.IsAssignableFrom(cameraType) && !cameraType.IsAssignableFrom(componentType),
+            "Runtime assignability follows the reflected base chain.");
+        Require(!actor->GetComponent(cameraType), "A runtime query must not create a missing component.");
+        auto camera = actor->AddComponent(cameraType);
+        Require(dynamic_pointer_cast<CameraComponent>(camera) && camera->GetOwner() == actor.Get(),
+            "Runtime creation uses the reflected factory and attaches to its Actor.");
+        Require(actor->GetComponent(componentType) == camera && actor->GetComponent(cameraType) == camera,
+            "Runtime lookup supports exact and base types.");
+        auto readOnly = std::as_const(*actor).GetComponent(cameraType);
+        static_assert(std::is_same_v<decltype(readOnly), SharedPtr<const Component>>);
+        Require(readOnly == camera, "Const runtime lookup retains a const component view.");
+        auto next = actor->AddComponent(cameraType);
+        camera.Destroy();
+        Require(actor->GetComponent(cameraType) == next, "Runtime lookup skips destroyed entries.");
+        bool rejected = false;
+        try
+        {
+            (void)actor->AddComponent(*Actor::StaticType());
+        }
+        catch (const std::invalid_argument&)
+        {
+            rejected = true;
+        }
+        Require(rejected && actor->GetComponentCount() == 1, "Invalid runtime types cannot mutate component storage.");
+        actor->ClearComponents();
+        Require(!next && !readOnly && !actor->GetComponent(componentType), "Clear invalidates runtime-created components.");
+    }
+
     void CheckCameraComponent()
     {
         using namespace libe;
@@ -628,6 +662,7 @@ int main()
 #endif
 {
     static_assert(std::is_base_of_v<libe::Object, libe::Component>);
+    static_assert(!std::is_copy_constructible_v<libe::Type> && !std::is_move_constructible_v<libe::Type>);
     static_assert(!std::is_copy_constructible_v<libe::Component> && !std::is_move_constructible_v<libe::Component>);
     static_assert(std::is_same_v<decltype(std::declval<const libe::Actor&>().GetComponent<Tracked>()), libe::SharedPtr<const Tracked>>);
     static_assert(std::is_same_v<decltype(std::declval<libe::Actor&>().AddComponent<MultiComponent>(
@@ -641,6 +676,7 @@ int main()
         CheckOwnerDeletion();
         CheckCleanupAndIdentity();
         CheckCameraComponent();
+        CheckRuntimeTypes();
         std::cout << "Component and CameraComponent checks passed.\n";
         return 0;
     }
