@@ -100,6 +100,10 @@ Tick. Existing native-origin exception/reentrancy checks also pass. Both actual 
 Debug targets build; Windows Visual Studio and Linux VS Code editing projects were
 regenerated. These are CPU/build validations, not GUI or performance measurements.
 
+On 2026-11-27, the ObjectBinding fixture also passed Debug and Release on macOS arm64
+using Apple Clang and a test-only dynamic library. This covers the same generated object,
+callback, exception and lifetime fixture exercised on Windows and Linux.
+
 ## Scope and project model
 
 C++ owns the engine core and C# provides the scripting layer. `GenerateBindings` has been removed. Do not replace it with another per-module opt-in switch for automatic managed project eligibility.

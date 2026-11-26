@@ -826,15 +826,16 @@ public sealed class ObjectBindingTests
                 }
             }
             """);
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         fixture.WriteDefinitions();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
         var configuration = project.Configurations.Single(value => value.Name == name);
         Assert.Contains("test.Values", ManagedProjectModel.Create(project, configuration)
             .Single(pair => pair.Module.Id == "test.Base").References);
         var modules = configuration.Modules.Values.ToArray();
         var generated = await NativeCompilation.GenerateReflectionAsync(project, name, modules, CancellationToken.None);
-        var factoryPath = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, "x64",
+        var factoryPath = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, architecture,
             name.ToString(), "Native", "test.Entry", "ObjectFactories.gen.cpp");
         var factoryTime = File.GetLastWriteTimeUtc(factoryPath);
         await NativeCompilation.GenerateReflectionAsync(project, name, modules, CancellationToken.None);
@@ -855,12 +856,22 @@ public sealed class ObjectBindingTests
             };
             await command.RunAsync(token);
         });
-        var binary = Path.Combine(outputDirectory, platform == "Windows" ? "Bindings.dll" : "libBindings.so");
+        var binary = Path.Combine(outputDirectory, platform switch
+        {
+            "Windows" => "Bindings.dll",
+            "MacOS" => "libBindings.dylib",
+            _ => "libBindings.so",
+        });
         var link = installation.Link(fixture.Root, binary, compilation.Select(action => action.Output).ToArray(), [], [], [],
             TargetOutputKind.Executable, name);
         link = link with
         {
-            Arguments = [.. link.Arguments, platform == "Windows" ? "/DLL" : "-shared"],
+            Arguments = [.. link.Arguments, platform switch
+            {
+                "Windows" => "/DLL",
+                "MacOS" => "-dynamiclib",
+                _ => "-shared",
+            }],
         };
         await link.RunAsync(CancellationToken.None);
         var actions = await ManagedBuilder.PlanAsync(project, configuration, modules, CancellationToken.None);
@@ -889,7 +900,7 @@ public sealed class ObjectBindingTests
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Bindings.h"), "#pragma once\n");
         File.Delete(Path.Combine(entryDirectory, "Scripts", "Probe.cs"));
         File.Delete(Path.Combine(entryDirectory, "Scripts", "Derived.cs"));
-        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
         configuration = project.Configurations.Single(value => value.Name == name);
         generated = await NativeCompilation.GenerateReflectionAsync(project, name, configuration.Modules.Values.ToArray(), CancellationToken.None);
         Assert.False(File.Exists(factoryPath));
