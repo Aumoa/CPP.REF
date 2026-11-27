@@ -222,8 +222,8 @@ public static class CSharpGenerator
         return result.ToString();
     }
 
-    private static string Managed(string name) => "global::" + Escape(name.Replace("global::", ""));
-    private static string Adapter(ValueConversion conversion) => "LibeBindingValue_" + conversion.ContractId;
+    internal static string Managed(string name) => "global::" + Escape(name.Replace("global::", ""));
+    internal static string Adapter(ValueConversion conversion) => "LibeBindingValue_" + conversion.ContractId;
 
     private static void AppendMappedFunction(StringBuilder result, string indent, ManagedClassDefinition type, ReflectedFunction function, string methodName, string methodAccess)
     {
@@ -241,7 +241,9 @@ public static class CSharpGenerator
         var slots = function.Parameters.Sum(parameter => parameter.ObjectConversion is not null ? 2 : parameter.Conversion is { } conversion ? (conversion.BoundarySize + 3) / 4 : 1);
         var outputSlots = function.ReturnObject is not null ? 2 : function.ReturnConversion is { } output ? (output.BoundarySize + 3) / 4 : 1;
         var returnType = function.ReturnObject is { } objectReturn ? Managed(objectReturn.ManagedSpelling) : function.ReturnConversion is { } returns ? Managed(returns.ManagedType) : function.ReturnType;
-        result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ').Append(returnType).Append(' ').Append(Escape(methodName))
+        result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ')
+            .Append(type.ManagedOverrides.Contains(function.Name) ? (!NativeVirtualGenerator.CanOverride(function) || type.IsSealed ? "sealed override " : "override ") :
+                NativeVirtualGenerator.CanOverride(function) && !type.IsSealed ? "virtual " : "").Append(returnType).Append(' ').Append(Escape(methodName))
             .Append('(').Append(string.Join(", ", function.Parameters.Select(parameter =>
                 (parameter.ObjectConversion is { } objectType ? Managed(objectType.ManagedSpelling) :
                     parameter.Conversion is { } conversion ? Managed(conversion.ManagedType) : parameter.Type) + " " + Escape(parameter.Name))))

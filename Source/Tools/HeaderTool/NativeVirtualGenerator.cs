@@ -10,8 +10,8 @@ public static class NativeVirtualGenerator
 
     public static bool HasProxy(ManagedClassDefinition type) => !type.IsSealed && Slots(type).Any(slot => CanOverride(slot.Function));
     public static bool CanOverride(ReflectedFunction function) => function.IsVirtual && !function.IsFinal &&
-        !function.IsNoexcept && function.PropertyName is null && function.ReturnConversion is null &&
-        function.ReturnObject is null && function.Parameters.All(parameter => parameter.Conversion is null && parameter.ObjectConversion is null);
+        !function.IsNoexcept && function.PropertyName is null && function.ReturnObject is null &&
+        function.Parameters.All(parameter => parameter.ObjectConversion is null);
 
     public static string ProxyName(ManagedClassDefinition type) => "LibeProxy_" +
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(type.NativeName))).ToLowerInvariant();
@@ -41,24 +41,26 @@ public static class NativeVirtualGenerator
                 result.Append("                return ::").Append(type.NativeName).Append("::").Append(function.Name).Append('(')
                     .Append(string.Join(", ", function.Parameters.Select((_, index) => "arg" + index))).Append(");\n");
             }
-            result.Append("            }\n            const std::array<uint32_t, ").Append(function.Parameters.Length).Append("> arguments\n            {\n");
+            result.Append("            }\n            std::array<uint32_t, ").Append(function.Parameters.Sum(parameter => Words(parameter.Conversion))).Append("> arguments\n            {\n            };\n");
+            var offset = 0;
             for (var index = 0; index < function.Parameters.Length; index++)
             {
-                result.Append("                ").Append(function.Parameters[index].Type == "bool" ? $"arg{index} ? 1u : 0u" : $"std::bit_cast<uint32_t>(arg{index})").Append(",\n");
+                var parameter = function.Parameters[index];
+                result.Append("            ").Append(NativeWrite(parameter.Type, parameter.Conversion, $"arguments.data() + {offset}", $"arg{index}")).Append(";\n");
+                offset += Words(parameter.Conversion);
             }
-            result.Append("            };\n            std::array<uint32_t, ").Append(function.ReturnType == "void" ? 0 : 1)
+            result.Append("            std::array<uint32_t, ").Append(function.ReturnType == "void" ? 0 : Words(function.ReturnConversion))
                 .Append("> output\n            {\n            };\n            InvokeManaged(u\"").Append(function.GetBindingName(slot.DeclaringType))
                 .Append("\", arguments, output);\n");
             if (function.ReturnType != "void")
             {
-                result.Append("            return ").Append(function.ReturnType == "bool" ? "output[0] != 0" : $"std::bit_cast<{function.ReturnType}>(output[0])").Append(";\n");
+                result.Append("            return ").Append(NativeRead(function.ReturnType, function.ReturnConversion, "output.data()")).Append(";\n");
             }
             result.Append("        }\n");
         }
         result.Append("        virtual bool InvokeNativeBase(std::u16string_view method, [[maybe_unused]] const uint32_t* arguments, [[maybe_unused]] uint32_t* output) override\n        {\n");
         foreach (var slot in Slots(type).Where(slot => slot.Function.PropertyName is null &&
-            slot.Function.ReturnConversion is null && slot.Function.ReturnObject is null &&
-            slot.Function.Parameters.All(parameter => parameter.Conversion is null && parameter.ObjectConversion is null)))
+            slot.Function.ReturnObject is null && slot.Function.Parameters.All(parameter => parameter.ObjectConversion is null)))
         {
             var function = slot.Function;
             foreach (var binding in slot.BaseBindings.Append(new(type.NativeName, function.GetBindingName(slot.DeclaringType), function.IsPureVirtual)))
@@ -70,15 +72,20 @@ public static class NativeVirtualGenerator
                 }
                 else
                 {
+                    var offset = 0;
+                    var arguments = function.Parameters.Select(parameter =>
+                    {
+                        var value = NativeRead(parameter.Type, parameter.Conversion, $"arguments + {offset}");
+                        offset += Words(parameter.Conversion);
+                        return value;
+                    }).ToArray();
                     result.Append("                ").Append(function.ReturnType == "void" ? "" : "const auto value = ")
                         .Append("::").Append(binding.NativeType).Append("::").Append(function.Name).Append('(')
-                        .Append(string.Join(", ", function.Parameters.Select((parameter, index) => parameter.Type == "bool"
-                            ? $"arguments[{index}] != 0" : $"std::bit_cast<{parameter.Type}>(arguments[{index}])")))
+                        .Append(string.Join(", ", arguments))
                         .Append(");\n");
                     if (function.ReturnType != "void")
                     {
-                        result.Append("                output[0] = ")
-                            .Append(function.ReturnType == "bool" ? "value ? 1u : 0u" : "std::bit_cast<uint32_t>(value)").Append(";\n");
+                        result.Append("                ").Append(NativeWrite(function.ReturnType, function.ReturnConversion, "output", "value")).Append(";\n");
                     }
                     result.Append("                return true;\n");
                 }
@@ -98,16 +105,30 @@ public static class NativeVirtualGenerator
             .Append(indent).Append("    {\n");
         foreach (var function in type.Functions.Where(CanOverride))
         {
+            var offset = 0;
+            var arguments = function.Parameters.Select(parameter =>
+            {
+                var value = parameter.Conversion is { } conversion
+                    ? $"global::{CSharpGenerator.Adapter(conversion)}.FromBoundary(global::libe.BindingValue.Read<{CSharpGenerator.Managed(conversion.ManagedBoundaryType)}>(arguments.Slice({offset})))"
+                    : parameter.Type switch
+                    {
+                        "int" => $"unchecked((int)arguments[{offset}])",
+                        "float" => $"global::System.BitConverter.UInt32BitsToSingle(arguments[{offset}])",
+                        _ => $"arguments[{offset}] != 0",
+                    };
+                offset += Words(parameter.Conversion);
+                return value;
+            }).ToArray();
             result.Append(indent).Append("        if (method == \"").Append(function.GetBindingName(type.NativeName)).Append("\")\n")
                 .Append(indent).Append("        {\n").Append(indent).Append("            ")
                 .Append(function.ReturnType == "void" ? "" : "var value = ").Append('@').Append(function.Name).Append('(')
-                .Append(string.Join(", ", function.Parameters.Select((parameter, index) => parameter.Type switch
-                {
-                    "int" => $"unchecked((int)arguments[{index}])",
-                    "float" => $"global::System.BitConverter.UInt32BitsToSingle(arguments[{index}])",
-                    _ => $"arguments[{index}] != 0",
-                }))).Append(");\n");
-            if (function.ReturnType != "void")
+                .Append(string.Join(", ", arguments)).Append(");\n");
+            if (function.ReturnConversion is { } returns)
+            {
+                result.Append(indent).Append("            global::libe.BindingValue.Write(result, global::")
+                    .Append(CSharpGenerator.Adapter(returns)).Append(".ToBoundary(value));\n");
+            }
+            else if (function.ReturnType != "void")
             {
                 result.Append(indent).Append("            result[0] = ").Append(function.ReturnType switch
                 {
@@ -120,5 +141,21 @@ public static class NativeVirtualGenerator
         }
         result.Append(indent).Append("        return base.TryInvokeNativeVirtual(method, arguments, result);\n")
             .Append(indent).Append("    }\n");
+    }
+
+    private static int Words(ValueConversion? conversion) => conversion is null ? 1 : (conversion.BoundarySize + 3) / 4;
+
+    private static string NativeRead(string type, ValueConversion? conversion, string address)
+    {
+        var read = $"libe::ReadBindingValue<{conversion?.NativeBoundaryType ?? "uint32_t"}>({address})";
+        return conversion is not null ? $"{conversion.NativeFromBoundary}({read})" : type == "bool"
+            ? $"{read} != 0" : $"std::bit_cast<{type}>({read})";
+    }
+
+    private static string NativeWrite(string type, ValueConversion? conversion, string address, string value)
+    {
+        var encoded = conversion is not null ? $"{conversion.NativeToBoundary}({value})" : type == "bool"
+            ? $"{value} ? 1u : 0u" : $"std::bit_cast<uint32_t>({value})";
+        return $"libe::WriteBindingValue<{conversion?.NativeBoundaryType ?? "uint32_t"}>({address}, {encoded})";
     }
 }

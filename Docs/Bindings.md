@@ -6,11 +6,12 @@ Status: stage 1 implemented (managed project foundation, public mapping declarat
 
 ABI 8 adds generated native proxy construction and synchronous managed callbacks.
 An authored C# subclass of an automatically generated class can override its public
-`LIBEFUNCTION()` virtual methods with int/float/bool parameters and void/int/float/bool
-results. The native class must be non-final and expose at least one supported virtual
-method, directly or through reflected inheritance. Effective virtual slots are collected
+`LIBEFUNCTION()` virtual methods with int/float/bool and explicitly mapped value
+parameters/results (plus void results). Mapped inputs may be values or const references,
+according to their public mapping Forms. The native class must be non-final and expose
+at least one supported virtual method, directly or through reflected inheritance. Effective virtual slots are collected
 across modules; annotated native overrides become CLR overrides rather than new virtual
-slots. Accessor properties, mapped values, Object parameters/results, final methods and
+slots. Accessor properties, Object parameters/results, final methods and
 noexcept methods are not callback-enabled. They retain their ordinary native-call bindings.
 Annotate native overrides too when changing qualifiers such as final/noexcept or completing
 a reflected pure virtual method: the bounded parser does not inspect unmarked declarations.
@@ -26,6 +27,18 @@ accessibility still use compiler traits when constructing the generated proxy.
 Descriptors for earlier annotated overrides retain their own native ancestor body, so
 an explicit `base` call in an authored partial wrapper does not jump back to a derived
 native implementation. Pure ancestor descriptors retain the no-base-body error as well.
+
+Value callbacks reuse the ordinary function binding's public converters, wire sizes,
+layout checks and 32-bit slots. C++ encodes callback arguments with NativeToBoundary;
+C# decodes them with ManagedFromBoundary before invoking the override. C# encodes its
+result with ManagedToBoundary and C++ decodes it with NativeFromBoundary. These are
+explicit conversions, not native/managed layout reinterpretation. Mixed arguments use
+their wire word counts, and temporary buffers remain stack-based. Generated C# base
+calls use the same mapped native-base path; inherited native proxies include the mapping
+headers and size checks even when their own class declares no mapped methods. Converter
+exceptions follow the existing original-exception token protocol. The native call borrow
+continues through result conversion, including when an override destroys its receiver.
+No Object ABI version change is required.
 
 Scene.CreateActor(System.Type)/CreateActor<T>() and Actor.AddComponent(System.Type)/
 AddComponent<T>() also construct C# subclasses. Exact registered types keep using native
@@ -103,6 +116,13 @@ regenerated. These are CPU/build validations, not GUI or performance measurement
 On 2026-11-27, the ObjectBinding fixture also passed Debug and Release on macOS arm64
 using Apple Clang and a test-only dynamic library. This covers the same generated object,
 callback, exception and lifetime fixture exercised on Windows and Linux.
+
+The expanded value-callback fixture passed Debug and Release on Windows x64, WSL Linux
+x64 and macOS arm64 on 2026-11-27. It covers Vector3f, Quaternionf, Transformf, mixed
+primitive/mapped inputs, mapped void callbacks, cross-module native overrides and C#
+base calls, a user-defined 64-byte-aligned native value with a differently ordered 8-byte
+wire, failures in all four conversion directions, original managed exception identity,
+and receiver destruction before mapped result conversion.
 
 ## Scope and project model
 
@@ -203,7 +223,7 @@ public:
     bool SetEnabled(int index, float weight, bool enabled) noexcept;
 ```
 
-HeaderTool records the function name, marker line, const qualification, return type and ordered parameter types/names. It uses the existing token stream and class access/scope tracking, skipping unmarked methods, comments and bodies. Both declarations and inline definitions are accepted. Supported parameter types are the C++ built-ins `int`, `float` and `bool`, passed by value; return types are those three plus `void`. Explicitly mapped value types are also supported as values/returns and as const-reference inputs when Forms allows them. Parameter names are preserved (and escaped for C# keywords); unnamed native parameters receive collision-free `argN` names. Top-level const value parameters and `(void)` empty lists are accepted; `const`, plain `noexcept`, native virtual/override/final and pure virtual declarations are accepted. Native virtual dispatch is preserved; no managed virtual override/callback is synthesized. An explicitly typed member pointer selects the annotated const/non-const overload even when an unmarked overload exists.
+HeaderTool records the function name, marker line, const qualification, return type and ordered parameter types/names. It uses the existing token stream and class access/scope tracking, skipping unmarked methods, comments and bodies. Both declarations and inline definitions are accepted. Supported parameter types are the C++ built-ins `int`, `float` and `bool`, passed by value; return types are those three plus `void`. Explicitly mapped value types are also supported as values/returns and as const-reference inputs when Forms allows them. Parameter names are preserved (and escaped for C# keywords); unnamed native parameters receive collision-free `argN` names. Top-level const value parameters and `(void)` empty lists are accepted; `const`, plain `noexcept`, native virtual/override/final and pure virtual declarations are accepted. Native virtual dispatch is preserved; supported managed virtual callbacks are described above. An explicitly typed member pointer selects the annotated const/non-const overload even when an unmarked overload exists.
 
 Unmapped types/aliases, string ownership conversions, unsupported object ownership forms, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
 
@@ -237,7 +257,7 @@ Forms = BindingValueForms.Value | BindingValueForms.ReadOnlyReference | BindingV
 
 The rule also tracks the native/managed converter files through InputFiles. NativeHeader must expose the native wire type and converter declarations/definitions in the consuming module's include context; declare the corresponding native dependencies normally. Numeric wire values are explicit arrays of float components, independent of native SIMD size/alignment. Vector2f/3f/4f, Quaternionf, Matrix2x2f/3x2f/3x3f/4x4f and Transformf use this same mechanism. Quaternions use XYZW, matrices row-major rows, and transforms Position/Rotation/Scale. The C# numerical types already have the matching tested sequential representation, so their authored managed converters return identity copies. NumericsBinding.h remains in the independent Numerics module and introduces no CoreObject dependency.
 
-The Object helper retains the session gate, owner/session checks, SafeHandle retention and active native borrow through native conversion, invocation and result conversion. Native converter exceptions use the owned native-error-token path; managed converter failures remain ordinary managed exceptions. Self-destruction cannot free the receiver during return conversion. Function keys include the qualified signature and consumed mapping declaration contract IDs (including boundary types and size), rejecting incompatible declarations before reading buffers. Generated receivers/buffer lengths remain trusted; arbitrary handles or mismatched receiver keys are not dynamically type-checked. An author changing wire semantics without changing its size must keep both sides consistent, or version the boundary type/declaration. Type/Assembly method enumeration and managed overrides remain unimplemented.
+The Object helper retains the session gate, owner/session checks, SafeHandle retention and active native borrow through native conversion, invocation and result conversion. Native converter exceptions use the owned native-error-token path; managed converter failures remain ordinary managed exceptions. Self-destruction cannot free the receiver during return conversion. Function keys include the qualified signature and consumed mapping declaration contract IDs (including boundary types and size), rejecting incompatible declarations before reading buffers. Generated receivers/buffer lengths remain trusted; arbitrary handles or mismatched receiver keys are not dynamically type-checked. An author changing wire semantics without changing its size must keep both sides consistent, or version the boundary type/declaration. Type/Assembly method enumeration remains unimplemented; supported managed virtual overrides are described above.
 
 Engine exposes MoveWorld(const Vector3f&) and Actor.SetTransform(const Transformf&) as real mapped-input APIs, alongside the scalar TickEnabled properties. Editor startup exercises SetTransform. Windows/Linux Debug/Release CPU checks cover all authored numeric aliases, mixed primitive/mapped parameters, const-reference inputs, component bits, default/zero transforms, exceptions and self-destroying return values. An independent user Rules fixture maps a 64-byte-aligned native payload to a differently ordered 8-byte wire, verifies provider reference inference and all four converters, and tests managed/native input/output conversion failures. Generation tests diagnose absent/incomplete/type-only mappings, missing size/forms and resource cleanup declarations. Size equality checks supplement, rather than replace, round-trip field tests.
 

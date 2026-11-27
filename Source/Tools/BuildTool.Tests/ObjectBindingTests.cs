@@ -287,6 +287,64 @@ public sealed class ObjectBindingTests
                     }
 
                     LIBEFUNCTION()
+                    virtual libe::Vector3f ShiftVector(const libe::Vector3f& value, float scale, int count, bool enabled) const
+                    {
+                        return enabled ? value * scale + libe::Vector3f(static_cast<float>(count)) : value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Vector3f InvokeShiftVector(libe::Vector3f value, float scale, int count, bool enabled) const
+                    {
+                        return ShiftVector(value, scale, count, enabled);
+                    }
+
+                    LIBEFUNCTION()
+                    virtual game::Payload AdjustPayload(int mode, const game::Payload& value, float scale, bool enabled) const
+                    {
+                        return game::Payload
+                        {
+                            .Count = value.Count + mode,
+                            .Position = enabled ? value.Position * scale : value.Position,
+                        };
+                    }
+
+                    LIBEFUNCTION()
+                    int ProbePayload(int mode) const
+                    {
+                        const game::Payload value
+                        {
+                            .Count = mode == 1 ? 99 : mode == 2 ? 58 : 3,
+                            .Position = 6,
+                        };
+                        return AdjustPayload(mode, value, 2, true).Count;
+                    }
+
+                    LIBEFUNCTION()
+                    virtual libe::Transformf AdjustPose(libe::Transformf value, libe::Quaternionf rotation) const
+                    {
+                        value.Rotation = rotation;
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Transformf InvokePose(libe::Transformf value, libe::Quaternionf rotation) const
+                    {
+                        return AdjustPose(value, rotation);
+                    }
+
+                    LIBEFUNCTION()
+                    virtual void ObserveVector(libe::Vector3f value)
+                    {
+                        m_value = static_cast<int>(value[0]);
+                    }
+
+                    LIBEFUNCTION()
+                    void InvokeObserve(libe::Vector3f value)
+                    {
+                        ObserveVector(value);
+                    }
+
+                    LIBEFUNCTION()
                     float InvokeAdjust(float value)
                     {
                         return Adjust(value);
@@ -780,6 +838,19 @@ public sealed class ObjectBindingTests
                 };
 
                 LIBECLASS()
+                class Inherited : public Base
+                {
+                    LIBEGBODY()
+
+                public:
+                    LIBEFUNCTION()
+                    virtual libe::Vector3f ShiftVector(const libe::Vector3f& value, float scale, int count, bool enabled) const override
+                    {
+                        return Base::ShiftVector(value, scale, count, enabled) + libe::Vector3f(10);
+                    }
+                };
+
+                LIBECLASS()
                 class Throwing final : public Base
                 {
                     LIBEGBODY()
@@ -935,6 +1006,42 @@ public sealed class ObjectBindingTests
                 return !base.Toggle(value);
             }
 
+            public override Vector3f ShiftVector(Vector3f value, float scale, int count, bool enabled)
+            {
+                if (count == -789)
+                {
+                    Object.Destroy(this);
+                    return value;
+                }
+                return base.ShiftVector(value, scale, count, enabled) + new Vector3f(1, 2, 3);
+            }
+
+            public override Example.Payload AdjustPayload(int mode, Example.Payload value, float scale, bool enabled)
+            {
+                if (mode == 3)
+                {
+                    throw Failure;
+                }
+                if (mode == 4 || mode == 5)
+                {
+                    return new Example.Payload(0, mode == 4 ? int.MinValue : -777);
+                }
+                var result = base.AdjustPayload(mode, value, scale, enabled);
+                return new Example.Payload(result.Position + 1, result.Count + 7);
+            }
+
+            public override Transformf AdjustPose(Transformf value, Quaternionf rotation)
+            {
+                var result = base.AdjustPose(value, rotation);
+                result.Position += new Vector3f(1, 2, 3);
+                return result;
+            }
+
+            public override void ObserveVector(Vector3f value)
+            {
+                base.ObserveVector(value + new Vector3f(1, 0, 0));
+            }
+
             public override int Calculate(int value, float scale, bool negate)
             {
                 if (value == -123)
@@ -960,6 +1067,14 @@ public sealed class ObjectBindingTests
 
         public static unsafe class Probe
         {
+            private sealed class ScriptInherited : Inherited
+            {
+                public override Vector3f ShiftVector(Vector3f value, float scale, int count, bool enabled)
+                {
+                    return base.ShiftVector(value, scale, count, enabled) + new Vector3f(3, 2, 1);
+                }
+            }
+
             private sealed class ScriptDerived : ScriptBase
             {
                 public override int Calculate(int value, float scale, bool negate)
@@ -1458,6 +1573,39 @@ public sealed class ObjectBindingTests
                 {
                     using var owner = new Base();
                     var script = new ScriptBase();
+                    Require(script.InvokeShiftVector(new Vector3f(2, 3, 4), 2, -1, true) == new Vector3f(4, 7, 10),
+                        "Mapped const-reference inputs, mixed scalar offsets, results and qualified base calls must round trip through virtual callbacks.");
+                    using var inherited = new ScriptInherited();
+                    Require(inherited.InvokeShiftVector(new Vector3f(2, 3, 4), 2, -1, true) == new Vector3f(16, 17, 18),
+                        "Cross-module inherited mapped virtuals must include their converters and retain native base dispatch.");
+                    var pose = new Transformf(new Vector3f(2, 3, 4), Quaternionf.Identity(), new Vector3f(5, 6, 7));
+                    var callbackRotation = new Quaternionf(1, 2, 3, 4);
+                    Require(script.InvokePose(pose, callbackRotation) == new Transformf(new Vector3f(3, 5, 7), callbackRotation, pose.Scale),
+                        "Multiple by-value mappings and larger results must preserve all transform and quaternion components.");
+                    script.InvokeObserve(new Vector3f(41, 2, 3));
+                    Require(script.GetValue() == 42, "Mapped value callbacks with void results must support qualified native base calls.");
+                    Require(script.ProbePayload(0) == 10,
+                        "Public custom converters must work in both callback directions with a native layout different from its wire.");
+                    foreach (var mode in new[] { 1, 2, 3, 4, 5 })
+                    {
+                        try
+                        {
+                            script.ProbePayload(mode);
+                            throw new InvalidOperationException("A mapped virtual conversion failure was swallowed.");
+                        }
+                        catch (NativeException error) when (mode == 1 && error.Message.Contains("native output conversion failed") ||
+                            mode == 5 && error.Message.Contains("native input conversion failed"))
+                        {
+                        }
+                        catch (ArgumentException error) when (mode == 2 && error.Message.Contains("managed output conversion failed") ||
+                            mode == 3 && ReferenceEquals(error, script.Failure) ||
+                            mode == 4 && error.Message.Contains("managed input conversion failed"))
+                        {
+                        }
+                    }
+                    using var destroyedMapped = new ScriptBase();
+                    Require(destroyedMapped.InvokeShiftVector(new Vector3f(2, 3, 4), 1, -789, true) == new Vector3f(2, 3, 4) && !destroyedMapped.IsAlive,
+                        "The native call borrow must cover mapped result conversion after receiver destruction.");
                     script.InvokeVirtual();
                     Require(script.VoidCalls == 1 && script.InvokeAdjust(1.25f) == 3.0f && script.InvokeToggle(true) && !script.InvokeToggle(false),
                         "Void callbacks and float/bool arguments/results must use the same generated virtual bridge.");
