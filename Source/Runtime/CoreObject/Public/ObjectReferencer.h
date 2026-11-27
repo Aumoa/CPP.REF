@@ -1,11 +1,8 @@
 #pragma once
 
-#include "BuildConfig.h"
-
-
+#include "AssertionMacros.h"
 #include "Object.h"
 #include <cstddef>
-#include <exception>
 #include <thread>
 
 namespace libe
@@ -44,12 +41,7 @@ namespace libe
 
         void CheckThread() const noexcept
         {
-#if DO_CHECK
-            if (m_ownerThread != std::this_thread::get_id())
-            {
-                std::terminate();
-            }
-#endif
+            check(m_ownerThread == std::this_thread::get_id());
         }
 
         void AddStrong() noexcept;

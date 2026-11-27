@@ -1,6 +1,5 @@
 #include "SharedRef.h"
 #include "WeakPtr.h"
-#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <optional>
@@ -606,10 +605,6 @@ int main(int argc, char** argv)
 {
     if (argc > 1)
     {
-        std::set_terminate([]()
-        {
-            std::_Exit(91);
-        });
         int destroyed = 0;
         libe::SharedPtr<Value> object = libe::MakeShared<Value>(destroyed);
         libe::WeakPtr<Value> weak = object;
@@ -617,11 +612,6 @@ int main(int argc, char** argv)
         const std::string_view mode(argv[1]);
         std::thread worker([&]()
         {
-            // MSVC keeps terminate handlers per thread.
-            std::set_terminate([]()
-            {
-                std::_Exit(91);
-            });
             if (mode == "--foreign-release")
             {
                 object.Reset();

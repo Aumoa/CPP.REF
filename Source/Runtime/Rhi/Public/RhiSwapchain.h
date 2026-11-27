@@ -40,7 +40,9 @@ namespace libe
         void Initialize(RhiDevice& device);
         // RGB inputs/shader outputs are linear light; the Windows/Linux/macOS target encodes sRGB.
         // Alpha is linear coverage/opacity and is never sRGB transformed.
+        // BeginFrame requires an initialized swapchain, nonzero dimensions and no active frame.
         void BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor);
+        // Draw requires an active frame. This precondition is diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
         void Present();
         void CancelFrame() noexcept;

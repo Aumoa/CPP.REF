@@ -100,9 +100,10 @@ namespace libe
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
     {
-        if (![NSThread isMainThread] || !m_state)
+        check(m_state);
+        if (![NSThread isMainThread])
         {
-            throw std::logic_error("An initialized Metal swapchain on the main thread is required.");
+            throw std::logic_error("Metal presentation requires the main thread.");
         }
 
         auto& state = *m_state;

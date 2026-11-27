@@ -21,10 +21,12 @@ namespace libe
 
     void RhiSwapchain::Draw(const RhiDrawCommand& draw)
     {
-        if (!m_recording || !draw.Pipeline || !draw.Pipeline->m_state ||
+        check(m_recording);
+
+        if (!draw.Pipeline || !draw.Pipeline->m_state ||
             draw.Pipeline->m_deviceIdentity != m_deviceIdentity)
         {
-            throw std::logic_error("Draw requires an active frame and a compatible pipeline.");
+            throw std::logic_error("Draw requires an initialized pipeline from this device.");
         }
         if (draw.Pipeline->m_samplesTexture != static_cast<bool>(draw.Texture))
         {

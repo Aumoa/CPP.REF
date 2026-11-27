@@ -211,10 +211,7 @@ namespace libe
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
     {
-        if (!m_state)
-        {
-            throw std::logic_error("Swapchain is not initialized.");
-        }
+        check(m_state);
 
         if (width == 0 || height == 0)
         {

@@ -80,7 +80,10 @@ public sealed class NativeRuntimeTests(NativeRuntimeFixture fixture, ITestOutput
                     await process.WaitForExitAsync();
                     throw new TimeoutException($"Owner-thread contract probe timed out: {mode}");
                 }
-                Assert.True(process.ExitCode == 91, $"{mode}: {process.ExitCode}\n{await stdout}\n{await stderr}");
+                var diagnostics = await stderr;
+                Assert.True(process.ExitCode != 0 && diagnostics.Contains(
+                    "check failed: m_ownerThread == std::this_thread::get_id()", StringComparison.Ordinal),
+                    $"{mode}: {process.ExitCode}\n{await stdout}\n{diagnostics}");
             }
         }
 
