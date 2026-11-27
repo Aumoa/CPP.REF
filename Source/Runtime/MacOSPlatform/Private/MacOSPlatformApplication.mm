@@ -359,7 +359,11 @@ namespace
     }
     if (button != libe::MouseButton::Count)
     {
-        State->Push(libe::MouseButtonEvent{button, down});
+        const NSPoint point = [self convertPointToBacking:[self convertPoint:[event locationInWindow] fromView:nil]];
+        State->Push(libe::MouseButtonEvent
+        {
+            button, down, static_cast<int32_t>(point.x), static_cast<int32_t>(point.y),
+        });
     }
 }
 - (void)mouseDown:(NSEvent*)event

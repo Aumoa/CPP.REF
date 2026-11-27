@@ -115,6 +115,21 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
+    public override void DragSplitter(int x, int y, int deltaX)
+    {
+        void Post(uint message, int position, nuint buttons)
+        {
+            if (!PostMessageW(window, message, buttons, (y << 16) | (position & 0xffff)))
+            {
+                throw new InvalidOperationException("Posting splitter drag failed.");
+            }
+        }
+
+        Post(0x0201, x, 1);
+        Post(0x0200, x + deltaX, 1);
+        Post(0x0202, x + deltaX, 0);
+    }
+
     public override void Close()
     {
         if (!PostMessageW(window, 0x0010, 0, 0))

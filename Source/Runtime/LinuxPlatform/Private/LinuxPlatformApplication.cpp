@@ -453,7 +453,7 @@ namespace libe
                     {
                         m_state->Events.emplace_back(MouseButtonEvent
                         {
-                            button, down,
+                            button, down, event.xbutton.x, event.xbutton.y,
                         });
                     }
                 }

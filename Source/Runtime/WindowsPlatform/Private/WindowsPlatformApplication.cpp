@@ -266,7 +266,7 @@ namespace libe
 
                     state->Push(MouseButtonEvent
                     {
-                        button, down,
+                        button, down, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
                     });
                     if (!down && GetCapture() == window &&
                         std::none_of(state->MouseButtons.begin(), state->MouseButtons.end(), [](bool value)

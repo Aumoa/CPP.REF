@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TextBlock.h"
+#include "EngineOverlay.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
@@ -26,6 +27,8 @@ namespace libe
         bool Tick();
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
+        const std::shared_ptr<class FontFace>& GetUiFont() const noexcept;
+        void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
         using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;
         void SetInputHandler(InputHandler handler);
@@ -40,6 +43,7 @@ namespace libe
         SlateRhiRenderer m_slateRenderer;
         std::shared_ptr<class FontFace> m_uiFont;
         SharedPtr<TextBlock> m_fpsText;
+        std::unique_ptr<EngineOverlay> m_overlay;
         std::chrono::steady_clock::time_point m_fpsSampleStart;
         uint32_t m_presentedFrames = 0;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();

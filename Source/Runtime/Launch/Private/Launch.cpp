@@ -24,7 +24,13 @@ namespace libe
             auto& application = *static_cast<Application*>(context);
             try
             {
-                application.Instance.Initialize(GetApplicationWindowDesc());
+                const auto desc = GetApplicationDesc();
+                application.Instance.Initialize(desc.Window);
+                if (desc.Configure != nullptr)
+                {
+                    desc.Configure(application.Instance);
+                }
+
                 while (application.Instance.Tick())
                 {
                     if (application.Objects != nullptr)

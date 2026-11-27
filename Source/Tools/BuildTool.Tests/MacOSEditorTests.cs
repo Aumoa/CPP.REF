@@ -17,15 +17,21 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        fixture.Module("Entry", "PrivateDependencies = [\"libe.Launch\", \"libe.MacOSPlatform\"],", "Editor");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        fixture.Targets["Targets/Test.Target.json"]["entryModule"] = "libe.EditorEngine";
+        fixture.Targets["Targets/Test.Target.json"]["scriptEntryPoint"] = "libe.EditorStartup";
         var repository = FindRepository();
-        var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private");
-        File.Delete(Path.Combine(destination, "Entry.cpp"));
-        File.Copy(Path.Combine(repository, "Source", "Editor", "EditorEngine", "Private", "EditorApplication.cpp"),
-            Path.Combine(destination, "EditorApplication.cpp"));
+        var source = Path.Combine(repository, "Source", "Editor", "EditorEngine");
+        var destination = Path.Combine(fixture.Root, "Source", "Editor", "EditorEngine");
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var copy = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Engine", "Tests", "MacOSEditorSmoke.mm"),
-            Path.Combine(destination, "Main.mm"));
+            Path.Combine(destination, "Private", "Main.mm"));
         // Replace only the entry point to drive native window operations from the owning UI thread.
         // LaunchApplication and every Engine/renderer/backend source remain production inputs.
         var launchRule = Path.Combine(fixture.Root, "Source", "Runtime", "Launch", "Launch.Module.cs");
@@ -41,7 +47,8 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 4, timeout.Token);
         Assert.Equal(0, current.Compiled);
         Assert.Equal(0, current.Linked);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(),
+            "libe.EditorEngine", "libe.EditorEngine");
         var captures = Path.Combine(AppContext.BaseDirectory, "MacOSEditorCaptures", configuration.ToString());
         var result = await new NativeCommand(binary, [captures], Path.GetTempPath(), new Dictionary<string, string>
         {
@@ -49,12 +56,13 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         }).RunAsync(timeout.Token);
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
-        Assert.Equal(4, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(6, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+        var handles = new Dictionary<string, (int Left, int Right)>();
         foreach (var name in new[]
         {
-            "initial", "resized-small", "resized-large", "restored",
+            "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -62,8 +70,17 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             var height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
             Assert.Equal(8 + checked(width * height * 3), bytes.Length);
             var frame = new EditorSmokeTest.WindowCapture(width, height, bytes[8..]);
-            Assert.True(frame.HasExpectedFrame(), $"Editor scene/FPS pixels did not match in {name} ({width}x{height}).");
+            Assert.True(frame.HasExpectedFrame(), $"Editor layout, scene and FPS pixels did not match in {name} ({width}x{height}).");
+            Assert.True(frame.TryGetSplitters(out var splitters));
+            handles.Add(name, splitters);
         }
+
+        var restored = handles["restored"];
+        var leftDragged = handles["left-splitter-dragged"];
+        var rightDragged = handles["right-splitter-dragged"];
+        Assert.InRange(leftDragged.Left - restored.Left, 47, 49);
+        Assert.Equal(leftDragged.Left, rightDragged.Left);
+        Assert.InRange(leftDragged.Right - rightDragged.Right, 31, 33);
     }
 
     private static string FindRepository()

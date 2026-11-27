@@ -1,6 +1,7 @@
 #include "Launch.h"
 
 #import <Cocoa/Cocoa.h>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -10,11 +11,6 @@
 
 namespace
 {
-    double ToSrgb(double linear)
-    {
-        return linear <= 0.0031308 ? 12.92 * linear : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
-    }
-
     void Require(bool condition, const char* message)
     {
         if (!condition)
@@ -40,7 +36,24 @@ namespace
         return image;
     }
 
-    bool Validate(NSWindow* window, NSString* directory, NSString* name)
+    void DragSplitter(NSWindow* window, double x, double y, double delta)
+    {
+        NSView* view = window.contentView;
+        const auto mouseEvent = [&](NSEventType type, double backingX)
+        {
+            const NSPoint point = [view convertPoint:[view convertPointFromBacking:NSMakePoint(backingX, y)] toView:nil];
+            return [NSEvent mouseEventWithType:type location:point modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0.0 : 1.0];
+        };
+
+        // Drive the content view's real responders without changing the desktop pointer.
+        [view mouseDown:mouseEvent(NSEventTypeLeftMouseDown, x)];
+        [view mouseDragged:mouseEvent(NSEventTypeLeftMouseDragged, x + delta)];
+        [view mouseUp:mouseEvent(NSEventTypeLeftMouseUp, x + delta)];
+    }
+
+    bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles)
     {
         NSBitmapImageRep* image = Capture(window, directory, name);
         NSView* view = window.contentView;
@@ -48,37 +61,6 @@ namespace
         const double width = extent.width;
         const double height = extent.height;
         const double title = window.frame.size.height - view.bounds.size.height;
-        const auto sample = [&](double x, double y, double red, double green, double blue, double tolerance = 0.08)
-        {
-            const NSInteger px = static_cast<NSInteger>(x / width * view.bounds.size.width * image.pixelsWide / window.frame.size.width);
-            const NSInteger py = static_cast<NSInteger>((title + y / height * view.bounds.size.height) * image.pixelsHigh / window.frame.size.height);
-            NSColor* color = [image colorAtX:px y:py];
-            Require(color != nil, "Cannot sample editor screenshot.");
-            if (std::abs(color.redComponent - red) > tolerance || std::abs(color.greenComponent - green) > tolerance ||
-                std::abs(color.blueComponent - blue) > tolerance)
-            {
-                std::fprintf(stderr, "Editor pixel (%.1f,%.1f): %.3f %.3f %.3f expected %.3f %.3f %.3f\n",
-                    x, y, color.redComponent, color.greenComponent, color.blueComponent, red, green, blue);
-                throw std::runtime_error("Editor pixels do not match the reference frame.");
-            }
-        };
-
-        sample(width * 0.9, height * 0.2, 0, 0, 0);
-        sample(width * 0.1, height * 0.9, 0, 0, 0);
-
-        // Independent row-vector model/view/projection reference, also used by the other editor probes.
-        const double aspect = width / height;
-        for (int dominant = 0; dominant < 3; ++dominant)
-        {
-            const double red = dominant == 0 ? 0.8 : 0.1;
-            const double triangleGreen = dominant == 1 ? 0.8 : 0.1;
-            const double blue = dominant == 2 ? 0.8 : 0.1;
-            const double x = (0.5 - 0.05 / aspect) * red + (0.5 + 0.21 / aspect) * triangleGreen +
-                (0.5 - 0.31 / aspect) * blue;
-            const double y = 0.265 * red + 0.785 * triangleGreen + 0.785 * blue;
-            sample(width * x, height * y, ToSrgb(red), ToSrgb(triangleGreen), ToSrgb(blue));
-        }
-
         // Export unscaled sRGB client pixels for the same C# scene/FPS validator used on Windows/Linux.
         Require(!image.isPlanar && image.bitsPerSample == 8 &&
             (image.samplesPerPixel == 3 || image.samplesPerPixel == 4), "Unsupported screenshot bitmap layout.");
@@ -103,12 +85,29 @@ namespace
                 }
             }
         }
+        std::size_t count = 0;
+        for (uint32_t x = 0; x + 7 < size[0] && count < handles.size(); ++x)
+        {
+            const auto pixel = (static_cast<size_t>(size[1] - 8) * size[0] + x) * 3;
+            if (rgb[pixel] >= 108 && rgb[pixel] <= 128 &&
+                rgb[pixel + 1] >= 108 && rgb[pixel + 1] <= 128 &&
+                rgb[pixel + 2] >= 108 && rgb[pixel + 2] <= 128)
+            {
+                handles[count++] = x;
+                x += 7;
+            }
+        }
+        if (count < handles.size() || handles[1] < 29)
+        {
+            return false;
+        }
+
         // A cold Debug initialization can leave the initial FPS placeholder visible at the
         // first timer callback. Poll for numeric ink rather than treating that frame as final.
         uint32_t numericRows = 0;
-        for (uint32_t y = 0; y < 56; ++y)
+        for (uint32_t y = 36; y < 92; ++y)
         {
-            for (uint32_t x = size[0] - 29; x < size[0] - 16; ++x)
+            for (uint32_t x = handles[1] - 29; x < handles[1] - 16; ++x)
             {
                 const auto pixel = (static_cast<size_t>(y) * size[0] + x) * 3;
                 if (rgb[pixel] > 128 && rgb[pixel + 1] > 128 && rgb[pixel + 2] > 128)
@@ -152,6 +151,7 @@ int main(int argc, char** argv)
         // Drive the unmodified production LaunchApplication, Engine and editor configuration.
         // This native test entry replaces only main in its isolated BuildTool fixture.
         __block int stage = 0;
+        __block std::array<uint32_t, 2> handles;
         __block std::exception_ptr failure;
         [NSApplication sharedApplication];
         const auto validationStart = std::chrono::steady_clock::now();
@@ -166,7 +166,7 @@ int main(int argc, char** argv)
                 switch (stage)
                 {
                 case 0:
-                    if (!Validate(window, directory, @"initial.png"))
+                    if (!Validate(window, directory, @"initial.png", handles))
                     {
                         break;
                     }
@@ -175,7 +175,7 @@ int main(int argc, char** argv)
                     [window setContentSize:NSMakeSize(480, 300)];
                     break;
                 case 1:
-                    if (!Validate(window, directory, @"resized-small.png"))
+                    if (!Validate(window, directory, @"resized-small.png", handles))
                     {
                         break;
                     }
@@ -184,7 +184,7 @@ int main(int argc, char** argv)
                     [window setContentSize:NSMakeSize(800, 500)];
                     break;
                 case 2:
-                    if (!Validate(window, directory, @"resized-large.png"))
+                    if (!Validate(window, directory, @"resized-large.png", handles))
                     {
                         break;
                     }
@@ -199,7 +199,27 @@ int main(int argc, char** argv)
                     break;
                 case 4:
                     Require(!window.isMiniaturized, "Editor did not restore.");
-                    if (!Validate(window, directory, @"restored.png"))
+                    if (!Validate(window, directory, @"restored.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    DragSplitter(window, handles[0] + 4,
+                        [window.contentView convertSizeToBacking:window.contentView.bounds.size].height / 2, 48);
+                    break;
+                case 5:
+                    if (!Validate(window, directory, @"left-splitter-dragged.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    DragSplitter(window, handles[1] + 4,
+                        [window.contentView convertSizeToBacking:window.contentView.bounds.size].height / 2, -32);
+                    break;
+                case 6:
+                    if (!Validate(window, directory, @"right-splitter-dragged.png", handles))
                     {
                         break;
                     }
@@ -231,11 +251,11 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 5)
+        if (result != 0 || stage != 7)
         {
             return 1;
         }
-        std::puts("MACOS_EDITOR_PASS: production launch, scene triangle, black background, FPS, resize, suspend/restore, close, exit 0.");
+        std::puts("MACOS_EDITOR_PASS: production launch, layout, both splitter drags, scene triangle, FPS, resize, suspend/restore, close.");
         return 0;
     }
 }

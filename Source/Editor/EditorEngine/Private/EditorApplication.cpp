@@ -1,11 +1,17 @@
 #include "Launch.h"
+#include "EditorWorkspace.h"
 
 namespace libe
 {
-    WindowDesc GetApplicationWindowDesc()
+    ApplicationDesc GetApplicationDesc()
     {
-        WindowDesc desc;
-        desc.Title = "libeEngine Editor";
-        return desc;
+        return ApplicationDesc
+        {
+            .Window =
+            {
+                .Title = "libeEngine Editor",
+            },
+            .Configure = ConfigureEditorWorkspace,
+        };
     }
 }

@@ -165,6 +165,34 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
+    public override void DragSplitter(int x, int y, int deltaX)
+    {
+        void Send(int type, int mask, int position, uint button, uint state)
+        {
+            var message = new PointerEvent
+            {
+                Type = type,
+                Display = display,
+                Window = window,
+                Root = XDefaultRootWindow(display),
+                X = position,
+                Y = y,
+                State = state,
+                Detail = button,
+                SameScreen = 1,
+            };
+            if (XSendPointerEvent(display, window, false, mask, ref message) == 0)
+            {
+                throw new InvalidOperationException("Sending splitter drag failed.");
+            }
+        }
+
+        Send(4, 1 << 2, x, 1, 0);
+        Send(6, 1 << 6, x + deltaX, 0, 1 << 8);
+        Send(5, 1 << 3, x + deltaX, 1, 1 << 8);
+        XSync(display, false);
+    }
+
     public override void Close()
     {
         var message = new ClientMessage
@@ -209,6 +237,20 @@ internal sealed class LinuxWindowProbe : WindowProbe
         [FieldOffset(32)] public nuint Window;
         [FieldOffset(40)] public nuint Root;
         [FieldOffset(84)] public uint KeyCode;
+        [FieldOffset(88)] public int SameScreen;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 192)]
+    private struct PointerEvent
+    {
+        [FieldOffset(0)] public int Type;
+        [FieldOffset(24)] public nint Display;
+        [FieldOffset(32)] public nuint Window;
+        [FieldOffset(40)] public nuint Root;
+        [FieldOffset(64)] public int X;
+        [FieldOffset(68)] public int Y;
+        [FieldOffset(80)] public uint State;
+        [FieldOffset(84)] public uint Detail;
         [FieldOffset(88)] public int SameScreen;
     }
 
@@ -269,6 +311,8 @@ internal sealed class LinuxWindowProbe : WindowProbe
     private static extern int XSendEvent(nint display, nuint window, bool propagate, nint mask, ref ClientMessage message);
     [DllImport(X11, EntryPoint = "XSendEvent")]
     private static extern int XSendKeyEvent(nint display, nuint window, bool propagate, nint mask, ref KeyEvent message);
+    [DllImport(X11, EntryPoint = "XSendEvent")]
+    private static extern int XSendPointerEvent(nint display, nuint window, bool propagate, nint mask, ref PointerEvent message);
     [DllImport(X11)]
     private static extern byte XKeysymToKeycode(nint display, nuint keysym);
     [DllImport(X11)]

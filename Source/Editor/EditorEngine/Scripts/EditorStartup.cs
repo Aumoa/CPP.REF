@@ -4,21 +4,51 @@ public static class EditorStartup
 {
     public static void Start()
     {
-        using var actor = new Actor();
-        if (!actor.IsAlive)
-        {
-            throw new InvalidOperationException("The managed startup Actor has no live native instance.");
-        }
+        using var toolbar = CreateRegion(Region.Toolbar, 36);
+        using var scene = CreateRegion(Region.Scene);
+        using var viewport = CreateRegion(Region.Viewport);
+        using var details = CreateRegion(Region.Details);
 
-        actor.SetTransform(new Transformf(new Vector3f(1, 2, 3), Quaternionf.Identity(), new Vector3f(1)));
-        actor.TickEnabled = true;
-        if (!actor.TickEnabled)
-        {
-            throw new InvalidOperationException("The native Actor tick setting was not updated.");
-        }
-        actor.TickEnabled = false;
-        actor.ClearComponents();
+        using var viewportLayer = new Overlay();
+        viewportLayer.AddChild(viewport);
 
-        Console.WriteLine("Managed startup: created libe.Actor.");
+        using var viewportAndDetails = new Splitter
+        {
+            Ratio = 0.75f,
+        };
+        viewportAndDetails.SetMinimumSizes(220, 150);
+        viewportAndDetails.AddChild(viewportLayer);
+        viewportAndDetails.AddChild(details);
+
+        using var body = new Splitter
+        {
+            Ratio = 0.20f,
+        };
+        body.SetMinimumSizes(140, 378);
+        body.AddChild(scene);
+        body.AddChild(viewportAndDetails);
+
+        using var root = new VerticalBox();
+        root.AddChild(toolbar);
+        root.AddStretchChild(body, 1);
+
+        using var workspace = new EditorWorkspace();
+        workspace.Install(root, viewport);
+    }
+
+    private static EditorRegion CreateRegion(Region kind, float height = 0)
+    {
+        var region = new EditorRegion();
+        region.Configure((int)kind, height);
+        return region;
+    }
+
+    // Matches EditorRegion's native region kinds.
+    private enum Region
+    {
+        Toolbar,
+        Scene,
+        Viewport,
+        Details,
     }
 }

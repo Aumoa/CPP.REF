@@ -18,6 +18,12 @@ The host calls `Measure()` at the root to collect intrinsic sizes bottom-up, the
 
 C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the concrete panels, attach and detach children, set box spacing and stretch weights, and configure splitter orientation, ratio and minima. The native host runs layout. General paint traversal, pointer routing and capture, focus, styling and docking are separate work.
 
+### Editor workspace
+
+`EditorStartup.cs` builds a toolbar and a pair of nested Splitters. The native editor retains the tree and paints its regions and handles. The scene pane lists the Actors present at startup. The details pane displays the empty-selection state. The center rectangle sets the camera projection aspect and RHI viewport/scissor, with FPS anchored to its upper-right corner.
+
+Pressing a handle captures the drag for that Splitter, even while the pointer is outside the handle. Motion updates its pane sizes. Release commits the ratio, and Escape, focus loss or window resize cancels the drag. Actor selection, property editing and docking are future work.
+
 ## Rendering
 
 ColorBlock in Slate emits a fixed-size, top-left pixel rectangle with straight-alpha color. SlateCore defines the abstract SlateRenderer contract and prepares clipped draw data. SlateRhiRenderer owns the UI shaders and records two shader-generated triangles per prepared rectangle. SlateNullRenderer performs the same CPU preparation without a GPU target, retaining the most recently prepared draws for headless use. Engine composes the RHI renderer independently after SimpleRenderer and presents once. ImageWidget in Slate supplies a texture rectangle; SlateRhiRenderer samples it with nearest/clamp filtering. CPU preparation clips both geometry and UV bounds, preserving draw order with ColorBlock. GlyphWidget supplies shared cached outlines and em-space source bounds. SlateRhiRenderer evaluates curves directly on the GPU; SlateNullRenderer retains and clips the same CPU draw data without GPU work. Glyphs use no bitmap/SDF atlas; see [Font.md](Font.md). TextBlock in Slate accepts String and prepares multiple outline draws using font metrics, advances, legacy kerning and explicit line breaks; see [Font.md](Font.md#textblock-string-layout) for UTF-16 handling and layout limits. UI vertex/index buffers, batching, automatic wrapping and general clipping remain future work.

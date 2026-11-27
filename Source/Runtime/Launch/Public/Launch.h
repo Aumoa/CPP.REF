@@ -4,9 +4,16 @@
 
 namespace libe
 {
-    // Each executable product supplies exactly one implementation of this configuration hook.
-    // Launch calls the product through this contract without depending on its module.
-    WindowDesc GetApplicationWindowDesc();
+    class Engine;
+
+    struct ApplicationDesc
+    {
+        WindowDesc Window;
+        void (*Configure)(Engine&) = nullptr;
+    };
+
+    // The product supplies one linked configuration hook. Configure runs after Engine initialization.
+    ApplicationDesc GetApplicationDesc();
 
     // Native entry points call this common startup/engine-loop/exception boundary.
     int LaunchApplication() noexcept;

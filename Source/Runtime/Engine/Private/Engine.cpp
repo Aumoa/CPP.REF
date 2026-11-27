@@ -106,11 +106,29 @@ namespace libe
         const bool waitForEvents = m_waitForEvents;
         const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
+        if (!isOpen || !m_scene)
+        {
+            return false;
+        }
+
+        const auto surface = m_application.GetWindowSurface();
+        if (m_overlay)
+        {
+            m_overlay->Arrange(surface.Width, surface.Height);
+        }
+
         m_inputState.BeginFrame();
         m_inputState.Apply(events);
-        const InputCapture capture = m_inputHandler ? m_inputHandler(events, m_inputState) : InputCapture();
+        InputCapture capture = m_overlay ? m_overlay->HandleInput(events) : InputCapture();
+        if (m_inputHandler)
+        {
+            const auto applicationCapture = m_inputHandler(events, m_inputState);
+            capture.Keyboard |= applicationCapture.Keyboard;
+            capture.Mouse |= applicationCapture.Mouse;
+        }
+
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
-        if (!isOpen || !m_scene)
+        if (!m_scene)
         {
             return false;
         }
@@ -136,8 +154,6 @@ namespace libe
         }
 
         m_waitForEvents = false;
-        const auto surface = m_application.GetWindowSurface();
-
         if (surface.Width == 0 || surface.Height == 0)
         {
             m_waitForEvents = true;
@@ -152,15 +168,16 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.BeginFrame(surface.Width, surface.Height, color);
 
+        const RhiViewport fullViewport
+        {
+            .Width = surface.Width,
+            .Height = surface.Height,
+        };
+        const auto viewport = m_overlay ? m_overlay->GetSceneViewport() : fullViewport;
         const SharedPtr<const Actor> triangle = m_triangleActor.Lock();
         const SharedPtr<const CameraComponent> camera = m_cameraComponent.Lock();
-        if (triangle && camera)
+        if (triangle && camera && !viewport.IsEmpty())
         {
-            const RhiViewport viewport
-            {
-                .Width = surface.Width,
-                .Height = surface.Height,
-            };
             const auto view = camera->CreateRenderView(viewport);
             const RenderTriangle scene
             {
@@ -172,10 +189,19 @@ namespace libe
         }
 
         constexpr int32_t kMargin = 16;
-        const auto textWidth = static_cast<int32_t>(std::ceil(m_fpsText->GetSize()[0]));
-        const auto textX = std::max(0, static_cast<int32_t>(surface.Width) - kMargin - textWidth);
-        const auto rectangles = m_fpsText->Paint(textX, kMargin);
-        m_slateRenderer.Record(&target, surface.Width, surface.Height, rectangles);
+        const auto textSize = m_fpsText->GetSize();
+        const auto textWidth = static_cast<int32_t>(std::ceil(textSize[0]));
+        if (viewport.Width >= textWidth + 2u * kMargin && viewport.Height >= textSize[1] + 2 * kMargin)
+        {
+            const auto textX = static_cast<int32_t>(viewport.X + viewport.Width) - kMargin - textWidth;
+            const auto textY = static_cast<int32_t>(viewport.Y) + kMargin;
+            m_slateRenderer.Record(&target, surface.Width, surface.Height, m_fpsText->Paint(textX, textY));
+        }
+        if (m_overlay)
+        {
+            m_slateRenderer.Record(&target, surface.Width, surface.Height, m_overlay->Paint());
+        }
+
         target.Present();
 
         const auto presentedAt = std::chrono::steady_clock::now();
@@ -202,6 +228,16 @@ namespace libe
         return m_scene;
     }
 
+    const std::shared_ptr<FontFace>& Engine::GetUiFont() const noexcept
+    {
+        return m_uiFont;
+    }
+
+    void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
+    {
+        m_overlay = std::move(overlay);
+    }
+
     void Engine::SetInputHandler(InputHandler handler)
     {
         m_inputHandler = std::move(handler);
@@ -219,6 +255,7 @@ namespace libe
 
     void Engine::Shutdown() noexcept
     {
+        m_overlay.reset();
         m_scene.Destroy();
         m_scene.Reset();
         m_triangleActor.Reset();

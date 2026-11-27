@@ -65,7 +65,7 @@ internal static class Program
 
             var captures = args.Length == 2 ? Path.GetFullPath(args[1])
                 : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
-            async Task CaptureFrame(string name)
+            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null)
             {
                 timeout.Restart();
                 while (true)
@@ -76,23 +76,32 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasExpectedFrame())
+                    if (capture.HasExpectedFrame() && (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
-                        return;
+                        return capture;
                     }
 
                     if (timeout.Elapsed > TimeSpan.FromSeconds(10))
                     {
                         capture.Save(Path.Combine(captures, name + "-failed.png"));
-                        throw new TimeoutException($"Expected transformed triangle, black background and FPS output was not visible during {name}.");
+                        throw new TimeoutException($"Expected editor layout, viewport pixels or splitter position was not visible during {name}.");
                     }
 
                     await Task.Delay(100);
                 }
             }
 
-            await CaptureFrame("initial");
+            var initialFrame = await CaptureFrame("initial");
+            initialFrame.TryGetSplitters(out var initial);
+            probe.DragSplitter(initial.Left + 4, initialFrame.Height / 2, 64);
+            var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
+                frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
+            leftFrame.TryGetSplitters(out var leftDragged);
+            probe.DragSplitter(leftDragged.Right + 4, leftFrame.Height / 2, -52);
+            await CaptureFrame("right-splitter-dragged", frame =>
+                frame.TryGetSplitters(out var handles) && handles.Left == leftDragged.Left &&
+                Math.Abs(handles.Right - leftDragged.Right + 52) <= 1);
             foreach (var size in new[]
             {
                 (960, 600), (640, 480), (1100, 700)
@@ -186,7 +195,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} triangle, black background and FPS pixels, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} editor layout, both splitter drags, viewport triangle and FPS, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -215,6 +224,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
     public abstract void SetMovementKey(bool down);
+    public abstract void DragSplitter(int x, int y, int deltaX);
     public abstract void Close();
     public virtual void Dispose()
     {
