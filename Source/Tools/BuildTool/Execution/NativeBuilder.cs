@@ -299,7 +299,9 @@ internal static class NativeBuilder
             {
                 return new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException exception) when ((exception.HResult & 0xffff) is 32 or 33 or 11)
+            // Windows reports sharing/lock violations. EWOULDBLOCK is 11 on Linux and 35 on macOS.
+            catch (IOException exception) when ((exception.HResult & 0xffff) is 32 or 33 or 11 ||
+                (OperatingSystem.IsMacOS() && (exception.HResult & 0xffff) == 35))
             {
                 if (!reported)
                 {
