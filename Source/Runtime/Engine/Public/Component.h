@@ -18,6 +18,7 @@ namespace libe
         virtual ~Component() noexcept override;
 
         // Tick is disabled by default and receives elapsed seconds.
+        LIBEFUNCTION()
         virtual void Tick(float deltaTime);
         LIBEFUNCTION(Property)
         bool IsTickEnabled() const noexcept;

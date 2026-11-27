@@ -2,6 +2,104 @@
 
 Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; C# class identities and explicit manual type mappings are implemented. Generated parameterless Object construction, wrapper retention, deferred finalizer releases and native constructor errors are implemented through an explicitly initialized ABI session. Minimal desktop runtime hosting and public instance method bindings with int/float/bool, explicitly mapped values and Object shared references are implemented; richer callable signatures remain planned. Native lifetime contracts remain authoritative; targets declaring scriptEntryPoint initialize .NET and run their C# startup through Launch. See Docs/BuildTool.md for available APIs and paths.
 
+## Native virtual calls to managed overrides
+
+ABI 8 adds generated native proxy construction and synchronous managed callbacks.
+An authored C# subclass of an automatically generated class can override its public
+`LIBEFUNCTION()` virtual methods with int/float/bool parameters and void/int/float/bool
+results. The native class must be non-final and expose at least one supported virtual
+method, directly or through reflected inheritance. Effective virtual slots are collected
+across modules; annotated native overrides become CLR overrides rather than new virtual
+slots. Accessor properties, mapped values, Object parameters/results, final methods and
+noexcept methods are not callback-enabled. They retain their ordinary native-call bindings.
+Annotate native overrides too when changing qualifiers such as final/noexcept or completing
+a reflected pure virtual method: the bounded parser does not inspect unmarked declarations.
+Inherited reflected virtual overload families are diagnosed rather than generating ambiguous base calls.
+
+Generated C++ subclasses override the supported methods and forward through a versioned
+callback table. Normal native objects retain normal C++ dispatch. The generated C#
+dispatcher invokes the CLR virtual member, including further C# inheritance. Calling
+the generated method with C# `base` selects the effective qualified native implementation and
+does not recursively redispatch into C#. A pure virtual method has no native base body;
+attempting that base call produces a native error. Native abstractness and constructor
+accessibility still use compiler traits when constructing the generated proxy.
+Descriptors for earlier annotated overrides retain their own native ancestor body, so
+an explicit `base` call in an authored partial wrapper does not jump back to a derived
+native implementation. Pure ancestor descriptors retain the no-base-body error as well.
+
+Scene.CreateActor(System.Type)/CreateActor<T>() and Actor.AddComponent(System.Type)/
+AddComponent<T>() also construct C# subclasses. Exact registered types keep using native
+runtime-Type construction. A C# subtype uses a public parameterless CLR constructor and
+is attached only after it returns, through Scene.AddActor or Actor.AttachComponent.
+Failed attachment disposes/destroys the new script object; constructors run detached.
+These attachment APIs reject an object that already has an owner. Native APIs retain
+their existing CreateActor/AddComponent/GetComponent overloads; CreateNativeActor,
+AddNativeComponent and GetNativeComponent provide the generated native-only paths.
+
+NativeObjectRuntime.GetMappedType returns the closest declared native base; it does not
+create synthetic native Type metadata for a CLR subtype. TypeBinding still requires exact
+registered types. NativeObjectRuntime.CreateInstance runs the public CLR constructor and
+rethrows its original exception. Script-aware GetComponent(Type)/GetComponent<T>() queries
+native-base candidates in slot order and checks CLR assignability. FindNextComponent uses
+the previous component's slot to continue, avoiding a rescan from the first slot. Ordinary
+native-type queries retain their single native lookup. Native identity remains the mapped
+native type, while the live wrapper preserves the actual CLR subclass and override state.
+
+Actor.Tick and Component.Tick are callback-enabled; TickEnabled remains false by default.
+Scene.Tick supplies deltaTime in seconds and preserves its existing snapshot, invalidation
+and exception-unwinding rules. For example, authored Script code can use:
+
+```csharp
+public sealed class MovingActor : libe.Actor
+{
+    public override void Tick(float deltaTime)
+    {
+        base.Tick(deltaTime);
+        // Update game state using elapsed seconds.
+    }
+}
+```
+
+```csharp
+// During script setup, with a live Scene:
+var actor = scene.CreateActor<MovingActor>();
+actor.TickEnabled = true;
+```
+
+Each peer has a weak reference to its CLR receiver. An owner-thread reference-count
+observer roots that receiver while native strong references exceed the wrapper's one
+lease, and drops the root on invalidation or when that lease is the only strong owner.
+The callback context itself does not permanently root the receiver. Thus detached
+objects remain finalizable and native-owned objects retain their C# state and overrides.
+Foreign/finalizer releases keep using the existing owner-thread collection queue.
+Explicit Dispose on a C# subclass also destroys its native instance, even when native
+owners remain; ordinary registered wrappers still only release their own lease.
+The finalizer never calls thread-affine Destroy. Shutdown detaches all peer contexts
+before releasing session leases; surviving native proxies use their native fallback.
+As with all reference counting, arbitrary cycles among user-owned objects are not
+collected automatically. Native WeakPtr promotion after the CLR receiver has already
+been collected cannot restore that receiver; a callback then reports a disposed receiver.
+
+Every reverse ABI entry catches exceptions. Managed failures retain ExceptionDispatchInfo
+in per-failure owned GCHandle tokens carried by native ManagedException. Returning to
+C# rethrows the original managed exception instance; returning a current-session
+NativeException through a callback rethrows its original std::exception_ptr in C++.
+Nested calls have independent tokens. No CLR or C++ exception unwinds across the ABI.
+Retained native exceptions and callback tokens must be released before unloading their
+managed code. Async callbacks and callbacks on foreign threads remain unsupported.
+
+Validation completed on 2026-11-26: Windows passed 56 selected lifetime, managed model, hosting,
+binding and inheritance-diagnostic checks, plus HeaderTool's 53 tests. Windows and WSL
+Linux passed the shared-runtime and generated-object fixtures in Debug and Release;
+Linux also passed both new inheritance diagnostics. Coverage includes inherited and
+multi-level CLR overrides, effective native base bodies (including an unmarked ordinary
+native override), no-override fallback, script Actor/Component construction and subtype
+queries, Tick enablement/deltaTime, original constructor/callback exception identity,
+native-owner rooting, detached finalization, explicit Dispose and destruction during a
+Tick. Existing native-origin exception/reentrancy checks also pass. Both actual EditorEngine
+Debug targets build; Windows Visual Studio and Linux VS Code editing projects were
+regenerated. These are CPU/build validations, not GUI or performance measurements.
+
 ## Scope and project model
 
 C++ owns the engine core and C# provides the scripting layer. `GenerateBindings` has been removed. Do not replace it with another per-module opt-in switch for automatic managed project eligibility.
@@ -80,15 +178,15 @@ The exported function returns a versioned, sized C-compatible function table. Th
 
 After initialization, `new Actor()` creates one native Actor through the generated factory. Derived constructors forward the most-derived native type name without constructing native base objects separately. Factories use native compiler traits to reject abstract types, inaccessible constructors and classes requiring arguments with a native error; the parser does not infer C++ abstractness or constructor signatures. Constructor arguments, fields, native runtime property metadata, richer method signatures, managed callbacks, reflection lookup of existing native instances and resource-owning conversions remain future work. A constructor without an initialized session fails explicitly.
 
-Each wrapper privately owns a SafeHandle lease containing one native SharedPtr. `Dispose()` releases that wrapper's strong reference; it does not force native destruction if another native owner remains. `Object.Destroy(value)` invalidates the native object through its existing control block, independent of remaining references. Repeated Destroy/Dispose are harmless; IsAlive reports false after invalidation, disposal or session shutdown. A session never strongly roots its CLR wrappers, and this API does not expose raw Object pointers or permit adoption into a second reference group.
+Each wrapper privately owns a SafeHandle lease containing one native SharedPtr. `Dispose()` releases that wrapper's strong reference; it does not force native destruction if another native owner remains. `Object.Destroy(value)` invalidates the native object through its existing control block, independent of remaining references. Repeated Destroy/Dispose are harmless; IsAlive reports false after invalidation, disposal or session shutdown. Ordinary registered wrappers use weak session identity. Managed virtual peers additionally root their receiver while external native owners remain, as described above. The API does not expose raw Object pointers or permit adoption into a second reference group.
 
-Object follows the extensible IDisposable pattern: public Dispose() calls protected virtual Dispose(bool disposing), then GC.SuppressFinalize(this) after successful cleanup; the Object finalizer calls Dispose(false) for wrappers abandoned without Dispose. The base implementation disposes its SafeHandle on both paths. SafeHandle already provided GC fallback and still guarantees one native release; adding the Object finalizer supplies the derived-wrapper cleanup hook without creating another native owner. Derived overrides must be idempotent, call base.Dispose(disposing), release managed resources only on the true path, and keep the false path nonthrowing and safe for partially constructed instances. Finalizer cleanup queues native release rather than accessing or destroying Object on the finalizer thread. Ordinary repeated Dispose may call an override again, so derived resources need their own idempotence just as the base SafeHandle has. Native invocation, IsAlive and Destroy keep the managed wrapper alive through their completion with GC.KeepAlive, including exceptional exits; SafeHandle retention alone does not keep its containing finalizable Object reachable. Dispose releases ownership; it does not imply Object.Destroy.
+Object follows the extensible IDisposable pattern: public Dispose() calls protected virtual Dispose(bool disposing), then GC.SuppressFinalize(this) after successful cleanup; the Object finalizer calls Dispose(false) for wrappers abandoned without Dispose. The base implementation disposes its SafeHandle on both paths. SafeHandle already provided GC fallback and still guarantees one native release; adding the Object finalizer supplies the derived-wrapper cleanup hook without creating another native owner. Derived overrides must be idempotent, call base.Dispose(disposing), release managed resources only on the true path, and keep the false path nonthrowing and safe for partially constructed instances. Finalizer cleanup queues native release rather than accessing or destroying Object on the finalizer thread. Ordinary repeated Dispose may call an override again, so derived resources need their own idempotence just as the base SafeHandle has. Native invocation, IsAlive and Destroy keep the managed wrapper alive through their completion with GC.KeepAlive, including exceptional exits; SafeHandle retention alone does not keep its containing finalizable Object reachable. Dispose releases ownership for ordinary registered wrappers. For authored C# subclasses with managed virtual peers, explicit Dispose also calls Object.Destroy; finalization only queues release.
 
 The low-level ABI trusts valid output pointers and live object/error leases supplied by the binding implementation; it does not validate arbitrary or stale handles with registry lookups. SafeHandle owns each lease and releases it exactly once, including repeated Dispose calls. The registry tracks outstanding leases for session shutdown only. Null wrappers and managed-only Object subclasses have no native lease, so Destroy returns false for them.
 
 SafeHandle release from any thread queues a preallocated intrusive node atomically; it performs no allocation, Object access or reference-count change on the finalizer thread. `NativeObjectRuntime.Collect()` drains releases on the owner thread. Owner-thread explicit disposal also collects pending releases. The host must pump Collect while a session is active. Disposal on the owner thread drains pending releases and releases all remaining wrapper/error leases before marking the session inactive; surviving wrappers cannot call stale native pointers or revive in a later session. Native owners may still retain their own references.
 
-Every construction/query/destruction ABI stub catches native failures and returns status plus an owned error lease. A NativeException copies the UTF-8 `what()` message (or a fallback) and retains the original `std::exception_ptr` through a SafeHandle token, collected on the native owner thread or at shutdown. Allocation failure during error capture returns a token-free failure and cannot unwind across the ABI. Nested managed/native callbacks and original-exception round trips are still future work; retaining the original native exception here does not claim those paths exist.
+Every construction/query/destruction ABI stub catches native failures and returns status plus an owned error lease. A NativeException copies the UTF-8 `what()` message (or a fallback) and retains the original `std::exception_ptr` through a SafeHandle token, collected on the native owner thread or at shutdown. Allocation failure during error capture returns a token-free failure and cannot unwind across the ABI. Nested managed/native callbacks and original-exception round trips use the ABI 8 peer protocol described above; constructor errors retain the same owned native token path.
 
 
 ## Minimal instance method bindings
@@ -375,5 +473,5 @@ module initialization is ensured on a cache miss if the CLR type is not yet regi
 No attribute scan or generic static cache is used. Shutdown discards addresses; registrations
 survive so the same CLR Type resolves again in a new session. Conversion without an active
 owner-thread session is rejected. The mapping enables read-only inputs only; the paired
-FromBoundary converter rejects unsupported native-to-managed use. Native ABI 7 is unchanged.
+FromBoundary converter rejects unsupported native-to-managed use. Runtime type arguments use the current versioned Object ABI.
 There is no expansion of arbitrary C++ template bindings.

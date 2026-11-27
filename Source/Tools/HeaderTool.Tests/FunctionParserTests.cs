@@ -41,12 +41,38 @@ public sealed class FunctionParserTests
                 Assert.Equal("Execute", method.Name);
                 Assert.Equal(11, method.Line);
                 Assert.True(method.IsConst);
+                Assert.True(method.IsVirtual);
+                Assert.True(method.IsNoexcept);
+                Assert.True(method.IsPureVirtual);
             },
             method =>
             {
                 Assert.Equal("Inline", method.Name);
                 Assert.False(method.IsConst);
+                Assert.False(method.IsVirtual);
             });
+    }
+
+    [Fact]
+    public void PreservesOverrideAndFinalQualifiers()
+    {
+        var type = Assert.Single(MetadataGenerator.ParseHeader("""
+            LIBECLASS()
+            class Sample
+            {
+                LIBEGBODY()
+            public:
+                LIBEFUNCTION() void First() override;
+                LIBEFUNCTION() virtual int Second() const noexcept final;
+            };
+            """, "Sample.h"));
+        Assert.True(type.Functions[0].IsVirtual);
+        Assert.True(type.Functions[0].IsOverride);
+        Assert.False(type.Functions[0].IsFinal);
+        Assert.True(type.Functions[1].IsVirtual);
+        Assert.True(type.Functions[1].IsFinal);
+        Assert.True(type.Functions[1].IsNoexcept);
+        Assert.False(type.Functions[1].IsPureVirtual);
     }
 
     [Fact]

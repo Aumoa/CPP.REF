@@ -198,6 +198,11 @@ namespace libe
 
     SharedRef<Component> Actor::AddComponent(const Type& type)
     {
+        return AddNativeComponent(type);
+    }
+
+    SharedRef<Component> Actor::AddNativeComponent(const Type& type)
+    {
         const ComponentScope scope(*this);
         if (!scope.IsActive())
         {
@@ -215,6 +220,11 @@ namespace libe
 
     SharedPtr<Component> Actor::GetComponent(const Type& type)
     {
+        return GetNativeComponent(type);
+    }
+
+    SharedPtr<Component> Actor::GetNativeComponent(const Type& type)
+    {
         if (!Component::StaticType()->IsAssignableFrom(type))
         {
             throw std::invalid_argument("The requested type must derive from Component.");
@@ -227,6 +237,55 @@ namespace libe
         {
             return type.IsAssignableFrom(*component.GetType());
         });
+    }
+
+    void Actor::AttachComponent(const SharedRef<Component>& component)
+    {
+        const ComponentScope scope(*this);
+        if (!scope.IsActive())
+        {
+            throw std::logic_error("Cannot attach components to an unavailable or cleaning Actor.");
+        }
+        if (component->m_owner != nullptr)
+        {
+            throw std::invalid_argument("The Component already belongs to an Actor.");
+        }
+
+        InsertComponent(component);
+    }
+
+    SharedPtr<Component> Actor::FindNextComponent(const Type& type, const SharedPtr<Component>& previous)
+    {
+        if (!Component::StaticType()->IsAssignableFrom(type))
+        {
+            throw std::invalid_argument("The requested type must derive from Component.");
+        }
+        if (!CanAccessComponents() || !m_components)
+        {
+            return nullptr;
+        }
+
+        std::size_t start = 0;
+        if (previous)
+        {
+            if (previous->m_owner != this)
+            {
+                throw std::invalid_argument("The previous Component must belong to this Actor.");
+            }
+            start = static_cast<std::size_t>(previous->m_ownerIndex) + 1;
+        }
+
+        for (auto index = start; index < m_components->Slots.size(); ++index)
+        {
+            const auto& slot = m_components->Slots[index];
+            if (const auto* value = slot.Value.Get(); value != nullptr && !slot.IsPendingRemove &&
+                type.IsAssignableFrom(*value->GetType()))
+            {
+                return slot.Value;
+            }
+        }
+
+        return nullptr;
     }
 
     SharedPtr<const Component> Actor::GetComponent(const Type& type) const

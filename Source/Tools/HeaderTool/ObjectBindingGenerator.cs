@@ -42,6 +42,10 @@ public static class ObjectBindingGenerator
             result.Append("#include \"").Append(path).Append("\"\n");
         }
         result.Append("\nnamespace libe::bindings::generated\n{\n");
+        foreach (var type in types)
+        {
+            result.Append(NativeVirtualGenerator.GenerateNative(type));
+        }
         foreach (var type in types.Where(type => type.Functions.Any(function => function.PropertyName is not null)))
         {
             result.Append("    struct ").Append(PropertyModel.AccessType(type.NativeName)).Append("\n    {\n");
@@ -63,7 +67,12 @@ public static class ObjectBindingGenerator
             result.Append("            NativeObjectFactory\n            {\n                u\"").Append(type.NativeName)
                 .Append("\", &CreateBindingObject<::").Append(type.NativeName).Append(">, u\"")
                 .Append(type.ManagedName).Append(", ").Append(type.ManagedAssembly).Append("\", &::")
-                .Append(type.NativeName).Append("::StaticType,\n            },\n");
+                .Append(type.NativeName).Append("::StaticType,");
+            if (NativeVirtualGenerator.HasProxy(type))
+            {
+                result.Append(" &CreateBindingObject<").Append(NativeVirtualGenerator.ProxyName(type)).Append('>');
+            }
+            result.Append("\n            },\n");
         }
         result.Append("        };\n        return factories;\n    }\n\n    std::span<const NativeObjectMethod> ")
             .Append(functionName).Append("Methods() noexcept\n    {\n        static const std::array<NativeObjectMethod, ")
@@ -92,6 +101,14 @@ public static class ObjectBindingGenerator
 
     private static void AppendInvocation(StringBuilder result, ManagedClassDefinition type, ReflectedFunction function, string indent = "                    ")
     {
+        if (NativeVirtualGenerator.CanOverride(function))
+        {
+            result.Append(indent).Append("if (auto* peer = dynamic_cast<NativeManagedPeer*>(&object); peer != nullptr &&\n")
+                .Append(indent).Append("    peer->InvokeNativeBase(u\"").Append(function.GetBindingName(type.NativeName))
+                .Append("\", ").Append(function.Parameters.IsEmpty ? "nullptr" : "arguments").Append(", ")
+                .Append(function.ReturnType == "void" ? "nullptr" : "output").Append("))\n")
+                .Append(indent).Append("{\n").Append(indent).Append("    return;\n").Append(indent).Append("}\n");
+        }
         var body = new StringBuilder();
         var signature = string.Join(", ", function.Parameters.Select(parameter => parameter.Type));
         var offset = 0;
@@ -120,8 +137,8 @@ public static class ObjectBindingGenerator
             .Append(type.NativeName).Append("::*)(").Append(signature).Append(')')
             .Append(function.IsConst ? " const" : "").Append(">(\n                        &::")
             .Append(type.NativeName).Append("::").Append(function.Name).Append(");\n")
-            .Append("                    auto& receiver = static_cast<::").Append(type.NativeName).Append("&>(object);\n\n")
-            .Append("                    ").Append(function.ReturnType == "void" ? "" : "const auto result = ")
+            .Append("                    auto& receiver = static_cast<::").Append(type.NativeName).Append("&>(object);\n\n");
+        body.Append("                    ").Append(function.ReturnType == "void" ? "" : "const auto result = ")
             .Append("(receiver.*method)(");
         if (arguments.Length > 0)
         {

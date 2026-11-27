@@ -27,6 +27,7 @@ namespace libe
         std::size_t GetWeakCount() const noexcept;
 
     private:
+        friend class NativeManagedPeer;
         friend class Object;
         template<class T> friend class SharedPtr;
         template<class T> friend class SharedRef;
@@ -81,6 +82,17 @@ namespace libe
         void DestroyUnborrowed() noexcept;
         void ObjectDestroyed() noexcept;
         void DeleteIfUnused() noexcept;
+
+        void NotifyLifetime() noexcept
+        {
+            if (m_lifetimeObserver != nullptr)
+            {
+                m_lifetimeObserver(m_lifetimeContext, m_isAlive ? m_strongCount : 0);
+            }
+        }
+
+        void* m_lifetimeContext = nullptr;
+        void (*m_lifetimeObserver)(void*, std::size_t) noexcept = nullptr;
 
         Object* m_object;
         std::thread::id m_ownerThread = std::this_thread::get_id();

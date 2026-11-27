@@ -2,6 +2,14 @@
 
 ## Available behavior
 
+Managed virtual proxy objects can attach one internal owner-thread lifetime observer to
+their referencer. Count changes and logical invalidation notify it without allocation;
+ordinary objects have no observer. The observer roots the managed receiver while native
+owners exist beyond its wrapper lease, and releases that root on invalidation or when
+only the wrapper lease remains. The observer is detached before proxy destruction and
+at managed session shutdown. Explicit Dispose of an authored C# subclass also destroys
+the native peer; finalizer releases continue through the owner-thread queue.
+
 CoreObject provides owner-thread reference ownership for native objects created with `MakeShared<T>(arguments...)`. The factory constructs T completely, allocates a separate ObjectReferencer, attaches it to Object and returns one strong SharedRef<T> (include "SharedRef.h"). Failed constructors/allocation unwind normally. Object remains noncopyable/nonmovable; its protected noexcept constructor performs no allocation. Constructors cannot obtain a shared handle to themselves: attachment occurs after construction.
 
 ```cpp
@@ -143,7 +151,7 @@ All handle operations, dereferences, destruction and final releases involving a 
 
 Legacy stack Objects and ordinary unique_ptr Objects have no referencer and member Destroy rejects them with std::logic_error. MakeShared returns SharedRef for new engine-owned Object-derived instances; SharedPtr is used for nullable ownership, including Widget trees, root Scenes and FPS text; legacy forms remain focused compatibility tests. Scene and Actor registries instead create their children with MakeShared and retain them through SharedPtr; see Scene.md and Components.md. Do not wrap/adopt them or manually delete a MakeShared-owned object. Shared objects are exclusively destroyed through reference release/Destroy; raw external deletion cannot honor in-progress calls. Object's destructor invalidates a surviving block defensively, but this is not an external-deletion ownership API.
 
-The ObjectBinding bridge now uses this foundation for generated parameterless C# constructors. SafeHandle leases retain SharedPtr values, support forced Destroy, enqueue finalizer/foreign-thread releases, and drain on the owner thread through Collect or session shutdown. It does not change SharedPtr thread affinity. Native results reuse live undisposed wrappers through a weak identity registry or create a registered most-derived proxy; managed callbacks remain future work. Desktop Launch now initializes the session around Script startup and the native engine loop, draining it before Engine shutdown. See Bindings.md for explicit initialization and error-token ownership.
+The ObjectBinding bridge now uses this foundation for generated parameterless C# constructors. SafeHandle leases retain SharedPtr values, support forced Destroy, enqueue finalizer/foreign-thread releases, and drain on the owner thread through Collect or session shutdown. It does not change SharedPtr thread affinity. Native results reuse live undisposed wrappers through a weak identity registry or create a registered most-derived proxy; managed virtual peers retain the CLR receiver while native owners remain, release that root on invalidation, and detach on destruction/shutdown. Desktop Launch now initializes the session around Script startup and the native engine loop, draining it before Engine shutdown. See Bindings.md for explicit initialization and error-token ownership.
 
 ## Validation
 

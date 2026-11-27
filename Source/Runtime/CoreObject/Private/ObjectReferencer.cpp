@@ -27,6 +27,7 @@ namespace libe
         CheckThread();
         // Copying an invalid strong handle retains its control block, not its object.
         ++m_strongCount;
+        NotifyLifetime();
     }
 
     bool ObjectReferencer::TryAddStrong() noexcept
@@ -38,6 +39,7 @@ namespace libe
         }
 
         ++m_strongCount;
+        NotifyLifetime();
         return true;
     }
 
@@ -48,6 +50,8 @@ namespace libe
         {
             Invalidate();
         }
+
+        NotifyLifetime();
 
         DestroyUnborrowed();
         DeleteIfUnused();
@@ -95,6 +99,7 @@ namespace libe
         }
 
         m_isAlive = false;
+        NotifyLifetime();
         // OnDestroy may release the owning registry entry or recursively Destroy.
         // Keep both object and block alive through notification.
         m_isDeleting = true;

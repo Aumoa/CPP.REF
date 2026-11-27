@@ -80,6 +80,11 @@ namespace libe
 
     SharedRef<Actor> Scene::CreateActor(const Type& type)
     {
+        return CreateNativeActor(type);
+    }
+
+    SharedRef<Actor> Scene::CreateNativeActor(const Type& type)
+    {
         const auto lifetime = BorrowLifetime();
         EnsureCanCreate();
         if (!Actor::StaticType()->IsAssignableFrom(type))
@@ -94,7 +99,13 @@ namespace libe
 
     void Scene::AddActor(const SharedRef<Actor>& actor)
     {
+        const auto lifetime = BorrowLifetime();
         EnsureCanCreate();
+        if (actor->m_scene != nullptr)
+        {
+            throw std::invalid_argument("The Actor already belongs to a Scene.");
+        }
+
         uint32_t index = m_state->FirstFree;
         if (index == kInvalidIndex)
         {

@@ -19,6 +19,8 @@
 
 - Scene.CreateActor(const Type&) uses reflection ancestry and the shared parameterless creation callback, then the existing AddActor path. Its C# overload takes System.Type; authored CreateActor<T>() passes typeof(T), and CreateActor() chooses Actor. Keep the Scene borrowed through construction and recheck registration state afterward. Scene.DestroyActor/Clear and Actor.RemoveComponent are generated bindings using existing shared-object transport; normal boundary rejection of invalid wrappers still applies. See ../Scene.md.
 
+- C# creation overloads use generated CreateNativeActor/AddNativeComponent for exact mapped types and public parameterless CLR constructors for script subclasses. Attach only after CLR construction, using Scene.AddActor/Actor.AttachComponent; reject existing owners and dispose the new script object if attachment fails. CLR subtype queries use native-base candidates from FindNextComponent and CLR assignability, without synthesizing native Type metadata. Actor/Component Tick are reflected virtual bindings; preserve disabled-by-default TickEnabled, effective native base calls and Scene snapshot/invalidation rules. See ../Bindings.md and ../Tick.md.
+
 ## Components
 
 - Component derives from Object, is marked with LIBECLASS/LIBEGBODY for type metadata, and is strongly owned by Actor through SharedPtr. Keep Transform on Actor and Camera optics independent. Serialization, lifecycle hooks, activation, component transforms and hierarchy remain unimplemented. Constructors run detached; attach only after successful construction and detach before derived Component destruction.

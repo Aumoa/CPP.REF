@@ -17,7 +17,31 @@ public sealed record ManagedClassDefinition(string NativeName, string ManagedNam
         get;
         init;
     } = [];
+
+    // Effective native slots include inherited declarations; ordinary bindings remain per declaration.
+    public ImmutableArray<NativeVirtualSlot> VirtualSlots
+    {
+        get;
+        init;
+    } = [];
+
+    public ImmutableSortedSet<string> ManagedOverrides
+    {
+        get;
+        init;
+    } = [];
 }
+
+public sealed record NativeVirtualSlot(string DeclaringType, ReflectedFunction Function)
+{
+    public ImmutableArray<NativeBaseBinding> BaseBindings
+    {
+        get;
+        init;
+    } = [];
+}
+
+public sealed record NativeBaseBinding(string NativeType, string BindingName, bool IsPureVirtual);
 
 // Class identity, native construction and supported instance calls for Object-derived types.
 public static class CSharpGenerator
@@ -101,7 +125,9 @@ public static class CSharpGenerator
                 }
                 var arguments = function.Parameters.Select(parameter =>
                     Encode(parameter.Type, Escape(parameter.Name))).ToArray();
-                result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ').Append(function.ReturnType).Append(' ')
+                result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ')
+                    .Append(type.ManagedOverrides.Contains(function.Name) ? (!NativeVirtualGenerator.CanOverride(function) || type.IsSealed ? "sealed override " : "override ") :
+                        NativeVirtualGenerator.CanOverride(function) && !type.IsSealed ? "virtual " : "").Append(function.ReturnType).Append(' ')
                     .Append(Escape(methodName)).Append('(')
                     .Append(string.Join(", ", function.Parameters.Select(parameter => parameter.Type + " " + Escape(parameter.Name))))
                     .Append(")\n").Append(indent).Append("    {\n").Append(indent).Append("        ");
@@ -159,6 +185,7 @@ public static class CSharpGenerator
                 Accessor(property.Setter, false);
                 result.Append(indent).Append("    }\n");
             }
+            NativeVirtualGenerator.AppendManaged(result, type, indent);
             result.Append(indent).Append("}\n");
             if (scope.Length > 0)
             {

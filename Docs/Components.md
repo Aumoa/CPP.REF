@@ -133,18 +133,24 @@ var anyComponent = actor.GetComponent<libe.Component>();
 
 AddComponent<T>() requires T : Component and returns T; GetComponent<T>() returns T? when
 no match exists. No CLR new() constraint is imposed: native constructor availability is
-checked by the native factory. Types must have an exact declared native Object mapping;
-a CLR-only subclass does not silently map to its base. Root Component and abstract or
+checked by the native factory for exact mapped types. C# subclasses instead run their
+public parameterless CLR constructor and then use AttachComponent; failed attachment
+disposes the new script object. Native metadata remains that of the mapped base.
+CLR subtype queries continue through native-base candidates with FindNextComponent and
+check the actual wrapper's CLR assignability, preserving slot order without repeated scans.
+Root Component and abstract or
 parameterized-only types can be queried, but cannot be added without an accessible native
 parameterless constructor. Duplicates remain supported. Dispose releases a wrapper, while
-Actor ownership preserves the component; queries can recreate a disposed proxy. Destroy,
+Actor ownership preserves an ordinary mapped component; queries can recreate its disposed proxy.
+Explicit Dispose of a C# subclass also destroys its native peer and removes it from the owner. Destroy,
 ClearComponents and Actor destruction invalidate all retained wrappers as before.
 RemoveComponent is also available through generated bindings; null or live foreign
 components return false, while disposed/destroyed arguments follow the normal Object
 boundary rejection rules. Successful removal invalidates retained component wrappers.
 
 Non-generic C# overloads take System.Type, for example actor.AddComponent(typeof(CameraComponent)).
-Authored generics pass typeof(T) to exactly the same overloads. CoreObject declares the
+Authored generics pass typeof(T) to exactly the same authored overloads. Their mapped-only
+paths call the generated AddNativeComponent/GetNativeComponent bindings. CoreObject declares the
 const Type& to System.Type mapping publicly in its Rules, using a pointer-sized wire value
 and TypeBinding.ToBoundary. Generated module initializers register exact CLR/native names:
 automatic wrappers register their identity and factory together; public manual Object

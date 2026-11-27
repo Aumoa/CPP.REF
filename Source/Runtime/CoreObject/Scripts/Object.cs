@@ -5,6 +5,7 @@ namespace libe;
 public abstract partial class Object : IDisposable
 {
     private readonly NativeBindingHandle? m_native;
+    private readonly bool m_isManagedDerived;
 
     protected Object()
     {
@@ -12,7 +13,8 @@ public abstract partial class Object : IDisposable
 
     protected Object(string nativeType)
     {
-        m_native = NativeObjectRuntime.Create(nativeType);
+        m_native = NativeObjectRuntime.Create(nativeType, this);
+        m_isManagedDerived = NativeObjectRuntime.IsManagedDerived(GetType());
         m_native.Runtime.RegisterWrapper(this, m_native);
     }
 
@@ -24,6 +26,16 @@ public abstract partial class Object : IDisposable
     }
 
     internal NativeBindingHandle? NativeHandle => m_native;
+
+    internal bool DispatchNativeVirtual(string method, ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        return TryInvokeNativeVirtual(method, arguments, result);
+    }
+
+    protected virtual bool TryInvokeNativeVirtual(string method, ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        return false;
+    }
 
     protected NativeObjectArgument RetainNativeObject(Object? value, bool required)
     {
@@ -102,7 +114,7 @@ public abstract partial class Object : IDisposable
         }
     }
 
-    // Releasing a wrapper reference is distinct from forcibly destroying its native object.
+    // Registered wrappers release a lease; authored C# subclasses also destroy their native peer.
     public void Dispose()
     {
         Dispose(true);
@@ -114,9 +126,14 @@ public abstract partial class Object : IDisposable
     /// Overrides must be idempotent and call base.Dispose(disposing). Release managed resources only when
     /// disposing is true. The false path can run on a partially constructed object, must not throw, and
     /// must not call thread-affine native APIs. The SafeHandle release below queues foreign-thread cleanup.
+    /// Explicit disposal of an authored C# subclass destroys its native peer on the owner thread.
     /// </remarks>
     protected virtual void Dispose(bool disposing)
     {
+        if (disposing && m_isManagedDerived && m_native is { IsClosed: false })
+        {
+            Destroy(this);
+        }
         m_native?.Dispose();
     }
 }

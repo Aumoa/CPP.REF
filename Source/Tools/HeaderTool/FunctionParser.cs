@@ -46,7 +46,8 @@ public static partial class MetadataGenerator
             {
                 throw Error(sourcePath, line, "LIBEFUNCTION() currently requires a public instance function; use LIBEFUNCTION(Property) for non-public accessors.");
             }
-            if (start < close && tokens[start].Text == "virtual")
+            var hasVirtualKeyword = start < close && tokens[start].Text == "virtual";
+            if (hasVirtualKeyword)
             {
                 start++;
             }
@@ -81,7 +82,9 @@ public static partial class MetadataGenerator
             {
                 suffix++;
             }
-            if (suffix + 1 < close && tokens[suffix].Text == "=" && tokens[suffix + 1].Text == "0")
+            var qualifiers = tokens.Skip(suffixStart).Take(suffix - suffixStart).Select(token => token.Text).ToHashSet(StringComparer.Ordinal);
+            var isPureVirtual = suffix + 1 < close && tokens[suffix].Text == "=" && tokens[suffix + 1].Text == "0";
+            if (isPureVirtual)
             {
                 suffix += 2;
             }
@@ -89,7 +92,7 @@ public static partial class MetadataGenerator
             {
                 throw Error(sourcePath, line, $"Unsupported LIBEFUNCTION declaration for {name}; only const/noexcept/override/final qualifiers are supported.");
             }
-            if (name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject")
+            if (name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject" or "TryInvokeNativeVirtual")
             {
                 throw Error(sourcePath, line, $"LIBEFUNCTION {name} conflicts with the managed Object API.");
             }
@@ -99,6 +102,11 @@ public static partial class MetadataGenerator
                 Parameters = parameters,
                 Access = access,
                 PropertyName = property,
+                IsVirtual = hasVirtualKeyword || qualifiers.Contains("override") || qualifiers.Contains("final") || isPureVirtual,
+                IsOverride = qualifiers.Contains("override"),
+                IsFinal = qualifiers.Contains("final"),
+                IsNoexcept = qualifiers.Contains("noexcept"),
+                IsPureVirtual = isPureVirtual,
             });
             index = suffix - 1;
         }

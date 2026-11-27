@@ -47,6 +47,7 @@ namespace libe
         std::optional<ObjectBorrow<const Object>> BorrowLifetime() const noexcept;
 
     private:
+        friend class NativeManagedPeer;
         friend class ObjectReferencer;
         ObjectReferencer* m_referencer = nullptr;
     };

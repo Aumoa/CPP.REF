@@ -7,7 +7,7 @@ namespace libe;
 
 /// <summary>An explicitly initialized, owner-thread session for generated object constructors and instance calls.</summary>
 /// <remarks>The host keeps the native API code loaded until this session is disposed.</remarks>
-public sealed unsafe class NativeObjectRuntime : IDisposable
+public sealed unsafe partial class NativeObjectRuntime : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct ObjectInfo
@@ -36,9 +36,19 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
         public delegate* unmanaged[Cdecl]<nint, ObjectInfo*, nint*, int> GetInfo;
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveType;
+        public delegate* unmanaged[Cdecl]<char*, uint, ManagedCallbacks*, nint*, nint*, int> CreateManaged;
+        public delegate* unmanaged[Cdecl]<nint, nint> ManagedError;
     }
 
     private static readonly object s_gate = new();
+
+    internal static bool IsManagedDerived(global::System.Type type)
+    {
+        lock (s_gate)
+        {
+            return !s_typeNames.ContainsKey(type);
+        }
+    }
     private static NativeObjectRuntime? s_current;
     private static readonly Dictionary<string, Func<NativeObjectReference, Object>> s_factories = new()
     {
@@ -57,6 +67,9 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
     private readonly Api m_api;
     private readonly int m_ownerThread = Environment.CurrentManagedThreadId;
     private bool m_isActive = true;
+    private int m_callbackDepth;
+
+    internal bool IsCurrent => m_isActive && ReferenceEquals(s_current, this);
 
     private NativeObjectRuntime(Api api)
     {
@@ -77,13 +90,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 7)
+            if (header[0] != sizeof(Api) || header[1] != 8)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null || api.CreateManaged == null || api.ManagedError == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -118,6 +131,10 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
                 return;
             }
             RequireOwner();
+            if (m_callbackDepth != 0)
+            {
+                throw new InvalidOperationException("The binding session cannot close inside a managed virtual callback.");
+            }
             if (m_api.Stop() != 0)
             {
                 throw new InvalidOperationException("The native object binding session could not stop.");
@@ -156,6 +173,47 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             }
             runtime.m_types.Add(managedType, address);
             return address;
+        }
+    }
+
+    /// <summary>Returns the closest explicitly mapped native base, without inventing native metadata for a script type.</summary>
+    public static global::System.Type GetMappedType(global::System.Type managedType)
+    {
+        ArgumentNullException.ThrowIfNull(managedType);
+        lock (s_gate)
+        {
+            var runtime = s_current ?? throw new InvalidOperationException("The native object runtime is not initialized.");
+            runtime.RequireOwner();
+            for (var candidate = managedType; candidate is not null; candidate = candidate.BaseType)
+            {
+                RuntimeHelpers.RunModuleConstructor(candidate.Module.ModuleHandle);
+                if (s_typeNames.ContainsKey(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            throw new ArgumentException("The CLR type must derive from a mapped Object type.", nameof(managedType));
+        }
+    }
+
+    /// <summary>Runs a public parameterless CLR constructor and preserves its original exception.</summary>
+    public static Object CreateInstance(global::System.Type managedType)
+    {
+        _ = GetMappedType(managedType);
+        if (managedType.IsAbstract || managedType.ContainsGenericParameters || managedType.GetConstructor(global::System.Type.EmptyTypes) is null)
+        {
+            throw new ArgumentException("Script creation requires a concrete Object type with a public parameterless constructor.", nameof(managedType));
+        }
+
+        try
+        {
+            return (Object)Activator.CreateInstance(managedType)!;
+        }
+        catch (TargetInvocationException error) when (error.InnerException is not null)
+        {
+            global::System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+            throw;
         }
     }
 
@@ -308,7 +366,7 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         }
     }
 
-    internal static NativeBindingHandle Create(string nativeType)
+    internal static NativeBindingHandle Create(string nativeType, Object wrapper)
     {
         lock (s_gate)
         {
@@ -316,9 +374,18 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
             runtime.RequireOwner();
             nint handle = 0;
             nint error = 0;
+            var peer = !s_typeNames.ContainsKey(wrapper.GetType()) ? new ManagedPeer(wrapper) : null;
+            var callbacks = peer is null ? default : peer.CreateCallbacks();
             fixed (char* name = nativeType)
             {
-                runtime.Check(runtime.m_api.Create(name, (uint)nativeType.Length, &handle, &error), error);
+                var status = peer is null
+                    ? runtime.m_api.Create(name, (uint)nativeType.Length, &handle, &error)
+                    : runtime.m_api.CreateManaged(name, (uint)nativeType.Length, &callbacks, &handle, &error);
+                if (status != 0 && peer is not null)
+                {
+                    GCHandle.FromIntPtr(callbacks.Context).Free();
+                }
+                runtime.Check(status, error);
             }
             try
             {
@@ -464,6 +531,13 @@ public sealed unsafe class NativeObjectRuntime : IDisposable
         if (error == 0)
         {
             throw new NativeException("The native binding call failed without an allocated error token.", null);
+        }
+        var managedError = m_api.ManagedError(error);
+        if (managedError != 0)
+        {
+            var failure = (global::System.Runtime.ExceptionServices.ExceptionDispatchInfo)GCHandle.FromIntPtr(managedError).Target!;
+            Release(error);
+            failure.Throw();
         }
         NativeBindingHandle? lease = null;
         var transferred = false;

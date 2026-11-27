@@ -51,6 +51,36 @@ public sealed record ReflectedParameter(string Type, string Name)
 
 public sealed record ReflectedFunction(string Name, int Line, bool IsConst = false, string ReturnType = "void")
 {
+    public bool IsVirtual
+    {
+        get;
+        init;
+    }
+
+    public bool IsOverride
+    {
+        get;
+        init;
+    }
+
+    public bool IsFinal
+    {
+        get;
+        init;
+    }
+
+    public bool IsNoexcept
+    {
+        get;
+        init;
+    }
+
+    public bool IsPureVirtual
+    {
+        get;
+        init;
+    }
+
     public string Access
     {
         get;

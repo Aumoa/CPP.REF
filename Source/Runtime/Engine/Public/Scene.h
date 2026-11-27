@@ -29,8 +29,13 @@ namespace libe
         Scene(Scene&&) = delete;
         Scene& operator=(Scene&&) = delete;
 
-        LIBEFUNCTION()
         SharedRef<Actor> CreateActor(const Type& type);
+
+        LIBEFUNCTION()
+        SharedRef<Actor> CreateNativeActor(const Type& type);
+
+        LIBEFUNCTION()
+        void AddActor(const SharedRef<Actor>& actor);
 
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>
@@ -51,6 +56,7 @@ namespace libe
         LIBEFUNCTION()
         void Clear() noexcept;
 
+        LIBEFUNCTION()
         void Tick(float deltaTime);
         bool HasTickableObjects() const;
 
@@ -105,7 +111,6 @@ namespace libe
 
         void EnsureCanCreate() const;
         virtual void OnDestroy() noexcept override;
-        void AddActor(const SharedRef<Actor>& actor);
         std::vector<SharedPtr<Actor>> SnapshotActors() const;
         void FlushPending() const noexcept;
 

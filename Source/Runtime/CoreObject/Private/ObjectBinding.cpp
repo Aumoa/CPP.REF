@@ -23,6 +23,7 @@ namespace libe
         {
             NativeObjectFactoryLookup Lookup = nullptr;
             NativeObjectMethodLookup Methods = nullptr;
+            std::unordered_set<NativeManagedPeer*> Peers;
             std::thread::id Owner;
             std::unordered_set<Lease*> Leases;
             std::atomic<Lease*> Pending = nullptr;
@@ -131,6 +132,52 @@ namespace libe
             {
                 *result = static_cast<Lease*>(handle)->Value.IsValid() ? 1 : 0;
             });
+        }
+
+        int32_t CreateManaged(const char16_t* name, uint32_t length, const NativeManagedCallbacks* callbacks,
+            void** result, void** error) noexcept
+        {
+            *result = nullptr;
+            return Invoke(error, [&]
+            {
+                const auto* factory = State().Lookup(std::u16string_view(name, length));
+                if (factory == nullptr || factory->CreateManaged == nullptr)
+                {
+                    throw std::invalid_argument("This native class does not support managed virtual overrides.");
+                }
+                auto lease = std::make_unique<Lease>();
+                lease->Value = factory->CreateManaged();
+                auto* peer = dynamic_cast<NativeManagedPeer*>(lease->Value.Get());
+                // Store before attachment: a successful attachment transfers the callback context.
+                auto* stored = Store(std::move(lease));
+                try
+                {
+                    peer->Attach(*stored->Value, *callbacks);
+                    *result = stored;
+                }
+                catch (...)
+                {
+                    State().Leases.erase(stored);
+                    delete stored;
+                    throw;
+                }
+            });
+        }
+
+        void* ManagedError(void* handle) noexcept
+        {
+            try
+            {
+                std::rethrow_exception(static_cast<Lease*>(handle)->Error);
+            }
+            catch (const ManagedException& error)
+            {
+                return error.GetToken();
+            }
+            catch (...)
+            {
+                return nullptr;
+            }
         }
 
         int32_t Destroy(void* handle, int32_t* result, void** error) noexcept
@@ -248,6 +295,10 @@ namespace libe
                 return 2;
             }
             state.IsClosing = true;
+            while (!state.Peers.empty())
+            {
+                (*state.Peers.begin())->Detach();
+            }
             Collect();
             while (!state.Leases.empty())
             {
@@ -287,6 +338,72 @@ namespace libe
         return object;
     }
 
+    NativeManagedPeer::~NativeManagedPeer() noexcept
+    {
+        Detach();
+    }
+
+    void NativeManagedPeer::Attach(Object& object, NativeManagedCallbacks callbacks)
+    {
+        State().Peers.insert(this);
+        m_callbacks = callbacks;
+        m_referencer = object.m_referencer;
+        m_referencer->m_lifetimeContext = this;
+        m_referencer->m_lifetimeObserver = +[](void* context, std::size_t count) noexcept
+        {
+            auto& peer = *static_cast<NativeManagedPeer*>(context);
+            peer.m_callbacks.Lifetime(peer.m_callbacks.Context, count);
+        };
+        m_referencer->NotifyLifetime();
+    }
+
+    void NativeManagedPeer::Detach() noexcept
+    {
+        if (m_referencer != nullptr)
+        {
+            m_referencer->m_lifetimeObserver = nullptr;
+            m_referencer = nullptr;
+            State().Peers.erase(this);
+            m_callbacks.Release(m_callbacks.Context);
+            m_callbacks = NativeManagedCallbacks();
+        }
+    }
+
+    bool NativeManagedPeer::HasManagedPeer() const noexcept
+    {
+        return m_referencer != nullptr;
+    }
+
+    void NativeManagedPeer::InvokeManaged(std::u16string_view method, std::span<const uint32_t> arguments, std::span<uint32_t> result) const
+    {
+        void* error = nullptr;
+        const auto callbacks = m_callbacks;
+        const auto status = callbacks.Invoke(callbacks.Context, method.data(), static_cast<uint32_t>(method.size()),
+            arguments.data(), static_cast<uint32_t>(arguments.size()), result.data(), static_cast<uint32_t>(result.size()), &error);
+        if (status != 0)
+        {
+            if (error == nullptr)
+            {
+                throw std::runtime_error("Managed callback failed without an error token.");
+            }
+            if (auto* native = callbacks.NativeError(error))
+            {
+                const auto failure = static_cast<Lease*>(native)->Error;
+                callbacks.ReleaseError(error);
+                std::rethrow_exception(failure);
+            }
+            try
+            {
+                throw ManagedException(error, callbacks.ReleaseError);
+            }
+            catch (const std::bad_alloc&)
+            {
+                callbacks.ReleaseError(error);
+                throw;
+            }
+        }
+    }
+
     void* RetainBindingObject(const SharedPtr<Object>& object)
     {
         if (!object)
@@ -320,7 +437,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 7, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType,
+                sizeof(NativeObjectApi), 8, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
             };
             return &api;
         }

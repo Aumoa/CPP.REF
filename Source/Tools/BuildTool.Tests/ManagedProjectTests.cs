@@ -828,6 +828,52 @@ public sealed class ManagedProjectTests
         Assert.False(File.Exists(fixture.SolutionPath));
     }
 
+    [Theory]
+    [InlineData("final", "int", "Cannot override final")]
+    [InlineData("", "float", "Inherited virtual overloads")]
+    public async Task UnsupportedVirtualInheritanceIsDiagnosed(string qualifier, string parameter, string error)
+    {
+        using var fixture = new GenerationFixture();
+        Core(fixture, """
+            BindingMappings =
+            [
+                new()
+                {
+                    NativeType = "libe::Object",
+                    ManagedType = "libe.Object",
+                    ProviderModule = "libe.CoreObject",
+                    NativeHeader = "CoreObject.h",
+                    IsObject = true,
+                },
+            ],
+            """);
+        fixture.Module("Entry", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h"), $$"""
+            namespace game
+            {
+                LIBECLASS()
+                class Base : public libe::Object
+                {
+                    LIBEGBODY()
+                public:
+                    LIBEFUNCTION()
+                    virtual int Execute(int value) {{qualifier}};
+                };
+
+                LIBECLASS()
+                class Derived : public Base
+                {
+                    LIBEGBODY()
+                public:
+                    LIBEFUNCTION()
+                    virtual int Execute({{parameter}} value);
+                };
+            }
+            """);
+        (await fixture.GenerateAsync()).AssertFailure(error);
+        Assert.False(File.Exists(fixture.SolutionPath));
+    }
+
     [Fact]
     public async Task GeneratedManagedNameCollisionsAreDiagnosed()
     {

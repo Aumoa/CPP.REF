@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -16,12 +17,74 @@
 
 namespace libe
 {
+    struct NativeManagedCallbacks
+    {
+        void* Context;
+        int32_t (*Invoke)(void*, const char16_t*, uint32_t, const uint32_t*, uint32_t, uint32_t*, uint32_t, void**) noexcept;
+        void (*Lifetime)(void*, std::size_t) noexcept;
+        void (*Release)(void*) noexcept;
+        void (*ReleaseError)(void*) noexcept;
+        void* (*NativeError)(void*) noexcept;
+    };
+
+    class ManagedException final : public std::exception
+    {
+    public:
+        struct Error
+        {
+            void* Token;
+            void (*Release)(void*) noexcept;
+            Error(void* token, void (*release)(void*) noexcept) noexcept : Token(token), Release(release)
+            {
+            }
+            ~Error() noexcept
+            {
+                Release(Token);
+            }
+        };
+
+        ManagedException(void* token, void (*release)(void*) noexcept)
+            : m_error(std::make_shared<Error>(token, release))
+        {
+        }
+
+        virtual const char* what() const noexcept override
+        {
+            return "A managed virtual function threw an exception.";
+        }
+
+        void* GetToken() const noexcept
+        {
+            return m_error->Token;
+        }
+
+    private:
+        std::shared_ptr<Error> m_error;
+    };
+
+    // Only generated native subclasses implement this interface; ordinary native objects do not.
+    class NativeManagedPeer
+    {
+    public:
+        virtual ~NativeManagedPeer() noexcept;
+        virtual bool InvokeNativeBase(std::u16string_view method, const uint32_t* arguments, uint32_t* output) = 0;
+        void Attach(Object& object, NativeManagedCallbacks callbacks);
+        void Detach() noexcept;
+        bool HasManagedPeer() const noexcept;
+        void InvokeManaged(std::u16string_view method, std::span<const uint32_t> arguments, std::span<uint32_t> result) const;
+
+    private:
+        ObjectReferencer* m_referencer = nullptr;
+        NativeManagedCallbacks m_callbacks = NativeManagedCallbacks();
+    };
+
     struct NativeObjectFactory
     {
         std::u16string_view Name;
         SharedPtr<Object> (*Create)();
         std::u16string_view ManagedName;
         const Type* (*GetType)() noexcept;
+        SharedPtr<Object> (*CreateManaged)() = nullptr;
     };
 
     // Scalar call slots preserve 32-bit int/float bits; bool is explicitly encoded as 0/1.
@@ -73,6 +136,8 @@ namespace libe
         int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
         int32_t (*GetInfo)(void*, NativeObjectInfo*, void**) noexcept;
         int32_t (*ResolveType)(const char16_t*, uint32_t, const Type**, void**) noexcept;
+        int32_t (*CreateManaged)(const char16_t*, uint32_t, const NativeManagedCallbacks*, void**, void**) noexcept;
+        void* (*ManagedError)(void*) noexcept;
     };
 
     template<class T>

@@ -275,6 +275,62 @@ public sealed class ObjectBindingTests
                     virtual void Virtual();
 
                     LIBEFUNCTION()
+                    void InvokeVirtual()
+                    {
+                        Virtual();
+                    }
+
+                    LIBEFUNCTION()
+                    virtual float Adjust(float value)
+                    {
+                        return value * 2.0f;
+                    }
+
+                    LIBEFUNCTION()
+                    float InvokeAdjust(float value)
+                    {
+                        return Adjust(value);
+                    }
+
+                    LIBEFUNCTION()
+                    virtual bool Toggle(bool value)
+                    {
+                        return !value;
+                    }
+
+                    LIBEFUNCTION()
+                    bool InvokeToggle(bool value)
+                    {
+                        return Toggle(value);
+                    }
+
+                    LIBEFUNCTION()
+                    int InvokeCalculate(int value)
+                    {
+                        return Calculate(value, 2.0f, false);
+                    }
+
+                    LIBEFUNCTION()
+                    int InvokeStoredCalculate(int value)
+                    {
+                        return m_stored->Calculate(value, 2.0f, false);
+                    }
+
+                    LIBEFUNCTION()
+                    bool CatchNativeFailure()
+                    {
+                        try
+                        {
+                            Calculate(-456, 1.0f, false);
+                        }
+                        catch (const std::runtime_error& error)
+                        {
+                            return std::string_view(error.what()) == "scalar method failure";
+                        }
+                        return false;
+                    }
+
+                    LIBEFUNCTION()
                     void Fail() const;
 
                     void Fail()
@@ -848,8 +904,72 @@ public sealed class ObjectBindingTests
 
         namespace BindingsFixture;
 
+        public class ScriptBase : Base
+        {
+            public readonly Exception Failure = new ArgumentException("script override failure");
+            public int VoidCalls;
+
+            public override void Virtual()
+            {
+                ++VoidCalls;
+            }
+
+            public override float Adjust(float value)
+            {
+                return base.Adjust(value) + 0.5f;
+            }
+
+            public override bool Toggle(bool value)
+            {
+                return !base.Toggle(value);
+            }
+
+            public override int Calculate(int value, float scale, bool negate)
+            {
+                if (value == -123)
+                {
+                    throw Failure;
+                }
+                if (value == -456)
+                {
+                    return FailWithValue(-7);
+                }
+                if (value == -789)
+                {
+                    Object.Destroy(this);
+                    return 99;
+                }
+                if (value == -12)
+                {
+                    return InvokeCalculate(3) + base.Calculate(2, scale, negate);
+                }
+                return base.Calculate(value, scale, negate) + 17;
+            }
+        }
+
         public static unsafe class Probe
         {
+            private sealed class ScriptDerived : ScriptBase
+            {
+                public override int Calculate(int value, float scale, bool negate)
+                {
+                    return base.Calculate(value, scale, negate) + 1;
+                }
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static WeakReference RetainScript(Base owner)
+            {
+                var script = new ScriptDerived();
+                owner.Stored = script;
+                return new WeakReference(script);
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static WeakReference AbandonScript()
+            {
+                return new WeakReference(new ScriptBase());
+            }
             private static void Require(bool value, string message)
             {
                 if (!value)
@@ -1322,6 +1442,59 @@ public sealed class ObjectBindingTests
                     catch (InvalidOperationException)
                     {
                     }
+                }
+                using (var objects = NativeObjectRuntime.Initialize(api))
+                {
+                    using var owner = new Base();
+                    var script = new ScriptBase();
+                    script.InvokeVirtual();
+                    Require(script.VoidCalls == 1 && script.InvokeAdjust(1.25f) == 3.0f && script.InvokeToggle(true) && !script.InvokeToggle(false),
+                        "Void callbacks and float/bool arguments/results must use the same generated virtual bridge.");
+                    Require(script.InvokeCalculate(3) == 23, "C++ virtual dispatch must invoke the C# override, including its base call.");
+                    Require(script.InvokeCalculate(-12) == 27, "Reentrant native/managed calls must retain independent call scopes.");
+                    Require(script.CatchNativeFailure(), "Native exceptions must regain their original C++ type after a managed round trip.");
+                    owner.Stored = script;
+                    Require(ReferenceEquals(owner.Stored, script), "Native retention must preserve the C# derived wrapper.");
+                    try
+                    {
+                        script.InvokeCalculate(-123);
+                        throw new InvalidOperationException("Managed override exception was swallowed.");
+                    }
+                    catch (ArgumentException error) when (ReferenceEquals(error, script.Failure))
+                    {
+                    }
+                    try
+                    {
+                        script.InvokeCalculate(-456);
+                        throw new InvalidOperationException("Native failure through a managed override was swallowed.");
+                    }
+                    catch (NativeException error) when (error.Message.Contains("scalar method failure"))
+                    {
+                    }
+                    script.Dispose();
+                    Require(!script.IsAlive, "Disposing a C# derived object must force native destruction despite external ownership.");
+                    owner.Stored = null;
+                    var retainedScript = RetainScript(owner);
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    Require(retainedScript.IsAlive && owner.InvokeStoredCalculate(3) == 24,
+                        "Native ownership must root a multi-level C# subclass through GC and retain both overrides.");
+                    owner.Stored = null;
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    objects.Collect();
+                    Require(!retainedScript.IsAlive, "Releasing the last external native owner must allow managed collection without a reference cycle.");
+                    var abandonedScript = AbandonScript();
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                    GC.Collect();
+                    objects.Collect();
+                    Require(!abandonedScript.IsAlive, "A detached C# subclass must remain finalizable.");
+                    using var selfDestroying = new ScriptBase();
+                    Require(selfDestroying.InvokeCalculate(-789) == 99 && !selfDestroying.IsAlive,
+                        "Destroy inside an override must invalidate immediately while its native caller remains borrowed.");
                 }
                 Require(stats(0) == stats(1) && stats(2) == 0,
                     "All object argument/result leases must be released on the owner thread.");

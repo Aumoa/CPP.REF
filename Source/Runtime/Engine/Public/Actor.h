@@ -31,6 +31,7 @@ namespace libe
         virtual ~Actor() noexcept override;
 
         // Tick is disabled by default and receives elapsed seconds.
+        LIBEFUNCTION()
         virtual void Tick(float deltaTime);
         LIBEFUNCTION(Property)
         bool IsTickEnabled() const noexcept;
@@ -47,11 +48,22 @@ namespace libe
         LIBEFUNCTION()
         void SetTransform(const Transformf& transform) noexcept;
 
-        LIBEFUNCTION()
         SharedRef<Component> AddComponent(const Type& type);
-        LIBEFUNCTION()
         SharedPtr<Component> GetComponent(const Type& type);
         SharedPtr<const Component> GetComponent(const Type& type) const;
+
+        LIBEFUNCTION()
+        SharedRef<Component> AddNativeComponent(const Type& type);
+        LIBEFUNCTION()
+        SharedPtr<Component> GetNativeComponent(const Type& type);
+
+        // Attach an already constructed, detached component without replacing its identity.
+        LIBEFUNCTION()
+        void AttachComponent(const SharedRef<Component>& component);
+
+        // Continue a native-type query in slot order; empty previous starts the query.
+        LIBEFUNCTION()
+        SharedPtr<Component> FindNextComponent(const Type& type, const SharedPtr<Component>& previous);
 
         template<class ComponentType, class... Arguments>
             requires std::derived_from<ComponentType, Component> && std::constructible_from<ComponentType, Arguments...>

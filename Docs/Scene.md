@@ -63,16 +63,20 @@ scene.DestroyActor(actor);
 scene.Clear();
 ```
 
-Generated CreateActor(System.Type) uses the public TypeBinding mapping and the existing
-session-local address Dictionary. Authored CreateActor<T>() passes typeof(T), without a
+Authored CreateActor(System.Type) uses generated CreateNativeActor for exact registered
+types, retaining the public TypeBinding mapping and session-local address Dictionary.
+C# subclasses run a public parameterless CLR constructor and are then attached through
+AddActor. Failed attachment disposes the new script object; already attached Actors are rejected.
+Authored CreateActor<T>() passes typeof(T), without a
 CLR new() constraint; CreateActor() creates Actor. Returned wrappers use the registered
-most-derived factory and existing shared native leases. Unregistered CLR-only subclasses,
-unrelated types, abstract classes and missing parameterless constructors are rejected.
+most-derived factory and existing shared native leases, or preserve the newly constructed
+CLR subclass identity. Unrelated types, abstract classes and missing parameterless constructors are rejected.
 
 Scene.DestroyActor and Clear plus Actor.RemoveComponent are generated instance bindings.
 For live receivers, null or live foreign children return false on removal. Other argument
 rules follow the common Object boundary: disposed or destroyed wrappers are rejected,
-rather than treated as null. Dispose releases that wrapper's lease; explicit removal,
+rather than treated as null. Dispose releases an ordinary mapped wrapper's lease; for a
+C# subclass it also destroys the native instance. Explicit removal,
 Clear and parent destruction invalidate children regardless of external leases. New Actors
 can be created after Clear while the Scene is alive.
 

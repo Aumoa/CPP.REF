@@ -265,6 +265,66 @@ internal static class ManagedClassModel
                 References = references.Order(StringComparer.Ordinal).ToImmutableArray(),
             });
         }
-        return result.ToImmutable();
+        var projects = result.ToImmutable();
+        var definitions = projects.SelectMany(pair => pair.Classes).ToDictionary(type => type.ManagedName, StringComparer.Ordinal);
+        var completed = new Dictionary<string, ManagedClassDefinition>(StringComparer.Ordinal);
+        ManagedClassDefinition Complete(ManagedClassDefinition type)
+        {
+            if (completed.TryGetValue(type.ManagedName, out var existing))
+            {
+                return existing;
+            }
+            var slots = type.BaseType is not null && definitions.TryGetValue(type.BaseType, out var parent)
+                ? Complete(parent).VirtualSlots.ToList() : [];
+            var overrides = ImmutableSortedSet.CreateBuilder<string>(StringComparer.Ordinal);
+            var functions = type.Functions.Select(function =>
+            {
+                var index = slots.FindIndex(slot => slot.Function.Name == function.Name &&
+                    slot.Function.IsConst == function.IsConst && slot.Function.Parameters.Select(parameter => parameter.Type)
+                        .SequenceEqual(function.Parameters.Select(parameter => parameter.Type)));
+                if (index < 0 && slots.Any(slot => slot.Function.Name == function.Name && NativeVirtualGenerator.CanOverride(slot.Function)))
+                {
+                    throw new InvalidOperationException($"{type.Source}:{function.Line}: Inherited virtual overloads for {function.Name} are not supported.");
+                }
+                if (index >= 0)
+                {
+                    var inherited = slots[index].Function;
+                    if (inherited.IsFinal)
+                    {
+                        throw new InvalidOperationException($"{type.Source}:{function.Line}: Cannot override final function {function.Name}.");
+                    }
+                    function = function with
+                    {
+                        IsVirtual = true,
+                    };
+                    if (NativeVirtualGenerator.CanOverride(inherited))
+                    {
+                        overrides.Add(function.Name);
+                    }
+                    slots[index] = new(type.NativeName, function)
+                    {
+                        BaseBindings = slots[index].BaseBindings.Add(new(slots[index].DeclaringType,
+                            inherited.GetBindingName(slots[index].DeclaringType), inherited.IsPureVirtual)),
+                    };
+                }
+                else if (function.IsVirtual)
+                {
+                    slots.Add(new(type.NativeName, function));
+                }
+                return function;
+            }).ToImmutableArray();
+            var resolved = type with
+            {
+                Functions = functions,
+                VirtualSlots = slots.ToImmutableArray(),
+                ManagedOverrides = overrides.ToImmutable(),
+            };
+            completed.Add(type.ManagedName, resolved);
+            return resolved;
+        }
+        return projects.Select(pair => pair with
+        {
+            Classes = pair.Classes.Select(Complete).ToImmutableArray(),
+        }).ToImmutableArray();
     }
 }

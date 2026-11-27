@@ -19,9 +19,35 @@ internal static class ManagedComponentFixture
                 LIBEGBODY()
             public:
                 LIBEFUNCTION()
+                virtual void Tick(float deltaTime) override
+                {
+                    m_nativeTime += deltaTime;
+                }
+
+                LIBEFUNCTION(Property)
+                float GetNativeTime() const noexcept
+                {
+                    return m_nativeTime;
+                }
+
+                LIBEFUNCTION()
                 bool HasScene() const noexcept
                 {
                     return GetScene() != nullptr;
+                }
+
+            private:
+                float m_nativeTime = 0;
+            };
+
+            LIBECLASS()
+            class InheritedActor : public SampleActor
+            {
+                LIBEGBODY()
+            public:
+                virtual void Tick(float deltaTime) override
+                {
+                    SampleActor::Tick(deltaTime * 3);
                 }
             };
 
@@ -163,14 +189,93 @@ internal static class ManagedComponentFixture
 
         namespace libe.Tests;
 
+        public partial class SampleActor
+        {
+            public void TickActorBase(float deltaTime)
+            {
+                base.Tick(deltaTime);
+            }
+        }
+
         public static class ComponentProbe
         {
-            private sealed class UnregisteredComponent : SampleComponent
+            public class ScriptComponent : SampleComponent
+            {
+                public float Elapsed;
+                public override void Tick(float deltaTime)
+                {
+                    base.Tick(deltaTime);
+                    Elapsed += deltaTime;
+                }
+            }
+
+            public sealed class OtherScriptComponent : SampleComponent
             {
             }
 
-            private sealed class UnregisteredActor : SampleActor
+            public sealed class MissingScriptComponent : SampleComponent
             {
+            }
+
+            public sealed class DirectScriptComponent : Component
+            {
+            }
+
+            public sealed class NoOverrideActor : InheritedActor
+            {
+            }
+
+            public class ScriptActor : InheritedActor
+            {
+                public float Elapsed;
+                public override void Tick(float deltaTime)
+                {
+                    base.Tick(deltaTime);
+                    Elapsed += deltaTime;
+                }
+            }
+
+            public sealed class ScriptLeafActor : ScriptActor
+            {
+                public override void Tick(float deltaTime)
+                {
+                    base.Tick(deltaTime * 2);
+                }
+            }
+
+            public sealed class ThrowingActor : SampleActor
+            {
+                public static readonly ArgumentException Failure = new("script tick failure");
+                public override void Tick(float deltaTime)
+                {
+                    throw Failure;
+                }
+            }
+
+            public sealed class SelfDestroyingActor : SampleActor
+            {
+                public override void Tick(float deltaTime)
+                {
+                    Object.Destroy(this);
+                }
+            }
+
+            public sealed class FailingScriptActor : ScriptActor
+            {
+                public static readonly ArgumentException Failure = new("script constructor failure");
+                public FailingScriptActor()
+                {
+                    throw Failure;
+                }
+            }
+
+            public sealed class DestroySceneInConstructor : ScriptActor
+            {
+                public static Scene? Target;
+                public DestroySceneInConstructor()
+                {
+                    Object.Destroy(Target);
+                }
             }
 
             private static void Require(bool value, string message)
@@ -197,6 +302,7 @@ internal static class ManagedComponentFixture
             public static void Start()
             {
                 CheckScene();
+                CheckScriptTick();
                 using var actor = new Actor();
                 Require(actor.GetComponent<SampleComponent>() is null, "Missing component must be null.");
                 var type = typeof(DerivedComponent);
@@ -217,7 +323,11 @@ internal static class ManagedComponentFixture
                 Reject<NativeException>(() => actor.GetComponent(typeof(Actor)));
                 Reject<ArgumentException>(() => actor.GetComponent(typeof(string)));
                 Reject<ArgumentNullException>(() => actor.GetComponent(null!));
-                Reject<ArgumentException>(() => actor.AddComponent<UnregisteredComponent>());
+                using (var script = actor.AddComponent<ScriptComponent>())
+                {
+                    Require(script.HasOwner() && ReferenceEquals(script, actor.GetComponent<ScriptComponent>()),
+                        "C# component creation/query must attach and preserve the exact CLR type.");
+                }
                 Require(ReferenceEquals(first, actor.GetComponent<Component>()), "Failed construction cannot alter the registry.");
                 first.Dispose();
                 using var recreated = actor.GetComponent<DerivedComponent>()!;
@@ -251,7 +361,10 @@ internal static class ManagedComponentFixture
                     "Foreign and null Actors must not be removed.");
                 Reject<NativeException>(() => scene.CreateActor(typeof(Component)));
                 Reject<ArgumentNullException>(() => scene.CreateActor(null!));
-                Reject<ArgumentException>(() => scene.CreateActor<UnregisteredActor>());
+                using (var script = scene.CreateActor<ScriptActor>())
+                {
+                    Require(script.HasScene(), "A C# Actor must attach to its Scene.");
+                }
                 Reject<NativeException>(() => scene.CreateActor<FailingActor>());
                 Reject<NativeException>(() => scene.CreateActor<AbstractActor>());
                 Reject<NativeException>(() => scene.CreateActor<ParameterizedActor>());
@@ -282,6 +395,79 @@ internal static class ManagedComponentFixture
                 Reject<NativeException>(() => invalidatedScene.CreateActor<DestroyingActor>());
                 Require(!invalidatedScene.IsAlive,
                     "Constructor-driven Scene destruction must reject registration safely.");
+            }
+
+            private static void CheckScriptTick()
+            {
+                using var scene = new Scene();
+                var actor = scene.CreateActor<ScriptLeafActor>();
+                using var native = actor.AddComponent<SampleComponent>();
+                using var other = actor.AddComponent<OtherScriptComponent>();
+                var component = (ScriptComponent)actor.AddComponent(typeof(ScriptComponent));
+                Require(ReferenceEquals(component, actor.GetComponent(typeof(ScriptComponent))) &&
+                    actor.GetComponent(typeof(OtherScriptComponent)) == other,
+                    "CLR subtype queries must skip native and sibling components sharing the same native base.");
+                Require(ReferenceEquals(native, actor.GetComponent<SampleComponent>()),
+                    "Mapped base queries retain native slot order.");
+                actor.TickEnabled = true;
+                component.TickEnabled = true;
+                scene.Tick(0.25f);
+                Require(actor.Elapsed == 0.5f && actor.NativeTime == 1.5f && component.Elapsed == 0.25f,
+                    "Native Scene.Tick must call inherited and multi-level CLR overrides with deltaTime and the effective native base body.");
+                actor.TickActorBase(7.0f);
+                Require(actor.Elapsed == 0.5f && actor.NativeTime == 1.5f,
+                    "An explicit base call in a mapped CLR class must select that native ancestor, bypassing native and CLR derived overrides.");
+                actor.TickEnabled = false;
+                component.TickEnabled = false;
+                scene.Tick(1.0f);
+                Require(actor.Elapsed == 0.5f && component.Elapsed == 0.25f, "Disabled objects must not tick.");
+                Reject<NativeException>(() => scene.AddActor(actor));
+                Reject<NativeException>(() => actor.AttachComponent(component));
+                Require(actor.GetComponent<MissingScriptComponent>() is null, "Missing CLR subtype queries must return null.");
+                using var direct = actor.AddComponent<DirectScriptComponent>();
+                Require(ReferenceEquals(direct, actor.GetComponent<DirectScriptComponent>()),
+                    "A C# subclass may use the protected native Component constructor through its proxy.");
+                using (var plain = scene.CreateActor<NoOverrideActor>())
+                {
+                    plain.TickEnabled = true;
+                    scene.Tick(0.5f);
+                    Require(plain.NativeTime == 1.5f, "A C# subclass without an override must use the effective native implementation.");
+                }
+                try
+                {
+                    scene.CreateActor<FailingScriptActor>();
+                    throw new InvalidOperationException("Expected the original constructor exception.");
+                }
+                catch (ArgumentException error) when (ReferenceEquals(error, FailingScriptActor.Failure))
+                {
+                }
+                using (var failing = scene.CreateActor<ThrowingActor>())
+                {
+                    failing.TickEnabled = true;
+                    try
+                    {
+                        scene.Tick(0.1f);
+                        throw new InvalidOperationException("Expected the original callback exception.");
+                    }
+                    catch (ArgumentException error) when (ReferenceEquals(error, ThrowingActor.Failure))
+                    {
+                    }
+                }
+                using var dying = scene.CreateActor<SelfDestroyingActor>();
+                using var child = dying.AddComponent<ScriptComponent>();
+                dying.TickEnabled = true;
+                child.TickEnabled = true;
+                scene.Tick(0.1f);
+                Require(!dying.IsAlive && !child.IsAlive && child.Elapsed == 0,
+                    "Actor destruction during a CLR Tick must invalidate children and skip their callbacks safely.");
+                actor.Dispose();
+                Require(!component.IsAlive, "Disposing a script Actor must destroy native-owned script Components.");
+                component.Dispose();
+                using var invalidated = new Scene();
+                DestroySceneInConstructor.Target = invalidated;
+                Reject<NativeException>(() => invalidated.CreateActor<DestroySceneInConstructor>());
+                DestroySceneInConstructor.Target = null;
+                Require(!invalidated.IsAlive, "C# construction that invalidates its owner must reject attachment safely.");
             }
         }
         """;

@@ -19,6 +19,15 @@ propagate, and recursive Scene ticks are rejected. Scene rejects negative or
 non-finite delta values. The order between actors or between components is not a
 scheduling contract.
 
+Actor.Tick and Component.Tick have generated virtual bindings. C# subclasses can override
+`public override void Tick(float deltaTime)` and opt in with `TickEnabled = true`.
+Scene.CreateActor<T>() and Actor.AddComponent<T>() construct and attach these script types;
+the native Scene tick invokes their CLR overrides. `base.Tick(deltaTime)` calls the effective
+native implementation, including inherited native overrides, without callback recursion.
+Callbacks retain the existing destruction/borrow contract, and managed exceptions return
+through the checked ABI with their original identity. These callbacks are synchronous and
+owner-thread-only; no additional tick scheduler is introduced.
+
 The engine polls events and renders continuously while visible, including the FPS
 overlay when no gameplay tick is enabled. There is no engine sleep or fixed frame-rate ceiling; measured delta includes
 rendering and presentation. D3D12 presents with sync interval zero, Vulkan prefers supported IMMEDIATE then
