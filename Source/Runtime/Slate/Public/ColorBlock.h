@@ -17,6 +17,9 @@ namespace libe
         ColorBlock(uint32_t width, uint32_t height, const std::array<float, 4>& color);
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+
     private:
         uint32_t m_width;
         uint32_t m_height;

@@ -299,10 +299,41 @@ internal static class ManagedComponentFixture
                 throw new InvalidOperationException("Expected " + typeof(T).Name);
             }
 
+            private static void CheckSlateLayoutBindings()
+            {
+                using var column = new VerticalBox
+                {
+                    Spacing = 4,
+                };
+                using var row = new HorizontalBox();
+                using var overlay = new Overlay();
+                using var splitter = new Splitter
+                {
+                    Horizontal = false,
+                    Ratio = 0.25f,
+                };
+                splitter.SetMinimumSizes(16, 24);
+                column.AddStretchChild(row, 1);
+                row.AddChild(overlay);
+                if (!ReferenceEquals(row.DetachChild(overlay), overlay) ||
+                    !ReferenceEquals(splitter.AddChild(overlay), overlay) ||
+                    column.Spacing != 4 || splitter.Horizontal || splitter.Ratio != 0.25f)
+                {
+                    throw new InvalidOperationException("Slate layout widget bindings failed.");
+                }
+
+                splitter.ClearChildren();
+                if (overlay.IsAlive)
+                {
+                    throw new InvalidOperationException("Clearing layout children did not invalidate the child.");
+                }
+            }
+
             public static void Start()
             {
                 CheckScene();
                 CheckScriptTick();
+                CheckSlateLayoutBindings();
                 using var actor = new Actor();
                 Require(actor.GetComponent<SampleComponent>() is null, "Missing component must be null.");
                 var type = typeof(DerivedComponent);

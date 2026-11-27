@@ -14,16 +14,27 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        Panel() noexcept = default;
         virtual ~Panel() noexcept override;
 
         // Retains a detached live child. Rejects invalid, parented and cyclic children.
+        LIBEFUNCTION()
         SharedRef<Widget> AddChild(const SharedRef<Widget>& child);
         // Detaches without destroying, for reparenting. Use Object.Destroy for deletion.
         SharedPtr<Widget> RemoveChild(Widget& child) noexcept;
+        LIBEFUNCTION()
+        SharedPtr<Widget> DetachChild(const SharedRef<Widget>& child) noexcept;
+        LIBEFUNCTION()
         void ClearChildren() noexcept;
         std::size_t GetChildCount() const noexcept;
         Widget* GetChild(std::size_t index) noexcept;
         const Widget* GetChild(std::size_t index) const noexcept;
+
+    protected:
+        explicit Panel(std::size_t childLimit) noexcept;
+        SharedRef<Widget> AttachChild(const SharedRef<Widget>& child, float layoutWeight);
+        float GetChildLayoutWeight(std::size_t index) const noexcept;
+        virtual void OnChildrenChanged() noexcept;
 
     private:
         void ValidateChild(const Widget* child) const;
@@ -33,9 +44,11 @@ namespace libe
         {
             SharedPtr<Widget> Value;
             Widget* Pointer;
+            float LayoutWeight;
         };
 
         std::vector<Child> m_children;
+        std::size_t m_childLimit = static_cast<std::size_t>(-1);
         bool m_isClearing = false;
         bool m_isDestroying = false;
     };

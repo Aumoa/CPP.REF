@@ -12,6 +12,14 @@ namespace libe
             throw std::invalid_argument("ImageWidget requires an initialized texture.");
         }
     }
+    SlateSize ImageWidget::MeasureContent() noexcept
+    {
+        return SlateSize
+        {
+            static_cast<float>(m_width), static_cast<float>(m_height),
+        };
+    }
+
     SlateColorRect ImageWidget::Paint(uint32_t x, uint32_t y) const noexcept
     {
         return SlateColorRect

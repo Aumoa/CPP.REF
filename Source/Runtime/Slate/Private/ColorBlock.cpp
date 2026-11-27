@@ -22,6 +22,14 @@ namespace libe
         }
     }
 
+    SlateSize ColorBlock::MeasureContent() noexcept
+    {
+        return SlateSize
+        {
+            static_cast<float>(m_width), static_cast<float>(m_height),
+        };
+    }
+
     SlateColorRect ColorBlock::Paint(uint32_t x, uint32_t y) const noexcept
     {
         return SlateColorRect

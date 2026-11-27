@@ -53,6 +53,14 @@ namespace libe
         };
     }
 
+    SlateSize GlyphWidget::MeasureContent() noexcept
+    {
+        return SlateSize
+        {
+            static_cast<float>(m_width), static_cast<float>(m_height),
+        };
+    }
+
     SlateColorRect GlyphWidget::Paint(uint32_t x, uint32_t y) const noexcept
     {
         return SlateColorRect

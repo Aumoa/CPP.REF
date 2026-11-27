@@ -1,9 +1,13 @@
 #include "ColorBlock.h"
 #include "GlyphWidget.h"
-#include <cmath>
+#include "HorizontalBox.h"
+#include "Overlay.h"
 #include "Panel.h"
-#include <iostream>
+#include "Splitter.h"
+#include "VerticalBox.h"
 #include "WeakPtr.h"
+#include <cmath>
+#include <iostream>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -64,6 +68,108 @@ namespace
         bool& m_rejected;
     };
 
+    void TestLayout()
+    {
+        using namespace libe;
+
+        const auto row = MakeShared<HorizontalBox>();
+        const auto column = MakeShared<VerticalBox>();
+        const auto overlay = MakeShared<Overlay>();
+        const std::array<float, 4> white
+        {
+            1, 1, 1, 1,
+        };
+        const auto title = MakeShared<ColorBlock>(20, 8, white);
+        const auto sidebar = MakeShared<ColorBlock>(20, 10, white);
+        const auto backdrop = MakeShared<ColorBlock>(15, 12, white);
+        const auto label = MakeShared<ColorBlock>(4, 16, white);
+        const auto details = MakeShared<ColorBlock>(5, 5, white);
+        row->SetSpacing(4);
+        row->AddChild(sidebar);
+        row->AddStretchChild(overlay, 1);
+        row->AddStretchChild(details, 3);
+        overlay->AddChild(backdrop);
+        overlay->AddChild(label);
+        column->SetSpacing(2);
+        column->AddChild(title);
+        column->AddStretchChild(row, 1);
+
+        const auto desired = column->Measure();
+        Require(desired.Width == 48 && desired.Height == 26);
+        column->Arrange(SlateRect
+        {
+            10, 20, 108, 60,
+        });
+        const auto sidebarBounds = sidebar->GetBounds();
+        const auto overlayBounds = overlay->GetBounds();
+        Require(sidebarBounds.X == 10 && sidebarBounds.Y == 30 && sidebarBounds.Width == 20 && sidebarBounds.Height == 50);
+        Require(overlayBounds.X == 34 && overlayBounds.Width == 20 && overlayBounds.Height == 50);
+        Require(backdrop->GetBounds() == overlayBounds && label->GetBounds() == overlayBounds);
+        Require(details->GetBounds().X == 58 && details->GetBounds().Width == 60);
+
+        row->Arrange(SlateRect
+        {
+            0, 0, 2, 10,
+        });
+        Require(sidebar->GetBounds().Width == 0 && overlay->GetBounds().Width == 0);
+        Require(details->GetBounds().X == 2 && details->GetBounds().Width == 0);
+
+        const auto splitter = MakeShared<Splitter>();
+        splitter->SetRatio(0.3f);
+        splitter->SetMinimumSizes(200, 300);
+        splitter->AddChild(row->DetachChild(sidebar).AsRef());
+        splitter->AddChild(row->DetachChild(details).AsRef());
+        Require(!row->DetachChild(sidebar));
+        try
+        {
+            static_cast<Panel&>(*splitter).AddChild(MakeShared<Widget>());
+            throw std::runtime_error("Splitter accepted a third child.");
+        }
+        catch (const std::logic_error&)
+        {
+            Require(splitter->GetChildCount() == 2);
+        }
+
+        const auto splitterSize = splitter->Measure();
+        Require(splitterSize.Width == 508 && splitterSize.Height == 10);
+        splitter->Arrange(SlateRect
+        {
+            20, 10, 1008, 100,
+        });
+        Require(!splitter->BeginDrag(319, 20));
+        Require(splitter->BeginDrag(324, 20));
+        Require(splitter->DragTo(474, 20));
+        Require(sidebar->GetBounds().Width == 450 && details->GetBounds().Width == 550);
+        Require(splitter->DragTo(1000, 20));
+        Require(sidebar->GetBounds().Width == 700 && details->GetBounds().Width == 300);
+        splitter->CancelDrag();
+        Require(sidebar->GetBounds().Width == 300 && !splitter->DragTo(1000, 20));
+
+        Require(splitter->BeginDrag(324, 20) && splitter->DragTo(474, 20));
+        splitter->EndDrag();
+        splitter->Arrange(SlateRect
+        {
+            20, 10, 2008, 100,
+        });
+        Require(sidebar->GetBounds().Width == 900);
+
+        splitter->SetHorizontal(false);
+        splitter->Arrange(SlateRect
+        {
+            20, 10, 100, 108,
+        });
+        const auto handle = splitter->GetHandleBounds();
+        Require(sidebar->GetBounds().Height == 40 && details->GetBounds().Height == 60);
+        Require(!splitter->BeginDrag(handle.X, handle.Y));
+
+        splitter->SetMinimumSizes(0, 0);
+        splitter->Arrange(splitter->GetBounds());
+        Require(splitter->BeginDrag(20, 55));
+        Require(sidebar->Destroy() && !splitter->DragTo(20, 75));
+        splitter->Arrange(splitter->GetBounds());
+        Require(details->GetBounds() == splitter->GetBounds());
+        Require(splitter->GetHandleBounds().Height == 0);
+    }
 }
 
 #if defined(LIBE_TEST_SUITE)
@@ -237,6 +343,7 @@ int main()
     cleaning.Get()->ClearChildren();
     Require(!cleaning && candidate && candidate->GetParent() == nullptr && cleanupRejected);
 
-    std::cout << "Widget tree checks passed.\n";
+    TestLayout();
+    std::cout << "Widget tree and layout checks passed.\n";
     return 0;
 }

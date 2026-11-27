@@ -163,6 +163,14 @@ namespace libe
         return m_text;
     }
 
+    SlateSize TextBlock::MeasureContent() noexcept
+    {
+        return SlateSize
+        {
+            m_size[0], m_size[1],
+        };
+    }
+
     std::array<float, 2> TextBlock::GetSize() const noexcept
     {
         return m_size;

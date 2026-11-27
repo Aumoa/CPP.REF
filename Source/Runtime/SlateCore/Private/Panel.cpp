@@ -5,6 +5,11 @@
 
 namespace libe
 {
+    Panel::Panel(std::size_t childLimit) noexcept
+        : m_childLimit(childLimit)
+    {
+    }
+
     Panel::~Panel() noexcept
     {
         m_isDestroying = true;
@@ -19,15 +24,21 @@ namespace libe
 
     SharedRef<Widget> Panel::AddChild(const SharedRef<Widget>& child)
     {
+        return AttachChild(child, 0);
+    }
+
+    SharedRef<Widget> Panel::AttachChild(const SharedRef<Widget>& child, float layoutWeight)
+    {
         const auto lifetime = BorrowLifetime();
         ValidateChild(child.Get());
 
         auto* result = child.Get();
         m_children.push_back(Child
         {
-            child, result,
+            child, result, layoutWeight,
         });
         result->m_parent = this;
+        OnChildrenChanged();
         return child;
     }
 
@@ -41,6 +52,11 @@ namespace libe
         if (!child || child->m_parent != nullptr)
         {
             throw std::invalid_argument("Child must be live and detached.");
+        }
+
+        if (m_children.size() == m_childLimit)
+        {
+            throw std::logic_error("Panel child limit reached.");
         }
 
         for (const Widget* ancestor = this; ancestor != nullptr; ancestor = ancestor->GetParent())
@@ -73,7 +89,14 @@ namespace libe
         auto result = std::move(found->Value);
         child.m_parent = nullptr;
         m_children.erase(found);
+        OnChildrenChanged();
         return result;
+    }
+
+    SharedPtr<Widget> Panel::DetachChild(const SharedRef<Widget>& child) noexcept
+    {
+        auto* value = child.Get();
+        return value ? RemoveChild(*value) : SharedPtr<Widget>();
     }
 
     void Panel::ClearChildren() noexcept
@@ -93,6 +116,7 @@ namespace libe
             child.Pointer->m_parent = nullptr;
         }
 
+        OnChildrenChanged();
         for (auto& child : children)
         {
             child.Value.Destroy();
@@ -116,5 +140,14 @@ namespace libe
     const Widget* Panel::GetChild(std::size_t index) const noexcept
     {
         return index < m_children.size() ? m_children[index].Value.Get() : nullptr;
+    }
+
+    float Panel::GetChildLayoutWeight(std::size_t index) const noexcept
+    {
+        return m_children[index].LayoutWeight;
+    }
+
+    void Panel::OnChildrenChanged() noexcept
+    {
     }
 }

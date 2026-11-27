@@ -19,6 +19,9 @@ namespace libe
             const std::array<float, 4>& color);
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+
     private:
         std::shared_ptr<const GlyphOutline> m_outline;
         std::array<float, 4> m_color;

@@ -1,5 +1,6 @@
 #include "Widget.h"
 #include "Panel.h"
+#include <cmath>
 
 namespace libe
 {
@@ -25,5 +26,40 @@ namespace libe
     const Panel* Widget::GetParent() const noexcept
     {
         return m_parent;
+    }
+
+    SlateSize Widget::Measure() noexcept
+    {
+        m_desiredSize = MeasureContent();
+        return m_desiredSize;
+    }
+
+    void Widget::Arrange(const SlateRect& bounds) noexcept
+    {
+        check(std::isfinite(bounds.X) && std::isfinite(bounds.Y));
+        check(std::isfinite(bounds.Width) && bounds.Width >= 0);
+        check(std::isfinite(bounds.Height) && bounds.Height >= 0);
+
+        m_bounds = bounds;
+        ArrangeChildren(bounds);
+    }
+
+    SlateSize Widget::GetDesiredSize() const noexcept
+    {
+        return m_desiredSize;
+    }
+
+    SlateRect Widget::GetBounds() const noexcept
+    {
+        return m_bounds;
+    }
+
+    SlateSize Widget::MeasureContent() noexcept
+    {
+        return {};
+    }
+
+    void Widget::ArrangeChildren(const SlateRect&) noexcept
+    {
     }
 }

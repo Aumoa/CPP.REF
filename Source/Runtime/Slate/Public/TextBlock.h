@@ -29,6 +29,9 @@ namespace libe
         // Borrowed until a different-origin Paint, successful SetText, or destruction.
         std::span<const SlateColorRect> Paint(int32_t x, int32_t y) const;
 
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+
     private:
         struct PositionedGlyph
         {
