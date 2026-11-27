@@ -11,7 +11,7 @@ namespace libe
     LIBECLASS()
     class Panel : public Widget
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         virtual ~Panel() noexcept override;

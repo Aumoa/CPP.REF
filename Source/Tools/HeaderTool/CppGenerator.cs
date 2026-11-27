@@ -46,7 +46,7 @@ public static partial class MetadataGenerator
             outputs.Add(Path.GetFullPath(sourcePath));
             if (group.Select(type => type.BodyLine).Distinct().Count() != group.Count())
             {
-                throw new InvalidOperationException($"Reflected classes in {relative} must have LIBEGBODY on separate lines.");
+                throw new InvalidOperationException($"Reflected classes in {relative} must have GENERATED_BODY on separate lines.");
             }
 
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module + "/" + relative)))[..16];

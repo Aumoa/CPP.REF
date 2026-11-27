@@ -10,7 +10,7 @@ namespace libe
     LIBECLASS()
     class DebugCameraMovementComponent final : public MovementComponent
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         void SetInput(const KeyboardState& keyboard) noexcept;

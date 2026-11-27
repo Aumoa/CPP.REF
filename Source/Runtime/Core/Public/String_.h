@@ -1,5 +1,10 @@
 #pragma once
 
+// Keep engine diagnostics out of external headers parsed through String.
+#pragma push_macro("check")
+#pragma push_macro("ensure")
+#undef check
+#undef ensure
 #include <fmt/xchar.h>
 
 #include <array>
@@ -16,6 +21,9 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#pragma pop_macro("ensure")
+#pragma pop_macro("check")
 
 namespace libe
 {

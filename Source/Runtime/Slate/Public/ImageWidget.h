@@ -10,7 +10,7 @@ namespace libe
     LIBECLASS()
     class ImageWidget final : public Widget
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         ImageWidget(std::shared_ptr<RhiTexture> texture, uint32_t width, uint32_t height);

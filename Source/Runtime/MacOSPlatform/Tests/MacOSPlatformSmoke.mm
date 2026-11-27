@@ -2,25 +2,36 @@
 #include "PlatformProcess.h"
 
 #import <Cocoa/Cocoa.h>
-#include <cassert>
+#include <stdexcept>
 #include <chrono>
 #include <cstdio>
 #include <variant>
+
+namespace
+{
+    void Require(bool condition)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error("Test assertion failed.");
+        }
+    }
+}
 
 int main()
 {
     @autoreleasepool
     {
         libe::PlatformApplication app;
-        assert(!app.PollEvents());
-        assert(!libe::PlatformProcess::GetExecutablePath().empty());
+        Require(!app.PollEvents());
+        Require(!libe::PlatformProcess::GetExecutablePath().empty());
         app.OpenWindow({.Title = "libe macOS Platform Smoke", .Width = 640, .Height = 480});
         auto surface = app.GetWindowSurface();
-        assert(surface.System == libe::WindowSystem::Cocoa);
-        assert(surface.WindowHandle != 0 && surface.Width > 0 && surface.Height > 0);
+        Require(surface.System == libe::WindowSystem::Cocoa);
+        Require(surface.WindowHandle != 0 && surface.Width > 0 && surface.Height > 0);
         NSView* view = reinterpret_cast<NSView*>(surface.WindowHandle);
         NSWindow* window = [view window];
-        assert(window != nil && [window isVisible]);
+        Require(window != nil && [window isVisible]);
         app.PollEvents();
         app.TakeEvents();
 
@@ -31,7 +42,7 @@ int main()
         {
             resized |= std::holds_alternative<libe::WindowResizeEvent>(event);
         }
-        assert(resized);
+        Require(resized);
 
         NSEvent* key = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
             timestamp:0 windowNumber:[window windowNumber] context:nil characters:@"a"
@@ -51,7 +62,7 @@ int main()
                 textSeen |= value->CodePoint == U'a';
             }
         }
-        assert(keySeen && textSeen);
+        Require(keySeen && textSeen);
 
         NSEvent* keyUp = [NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
             timestamp:0 windowNumber:[window windowNumber] context:nil characters:@"a"
@@ -74,12 +85,12 @@ int main()
                 mousePressed |= value->Button == libe::MouseButton::Left && value->IsDown;
             }
         }
-        assert(keyReleased && mousePressed);
+        Require(keyReleased && mousePressed);
 
         [(id<NSTextInputClient>)view insertText:@"\U0001F600" replacementRange:NSMakeRange(NSNotFound, 0)];
         const auto queuedStart = std::chrono::steady_clock::now();
-        assert(app.WaitForEvents());
-        assert(std::chrono::steady_clock::now() - queuedStart < std::chrono::seconds(1));
+        Require(app.WaitForEvents());
+        Require(std::chrono::steady_clock::now() - queuedStart < std::chrono::seconds(1));
         bool supplementaryText = false;
         for (const auto& event : app.TakeEvents())
         {
@@ -88,7 +99,7 @@ int main()
                 supplementaryText |= value->CodePoint == U'\U0001F600';
             }
         }
-        assert(supplementaryText);
+        Require(supplementaryText);
 
         std::puts("WINDOW_READY");
         std::fflush(stdout);
@@ -100,17 +111,17 @@ int main()
         while (app.WaitForEvents())
         {
         }
-        assert(std::chrono::steady_clock::now() - start >= std::chrono::seconds(2));
+        Require(std::chrono::steady_clock::now() - start >= std::chrono::seconds(2));
         bool closed = false;
         for (const auto& event : app.TakeEvents())
         {
             closed |= std::holds_alternative<libe::WindowCloseEvent>(event);
         }
-        assert(closed);
+        Require(closed);
         app.CloseWindow();
-        assert(!app.PollEvents());
+        Require(!app.PollEvents());
         app.OpenWindow({.Title = "libe reopen", .Width = 320, .Height = 240});
-        assert(app.GetWindowSurface().WindowHandle != 0);
+        Require(app.GetWindowSurface().WindowHandle != 0);
         app.CloseWindow();
         std::puts("PLATFORM_SMOKE_PASS");
     }

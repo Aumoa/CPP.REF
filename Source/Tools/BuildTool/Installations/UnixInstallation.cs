@@ -126,6 +126,7 @@ internal abstract class UnixInstallation : Installation
                     path
                 }),
                 .. settings.Definitions.Select(value => "-D" + value),
+                .. (settings.ForcedInclude is { } header ? new[] { "-include", header } : []),
                 .. settings.DisabledWarnings.Select(value => "-Wno-" + value)], root, Environment);
 
     public override NativeCommand Archive(string root, string output, string[] objects) =>

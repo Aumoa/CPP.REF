@@ -1,5 +1,8 @@
 #pragma once
 
+#include "BuildConfig.h"
+
+
 #include "Object.h"
 #include <cstddef>
 #include <exception>
@@ -41,7 +44,7 @@ namespace libe
 
         void CheckThread() const noexcept
         {
-#ifndef NDEBUG
+#if DO_CHECK
             if (m_ownerThread != std::this_thread::get_id())
             {
                 std::terminate();

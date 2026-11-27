@@ -76,5 +76,15 @@ public sealed class LaunchGenerationTests
         {
             "ThirdParty.fmt.vcxproj", "libe.Core.vcxproj",
         }, projects.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+
+        var core = System.Xml.Linq.XDocument.Load(projects.Single(path => Path.GetFileName(path) == "libe.Core.vcxproj"));
+        var fmt = System.Xml.Linq.XDocument.Load(projects.Single(path => Path.GetFileName(path) == "ThirdParty.fmt.vcxproj"));
+        var property = GenerationFixture.Ns + "NMakeForcedIncludes";
+        Assert.Collection(core.Descendants(property),
+            value => Assert.EndsWith("CoreBuild.h", value.Value),
+            value => Assert.EndsWith("CoreBuild.h", value.Value));
+        Assert.Collection(fmt.Descendants(property),
+            value => Assert.Empty(value.Value),
+            value => Assert.Empty(value.Value));
     }
 }

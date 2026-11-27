@@ -10,7 +10,7 @@ namespace libe
     LIBECLASS()
     class MovementComponent : public Component
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         LIBEFUNCTION()

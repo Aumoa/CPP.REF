@@ -179,6 +179,8 @@ internal static class VisualStudioGenerator
             var compile = ModuleSettings.For(configuration, module);
             var includes = compile.Includes.Select(path => "$(MSBuildThisFileDirectory)" + Relative(directory, path));
             var defines = compile.Definitions;
+            var forcedInclude = compile.ForcedInclude is { } header
+                ? "$(MSBuildThisFileDirectory)" + Relative(directory, header) : "";
 
             string Output(string kind) => "$(MSBuildThisFileDirectory)" + Relative(directory,
                 Path.Combine(project.Root, "Artifacts", kind, project.Target.Name, project.Platform, project.Architecture,
@@ -206,11 +208,13 @@ internal static class VisualStudioGenerator
                 E("NMakeCleanCommandLine", Command("clean")),
                 E("NMakeOutput", module.Sources.IsEmpty && !module.Definition.GenerateReflection ? "" : binary),
                 E("NMakeIncludeSearchPath", string.Join(';', includes)),
+                E("NMakeForcedIncludes", forcedInclude),
                 E("NMakePreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";UNICODE;_UNICODE"),
                 E("NMakeIntelliSenseOptions", "/std:c++23 /permissive- /Zc:__cplusplus /utf-8")));
             var settings = E("ItemDefinitionGroup", A("Condition", Condition(configuration.Name)),
                 E("ClCompile",
                     E("AdditionalIncludeDirectories", string.Join(';', includes) + ";%(AdditionalIncludeDirectories)"),
+                    E("ForcedIncludeFiles", forcedInclude),
                     E("PreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";%(PreprocessorDefinitions)"),
                     E("LanguageStandard", "stdcpp23"),
                     E("LanguageStandard_C", "stdc17"),

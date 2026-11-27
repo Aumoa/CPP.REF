@@ -16,7 +16,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class SampleActor : public Actor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 LIBEFUNCTION()
                 virtual void Tick(float deltaTime) override
@@ -43,7 +43,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class InheritedActor : public SampleActor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 virtual void Tick(float deltaTime) override
                 {
@@ -54,7 +54,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class FailingActor final : public Actor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 FailingActor()
                 {
@@ -65,7 +65,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class AbstractActor : public Actor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 virtual void Execute() = 0;
             };
@@ -73,7 +73,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class ParameterizedActor final : public Actor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 explicit ParameterizedActor(int)
                 {
@@ -83,7 +83,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class SampleComponent : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 SampleComponent() = default;
 
@@ -97,19 +97,19 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class DerivedComponent final : public SampleComponent
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
 
             LIBECLASS()
             class OtherComponent final : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
 
             LIBECLASS()
             class NeedsArguments final : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 explicit NeedsArguments(int)
                 {
@@ -119,7 +119,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class AbstractComponent : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 virtual void Execute() = 0;
             };
@@ -127,7 +127,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class FailingComponent final : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 FailingComponent()
                 {
@@ -138,7 +138,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class Control final : public Object
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 inline static WeakPtr<Actor> Target;
                 inline static WeakPtr<Scene> SceneTarget;
@@ -159,7 +159,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class DestroyingActor final : public Actor
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 DestroyingActor()
                 {
@@ -172,7 +172,7 @@ internal static class ManagedComponentFixture
             LIBECLASS()
             class DestroyingComponent final : public Component
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 DestroyingComponent()
                 {

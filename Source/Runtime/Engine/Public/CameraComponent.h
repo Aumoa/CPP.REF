@@ -9,7 +9,7 @@ namespace libe
     LIBECLASS()
     class CameraComponent : public Component
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         explicit CameraComponent(const Camera& camera = Camera()) noexcept;

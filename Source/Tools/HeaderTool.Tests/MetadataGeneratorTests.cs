@@ -15,7 +15,7 @@ public sealed class MetadataGeneratorTests
                 LIBECLASS()
                 class LIBE_RENDER_API SpriteActor final : public Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     const char* Text = R"tag({ LIBECLASS() " })tag";
@@ -43,13 +43,13 @@ public sealed class MetadataGeneratorTests
                 LIBECLASS()
                 class Child : public core::Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
 
                 LIBECLASS()
                 struct Value
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """;
@@ -70,7 +70,7 @@ public sealed class MetadataGeneratorTests
             LIBECLASS()
             class Real
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """;
 
@@ -91,7 +91,7 @@ public sealed class MetadataGeneratorTests
                     LIBECLASS()
                     class Nested
                     {
-                        LIBEGBODY()
+                        GENERATED_BODY()
                     };
                 }
             }
@@ -99,7 +99,7 @@ public sealed class MetadataGeneratorTests
             LIBECLASS()
             struct Global
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """;
 
@@ -108,16 +108,16 @@ public sealed class MetadataGeneratorTests
         Assert.Equal("alpha::beta::Nested", types[0].QualifiedName);
         Assert.Equal("Global", types[1].QualifiedName);
         var exception = Assert.Throws<InvalidOperationException>(() =>
-            MetadataGenerator.ParseHeader("namespace { LIBECLASS() class Hidden { LIBEGBODY() }; }", "Hidden.h"));
+            MetadataGenerator.ParseHeader("namespace { LIBECLASS() class Hidden { GENERATED_BODY() }; }", "Hidden.h"));
         Assert.Contains("anonymous namespaces", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
-    [InlineData("LIBECLASS() class MissingBody { };", "exactly one LIBEGBODY")]
-    [InlineData("LIBECLASS() class DuplicateBody { LIBEGBODY() LIBEGBODY() };", "exactly one LIBEGBODY")]
+    [InlineData("LIBECLASS() class MissingBody { };", "exactly one GENERATED_BODY")]
+    [InlineData("LIBECLASS() class DuplicateBody { GENERATED_BODY() GENERATED_BODY() };", "exactly one GENERATED_BODY")]
     [InlineData("LIBECLASS() class ForwardOnly;", "forward declarations")]
-    [InlineData("template<class T> LIBECLASS() class Generic { LIBEGBODY() };", "Template reflected classes")]
-    [InlineData("LIBECLASS() class Multiple : public A, public B { LIBEGBODY() };", "Multiple direct base")]
+    [InlineData("template<class T> LIBECLASS() class Generic { GENERATED_BODY() };", "Template reflected classes")]
+    [InlineData("LIBECLASS() class Multiple : public A, public B { GENERATED_BODY() };", "Multiple direct base")]
     public void RejectsUnsupportedOrMalformedReflectedDeclarations(string source, string expectedMessage)
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
@@ -137,7 +137,7 @@ public sealed class MetadataGeneratorTests
                 LIBECLASS()
                 class Actor : Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);

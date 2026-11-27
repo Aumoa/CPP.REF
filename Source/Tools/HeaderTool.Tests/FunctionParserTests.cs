@@ -14,7 +14,7 @@ public sealed class FunctionParserTests
                 LIBECLASS()
                 class Sample : public Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     // LIBEFUNCTION() void IgnoredComment();
@@ -60,7 +60,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             class Sample
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 LIBEFUNCTION() void First() override;
                 LIBEFUNCTION() virtual int Second() const noexcept final;
@@ -82,7 +82,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             struct Sample
             {
-                LIBEGBODY()
+                GENERATED_BODY()
                 LIBEFUNCTION()
                 int Mix(const int count, float const scale, bool enabled) const noexcept;
                 LIBEFUNCTION()
@@ -111,7 +111,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             struct Sample
             {
-                LIBEGBODY()
+                GENERATED_BODY()
                 LIBEFUNCTION()
                 libe::Vector3f Offset(const ::libe::Vector3f& position, float scale);
             };
@@ -128,7 +128,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             struct Example
             {
-                LIBEGBODY()
+                GENERATED_BODY()
                 LIBEFUNCTION()
                 libe::SharedRef<Node> Pass(const ::libe::SharedPtr<Node>& value, SharedRef<Node> required);
             };
@@ -165,7 +165,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             class Sample
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 LIBEFUNCTION() {{declaration}}
             };
@@ -183,7 +183,7 @@ public sealed class FunctionParserTests
             LIBECLASS()
             class Sample
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             {{access}}:
                 LIBEFUNCTION() void Execute();
             };

@@ -1,3 +1,4 @@
+#include "PlatformDefines.h"
 #include "ManagedHost.h"
 #include "PlatformLibrary.h"
 #include "PlatformProcess.h"
@@ -6,10 +7,10 @@
 #include <nethost.h>
 #include <array>
 #include <cstdlib>
+#include <format>
 #include <string>
 #include <stdexcept>
 #include <vector>
-#include <fmt/format.h>
 
 namespace libe
 {
@@ -19,7 +20,7 @@ namespace libe
         {
             if (status < 0)
             {
-                throw std::runtime_error(fmt::format("{} failed (0x{:08x}).", operation, static_cast<uint32_t>(status)));
+                throw std::runtime_error(std::format("{} failed (0x{:08x}).", operation, static_cast<uint32_t>(status)));
             }
         }
 
@@ -48,9 +49,9 @@ namespace libe
             static Host* const host = []
             {
                 const auto directory = PlatformProcess::GetExecutablePath().parent_path();
-#if defined(_WIN32)
+#if PLATFORM_WINDOWS
                 const auto name = "nethost.dll";
-#elif defined(__APPLE__)
+#elif PLATFORM_MACOS
                 const auto name = "libnethost.dylib";
 #else
                 const auto name = "libnethost.so";
@@ -60,7 +61,7 @@ namespace libe
                 const auto getPath = reinterpret_cast<GetPath>(nethost.GetSymbol("get_hostfxr_path"));
                 size_t size = 0;
                 const get_hostfxr_parameters* parameters = nullptr;
-#ifndef _WIN32
+#if !PLATFORM_WINDOWS
                 const auto* home = std::getenv("HOME");
                 const auto localRoot = home != nullptr ? std::filesystem::path(home) / ".dotnet" : std::filesystem::path();
                 const get_hostfxr_parameters local

@@ -1,5 +1,6 @@
+#include "PlatformDefines.h"
 #include "SimpleRenderer.h"
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
 #include "TriangleLibrary.h"
 #else
 #include "TriangleVertex.h"
@@ -18,7 +19,7 @@ namespace libe
         const RhiPipelineDesc desc
         {
             .Vertices = vertices,
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
             .VertexShader = std::as_bytes(std::span(shaders::kTriangleLibrary)),
             .PixelShader = std::as_bytes(std::span(shaders::kTriangleLibrary)),
 #else

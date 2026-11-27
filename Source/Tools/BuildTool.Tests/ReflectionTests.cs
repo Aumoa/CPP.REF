@@ -32,7 +32,7 @@ public sealed class ReflectionTests
             LIBECLASS()
             struct EntryType
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
@@ -56,7 +56,7 @@ public sealed class ReflectionTests
                 LIBECLASS()
                 struct CoreExtra
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);
@@ -77,7 +77,7 @@ public sealed class ReflectionTests
                 LIBECLASS()
                 class Widget : public libe::Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     Widget() = default;
@@ -87,13 +87,13 @@ public sealed class ReflectionTests
             LIBECLASS()
             class Child : public sample::nested::Widget
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
 
             LIBECLASS()
             struct GlobalValue
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         var extraHeader = Path.Combine(module, "Private", "Extra.h");
@@ -105,7 +105,7 @@ public sealed class ReflectionTests
             LIBECLASS()
             struct 색상
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """

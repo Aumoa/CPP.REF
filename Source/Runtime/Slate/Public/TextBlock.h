@@ -17,7 +17,7 @@ namespace libe
     LIBECLASS()
     class TextBlock final : public Widget
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color);

@@ -495,7 +495,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class ManualBase
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);
@@ -506,7 +506,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Intermediate : public ::libe::ManualBase
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);
@@ -518,7 +518,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Player final : public Intermediate
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);
@@ -596,20 +596,20 @@ public sealed class ManagedProjectTests
             LIBECLASS()
             class First
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
 
             LIBECLASS()
             class Second
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         File.WriteAllText(second, """
             LIBECLASS()
             class PrivateType
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         var project = await LoadAsync(fixture);
@@ -686,14 +686,14 @@ public sealed class ManagedProjectTests
             LIBECLASS()
             class First
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         File.WriteAllText(Path.Combine(root, "Types.hpp"), """
             LIBECLASS()
             class Second
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         (await fixture.GenerateAsync()).AssertFailure("Binding output collision");
@@ -711,7 +711,7 @@ public sealed class ManagedProjectTests
             LIBECLASS()
             class Entry : public {{baseType}}
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             };
             """);
         (await fixture.GenerateAsync()).AssertFailure(message);
@@ -797,7 +797,7 @@ public sealed class ManagedProjectTests
             LIBECLASS()
             class Entry : public libe::Object
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 LIBEFUNCTION() {{valueType}} Echo({{valueType}} value);
             };
@@ -817,7 +817,7 @@ public sealed class ManagedProjectTests
             LIBECLASS()
             class Entry
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             public:
                 LIBEFUNCTION() void Execute();
             };
@@ -854,7 +854,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Base : public libe::Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 public:
                     LIBEFUNCTION()
                     virtual int Execute(int value) {{qualifier}};
@@ -863,7 +863,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Derived : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 public:
                     LIBEFUNCTION()
                     virtual int Execute({{parameter}} value);
@@ -886,7 +886,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Player
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             namespace Game
@@ -894,7 +894,7 @@ public sealed class ManagedProjectTests
                 LIBECLASS()
                 class Player
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);

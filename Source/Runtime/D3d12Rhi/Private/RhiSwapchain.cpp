@@ -1,3 +1,4 @@
+#include "BuildConfig.h"
 #include "RhiSwapchain.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
@@ -57,7 +58,7 @@ namespace libe
             }
 
             Check(Device->Device->GetDeviceRemovedReason(), "Direct3D 12 device status");
-#if defined(_DEBUG)
+#if LIBE_BUILD_DEBUG
             ComPtr<ID3D12InfoQueue> diagnostics;
             if (SUCCEEDED(Device->Device.As(&diagnostics)))
             {

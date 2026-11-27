@@ -24,7 +24,7 @@ namespace libe
     LIBECLASS()
     class Actor : public Object
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         Actor() noexcept;

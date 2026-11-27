@@ -111,6 +111,7 @@ internal sealed class VisualStudioInstallation : Installation
                 "/Fo" + output, "/sourceDependencies", dependencies,
                 .. settings.Includes.Select(path => "/I" + path),
                 .. settings.Definitions.Select(value => "/D" + value),
+                .. (settings.ForcedInclude is { } header ? new[] { "/FI" + header } : []),
                 .. settings.DisabledWarnings.Select(value => "/wd" + value), source], root, Environment);
     }
 

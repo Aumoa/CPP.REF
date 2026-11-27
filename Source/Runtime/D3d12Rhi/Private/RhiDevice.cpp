@@ -1,3 +1,4 @@
+#include "BuildConfig.h"
 #include "RhiDeviceState.h"
 
 #include <Windows.h>
@@ -53,7 +54,7 @@ namespace libe
             throw std::logic_error("RHI device is already initialized.");
         }
 
-#if defined(_DEBUG)
+#if LIBE_BUILD_DEBUG
         ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug))))
         {

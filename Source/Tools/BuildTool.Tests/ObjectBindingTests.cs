@@ -78,7 +78,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Manual final : public libe::Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 public:
                     Manual() = default;
                 };
@@ -212,7 +212,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Base : public libe::Object
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     Base();
@@ -637,7 +637,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Mirror : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     LIBEFUNCTION()
@@ -785,7 +785,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Hidden final : public test::Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
                 };
             }
             """);
@@ -804,7 +804,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Derived final : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     virtual void Virtual() override
@@ -840,7 +840,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Inherited : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     LIBEFUNCTION()
@@ -853,7 +853,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Throwing final : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     Throwing()
@@ -865,7 +865,7 @@ public sealed class ObjectBindingTests
                 LIBECLASS()
                 class Abstract : public Base
                 {
-                    LIBEGBODY()
+                    GENERATED_BODY()
 
                 public:
                     virtual void Method() = 0;

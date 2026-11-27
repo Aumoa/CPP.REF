@@ -12,7 +12,7 @@ namespace libe
     LIBECLASS()
     class GlyphWidget final : public Widget
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         GlyphWidget(std::shared_ptr<const GlyphOutline> outline, float pixelHeight,

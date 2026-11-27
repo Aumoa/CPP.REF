@@ -4,6 +4,8 @@ namespace BuildTool.Execution;
 
 internal sealed record ModuleSettings(string[] Includes, string[] Definitions, string[] DisabledWarnings)
 {
+    public string? ForcedInclude { get; init; }
+
     public static ModuleSettings For(EvaluatedConfiguration configuration, EvaluatedModule module)
     {
         var exports = new List<EvaluatedModule>();
@@ -40,7 +42,33 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
             module.PublicIncludes.Concat(module.PrivateIncludes)
                 .Concat(exports.SelectMany(value => value.PublicIncludes)).Distinct(StringComparer.Ordinal).ToArray(),
             module.Definition.PublicDefinitions.Concat(module.Definition.PrivateDefinitions)
+                .Concat(new[]
+                {
+                    "LIBE_BUILD_DEBUG=" + (configuration.Name == BuildTool.Rules.BuildConfiguration.Debug ? "1" : "0"),
+                    "LIBE_BUILD_RELEASE=" + (configuration.Name == BuildTool.Rules.BuildConfiguration.Release ? "1" : "0"),
+                    "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == BuildTool.Rules.ModuleRole.Editor) ? "1" : "0"),
+                })
                 .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray(),
-            module.Definition.DisabledWarnings.ToArray());
+            module.Definition.DisabledWarnings.ToArray())
+        {
+            ForcedInclude = FindCoreBuildHeader(configuration, module),
+        };
+    }
+
+    private static string? FindCoreBuildHeader(EvaluatedConfiguration configuration, EvaluatedModule module)
+    {
+        if (module.IsThirdParty || !configuration.Modules.TryGetValue("libe.Core", out var core))
+        {
+            return null;
+        }
+
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool ReachesCore(EvaluatedModule candidate)
+        {
+            return candidate.Id.Equals(core.Id, StringComparison.OrdinalIgnoreCase) ||
+                (visited.Add(candidate.Id) && candidate.Dependencies.Any(id => ReachesCore(configuration.Modules[id])));
+        }
+
+        return ReachesCore(module) ? Path.Combine(core.Directory, "Public", "CoreBuild.h") : null;
     }
 }

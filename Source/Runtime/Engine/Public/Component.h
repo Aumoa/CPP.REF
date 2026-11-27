@@ -12,7 +12,7 @@ namespace libe
     LIBECLASS()
     class Component : public Object
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         virtual ~Component() noexcept override;

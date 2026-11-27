@@ -16,7 +16,11 @@
 #define LIBE_NUMERICS_INLINE inline
 #endif
 
-#if !defined(LIBE_NUMERICS_FORCE_SCALAR) && (defined(_M_X64) || defined(__SSE2__))
+#ifndef LIBE_NUMERICS_FORCE_SCALAR
+#define LIBE_NUMERICS_FORCE_SCALAR 0
+#endif
+
+#if !LIBE_NUMERICS_FORCE_SCALAR && (defined(_M_X64) || defined(__SSE2__))
 #define LIBE_NUMERICS_SSE2 1
 #include <emmintrin.h>
 

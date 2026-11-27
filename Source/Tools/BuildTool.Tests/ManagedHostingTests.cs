@@ -163,7 +163,7 @@ public sealed class ManagedHostingTests
             LIBECLASS()
             class Marker final : public libe::Object
             {
-                LIBEGBODY()
+                GENERATED_BODY()
 
             public:
                 Marker()

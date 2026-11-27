@@ -17,7 +17,7 @@ namespace libe
     LIBECLASS()
     class Scene final : public Object
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
         struct State;
 

@@ -162,7 +162,7 @@ A type-only mapping identifies NativeType, ManagedType, ProviderModule and Nativ
 
 Hand-written Object and numerics use this same mechanism. A compatible value layout may permit direct transfer, but do not assume that native SIMD alignment, padding or template representation matches a managed struct. Define and verify the boundary layout first. Strings require explicit UTF-16 length/lifetime handling and preservation of embedded nulls and unpaired surrogates.
 
-HeaderTool eventually generates wrappers and connection code for supported reflected classes, structures, enums and members. Today LIBECLASS/LIBEGBODY type metadata, C# class generation, parameterless Object constructor bindings and the limited LIBEFUNCTION signatures described below are available; LIBEPROPERTY, LIBESTRUCT, LIBEENUM and richer signatures remain planned extensions. Unsupported forms must be diagnosed rather than guessed. Object remains the hand-maintained reflection-root exception.
+HeaderTool eventually generates wrappers and connection code for supported reflected classes, structures, enums and members. Today LIBECLASS/GENERATED_BODY type metadata, C# class generation, parameterless Object constructor bindings and the limited LIBEFUNCTION signatures described below are available; LIBEPROPERTY, LIBESTRUCT, LIBEENUM and richer signatures remain planned extensions. Unsupported forms must be diagnosed rather than guessed. Object remains the hand-maintained reflection-root exception.
 
 ## Generated C# class identities
 
@@ -422,7 +422,7 @@ Registration follows the assembly load-context lifetime; hot reload is not imple
 
 Manual Object mappings use the same public NativeType/ManagedType/ProviderModule/NativeHeader
 and IsObject declarations. Their native GetType must identify the mapped type, normally through
-LIBECLASS/LIBEGBODY. The authored CLR proxy supplies a reference constructor and registers its
+LIBECLASS/GENERATED_BODY. The authored CLR proxy supplies a reference constructor and registers its
 factory, for example:
 
 ```csharp

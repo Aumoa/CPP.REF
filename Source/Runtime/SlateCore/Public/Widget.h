@@ -11,7 +11,7 @@ namespace libe
     LIBECLASS()
     class Widget : public Object
     {
-        LIBEGBODY()
+        GENERATED_BODY()
 
     public:
         Widget() noexcept = default;

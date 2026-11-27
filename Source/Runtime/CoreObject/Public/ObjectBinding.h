@@ -1,5 +1,8 @@
 #pragma once
 
+#include "PlatformDefines.h"
+
+
 #include "SharedRef.h"
 #include <cstdint>
 #include <cstring>
@@ -9,7 +12,7 @@
 #include <stdexcept>
 #include <string_view>
 
-#if defined(_WIN32)
+#if PLATFORM_WINDOWS
 #define LIBE_BINDING_EXPORT __declspec(dllexport)
 #else
 #define LIBE_BINDING_EXPORT __attribute__((visibility("default")))

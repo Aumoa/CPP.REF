@@ -269,7 +269,7 @@ public static partial class MetadataGenerator
             if (bodyMacros.Count != 1)
             {
                 throw Error(sourcePath, tokens[index].Line,
-                    $"A reflected class must contain exactly one LIBEGBODY() at class scope; found {bodyMacros.Count}.");
+                    $"A reflected class must contain exactly one GENERATED_BODY() at class scope; found {bodyMacros.Count}.");
             }
 
             var name = tokens[classNameIndex].Text;
@@ -288,7 +288,7 @@ public static partial class MetadataGenerator
             for (var bodyToken = bodyIndex + 1; bodyToken < classEnd; bodyToken++)
             {
                 var token = tokens[bodyToken].Text;
-                if (depth == 0 && token == "LIBEGBODY")
+                if (depth == 0 && token == "GENERATED_BODY")
                 {
                     break;
                 }
@@ -430,9 +430,9 @@ public static partial class MetadataGenerator
         var depth = 0;
         for (var index = open + 1; index < close; index++)
         {
-            if (tokens[index].Text == "LIBEGBODY" && depth == 0)
+            if (tokens[index].Text == "GENERATED_BODY" && depth == 0)
             {
-                _ = FindCallEnd(tokens, index, sourcePath, "LIBEGBODY");
+                _ = FindCallEnd(tokens, index, sourcePath, "GENERATED_BODY");
                 lines.Add(tokens[index].Line);
             }
 

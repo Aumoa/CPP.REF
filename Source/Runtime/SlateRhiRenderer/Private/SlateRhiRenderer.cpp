@@ -1,9 +1,10 @@
+#include "PlatformDefines.h"
 #include "SlateRhiRenderer.h"
 #include "RhiSwapchain.h"
 #include "RhiTexture.h"
 #include "GlyphOutline.h"
 #include "GlyphCurveData.h"
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
 #include "SlateColorLibrary.h"
 #include "SlateImageLibrary.h"
 #include "SlateGlyphLibrary.h"
@@ -32,7 +33,7 @@ namespace libe
         const RhiPipelineDesc desc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
             .VertexShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
 #else
@@ -47,7 +48,7 @@ namespace libe
         imagePipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
             .VertexShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
 #else
@@ -61,7 +62,7 @@ namespace libe
         glyphPipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if defined(__APPLE__)
+#if PLATFORM_MACOS
             .VertexShader = std::as_bytes(std::span(shaders::kSlateGlyphLibrary)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateGlyphLibrary)),
 #else

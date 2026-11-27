@@ -11,7 +11,7 @@ public sealed class PropertyTests
             LIBECLASS()
             class Example : public Object
             {
-                LIBEGBODY()
+                GENERATED_BODY()
             """ + "\n" + body + "\n};", "Public/Example.h"));
         return new(type.QualifiedName, "Example", "libe.Object", false, true, type.Source)
         {
