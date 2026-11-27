@@ -179,8 +179,35 @@ internal sealed class GenerationFixture : IDisposable
     public async Task<CommandResult> GenerateAsync(string target = "Test", params string[] arguments)
     {
         var manifestPath = WriteDefinitions();
+        var platformOption = Array.IndexOf(arguments, "--platform");
+        var platform = platformOption < 0 ? "Windows" : arguments.ElementAtOrDefault(platformOption + 1);
+        string[] command =
+        [
+            "generate", "--project", manifestPath, "--target", target,
+            .. platformOption < 0 ? ["--platform", "Windows"] : Array.Empty<string>(),
+            .. arguments.Contains("--architecture") ? Array.Empty<string>()
+                : ["--architecture", platform == "MacOS" ? "arm64" : "x64"],
+            .. arguments,
+        ];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        if (!HideDotnetFromPath)
+        {
+            using var log = new StringWriter();
+            var exitCode = await Program.RunAsync(command, log, log, timeout.Token);
+            if (exitCode == 130)
+            {
+                throw new TimeoutException($"BuildTool exceeded 30 seconds.\n{log}");
+            }
+
+            return new(exitCode, log.ToString());
+        }
+
+        // Launch the host by absolute path, but leave no dotnet/SDK command for BuildTool to execute.
         var testAssembly = typeof(GenerationFixture).Assembly.Location;
-        var start = new ProcessStartInfo("dotnet")
+        var host = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(),
+            "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
+        var start = new ProcessStartInfo(host)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -189,13 +216,7 @@ internal sealed class GenerationFixture : IDisposable
             WorkingDirectory = Path.GetDirectoryName(repositoryRoot)!,
         };
 
-        if (HideDotnetFromPath)
-        {
-            // Launch the host by absolute path, but leave no dotnet/SDK command for BuildTool to execute.
-            start.FileName = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(),
-                "..", "..", "..", OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"));
-            start.Environment["PATH"] = string.Empty;
-        }
+        start.Environment["PATH"] = string.Empty;
 
         foreach (var argument in new[]
         {
@@ -203,8 +224,7 @@ internal sealed class GenerationFixture : IDisposable
             "--runtimeconfig", Path.ChangeExtension(testAssembly, ".runtimeconfig.json"),
             "--depsfile", Path.ChangeExtension(testAssembly, ".deps.json"),
             typeof(ModuleRules).Assembly.Location,
-            "generate", "--project", manifestPath, "--target", target,
-        }.Concat(arguments.Contains("--platform") ? Array.Empty<string>() : ["--platform", "Windows"]).Concat(arguments))
+        }.Concat(command))
         {
             start.ArgumentList.Add(argument);
         }
@@ -213,7 +233,6 @@ internal sealed class GenerationFixture : IDisposable
             ?? throw new InvalidOperationException("Cannot start BuildTool.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         try
         {

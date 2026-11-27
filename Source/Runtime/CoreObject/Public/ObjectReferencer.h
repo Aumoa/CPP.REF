@@ -64,6 +64,7 @@ namespace libe
         void ReleaseBorrow() noexcept
         {
             CheckThread();
+            check(m_borrowCount != 0);
             if (--m_borrowCount == 0 && !m_isAlive) [[unlikely]]
             {
                 FinishBorrow();

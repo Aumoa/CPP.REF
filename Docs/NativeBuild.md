@@ -77,7 +77,7 @@ Source/rule/toolchain changes during a running build are currently unsupported; 
 
 C# NativeActionSchedulerTests use deterministic task gates to verify archive/compilation overlap, cached inputs, output priority, final-link dependencies, the shared job limit, failure draining and cancellation without relying on compiler timing.
 
-C# NativeBuildTests use the installed host toolchain to build and run a small real executable in a path containing spaces and Korean characters for Debug and Release. They check no-op builds, same-timestamp header changes, private flags, object collisions/corruption, failure recovery, removed archive members, missing outputs, corrupt state, module builds, concurrent requests, process cancellation and clean/rebuild. Generation/Roslyn tests remain separate from GUI checks. Scripts/BuildEditor.ps1 -SmokeTest validates the actual Windows/Linux editor window through EditorSmokeTest.
+C# NativeBuildTests use the installed host toolchain to build and run a small Debug executable in a path containing spaces and Korean characters. They check no-op builds, same-timestamp header changes, private flags, object collisions/corruption, failure recovery, removed archive members, missing outputs, corrupt state, module builds, concurrent requests, process cancellation and clean/rebuild. Generation/Roslyn tests remain separate from GUI checks. Scripts/BuildEditor.ps1 -SmokeTest validates the actual Windows/Linux editor window through EditorSmokeTest.
 
 Dependency format references: [MSVC /sourceDependencies](https://learn.microsoft.com/en-us/cpp/build/reference/sourcedependencies), [GCC preprocessor dependency options](https://gcc.gnu.org/onlinedocs/gcc/Preprocessor-Options.html).
 

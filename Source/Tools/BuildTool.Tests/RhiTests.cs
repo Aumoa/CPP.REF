@@ -159,8 +159,7 @@ public sealed class RhiTests(ITestOutputHelper output)
                 }
             }
             """);
-        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, architecture);
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug", "test.Entry",

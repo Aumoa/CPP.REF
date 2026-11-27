@@ -9,14 +9,6 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length == 0 || args is ["--help"] or ["-h"])
-        {
-            Console.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
-            Console.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration Debug|Release and --compiler.");
-            Console.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
-            return args.Length == 0 ? 1 : 0;
-        }
-
         using var cancellation = new CancellationTokenSource();
         ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
         {
@@ -24,6 +16,27 @@ internal static class Program
             cancellation.Cancel();
         };
         Console.CancelKeyPress += cancelHandler;
+
+        try
+        {
+            return await RunAsync(args, Console.Out, Console.Error, cancellation.Token);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
+        }
+    }
+
+    internal static async Task<int> RunAsync(string[] args, TextWriter output, TextWriter error,
+        CancellationToken cancellationToken)
+    {
+        if (args.Length == 0 || args is ["--help"] or ["-h"])
+        {
+            output.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
+            output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration Debug|Release and --compiler.");
+            output.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
+            return args.Length == 0 ? 1 : 0;
+        }
 
         try
         {
@@ -74,7 +87,7 @@ internal static class Program
             var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
                 platform,
                 options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
-                cancellation.Token);
+                cancellationToken);
             var name = options.GetValueOrDefault("--configuration", "Debug");
             if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
             {
@@ -89,7 +102,7 @@ internal static class Program
                 }
 
                 await NativeBuilder.ExecuteAsync(project, configuration, args[0], options.GetValueOrDefault("--compiler", "default"),
-                    options.GetValueOrDefault("--module"), jobs, cancellation.Token);
+                    options.GetValueOrDefault("--module"), jobs, cancellationToken, output);
                 return 0;
             }
 
@@ -97,27 +110,23 @@ internal static class Program
             var solution = ide switch
             {
                 "vscode" => await VisualStudioCodeGenerator.GenerateAsync(project, configuration,
-                    options.GetValueOrDefault("--compiler", "default"), cancellation.Token),
+                    options.GetValueOrDefault("--compiler", "default"), cancellationToken),
                 "visualstudio" when project.Platform == "Windows" => VisualStudioGenerator.Generate(project),
                 "visualstudio" => throw new InvalidOperationException("Visual Studio generation requires --platform Windows."),
                 _ => description,
             };
-            Console.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
+            output.WriteLine($"Generated {solution} (target {project.Target.Name}, {project.Platform}/{project.Architecture}).");
             return 0;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            Console.Error.WriteLine("BuildTool: cancelled.");
+            error.WriteLine("BuildTool: cancelled.");
             return 130;
         }
         catch (Exception exception)
         {
-            Console.Error.WriteLine($"BuildTool: {exception.GetBaseException().Message}");
+            error.WriteLine($"BuildTool: {exception.GetBaseException().Message}");
             return 1;
-        }
-        finally
-        {
-            Console.CancelKeyPress -= cancelHandler;
         }
     }
 }

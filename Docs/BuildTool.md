@@ -303,24 +303,18 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 NativeRuntimeTests groups 14 CPU probes: String, Object lifetime, Actor/numerics, Camera,
 Scene, Components, Tick, Movement, Input, Font, Widget, TextBlock, null rendering and glyph
-curve packing. It copies engine inputs and evaluates rules once, then builds one executable
-in Debug and Release. Each probe still runs in its own process; failures identify the
-configuration/probe in xUnit output. Debug additionally runs the five owner-thread violation
-modes, while Release retains the thread-affinity precondition. The C++ files keep their
-standalone main unless LIBE_TEST_SUITE is defined by the shared fixture.
+curve packing. It copies engine inputs and evaluates rules once, then builds a common Debug
+executable. Each probe runs in its own process. Debug runs one representative owner-thread
+violation to verify the diagnostic. The native control block checks owner-thread access and
+reference-counter underflow during normal Debug runs. The C++ files keep their standalone
+main unless LIBE_TEST_SUITE is defined by the shared fixture.
 
-This replaces 26 independently built runtime fixtures with two configuration builds.
-It removes per-probe IDE generation, repeated cache checks from String tests and the
-shader/module-list snapshot test. Existing native assertions, per-probe process isolation,
-Debug/Release coverage, mutable build/generator integration and actual GPU/window tests
-remain. Exit status determines success rather than a duplicated success-banner assertion.
-Font and null-renderer CPU probes now also run in Release at no extra library-build cost.
+To repeat the CPU suite in Release, set `LIBE_TEST_RELEASE_RUNTIME=1` before running the same
+command. Filter on `FullyQualifiedName~NativeRuntimeTests.ReleaseRuntimeContracts` to run
+only that configuration. The generated-object ABI tests still run in both configurations
+by default.
 
 Use focused suites for ordinary changes. Run GPU/window probes when implementation changes
 affect those paths, and sanitizers when lifetime/memory changes justify them. Updating only
 the test harness does not require a fresh editor GUI run. Default xUnit collection parallelism
 is two; native compilation inside the shared fixture uses up to four compiler jobs.
-
-Observed on 2026-11-22 with fresh fixtures: the shared CPU suite completed in about 57 seconds
-on Windows and 3 minutes 14 seconds on WSL Linux, including both configurations. These are
-local run times rather than enforced performance thresholds or a full-suite timing claim.

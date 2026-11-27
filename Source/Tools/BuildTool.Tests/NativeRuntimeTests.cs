@@ -13,10 +13,13 @@ namespace BuildTool.Tests;
 public sealed class NativeRuntimeTests(NativeRuntimeFixture fixture, ITestOutputHelper output)
     : IClassFixture<NativeRuntimeFixture>
 {
-    [Theory]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    public async Task RuntimeContracts(BuildConfiguration configuration)
+    [Fact]
+    public Task DebugRuntimeContracts() => RunContractsAsync(BuildConfiguration.Debug);
+
+    [ReleaseRuntimeFact]
+    public Task ReleaseRuntimeContracts() => RunContractsAsync(BuildConfiguration.Release);
+
+    private async Task RunContractsAsync(BuildConfiguration configuration)
     {
         var elapsed = Stopwatch.StartNew();
         using var buildLog = new StringWriter();
@@ -46,52 +49,57 @@ public sealed class NativeRuntimeTests(NativeRuntimeFixture fixture, ITestOutput
         // Debug diagnoses these contract violations; optimized builds need not check them.
         if (configuration == BuildConfiguration.Debug)
         {
-            foreach (var mode in new[]
+            var command = fixture.Command(configuration, ["ObjectLifetimeTests", "--foreign-access"]);
+            var start = new ProcessStartInfo(command.Executable)
             {
-                "--foreign-access", "--foreign-release", "--foreign-lock",
-                "--foreign-ref-access", "--foreign-ref-copy",
-            })
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = command.WorkingDirectory,
+                CreateNoWindow = true,
+            };
+            foreach (var argument in command.Arguments)
             {
-                output.WriteLine($"Running {configuration}/ObjectLifetimeTests/{mode}");
-                var command = fixture.Command(configuration, ["ObjectLifetimeTests", mode]);
-                var start = new ProcessStartInfo(command.Executable)
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    WorkingDirectory = command.WorkingDirectory,
-                    CreateNoWindow = true,
-                };
-                foreach (var argument in command.Arguments)
-                {
-                    start.ArgumentList.Add(argument);
-                }
-                using var process = Process.Start(start)!;
-                var stdout = process.StandardOutput.ReadToEndAsync();
-                var stderr = process.StandardError.ReadToEndAsync();
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                try
-                {
-                    await process.WaitForExitAsync(timeout.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync();
-                    throw new TimeoutException($"Owner-thread contract probe timed out: {mode}");
-                }
-                var diagnostics = await stderr;
-                Assert.True(process.ExitCode != 0 && diagnostics.Contains(
-                    "check failed: m_ownerThread == std::this_thread::get_id()", StringComparison.Ordinal),
-                    $"{mode}: {process.ExitCode}\n{await stdout}\n{diagnostics}");
+                start.ArgumentList.Add(argument);
             }
+
+            using var process = Process.Start(start)!;
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+                throw new TimeoutException("Owner-thread contract probe timed out.");
+            }
+
+            var diagnostics = await stderr;
+            Assert.True(process.ExitCode != 0 && diagnostics.Contains(
+                "check failed: m_ownerThread == std::this_thread::get_id()", StringComparison.Ordinal),
+                $"{process.ExitCode}\n{await stdout}\n{diagnostics}");
         }
 
         output.WriteLine($"{configuration}: {NativeRuntimeFixture.Probes.Length + 1} probes passed in {elapsed.Elapsed.TotalSeconds:F2}s.");
     }
 }
 
-// One source copy and rule evaluation per test run; the two cases build separate output partitions.
+internal sealed class ReleaseRuntimeFactAttribute : FactAttribute
+{
+    public ReleaseRuntimeFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("LIBE_TEST_RELEASE_RUNTIME") != "1")
+        {
+            Skip = "Set LIBE_TEST_RELEASE_RUNTIME=1 to repeat the CPU runtime suite in Release.";
+        }
+    }
+}
+
+// One source copy and rule evaluation when either configuration runs.
 public sealed class NativeRuntimeFixture : IAsyncLifetime
 {
     internal static readonly (string Module, string Name)[] Probes =

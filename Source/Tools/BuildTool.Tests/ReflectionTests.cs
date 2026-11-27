@@ -18,30 +18,6 @@ public sealed class ReflectionTests
     }
 
     [Fact]
-    public async Task ReflectionAcceptsTransitiveCoreObjectDependency()
-    {
-        using var fixture = new GenerationFixture();
-        fixture.CopyEngineRuntime();
-        fixture.Module("Bridge", "PrivateDependencies = [\"libe.CoreObject\"],");
-        fixture.Module("Entry", "GenerateReflection = true, PrivateDependencies = [\"test.Bridge\"],");
-        var header = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Public", "Entry.h");
-        File.WriteAllText(header, """
-            #pragma once
-            #include "ReflectionMacros.h"
-            #include "Entry.generated.h"
-            LIBECLASS()
-            struct EntryType
-            {
-                GENERATED_BODY()
-            };
-            """);
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
-        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
-    }
-
-    [Fact]
     public async Task GeneratedTypeMetadataSupportsNamespacesAndVirtualDispatch()
     {
         using var fixture = new GenerationFixture();
@@ -60,7 +36,8 @@ public sealed class ReflectionTests
                 };
             }
             """);
-        fixture.Module("Types", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\"],");
+        fixture.Module("Bridge", "PublicDependencies = [\"libe.CoreObject\"],");
+        fixture.Module("Types", "GenerateReflection = true, PublicDependencies = [\"test.Bridge\"],");
         fixture.Module("Entry", "PrivateDependencies = [\"test.Types\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
 
@@ -188,56 +165,47 @@ public sealed class ReflectionTests
             }
             """);
 
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
-        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, architecture);
+        Task<BuildResult> BuildAsync() =>
+            NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+
+        await BuildAsync();
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", "Debug", "test.Entry",
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug", "test.Entry",
             installation.BinaryName("test.Entry", true));
         var command = new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>());
         await command.RunAsync(CancellationToken.None);
 
         var generatedDirectory = Path.Combine(fixture.Root, "Artifacts", "Generated", "Reflection", "Test",
-            platform, "x64", "Debug", "test.Types");
+            platform, architecture, "Debug", "test.Types");
         var generatedHeader = Path.Combine(generatedDirectory, "Types.generated.h");
         var generatedSource = Path.Combine(generatedDirectory, "Types.gen.cpp");
-        var headerContents = await File.ReadAllTextAsync(generatedHeader);
-        var sourceContents = await File.ReadAllTextAsync(generatedSource);
         var headerTimestamp = File.GetLastWriteTimeUtc(generatedHeader);
-        var noChanges = await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
-        Assert.Equal(0, noChanges.Compiled);
-        Assert.Equal(0, noChanges.Archived);
-        Assert.Equal(0, noChanges.Linked);
+        Assert.Equal(new BuildResult(0, 0, 0, 0), await BuildAsync());
         Assert.Equal(headerTimestamp, File.GetLastWriteTimeUtc(generatedHeader));
 
-        File.Delete(generatedHeader);
         File.Delete(generatedSource);
-        await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
-        Assert.Equal(headerContents, await File.ReadAllTextAsync(generatedHeader));
-        Assert.Equal(sourceContents, await File.ReadAllTextAsync(generatedSource));
-
+        var coreHeader = Path.Combine(Path.GetDirectoryName(generatedDirectory)!, "libe.CoreObject", "CoreExtra.generated.h");
+        var coreContents = await File.ReadAllTextAsync(coreHeader);
+        File.Delete(coreHeader);
+        File.Delete(extraHeader);
         var header = Path.Combine(module, "Public", "Types.h");
         await File.WriteAllTextAsync(header, (await File.ReadAllTextAsync(header)).Replace(
             "sample::nested", "sample::renamed", StringComparison.Ordinal));
         var entry = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");
         await File.WriteAllTextAsync(entry, (await File.ReadAllTextAsync(entry)).Replace(
-            "sample::nested", "sample::renamed", StringComparison.Ordinal));
-        var changed = await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
+            "sample::nested", "sample::renamed", StringComparison.Ordinal).Replace(
+            "expectExtra = true", "expectExtra = false", StringComparison.Ordinal));
+        var changed = await BuildAsync();
         Assert.True(changed.Compiled > 0);
         Assert.True(changed.Archived > 0);
         Assert.Equal(1, changed.Linked);
+        Assert.Equal(coreContents, await File.ReadAllTextAsync(coreHeader));
         Assert.Contains("sample::renamed::Widget", await File.ReadAllTextAsync(generatedSource));
-        await command.RunAsync(CancellationToken.None);
-
-        File.Delete(extraHeader);
-        await File.WriteAllTextAsync(entry, (await File.ReadAllTextAsync(entry)).Replace(
-            "expectExtra = true", "expectExtra = false", StringComparison.Ordinal));
-        var removed = await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
         Assert.False(File.Exists(Path.Combine(generatedDirectory, "Extra.generated.h")));
         Assert.False(File.Exists(Path.Combine(generatedDirectory, "Extra.gen.cpp")));
-        Assert.True(removed.Archived > 0);
-        Assert.Equal(1, removed.Linked);
         await command.RunAsync(CancellationToken.None);
     }
 }

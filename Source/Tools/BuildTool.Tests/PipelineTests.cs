@@ -28,8 +28,7 @@ public sealed class PipelineTests
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Rhi", "Tests", "PipelineTests.cpp"),
             Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), overwrite: true);
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64");
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", "Debug", "test.Entry",

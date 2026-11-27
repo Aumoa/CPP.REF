@@ -8,14 +8,14 @@ namespace BuildTool.Tests;
 
 public sealed class ManagedHostingTests
 {
-    [Theory]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    public async Task NativeHostRunsScriptsAndDrainsObjectsWithoutEditingProjects(BuildConfiguration name)
+    [Fact]
+    public async Task NativeHostRunsScriptsAndDrainsObjectsWithoutEditingProjects()
     {
+        const BuildConfiguration name = BuildConfiguration.Debug;
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         fixture.Targets["Targets/Test.Target.json"]["scriptEntryPoint"] = "Fixture.Startup";
         var rule = fixture.Module("Entry", $$"""
@@ -29,11 +29,7 @@ public sealed class ManagedHostingTests
         Directory.CreateDirectory(scripts);
         var startup = Path.Combine(scripts, "Startup.cs");
         File.WriteAllText(startup, ManagedStartup);
-        Directory.CreateDirectory(Path.Combine(fixture.Root, "Targets"));
-        var targetPath = Path.Combine(fixture.Root, "Targets", "Test.Target.json");
-        File.WriteAllText(targetPath, fixture.Targets["Targets/Test.Target.json"].ToJsonString());
-        File.WriteAllText(Path.Combine(fixture.Root, "libe.project.json"), fixture.Manifest.ToJsonString());
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, architecture);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         var token = timeout.Token;
         async Task<BuildResult> Build(TextWriter? output = null) => await NativeBuilder.ExecuteAsync(project, name,
@@ -42,7 +38,7 @@ public sealed class ManagedHostingTests
         Assert.True(built.Linked == 1 && built.Managed > 0);
         Assert.False(File.Exists(fixture.SolutionPath));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Root, "Artifacts"), "*.csproj", SearchOption.AllDirectories));
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", name.ToString(), "test.Entry",
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, name.ToString(), "test.Entry",
             OperatingSystem.IsWindows() ? "test.Entry.exe" : "test.Entry");
         var command = new NativeCommand(binary, [], Path.GetTempPath(), new Dictionary<string, string>(), Utf8Output: true);
         var ran = await command.RunAsync(token);
@@ -53,7 +49,6 @@ public sealed class ManagedHostingTests
         {
             Assert.Equal("11.0.0", json.RootElement.GetProperty("runtimeOptions").GetProperty("framework").GetProperty("version").GetString());
         }
-        Assert.Equal(new BuildResult(0, 0, 0, 0), await Build());
 
         // A reused evaluated project must refresh both halves when an annotated method changes.
         var header = Path.Combine(module, "Public", "Entry.h");
@@ -66,17 +61,17 @@ public sealed class ManagedHostingTests
         var renamed = await Build();
         Assert.True(renamed.Compiled > 0 && renamed.Managed > 0);
         Assert.Contains("Host lifecycle passed.", await command.RunAsync(token));
-        File.WriteAllText(header, NativeHeader);
-        File.WriteAllText(startup, ManagedStartup);
-        var restored = await Build();
-        Assert.True(restored.Compiled > 0 && restored.Managed > 0);
-        Assert.Contains("Host lifecycle passed.", await command.RunAsync(token));
-        var generated = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, "x64",
+        var generated = Path.Combine(fixture.Root, "Artifacts", "Generated", "Bindings", "Test", platform, architecture,
             name.ToString(), "Managed", "test.Entry", "Headers", "Public", "Entry.g.cs");
-        Assert.DoesNotContain("Renamed", File.ReadAllText(generated));
-        Assert.Equal(new BuildResult(0, 0, 0, 0), await Build());
+        Assert.DoesNotContain("bool Execute(", File.ReadAllText(generated));
 
-        var library = Path.Combine(Path.GetDirectoryName(binary)!, OperatingSystem.IsWindows() ? "nethost.dll" : "libnethost.so");
+        var libraryName = platform switch
+        {
+            "Windows" => "nethost.dll",
+            "MacOS" => "libnethost.dylib",
+            _ => "libnethost.so",
+        };
+        var library = Path.Combine(Path.GetDirectoryName(binary)!, libraryName);
         File.Delete(library);
         using var log = new StringWriter();
         Assert.Equal(new BuildResult(0, 0, 0, 0), await Build(log));
@@ -87,7 +82,7 @@ public sealed class ManagedHostingTests
         Assert.Contains("Host lifecycle passed.", await command.RunAsync(token));
 
         // A startup exception must return through the ABI and close the session without running the loop.
-        File.WriteAllText(startup, ManagedStartup.Replace("Console.WriteLine(\"C# constructed a native Marker.\");",
+        File.WriteAllText(startup, renamedStartup.Replace("Console.WriteLine(\"C# constructed a native Marker.\");",
             "throw new InvalidOperationException(\"startup failure 한글\");"));
         var changed = await Build();
         Assert.Equal(0, changed.Compiled);

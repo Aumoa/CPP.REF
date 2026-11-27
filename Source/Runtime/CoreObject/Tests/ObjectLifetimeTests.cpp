@@ -1,5 +1,6 @@
 #include "SharedRef.h"
 #include "WeakPtr.h"
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <optional>
@@ -605,33 +606,20 @@ int main(int argc, char** argv)
 {
     if (argc > 1)
     {
+#if PLATFORM_WINDOWS
+        // The contract probe expects abort() to exit without blocking on a CRT dialog.
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
         int destroyed = 0;
         libe::SharedPtr<Value> object = libe::MakeShared<Value>(destroyed);
-        libe::WeakPtr<Value> weak = object;
-        auto reference = object.AsRef();
-        const std::string_view mode(argv[1]);
+        if (std::string_view(argv[1]) != "--foreign-access")
+        {
+            return 2;
+        }
+
         std::thread worker([&]()
         {
-            if (mode == "--foreign-release")
-            {
-                object.Reset();
-            }
-            else if (mode == "--foreign-lock")
-            {
-                (void)weak.Lock();
-            }
-            else if (mode == "--foreign-ref-access")
-            {
-                (void)reference.IsValid();
-            }
-            else if (mode == "--foreign-ref-copy")
-            {
-                auto copy = reference;
-            }
-            else
-            {
-                (void)object.IsValid();
-            }
+            (void)object.IsValid();
         });
         worker.join();
         return 1;

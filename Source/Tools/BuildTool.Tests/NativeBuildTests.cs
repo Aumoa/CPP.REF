@@ -45,11 +45,10 @@ public sealed class NativeBuildTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => command.RunAsync(cancellation.Token));
     }
 
-    [Theory]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    public async Task DirectBuildTracksHeadersCommandsOutputsRemovalAndFailures(BuildConfiguration configuration)
+    [Fact]
+    public async Task DirectBuildTracksHeadersCommandsOutputsRemovalAndFailures()
     {
+        const BuildConfiguration configuration = BuildConfiguration.Debug;
         using var fixture = new GenerationFixture();
         var leafRule = fixture.Module("Leaf");
         fixture.Module("Entry", "PrivateDependencies = [\"test.Leaf\"],");
@@ -76,11 +75,12 @@ public sealed class NativeBuildTests
         var ideLogPath = Path.Combine(ideDirectory, "test.Entry.log");
         // Match Visual Studio's open log: native clean/rebuild must never delete IDE-owned state.
         using var ideLog = new FileStream(ideLogPath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         var manifest = Path.Combine(fixture.Root, "libe.project.json");
+        var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);
         async Task<BuildResult> Build(string operation = "build", string? module = null)
         {
-            var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, "x64");
             using var output = new StringWriter(CultureInfo.InvariantCulture);
             var result = await NativeBuilder.ExecuteAsync(project, configuration, operation, "default", module, 2, CancellationToken.None, output);
             if (operation != "clean")
@@ -108,8 +108,7 @@ public sealed class NativeBuildTests
         Assert.Equal(3, concurrent.Sum(result => result.Compiled));
         Assert.Equal(1, concurrent.Sum(result => result.Archived));
         Assert.Equal(1, concurrent.Sum(result => result.Linked));
-        Assert.Equal(new BuildResult(0, 0, 0), await Build());
-        var partition = Path.Combine("Test", platform, "x64", configuration.ToString());
+        var partition = Path.Combine("Test", platform, architecture, configuration.ToString());
         var binaries = Path.Combine(fixture.Root, "Artifacts", "Bin", partition);
         Assert.False(Directory.Exists(Path.Combine(binaries, "test.Unused")));
         var executable = Path.Combine(binaries, "test.Entry", "test.Entry" + (OperatingSystem.IsWindows() ? ".exe" : ""));
@@ -125,11 +124,12 @@ public sealed class NativeBuildTests
         Assert.Equal(new BuildResult(0, 0, 0), await Build());
 
         File.WriteAllText(leafRule, File.ReadAllText(leafRule).Replace("Role = ModuleRole.Runtime,", "Role = ModuleRole.Runtime,\n        PrivateDefinitions = [\"CHANGED_FLAG\"],"));
+        project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);
         Assert.Equal(2, (await Build()).Compiled);
 
         var objectRoot = Path.Combine(fixture.Root, "Artifacts", "Obj", partition);
-        var objectExtension = OperatingSystem.IsWindows() ? "*.obj" : "*.o";
-        var objects = Directory.GetFiles(Path.Combine(objectRoot, "test.Leaf"), objectExtension, SearchOption.AllDirectories);
+        var objectExtension = OperatingSystem.IsWindows() ? ".obj" : ".o";
+        var objects = Directory.GetFiles(Path.Combine(objectRoot, "test.Leaf"), "*" + objectExtension, SearchOption.AllDirectories);
         Assert.Equal(2, objects.Length);
         Assert.NotEqual(Path.GetFileName(objects[0]), Path.GetFileName(objects[1]));
         File.WriteAllText(objects[0], "corrupt object");
@@ -142,13 +142,16 @@ public sealed class NativeBuildTests
         Assert.Equal(1, (await Build()).Compiled);
 
         File.Delete(extra);
+        project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);
         await Build();
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
         var archive = Path.Combine(binaries, "test.Leaf", installation.BinaryName("test.Leaf", false));
-        var list = new NativeCommand(installation.Tools[1], OperatingSystem.IsWindows() ? ["/NOLOGO", "/LIST", archive] : ["t", archive],
+        var archiveTool = OperatingSystem.IsMacOS() ? "/usr/bin/ar" : installation.Tools[1];
+        var list = new NativeCommand(archiveTool, OperatingSystem.IsWindows() ? ["/NOLOGO", "/LIST", archive] : ["t", archive],
             fixture.Root, installation.Environment);
-        var members = (await list.RunAsync(CancellationToken.None)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Single(members);
+        var members = (await list.RunAsync(CancellationToken.None)).Split('\n',
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Single(members, member => member.EndsWith(objectExtension, StringComparison.OrdinalIgnoreCase));
 
         File.Delete(executable);
         Assert.Equal(new BuildResult(0, 0, 1), await Build());

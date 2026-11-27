@@ -46,6 +46,7 @@ namespace libe
     void ObjectReferencer::ReleaseStrong() noexcept
     {
         CheckThread();
+        check(m_strongCount != 0);
         if (--m_strongCount == 0)
         {
             Invalidate();
@@ -66,6 +67,7 @@ namespace libe
     void ObjectReferencer::ReleaseWeak() noexcept
     {
         CheckThread();
+        check(m_weakCount != 0);
         --m_weakCount;
         DeleteIfUnused();
     }
@@ -98,6 +100,7 @@ namespace libe
             return;
         }
 
+        check(m_object != nullptr);
         m_isAlive = false;
         NotifyLifetime();
         // OnDestroy may release the owning registry entry or recursively Destroy.
