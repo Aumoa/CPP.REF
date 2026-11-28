@@ -138,12 +138,31 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void CommitTextEdit()
+    public override void CommitTextEdit() => TapKey(0x0d);
+
+    public void CommitImeText(string text)
     {
-        if (!PostMessageW(window, 0x0100, 0x0d, 1) ||
-            !PostMessageW(window, 0x0101, 0x0d, unchecked((int)0xc0000001)))
+        // Drive the default composition message path without changing the user's input language.
+        PostKeyboard(0x010d, 0, 0);
+        TapKey(0x0d);
+        foreach (var codeUnit in text)
         {
-            throw new InvalidOperationException("Posting editor edit completion failed.");
+            PostKeyboard(0x0286, codeUnit, 1);
+        }
+        PostKeyboard(0x010e, 0, 0);
+    }
+
+    private void TapKey(uint key)
+    {
+        PostKeyboard(0x0100, key, 1);
+        PostKeyboard(0x0101, key, unchecked((int)0xc0000001));
+    }
+
+    private void PostKeyboard(uint message, uint value, int flags)
+    {
+        if (!PostMessageW(window, message, value, flags))
+        {
+            throw new InvalidOperationException("Posting editor keyboard event failed.");
         }
     }
 

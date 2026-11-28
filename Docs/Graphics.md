@@ -61,7 +61,8 @@ or software driver, with no desktop session or screen-capture permissions.
 
 The shared probe checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
-simulates right-button camera movement and mouse look, and checks that Game View
+checks mesh picking and one translation-gizmo axis through preview, Escape and
+commit, simulates right-button camera movement and mouse look, and checks that Game View
 still uses its own camera. It also checks actor rename, cancel and activation,
 Box rendering, deletion and recreation, camera replacement
 and the no-camera screen. A single Debug fixture build covers the whole sequence.
@@ -307,7 +308,7 @@ Validation used no performance measurements: Windows Debug regression and WSL Li
 integration checks. The smoke observes one Win32/X11 mouse click via the presented
 tab accent, then verifies resize, suspend/restore, suspended CPU wait and native
 close. With a game manifest it also verifies native text editing and the project
-window title. Windows captures the composited desktop and Linux reads the mapped
+window title. On Windows the same run checks native IME result delivery. Windows captures the composited desktop and Linux reads the mapped
 X11 drawable. On pixel timeout it saves a failure PNG under
 `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. The tool's optional
 second argument overrides this directory and its optional third argument supplies

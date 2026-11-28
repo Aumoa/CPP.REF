@@ -129,7 +129,19 @@ internal static class Program
                 probe.Click(initial.Width - 80, 48);
                 probe.TypeText("native input smoke");
                 probe.CommitTextEdit();
-                await WaitForFrame("native text input", frame => frame.GetActorNameWidth() > initial.GetActorNameWidth());
+                var renamed = await WaitForFrame("native text input", frame => frame.GetActorNameWidth() > initial.GetActorNameWidth());
+                if (probe is WindowsWindowProbe windows)
+                {
+                    // Keep one check that native IME messages enter the editor's text input path.
+                    probe.Click(initial.Width - 80, 48);
+                    await WaitForFrame("native IME focus", frame => frame.GetNameCaretX() > 0);
+                    windows.CommitImeText("\uD3B8\uC9D1\uD14C\uC2A4\uD2B8\uCE74\uBA54\uB77C");
+                    await WaitForFrame("native IME pending", frame =>
+                        frame.GetNameCaretX() > 0 && frame.GetActorNameWidth() == renamed.GetActorNameWidth());
+                    probe.CommitTextEdit();
+                    await WaitForFrame("native IME committed", frame =>
+                        frame.GetActorNameWidth() >= 95 && frame.GetActorNameWidth() != renamed.GetActorNameWidth());
+                }
             }
 
             if (!initial.TryGetSplitters(out var handles))

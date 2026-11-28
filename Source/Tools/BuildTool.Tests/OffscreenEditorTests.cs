@@ -82,6 +82,14 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.True(scene.HasCameraWorkspace(hasCameraActor: true, sceneView: true), "Scene View did not draw.");
         Assert.True(scene.HasStaticMeshBox(), "The Box was missing from Scene View.");
         Assert.True(scene.TryGetGroundOrigin(out var originX), "Scene View is missing the grid origin or axes.");
+        var preview = await Read("gizmo-preview");
+        var cancelled = await Read("gizmo-cancelled");
+        var committed = await Read("gizmo-committed");
+        Assert.True(preview.IsOutlinerRowSelected(1) && preview.HasActorInspector(isActive: true),
+            "Picking the Box did not propagate selection to Outliner and Properties.");
+        Assert.False(cancelled.HasSamePositionText(preview), "Properties did not display the restored position after Escape.");
+        Assert.True(committed.HasSamePositionText(preview), "Properties did not display the committed position after release.");
+
         var strafed = await Read("scene-view-strafed");
         Assert.True(strafed.TryGetGroundOrigin(out var movedX) && movedX < originX - 20,
             "Strafing the Scene View camera did not move the ground origin to the left.");

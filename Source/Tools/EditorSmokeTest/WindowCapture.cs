@@ -166,6 +166,34 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return width;
     }
 
+    public int GetNameCaretX()
+    {
+        return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 40, 45) : 0;
+    }
+
+    private int FindCaret(int left, int top)
+    {
+        const int height = 15;
+        if (Height < top + height)
+        {
+            return 0;
+        }
+
+        for (var x = left; x < Width - 8; ++x)
+        {
+            var y = top;
+            while (y < top + height && Pixels[(y * Width + x) * 3] > 200)
+            {
+                ++y;
+            }
+            if (y == top + height)
+            {
+                return x;
+            }
+        }
+        return 0;
+    }
+
     public bool HasActorInspector(bool isActive)
     {
         if (Height < 126 || !TryGetSplitters(out var handles))
@@ -260,8 +288,38 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasStaticMeshBox()
+    public bool IsOutlinerRowSelected(int row)
     {
+        var offset = ((48 + row * 22) * Width + 95) * 3;
+        return Pixels[offset + 2] > 105 && Pixels[offset + 2] - Pixels[offset] > 55;
+    }
+
+    public bool HasStaticMeshBox() => TryGetStaticMeshPixel(out _);
+
+    public bool HasSamePositionText(WindowCapture other)
+    {
+        if (Width != other.Width || Height != other.Height || !TryGetSplitters(out var splitters))
+        {
+            return false;
+        }
+
+        var start = splitters.Right + 16;
+        var length = (Width - start - 8) * 3;
+        // Include both the inline and narrow-panel positions of the Position fields.
+        for (var y = 104; y < 150; ++y)
+        {
+            var offset = (y * Width + start) * 3;
+            if (!Pixels.AsSpan(offset, length).SequenceEqual(other.Pixels.AsSpan(offset, length)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public bool TryGetStaticMeshPixel(out (int X, int Y) point)
+    {
+        point = default;
         if (!TryGetSplitters(out var handles))
         {
             return false;
@@ -282,6 +340,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                     Math.Abs(green - Pixels[opposite + 1]) <= 2 &&
                     Math.Abs(blue - Pixels[opposite + 2]) <= 2)
                 {
+                    point = (x + 4, y + 4);
                     return true;
                 }
             }

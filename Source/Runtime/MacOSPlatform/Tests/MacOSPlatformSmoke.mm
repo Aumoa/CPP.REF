@@ -101,6 +101,17 @@ int main()
         }
         Require(supplementaryText);
 
+        app.SetTextInputArea(libe::TextInputArea{12, 34});
+        auto* textClient = (id<NSTextInputClient>)view;
+        [textClient setMarkedText:@"한" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        [textClient insertText:@"한" replacementRange:NSMakeRange(NSNotFound, 0)];
+        const auto composition = app.TakeEvents();
+        Require(composition.size() == 3);
+        Require(std::get<libe::TextCompositionEvent>(composition[0]).Text == u"한");
+        Require(std::get<libe::TextInputEvent>(composition[1]).CodePoint == U'한');
+        Require(std::get<libe::TextCompositionEvent>(composition[2]).Text.empty());
+        app.SetTextInputArea(std::nullopt);
+
         std::puts("WINDOW_READY");
         std::fflush(stdout);
         const auto start = std::chrono::steady_clock::now();

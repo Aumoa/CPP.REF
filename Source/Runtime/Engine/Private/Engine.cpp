@@ -154,6 +154,10 @@ namespace libe
         {
             m_application.SetMouseCursor(m_overlay->GetMouseCursor());
         }
+        if (windowed)
+        {
+            m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
+        }
         if (m_inputHandler)
         {
             const auto applicationCapture = m_inputHandler(events, m_inputState);

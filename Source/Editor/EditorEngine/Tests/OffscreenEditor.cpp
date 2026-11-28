@@ -4,6 +4,7 @@
 #include "ManagedHost.h"
 #include "StaticMeshComponent.h"
 #include <array>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -47,6 +48,27 @@ namespace
         file.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
         file.close();
         Require(file.good(), "Cannot write offscreen capture.");
+    }
+
+    template<class Predicate>
+    MouseMoveEvent FindViewportPixel(std::span<const uint8_t> pixels, Predicate matches)
+    {
+        for (int32_t y = 30; y < kMiddleY * 2; ++y)
+        {
+            for (int32_t x = kRightHandle - 1; x >= kViewLeft; --x)
+            {
+                const auto offset = (static_cast<size_t>(y) * kWidth + x) * 4;
+                if (matches(pixels[offset], pixels[offset + 1], pixels[offset + 2]))
+                {
+                    return MouseMoveEvent
+                    {
+                        .X = x,
+                        .Y = y,
+                    };
+                }
+            }
+        }
+        throw std::runtime_error("Expected mesh or gizmo pixels were not rendered.");
     }
 
     MouseButtonEvent Button(MouseButton button, bool down, int32_t x, int32_t y)
@@ -113,10 +135,54 @@ namespace
         return events;
     }
 
-    void VerifyViews(Engine& engine)
+    void VerifyPickingAndGizmo(Engine& engine, Actor& box)
+    {
+        const auto viewport = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        const auto mesh = FindViewportPixel(viewport, [](int red, int green, int blue)
+        {
+            return red >= 160 && red <= 225 && red - green > 65 && green - blue > 40 && blue >= 40 && blue <= 85;
+        });
+        const auto selected = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, mesh.X, mesh.Y));
+        const auto handle = FindViewportPixel(selected, [](int red, int green, int blue)
+        {
+            return red >= 252 && std::abs(green - 66) <= 3 && std::abs(blue - 77) <= 3;
+        });
+
+        const auto start = box.GetTransform().Position;
+        const auto drag = Drag(MouseButton::Left, handle.X, handle.Y, 32, 0);
+        Capture(engine, "gizmo-preview", std::span(drag).first(2));
+        const auto preview = box.GetTransform().Position;
+        Require(preview[0] != start[0] && preview[1] == start[1] && preview[2] == start[2],
+            "Scene picking or X-axis drag did not move the selected Box.");
+
+        const std::array<PlatformEvent, 3> cancel
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = false,
+            },
+            drag.back(),
+        };
+        Capture(engine, "gizmo-cancelled", cancel);
+        Require(box.GetTransform().Position == start, "Cancelling a gizmo drag did not restore the Box transform.");
+
+        Capture(engine, "gizmo-committed", drag);
+        Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
+        box.GetTransform().Position = start;
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
+    }
+
+    void VerifyViews(Engine& engine, Actor& box)
     {
         Capture(engine, "before");
         Capture(engine, "scene-view", Click(MouseButton::Left, kViewLeft + 115, 14));
+        VerifyPickingAndGizmo(engine, box);
         const std::array<PlatformEvent, 2> strafe
         {
             Button(MouseButton::Right, true, kViewX, kMiddleY),
@@ -261,7 +327,7 @@ namespace
                 }
             });
             Require(box && camera && scene->GetActorCount() == 2, "The editor did not create its default scene.");
-            VerifyViews(engine);
+            VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);

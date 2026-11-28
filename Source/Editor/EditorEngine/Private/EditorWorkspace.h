@@ -56,16 +56,25 @@ namespace libe
         LIBEFUNCTION()
         void Configure(int kind);
         Kind GetKind() const noexcept;
-        void Prepare(const std::shared_ptr<FontFace>& font);
+        void Prepare(const std::shared_ptr<FontFace>& font, std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void SetRow(std::size_t index, String text);
         void ClearRows() noexcept;
+        bool ScrollRows(int rows) noexcept;
+        bool RevealRow(std::size_t row) noexcept;
+        std::size_t FindTextCaret(std::u16string_view text, float fieldX, float clickX, bool alreadyFocused) const;
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
         void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
             const PropertiesEditor* properties) const;
 
     private:
+        std::size_t GetVisibleRowCount() const noexcept;
+
+        std::size_t m_firstVisibleRow = 0;
         Kind m_kind = Kind::Viewport;
         std::shared_ptr<FontFace> m_font;
+        std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
+        SharedPtr<TextBlock> m_caretPrefix;
+        mutable int32_t m_textScroll = 0;
         std::vector<SharedPtr<TextBlock>> m_rows;
     };
 
