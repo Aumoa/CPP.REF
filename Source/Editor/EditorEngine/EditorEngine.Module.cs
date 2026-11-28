@@ -36,8 +36,11 @@ public sealed class EditorEngine : ModuleRules
         RuntimeAssets =
         [
             "../../../Assets/Meshes/Primitives/Box.libeasset",
+            "../../../Assets/Meshes/Primitives/Box.libeasset.meta",
             "../../../Assets/Meshes/Primitives/Sphere.libeasset",
+            "../../../Assets/Meshes/Primitives/Sphere.libeasset.meta",
             "../../../Assets/Meshes/Primitives/Plane.libeasset",
+            "../../../Assets/Meshes/Primitives/Plane.libeasset.meta",
         ],
     };
 }

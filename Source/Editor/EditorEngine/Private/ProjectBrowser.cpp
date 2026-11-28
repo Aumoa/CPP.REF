@@ -28,11 +28,13 @@ namespace libe
             std::error_code entryError;
             const auto status = cursor->symlink_status(entryError);
             const bool isDirectory = std::filesystem::is_directory(status);
-            if (!entryError && (isDirectory || std::filesystem::is_regular_file(status)))
+            const auto path = cursor->path();
+            const bool isAssetMetadata = path.extension() == ".meta" && path.stem().extension() == ".libeasset";
+            if (!entryError && (isDirectory || (std::filesystem::is_regular_file(status) && !isAssetMetadata)))
             {
                 m_entries.push_back(
                 {
-                    .Path = cursor->path(),
+                    .Path = path,
                     .IsDirectory = isDirectory,
                 });
             }

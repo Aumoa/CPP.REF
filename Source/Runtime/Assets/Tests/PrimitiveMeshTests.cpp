@@ -1,3 +1,4 @@
+#include "AssetMetadata.h"
 #include "StaticMeshFile.h"
 #include "Type.h"
 
@@ -40,8 +41,18 @@ namespace
     {
         using namespace libe;
         const auto path = std::filesystem::current_path() / "Artifacts" / "mesh-round-trip.libeasset";
+        const auto metadataPath = GetAssetMetadataPath(path);
+        constexpr auto guid = "107e9150-4994-4f4c-a49c-de9344abfd99";
+        {
+            std::ofstream metadata(metadataPath, std::ios::binary);
+            metadata << "# Test settings\r\nversion = 1\r\nguid = " << guid <<
+                "\r\ntype = StaticMesh\r\nsettings.source = Preview=Mesh\r\n";
+        }
         SaveStaticMesh(path, mesh);
         SaveStaticMesh(path, mesh);
+        const auto metadata = LoadAssetMetadata(path);
+        Require(metadata.Guid == guid && metadata.Settings.at("source") == "Preview=Mesh",
+            "Replacing the mesh changed its metadata.");
         const auto loaded = LoadStaticMesh(path);
         Require(std::ranges::equal(mesh.GetIndices(), loaded->GetIndices()), "Mesh indices changed on disk.");
         Require(std::ranges::equal(mesh.GetVertices(), loaded->GetVertices(), [](const auto& a, const auto& b)
@@ -83,6 +94,18 @@ namespace
             refused = true;
         }
         Require(refused, "The mesh loader accepted a corrupt index.");
+        SaveStaticMesh(path, mesh);
+        std::filesystem::remove(metadataPath);
+        refused = false;
+        try
+        {
+            LoadStaticMesh(path);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        Require(refused, "The mesh loader accepted a payload with missing metadata.");
         std::filesystem::remove(path);
     }
 }
@@ -94,6 +117,11 @@ int RunPrimitiveMeshTests()
     const auto box = LoadStaticMesh(directory / "Box.libeasset");
     const auto sphere = LoadStaticMesh(directory / "Sphere.libeasset");
     const auto plane = LoadStaticMesh(directory / "Plane.libeasset");
+    const auto boxGuid = LoadAssetMetadata(directory / "Box.libeasset").Guid;
+    const auto sphereGuid = LoadAssetMetadata(directory / "Sphere.libeasset").Guid;
+    const auto planeGuid = LoadAssetMetadata(directory / "Plane.libeasset").Guid;
+    Require(boxGuid != sphereGuid && boxGuid != planeGuid && sphereGuid != planeGuid,
+        "Engine primitives share a GUID.");
 
     Require(box->GetType() == StaticMeshAsset::StaticType() &&
         StaticMeshAsset::StaticType()->GetBaseType() == MeshAsset::StaticType() &&

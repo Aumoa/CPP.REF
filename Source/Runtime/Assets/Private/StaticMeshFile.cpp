@@ -1,4 +1,5 @@
 #include "StaticMeshFile.h"
+#include "AssetMetadata.h"
 
 #include <algorithm>
 #include <array>
@@ -163,6 +164,11 @@ namespace libe
 
     SharedRef<StaticMeshAsset> LoadStaticMesh(const std::filesystem::path& path)
     {
+        if (LoadAssetMetadata(path).Type != kStaticMeshAssetType)
+        {
+            throw FileError(path, "metadata does not describe a static mesh.");
+        }
+
         std::ifstream stream(path, std::ios::binary | std::ios::ate);
         if (!stream)
         {

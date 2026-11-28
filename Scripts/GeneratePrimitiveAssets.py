@@ -5,7 +5,22 @@ import struct
 from pathlib import Path
 
 
+PRIMITIVE_GUIDS = {
+    "Box": "149344ad-a87f-45c9-bdf5-56beae41e9f6",
+    "Sphere": "6817a6ba-433f-498b-92cf-97ea454fc1dd",
+    "Plane": "4eefa7e1-241d-4041-9933-1c2694855894",
+}
+
+
 def write_mesh(directory, name, vertices, indices):
+    metadata = directory / (name + ".libeasset.meta")
+    try:
+        with metadata.open("x", encoding="utf-8", newline="\n") as output:
+            output.write(f"version = 1\nguid = {PRIMITIVE_GUIDS[name]}\ntype = StaticMesh\n")
+    except FileExistsError:
+        # Rebuilding the geometry keeps the authored metadata.
+        pass
+
     with (directory / (name + ".libeasset")).open("wb") as output:
         output.write(struct.pack("<4s4sIII", b"LIBE", b"MESH", 1, len(vertices), len(indices)))
         for vertex in vertices:
