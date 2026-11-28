@@ -4,6 +4,7 @@
 #include "Launch.h"
 #include "ManagedHost.h"
 #include "PrimitiveMeshes.h"
+#include "RhiDevice.h"
 #include "StaticMeshComponent.h"
 #include "Splitter.h"
 #include <array>
@@ -318,6 +319,48 @@ namespace
         receiver->GetTransform().Scale = Vector3f(12.0f, 1.0f, 12.0f);
         receiver->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreatePlane());
 
+        // Measure ambient light with the Directional Light disabled and the same camera and receiver.
+        light.SetActive(false);
+        box.SetActive(false);
+        const auto open = engine.TickOffscreen(kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kViewLeft + 4, 14));
+        box.SetActive(true);
+        const auto contact = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        receiver->SetActive(false);
+        const auto withoutPlane = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        receiver->SetActive(true);
+        boxPosition[1] = 2.3f;
+        const auto separated = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        light.SetActive(true);
+        boxPosition[1] = 0.5f;
+
+        RhiDevice probe;
+        probe.Initialize();
+        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        probe.Shutdown();
+
+        int ambientOccluded = 0;
+        int distantOccluded = 0;
+        for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
+        {
+            for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+            {
+                const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                if (std::abs(open[offset] - 118) > 2 || std::abs(open[offset + 1] - 66) > 2 ||
+                    withoutPlane[offset] > withoutPlane[offset + 2])
+                {
+                    continue;
+                }
+                ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
+                distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
+            }
+        }
+        std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
+            << ", separated " << distantOccluded << '\n';
+        Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
+            "Ambient occlusion did not match the device's ray query capability.");
+        Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
+
         for (const auto tabOffset : {4, 115})
         {
             box.SetActive(false);
@@ -348,7 +391,7 @@ namespace
                             continue;
                         }
 
-                        occluded += std::abs(shaded[offset] - kAmbientRed) <= 2 ? 1 : 0;
+                        occluded += shaded[offset] <= kAmbientRed + 2 ? 1 : 0;
                         penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
                     }
                 }

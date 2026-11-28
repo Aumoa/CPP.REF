@@ -111,7 +111,16 @@ fragment float4 LightingPixel(LightingVertexOutput input [[stage_in]], constant 
 }
 
 #define LIBE_RAY_CONSTANT constant
-#include "RayShadowSampling.inc"
+#include "RayLightingSampling.inc"
+
+bool RayIsVisible(raytracing::instance_acceleration_structure scene, float3 origin, float3 direction, float maxDistance)
+{
+    const raytracing::ray ray(origin, direction, 0.0, maxDistance);
+    raytracing::intersector<raytracing::instancing> query;
+    query.assume_geometry_type(raytracing::geometry_type::triangle);
+    query.accept_any_intersection(true);
+    return query.intersect(ray, scene, 0xff).type == raytracing::intersection_type::none;
+}
 
 fragment float4 RayLightingPixel(LightingVertexOutput input [[stage_in]], constant PassConstants& pass [[buffer(1)]],
     raytracing::instance_acceleration_structure scene [[buffer(2)]],
@@ -126,29 +135,38 @@ fragment float4 RayLightingPixel(LightingVertexOutput input [[stage_in]], consta
     const float3 normal = UnpackNormal(surface.xy);
     const float3 light = pass.RotationOrLight.xyz;
     const float diffuse = saturate(dot(normal, light));
+    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
+    const float4 world = TransformPosition(clip, pass.Rows);
+    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+
+    float ambient = 0.25;
+    if (dot(normal, normal) > 0.0)
+    {
+        const float3 tangent = RayTangent(normal);
+        const float3 bitangent = cross(normal, tangent);
+        uint visible = 0;
+        for (uint i = 0; i < kAmbientRayCount; ++i)
+        {
+            const float3 sample = kAmbientHemisphere[i];
+            const float3 direction = sample.x * tangent + sample.y * bitangent + sample.z * normal;
+            visible += RayIsVisible(scene, origin, direction, kAmbientRayRadius) ? 1u : 0u;
+        }
+        ambient *= AmbientVisibility(visible);
+    }
+
     float visibility = 1.0;
     if (diffuse > 0.0 && any(pass.InverseScaleOrRadiance.xyz > 0.0))
     {
-        const float4 clip = float4(input.ClipXY, surface.w, 1.0);
-        const float4 world = TransformPosition(clip, pass.Rows);
-        const float3 position = world.xyz / world.w;
-        const float3 up = abs(light.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        const float3 tangent = normalize(cross(up, light)) * pass.RotationOrLight.w;
+        const float3 tangent = RayTangent(light) * pass.RotationOrLight.w;
         const float3 bitangent = cross(light, tangent);
-        raytracing::intersector<raytracing::instancing> query;
-        query.assume_geometry_type(raytracing::geometry_type::triangle);
-        query.accept_any_intersection(true);
         uint visible = 0;
         for (uint i = 0; i < kShadowRayCount; ++i)
         {
-            raytracing::ray ray;
-            ray.origin = position + normal * 0.001;
-            ray.direction = normalize(light + tangent * kShadowRayDisk[i].x + bitangent * kShadowRayDisk[i].y);
-            ray.min_distance = 0.0;
-            ray.max_distance = 1e20;
-            visible += query.intersect(ray, scene, 0xff).type == raytracing::intersection_type::none ? 1u : 0u;
+            const float2 sample = kShadowRayDisk[i];
+            const float3 direction = normalize(light + sample.x * tangent + sample.y * bitangent);
+            visible += RayIsVisible(scene, origin, direction, 1e20) ? 1u : 0u;
         }
         visibility = float(visible) / float(kShadowRayCount);
     }
-    return float4(UnpackAlbedo(surface.z) * (0.25 + diffuse * visibility * pass.InverseScaleOrRadiance.xyz), 1.0);
+    return float4(UnpackAlbedo(surface.z) * (ambient + diffuse * visibility * pass.InverseScaleOrRadiance.xyz), 1.0);
 }

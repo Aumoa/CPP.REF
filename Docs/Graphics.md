@@ -10,7 +10,7 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 `DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 
-The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame target. The texel stores a world normal in octahedral form, packed linear RGB8 albedo, and device depth. The pass clears depth to a negative sentinel in the G-buffer and uses a separate forward depth attachment for visibility. Each view records meshes into its own viewport rectangle. Deferred Lighting draws one screen triangle per view, discards uncovered pixels, and evaluates Lambert diffuse lighting plus a fixed ambient term from the G-buffer. Sky and the editor grid appear behind the resolved opaque pixels. Slate draws after the resolve. Window and offscreen targets share the same pass encoder in each backend.
+The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame target. The texel stores a world normal in octahedral form, packed linear RGB8 albedo, and device depth. The pass clears depth to a negative sentinel in the G-buffer and uses a separate forward depth attachment for visibility. Each view records meshes into its own viewport rectangle. Deferred Lighting draws one screen triangle per view, discards uncovered pixels, and evaluates Lambert diffuse lighting and ambient light. Sky and the editor grid appear behind the resolved opaque pixels. Slate draws after the resolve. Window and offscreen targets share the same pass encoder in each backend.
 
 ### Directional shadows
 
@@ -21,6 +21,12 @@ The fallback uses percentage-closer soft shadows (PCSS). RenderCore fits one 204
 Widely separated meshes share the fallback depth map's texels, so its edges lose resolution as the fitted bounds grow. Ray shadows currently cover opaque static meshes and the first Directional Light. Temporal sampling, denoising and per-object cast/receive settings are future work.
 
 Docking Game View and Scene View side by side shares the acceleration structure or fallback depth map, with a separate clip transform for each view. A floating native window renders with its own device and frame target.
+
+### Ray-traced ambient occlusion
+
+The ray lighting shader reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight fixed cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
+
+Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light. Both views use the same sampling and geometry. The samples are fixed in the surface's tangent frame, with no temporal accumulation or denoising.
 
 ## Image decoding and texture upload
 

@@ -242,7 +242,7 @@ namespace libe
         {
             return channel > 0.0f;
         });
-        const bool useRayQueries = castsShadows && device.GetInfo().SupportsRayQuery &&
+        const bool useRayQueries = device.GetInfo().SupportsRayQuery &&
             std::ranges::all_of(instances, HasInvertibleScale);
         const bool useDepthMap = castsShadows && !useRayQueries;
         const auto worldToLight = useDepthMap ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();

@@ -107,7 +107,16 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 #if LIBE_SHADER_RAY_QUERY
 LIBE_BINDING(0, 2) RaytracingAccelerationStructure RayScene : register(t2);
 #define LIBE_RAY_CONSTANT static const
-#include "RayShadowSampling.inc"
+#include "RayLightingSampling.inc"
+
+bool RayIsVisible(float3 origin, float3 direction, float maxDistance)
+{
+    const RayDesc ray = {origin, 0.0, direction, maxDistance};
+    RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xff, ray);
+    query.Proceed();
+    return query.CommittedStatus() == COMMITTED_NOTHING;
+}
 
 float4 RayLightingPixel(LightingVertexOutput input) : SV_Target0
 {
@@ -120,30 +129,39 @@ float4 RayLightingPixel(LightingVertexOutput input) : SV_Target0
     const float3 normal = UnpackNormal(surface.xy);
     const float3 light = Pass.RotationOrLight.xyz;
     const float diffuse = saturate(dot(normal, light));
+    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
+    const float4 world = TransformPosition(clip, Pass.Rows);
+    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+
+    float ambient = 0.25;
+    if (dot(normal, normal) > 0.0)
+    {
+        const float3 tangent = RayTangent(normal);
+        const float3 bitangent = cross(normal, tangent);
+        uint visible = 0;
+        for (uint i = 0; i < kAmbientRayCount; ++i)
+        {
+            const float3 sample = kAmbientHemisphere[i];
+            const float3 direction = sample.x * tangent + sample.y * bitangent + sample.z * normal;
+            visible += RayIsVisible(origin, direction, kAmbientRayRadius) ? 1u : 0u;
+        }
+        ambient *= AmbientVisibility(visible);
+    }
+
     float visibility = 1.0;
     if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
     {
-        const float4 clip = float4(input.ClipXY, surface.w, 1.0);
-        const float4 world = TransformPosition(clip, Pass.Rows);
-        const float3 position = world.xyz / world.w;
-        const float3 up = abs(light.y) < 0.95 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-        const float3 tangent = normalize(cross(up, light)) * Pass.RotationOrLight.w;
+        const float3 tangent = RayTangent(light) * Pass.RotationOrLight.w;
         const float3 bitangent = cross(light, tangent);
         uint visible = 0;
         for (uint i = 0; i < kShadowRayCount; ++i)
         {
-            RayDesc ray;
-            ray.Origin = position + normal * 0.001;
-            ray.Direction = normalize(light + tangent * kShadowRayDisk[i].x + bitangent * kShadowRayDisk[i].y);
-            ray.TMin = 0.0;
-            ray.TMax = 1e20;
-            RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-            query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xff, ray);
-            query.Proceed();
-            visible += query.CommittedStatus() == COMMITTED_NOTHING ? 1u : 0u;
+            const float2 sample = kShadowRayDisk[i];
+            const float3 direction = normalize(light + sample.x * tangent + sample.y * bitangent);
+            visible += RayIsVisible(origin, direction, 1e20) ? 1u : 0u;
         }
         visibility = float(visible) / float(kShadowRayCount);
     }
-    return float4(UnpackAlbedo(surface.z) * (0.25 + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz), 1.0);
+    return float4(UnpackAlbedo(surface.z) * (ambient + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz), 1.0);
 }
 #endif
