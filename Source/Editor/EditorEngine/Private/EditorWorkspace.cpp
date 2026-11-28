@@ -1,4 +1,5 @@
 #include "EditorWorkspace.h"
+#include "ComponentInspector.h"
 #include "EditorSelection.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
@@ -555,6 +556,17 @@ namespace libe
                         {
                             const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
                             m_paintDirty |= outliner->ScrollRows(-steps);
+                            capture.Mouse = true;
+                        }
+                        else if (const auto properties = m_properties.Lock(); properties &&
+                            properties->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                        {
+                            if (!m_propertiesEditor.GetEditedField())
+                            {
+                                const bool scrolled = m_propertiesEditor.Scroll(properties->GetBounds(), -wheel->Vertical);
+                                m_cursorDirty |= scrolled;
+                                m_paintDirty |= scrolled;
+                            }
                             capture.Mouse = true;
                         }
                     }
@@ -1140,15 +1152,10 @@ namespace libe
                 m_selectedName.reset();
                 m_cursorDirty = true;
                 m_paintDirty = true;
-                m_propertiesEditor.Clear();
-                if (auto properties = m_properties.Lock())
-                {
-                    properties->ClearRows();
-                }
+                RebuildProperties(actor);
 
                 if (!actor)
                 {
-                    m_propertiesEditor.AddHeading(String(u"No Actor selected"));
                     return;
                 }
 
@@ -1161,8 +1168,26 @@ namespace libe
                 }
 
                 m_selectedName = actor->GetName();
+            }
+
+            void RebuildProperties(const SharedPtr<Actor>& actor)
+            {
+                m_propertiesEditor.FinishEdit(true);
+                m_propertiesEditor.Clear();
+                if (auto properties = m_properties.Lock())
+                {
+                    properties->ClearRows();
+                }
+                if (!actor)
+                {
+                    m_propertiesEditor.AddHeading(String(u"No Actor selected"));
+                    return;
+                }
+
+                m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_propertiesEditor, m_drawers, actor, isCamera);
+                m_componentInspector.Build(m_propertiesEditor, m_drawers, *actor);
             }
 
             bool ClickSceneView(int32_t x, int32_t y)
@@ -1239,6 +1264,11 @@ namespace libe
             {
                 if (const auto actor = m_selection.GetActor())
                 {
+                    if (m_componentRevision != actor->GetComponentRevision())
+                    {
+                        RebuildProperties(actor);
+                        m_cursorDirty = true;
+                    }
                     const auto& name = actor->GetName();
                     if (m_selectedName != name)
                     {
@@ -1321,6 +1351,8 @@ namespace libe
             TranslationGizmo m_gizmo;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
+            ComponentInspector m_componentInspector;
+            uint64_t m_componentRevision = 0;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
             WeakPtr<const CameraComponent> m_gameCamera;
@@ -1729,6 +1761,11 @@ namespace libe
                 if (layout.Label.Y >= static_cast<float>(bottom))
                 {
                     break;
+                }
+                if (layout.Label.Y < static_cast<float>(bounds.Y))
+                {
+                    textIndex += 1 + 2 * properties->GetFieldCount(row);
+                    continue;
                 }
                 check(textIndex < m_rows.size());
                 const auto* headerColor = layout.Kind == PropertiesEditor::RowKind::Section ? &kInspectorSectionColor :

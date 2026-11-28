@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 namespace libe
 {
@@ -97,6 +98,14 @@ namespace libe
         AddFields(RowKind::Inline, String(), std::move(fields));
     }
 
+    void PropertiesEditor::AddReadOnlyText(String label, ValueBinding<String> text)
+    {
+        AddFields(RowKind::Fields, std::move(label),
+        {
+            std::move(text),
+        });
+    }
+
     void PropertiesEditor::AddFields(RowKind kind, String label, std::vector<Field> fields)
     {
         const auto top = m_contentHeight + (kind == RowKind::Section ? kSectionSpacing : 0.0f);
@@ -135,8 +144,15 @@ namespace libe
         m_maxFieldCount = 0;
         m_contentHeight = 0.0f;
         m_stackedOffset = 0.0f;
+        m_scrollOffset = 0.0f;
         m_observers.clear();
         m_dirty = true;
+    }
+
+    bool PropertiesEditor::Scroll(const SlateRect& bounds, float steps) noexcept
+    {
+        const auto offset = std::clamp(m_scrollOffset + steps * 3 * kFieldHeight, 0.0f, GetMaxScroll(bounds));
+        return std::exchange(m_scrollOffset, offset) != offset;
     }
 
     bool PropertiesEditor::IsFieldDraggable(FieldIndex index) const
@@ -538,9 +554,10 @@ namespace libe
         const auto width = std::max(0.0f, std::round(bounds.X + bounds.Width) - left - kInset);
         const auto count = static_cast<float>(m_maxFieldCount);
         const auto minContent = count * (kMinFieldWidth + kGap) - kGap;
-        const bool stacked = m_maxFieldCount != 0 && width < kMinLabelWidth + kGap + minContent;
+        const bool stacked = IsStacked(width);
         const auto& item = m_rows[row];
-        const auto top = std::round(bounds.Y) + kInset + item.Top + (stacked ? item.StackedOffset : 0);
+        const auto top = std::round(bounds.Y) + kInset + item.Top + (stacked ? item.StackedOffset : 0) -
+            std::min(m_scrollOffset, GetMaxScroll(bounds));
         if (item.Kind == RowKind::Inline)
         {
             return RowLayout
@@ -578,6 +595,19 @@ namespace libe
             .Label = {left, top, labelWidth, kFieldHeight},
             .Content = {left + labelWidth + kGap, top, width - labelWidth - kGap, kFieldHeight},
         };
+    }
+
+    bool PropertiesEditor::IsStacked(float width) const noexcept
+    {
+        return m_maxFieldCount != 0 &&
+            width < kMinLabelWidth + static_cast<float>(m_maxFieldCount) * (kMinFieldWidth + kGap);
+    }
+
+    float PropertiesEditor::GetMaxScroll(const SlateRect& bounds) const noexcept
+    {
+        const auto width = std::round(bounds.X + bounds.Width) - std::round(bounds.X) - 2 * kInset;
+        const auto height = m_contentHeight + (IsStacked(width) ? m_stackedOffset : 0);
+        return std::max(0.0f, height + 2 * kInset - bounds.Height);
     }
 
     PropertiesEditor::FieldLayout PropertiesEditor::GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept
@@ -644,6 +674,10 @@ namespace libe
         for (std::size_t row = 0; row < m_rows.size(); ++row)
         {
             const auto layout = GetRowLayout(bounds, row);
+            if (layout.Label.Y < bounds.Y)
+            {
+                continue;
+            }
             const auto count = GetFieldCount(row);
             for (std::size_t column = 0; column < count; ++column)
             {
@@ -673,7 +707,19 @@ namespace libe
 
     bool PropertiesEditor::Refresh(EditorRegion& region)
     {
+        const auto& bounds = region.GetBounds();
         bool changed = m_dirty;
+        if (const auto edited = GetEditedField())
+        {
+            const auto layout = GetRowLayout(bounds, edited->Row);
+            const auto field = GetFieldLayout(layout, *edited);
+            const auto offset = std::min(m_scrollOffset, GetMaxScroll(bounds));
+            const auto bottom = field.Value.Y + field.Value.Height;
+            const auto adjustment = layout.Label.Y < bounds.Y ?
+                layout.Label.Y - bounds.Y : std::max(0.0f, bottom - bounds.Y - bounds.Height);
+            m_scrollOffset = std::clamp(offset + adjustment, 0.0f, GetMaxScroll(bounds));
+            changed |= m_scrollOffset != offset;
+        }
         for (const auto& updateSnapshot : m_observers)
         {
             changed |= updateSnapshot();

@@ -82,8 +82,10 @@ namespace libe
         void AddSection(String title);
         void AddRow(String label, std::vector<NumberField> fields);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
+        void AddReadOnlyText(String label, ValueBinding<String> text);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
+        bool Scroll(const SlateRect& bounds, float steps) noexcept;
         void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
         bool IsFieldDraggable(FieldIndex index) const;
         bool IsDragging() const noexcept;
@@ -149,6 +151,8 @@ namespace libe
         };
 
         void MoveEdit(bool backwards);
+        bool IsStacked(float width) const noexcept;
+        float GetMaxScroll(const SlateRect& bounds) const noexcept;
         void AddFields(RowKind kind, String label, std::vector<Field> fields);
         const NumberField& GetNumberField(FieldIndex index) const;
         void ApplyNumber();
@@ -158,6 +162,7 @@ namespace libe
         std::size_t m_maxFieldCount = 0;
         float m_contentHeight = 0.0f;
         float m_stackedOffset = 0.0f;
+        float m_scrollOffset = 0.0f;
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         std::optional<TextEdit> m_textEdit;

@@ -4,10 +4,12 @@
 #include "ManagedHost.h"
 #include "StaticMeshComponent.h"
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -225,8 +227,38 @@ namespace
         const auto name = camera.GetName();
         Require(name != String(u"Main Camera"), "The actor rename was not committed.");
 
-        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         const auto checkboxX = kRightHandle + kHandleWidth + 20;
+        constexpr int32_t kFovRowY = 248;
+        const auto optics = camera.GetComponent<CameraComponent>();
+        const auto originalFov = optics->GetCamera().VerticalFovRadians;
+        const std::array<PlatformEvent, 2> previewFov
+        {
+            Button(MouseButton::Left, true, checkboxX, kFovRowY),
+            MouseMoveEvent
+            {
+                .X = checkboxX + 20,
+                .Y = kFovRowY,
+            },
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, previewFov);
+        const auto preview = optics->GetCamera().VerticalFovRadians;
+        Require(std::abs((preview - originalFov) - std::numbers::pi_v<float> / 36.0f) < 0.00001f,
+            "The camera FOV did not use the custom angle drag sensitivity.");
+
+        const std::array<PlatformEvent, 2> cancelFov
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, cancelFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
+            "Cancelling the FOV edit did not restore the original value.");
+
+        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
         Capture(engine, "actor-inactive", cancelAndDeactivate);
         Require(camera.GetName() == name && !camera.IsActive(), "Cancel or camera deactivation failed.");
