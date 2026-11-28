@@ -6,9 +6,9 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length is < 1 or > 2)
+        if (args.Length is < 1 or > 3)
         {
-            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory]");
+            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory [game-manifest]]");
             return 1;
         }
 
@@ -22,6 +22,13 @@ internal static class Program
                 WorkingDirectory = Path.GetTempPath(),
             },
         };
+        var project = args.Length == 3 ? Path.GetFullPath(args[2]) : null;
+        if (project is not null)
+        {
+            process.StartInfo.ArgumentList.Add("--project");
+            process.StartInfo.ArgumentList.Add(project);
+        }
+
         var started = false;
         try
         {
@@ -63,7 +70,7 @@ internal static class Program
                 throw new InvalidOperationException("Specify a capture directory when the editor is outside a libe project.");
             }
 
-            var captures = args.Length == 2 ? Path.GetFullPath(args[1])
+            var captures = args.Length >= 2 ? Path.GetFullPath(args[1])
                 : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
                 double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8, double cameraX = 0.2)
@@ -251,6 +258,12 @@ internal static class Program
             }
 
             var diagnostics = await ReadDiagnostics();
+            if (project is not null && (!diagnostics.Contains("Opened game project '", StringComparison.Ordinal) ||
+                !diagnostics.Contains($"({project}).", StringComparison.Ordinal)))
+            {
+                throw new InvalidOperationException($"Editor did not report opening {project}.\n{diagnostics}");
+            }
+
             if (diagnostics.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) ||
                 diagnostics.Contains("VUID-", StringComparison.Ordinal))
             {

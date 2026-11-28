@@ -20,9 +20,10 @@ internal static class NativeCompilation
             var generatedDirectory = Path.Combine(project.Root, "Artifacts", "Generated", "Reflection",
                 project.Target.Name, project.Platform, project.Architecture, configurationName.ToString(), module.Id);
             generatedSources[module.Id] = await HeaderTool.MetadataGenerator.GenerateCppAsync(
-                project.Root, module.Id, module.Directory, generatedDirectory, cancellationToken,
+                module.ProjectRoot, module.Id, module.Directory, generatedDirectory, cancellationToken,
                 module.PublicIncludes.Concat(module.PrivateIncludes).Where(path => !Path.GetRelativePath(project.Root, path)
-                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray(), module.ReflectedTypes);
+                    .StartsWith("Artifacts" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)).ToArray(), module.ReflectedTypes,
+                project.Root);
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);

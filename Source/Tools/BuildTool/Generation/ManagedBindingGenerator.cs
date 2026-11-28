@@ -30,12 +30,12 @@ internal static class ManagedBindingGenerator
                             typeof(global::System.Runtime.CompilerServices.CallConvCdecl),
                         })]
                         public static int Run(nint objects, delegate* unmanaged[Cdecl]<nint, int> run,
-                            nint context, byte* error, int errorCapacity)
+                            nint context, byte* error, int errorCapacity, nint* arguments, int argumentCount)
                         {
                             try
                             {
                                 return global::libe.ScriptApplication.Run(objects, run, context, error, errorCapacity,
-                                    global::{{entry}}.Start);
+                                    arguments, argumentCount, global::{{entry}}.Start);
                             }
                             catch (global::System.Exception exception)
                             {

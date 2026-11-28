@@ -5,6 +5,39 @@ namespace BuildTool.ProjectModel;
 
 internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Owner)
 {
+    public const string LegacyFileName = "libe.project.json";
+    public const string GameExtension = ".libeproj";
+
+    private static IEnumerable<string> GameFiles(string directory) => Directory.EnumerateFiles(directory)
+        .Where(path => path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsProjectRoot(string directory) =>
+        File.Exists(Path.Combine(directory, LegacyFileName)) || GameFiles(directory).Any();
+
+    public static string ResolvePath(string input)
+    {
+        var path = Path.GetFullPath(input);
+        if (!Directory.Exists(path))
+        {
+            if (Path.GetFileName(path) == LegacyFileName ||
+                path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                return path;
+            }
+
+            throw new InvalidOperationException($"Expected a project directory, *{GameExtension}, or {LegacyFileName}: {path}");
+        }
+
+        var legacy = Path.Combine(path, LegacyFileName);
+        var manifests = GameFiles(path).Append(legacy).Where(File.Exists).Order(StringComparer.Ordinal).ToArray();
+        return manifests.Length switch
+        {
+            1 => manifests[0],
+            0 => throw new InvalidOperationException($"No project manifest in '{path}'. Use 'BuildTool init --project <directory>' to initialize an empty folder."),
+            _ => throw new InvalidOperationException($"Multiple project manifests in '{path}': {string.Join(", ", manifests.Select(Path.GetFileName))}. Pass the manifest path explicitly."),
+        };
+    }
+
     public static Manifest Load(string path)
     {
         var manifest = DefinitionJson.Read<Manifest>(path);
@@ -14,6 +47,11 @@ internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Own
         }
 
         ValidateName(manifest.Name);
+        if (path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase) && manifest.Owner != ProjectOwner.Game)
+        {
+            throw new InvalidOperationException($"'{path}' must have owner 'Game'.");
+        }
+
         return manifest;
     }
 

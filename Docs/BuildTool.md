@@ -24,9 +24,46 @@ Windows defaults to Visual Studio; Linux/macOS scripts default to VS Code. Examp
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --ide vscode --configuration Debug
 ```
 
-`--project` accepts a directory or `libe.project.json`. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
+`--project` accepts a directory, a game manifest (`*.libeproj`), or the engine manifest (`libe.project.json`). Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
 
 `--ide visualstudio|vscode|plan` selects output. Direct CLI generation retains its earlier default: Visual Studio for Windows, diagnostic plans otherwise. Scripts select VS Code explicitly on Linux/macOS. All modes emit diagnostic build-plan.json files for both Debug/Release. Visual Studio emits the root `.slnx` without requiring a C++ compiler. Plan mode requires no native toolchain and preserves existing editing entry points. VS Code generation accepts `--configuration Debug|Release` (default Debug) and `--compiler default|clang|gcc` where supported; these options are rejected for the other generators. It requires the matching native host/toolchain; run Linux generation inside Linux/WSL and macOS generation on macOS.
+
+## Initialize an external game
+
+Run BuildTool from the engine checkout and give it the path to an existing empty directory. Use `--name` to choose the game name when it differs from the directory name or the directory name contains spaces.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- init --project 'D:/Games/My Game' --name MyGame
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project 'D:/Games/My Game' --target MyGame
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project 'D:/Games/My Game/MyGame.libeproj' --target MyGame
+```
+
+Initialization creates `MyGame.libeproj`, a native `MyGame.Game` runtime module, an executable target named `MyGame`, and a `.gitignore` for generated files. Track the authored manifest, module and target. Build outputs stay under the game's `Artifacts/`; editing entry points are generated in the game root. The starter target builds as a standalone application.
+
+## Build and open a game in the editor
+
+To convert the starter target into an editor target, move the game's native code out of its standalone `main`. Define the product in the game's `Targets/` directory:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "MyGame",
+  "outputKind": "WindowedExecutable",
+  "entryModule": "libe.EditorEngine",
+  "scriptEntryPoint": "libe.EditorStartup",
+  "additionalModules": ["MyGame.Game"],
+  "startupModule": "MyGame.Game"
+}
+```
+
+Select a source-engine checkout with `--engine`. The option accepts the engine directory or its manifest and is preserved by generated commands.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project 'D:/Games/My Game' --engine . --target MyGame --platform Windows
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project 'D:/Games/My Game' --engine . --target MyGame --platform Windows
+```
+
+The target selects the dependency closures of its executable entry and each `additionalModules` root. Rules resolve authored inputs within their owning project. One BuildTool invocation builds the selected engine and game modules, with generated reflection, managed assemblies and native outputs written under the game's `Artifacts/`. Visual Studio places the modules under their respective Engine and Game folders. An optional `startupModule` selects a Game module in the editor target as the Visual Studio startup project and assigns it the whole-target build. The editor entry module still owns the executable. Visual Studio and VS Code pass `--project <absolute manifest path>` to the executable. Editor startup opens the version 3 Game manifest before creating the workspace. Content loading and interactive project selection remain future work.
 
 ## VS Code workflow
 
@@ -55,7 +92,7 @@ The engine's authored manifest contains only project-level metadata:
 }
 ```
 
-All fields are required; unknown properties and unsupported schema versions are rejected. `owner` is `Engine` or `Game`. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. A standalone Game project is supported, but engine/game composition is future work. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
+All fields are required; unknown properties and unsupported schema versions are rejected. `owner` is `Engine` or `Game`. Use `<Name>.libeproj` with `owner: "Game"` for new games. Existing games with `libe.project.json` still load. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
 
 Version 3 replaces version 2's `modules`, `targets`, and `tools` registration arrays with convention-based discovery. Remove those arrays when migrating; do not keep duplicate lists of definitions in the manifest.
 
@@ -67,7 +104,7 @@ Version 3 replaces version 2's `modules`, `targets`, and `tools` registration ar
 | Product targets | `Targets/**/*.Target.json` |
 | Authored C# tools and test projects | `Source/Tools/**/*.csproj` |
 
-Discovered files are sorted by ordinal path for deterministic processing. Search excludes directories named `Artifacts`, `bin`, `obj`, `.git`, or `.vs` (case-insensitively), reparse points, and subtrees containing another `libe.project.json`. Searches do not extend into ThirdParty, Samples, or arbitrary directories outside the owning project. At least one module and target must be found; projects with no C# tools are allowed.
+Discovered files are sorted by ordinal path for deterministic processing. Search excludes directories named `Artifacts`, `bin`, `obj`, `.git`, or `.vs` (case-insensitively), reparse points, and subtrees with their own project manifest. Searches do not extend into ThirdParty, Samples, or arbitrary directories outside the owning project. At least one module and target must be found; projects with no C# tools are allowed.
 
 For each `<RuleName>.Module.cs`, the compiled assembly must contain exactly one public, concrete, non-generic `ModuleRules` class named `<RuleName>` with a public parameterless constructor. Namespaces are allowed, but the simple rule class names must be unique within the project so file/type matching is unambiguous. The returned module `Id` is the logical identity, independent of the rule file and class name. Each concrete rule class must have its own matching file.
 
@@ -109,7 +146,7 @@ Module rules describe a reusable source/dependency unit; targets describe produc
 - A native project displays its own `*.Module.cs` and every discovered target whose `entryModule` matches that module, directly at the project root with no filter folder.
 - Dependency modules do not inherit their consumer's target file. Multiple targets sharing one entry module appear together in that entry module's project.
 - Target files for modules outside the selected graph are omitted from the solution.
-- `libe.project.json` appears once as a Solution Item in the existing `Engine` or `Game` solution folder, even when the entry module is a Tool. It is never copied into native module projects.
+- The selected project manifest appears once as a Solution Item in the existing `Engine` or `Game` solution folder, even when the entry module is a Tool.
 
 These are virtual IDE placements. Physical files remain in their authored source directories and `Targets/`; file locations do not dictate module ownership.
 
@@ -180,7 +217,7 @@ GUIDs depend on logical identities and project-relative tool paths, so moving th
 
 Generate the root `.slnx` directly as XML using the [official solution schema](https://github.com/microsoft/vs-solutionpersistence/blob/main/src/Microsoft.VisualStudio.SolutionPersistence/Serializer/Xml/Slnx.xsd). Folder paths preserve the virtual hierarchy; the manifest is a File under its owning folder. Explicit Debug/Release build types and x64 solution platform map native projects to x64 and C# tools to Any CPU. Non-entry native projects use Build Project="false". A BuildDependency from the entry project to BuildTool preserves bootstrap ordering without adding native dependency projects. No legacy `.sln` generation or conversion command is required.
 
-Windows projects use the Makefile configuration and NMake command properties to dispatch Build/Rebuild/Clean to BuildTool. The selected entry is the only native project enabled for the default solution build; individual module requests include their dependency closure. The entry project requests the whole target without --module. Other module projects pass --module only for explicit individual builds. No native project references are emitted; the dependency graph belongs to BuildTool. IntelliSense settings use the executor's ModuleSettings exports. The entry appears first among native projects for debugging convenience; no per-user startup settings are written. Linux generation leaves the Windows solution untouched.
+Windows projects use the Makefile configuration and NMake command properties to dispatch Build/Rebuild/Clean to BuildTool. The startup project is the only native project enabled for the default solution build. It and the executable entry project request the whole target without `--module`. Other native projects build their dependency closure through `--module`. BuildTool owns the dependency graph. IntelliSense settings use the executor's ModuleSettings exports. Linux generation leaves the Windows solution untouched.
 
 The native executor uses the evaluated definitions directly; it never consumes build-plan.json or IDE files as authoritative inputs. It writes actual compiler arguments to Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/compile_commands.json. See [NativeBuild.md](NativeBuild.md) for commands, installation discovery, action scheduling, and incremental state.
 
@@ -287,7 +324,7 @@ Direct managed compiler validation (2026-11-21): Windows and WSL Linux passed 74
 
 ScriptsPath validation (2026-11-21): Windows and WSL Linux each passed 54 managed-project/generation tests, including the Scripts default, missing default directory, Add/Clear selection, ignored unregistered locations and invalid explicit inputs. EditorEngine Debug builds and explicit Visual Studio/VS Code regeneration passed on both hosts. CoreObject authored metadata moved to Scripts/AssemblyInfo.cs. macOS was unavailable due to SSH timeout.
 
-Generated Visual Studio solutions mark the selected target's native entry module with `DefaultStartup="true"`, including game-owned targets. Script pairs remain excluded from default solution builds. Visual Studio uses this as the default startup project; an existing user startup selection takes precedence ([upstream behavior](https://github.com/microsoft/vs-solutionpersistence/issues/107)).
+Generated Visual Studio solutions mark the selected target's native `startupModule` or, by default, its native entry module with `DefaultStartup="true"`. Script pairs remain excluded from default solution builds. Visual Studio uses this default when no per-user startup selection exists ([upstream behavior](https://github.com/microsoft/vs-solutionpersistence/issues/107)).
 
 ## Desktop managed entrypoint
 

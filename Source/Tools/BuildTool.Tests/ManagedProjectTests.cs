@@ -234,7 +234,7 @@ public sealed class ManagedProjectTests
             """);
         WriteSource(fixture, "CoreObject", "obj/Ignored.cs", "invalid C#");
         var nested = WriteSource(fixture, "CoreObject", "Nested/Ignored.cs", "invalid C#");
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(nested)!, "libe.project.json"), "{}");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(nested)!, "Nested.libeproj"), "{}");
         var project = await LoadAsync(fixture);
         Assert.Equal(new[]
         {

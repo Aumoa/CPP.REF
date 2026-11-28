@@ -52,7 +52,7 @@ public sealed class VisualStudioCodeTests
         var buildTask = tasks.Single(task => task!["label"]!.GetValue<string>() == launch["preLaunchTask"]!.GetValue<string>())!;
         Assert.Equal("process", buildTask["type"]!.GetValue<string>());
         var arguments = buildTask["args"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray();
-        Assert.Contains(fixture.Root, arguments);
+        Assert.Contains(Path.Combine(fixture.Root, "libe.project.json"), arguments);
         Assert.Contains(configuration.ToString(), arguments);
         Assert.DoesNotContain("--module", arguments);
         Assert.Equal(platform == "Windows" ? "cppvsdbg" : "lldb", launch["type"]!.GetValue<string>());

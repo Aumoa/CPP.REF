@@ -77,6 +77,13 @@ internal static class NativeBuilder
         }
 
         Select(moduleId ?? project.Target.EntryModule);
+        if (moduleId is null || moduleId.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var id in project.Target.AdditionalModules)
+            {
+                Select(id);
+            }
+        }
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 

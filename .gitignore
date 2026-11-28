@@ -3,8 +3,9 @@ Artifacts/
 [Bb]in/
 [Oo]bj/
 
-# Only authored tool C# projects are tracked
+# Track authored tool C# projects and game manifests
 *.*proj
+!*.libeproj
 !Source/Tools/**/*.csproj
 *.sln
 *.slnx

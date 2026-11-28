@@ -1,10 +1,11 @@
+using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using BuildTool.Rules;
 
 namespace BuildTool.ProjectModel;
 
 internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOutputKind OutputKind, string EntryModule,
-    string? ScriptEntryPoint = null)
+    string? ScriptEntryPoint = null, ImmutableArray<string> AdditionalModules = default, string? StartupModule = null)
 {
     [JsonIgnore]
     public string FilePath
@@ -28,6 +29,21 @@ internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOu
 
         Manifest.ValidateName(target.Name);
         Manifest.ValidateName(target.EntryModule);
+        if (target.StartupModule is { } startupModule)
+        {
+            Manifest.ValidateName(startupModule);
+        }
+        var additionalModules = target.AdditionalModules.IsDefault ? [] : target.AdditionalModules;
+        foreach (var module in additionalModules)
+        {
+            Manifest.ValidateName(module);
+        }
+        if (!additionalModules.IsEmpty &&
+            (target.OutputKind == TargetOutputKind.StaticLibrary ||
+                additionalModules.Append(target.EntryModule).Distinct(StringComparer.OrdinalIgnoreCase).Count() != additionalModules.Length + 1))
+        {
+            throw new InvalidOperationException($"additionalModules requires an executable target and distinct module IDs other than entryModule: {path}");
+        }
         if (target.ScriptEntryPoint is not null && (target.OutputKind == TargetOutputKind.StaticLibrary ||
             !System.Text.RegularExpressions.Regex.IsMatch(target.ScriptEntryPoint, @"\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\z")))
         {
@@ -36,6 +52,7 @@ internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOu
         return target with
         {
             FilePath = path,
+            AdditionalModules = additionalModules,
         };
     }
 }

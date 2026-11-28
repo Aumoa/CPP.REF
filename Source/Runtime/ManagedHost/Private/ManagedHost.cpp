@@ -97,7 +97,7 @@ namespace libe
     }
 
     int RunManagedApplication(const ManagedApplicationDesc& desc, const NativeObjectApi& objects,
-        NativeApplicationRun run, void* context)
+        NativeApplicationRun run, void* context, std::span<const char* const> arguments)
     {
         const auto directory = PlatformProcess::GetExecutablePath().parent_path().parent_path() / "Managed";
         const auto assembly = directory / (std::string(desc.AssemblyName) + ".dll");
@@ -129,11 +129,12 @@ namespace libe
         Check(load(assembly.c_str(), type.c_str(), method.c_str(), UNMANAGEDCALLERSONLY_METHOD, nullptr, &address),
             "load_assembly_and_get_function_pointer");
 
-        using Entry = int32_t (*)(const NativeObjectApi*, NativeApplicationRun, void*, char*, int32_t);
+        using Entry = int32_t (*)(const NativeObjectApi*, NativeApplicationRun, void*, char*, int32_t, const char* const*, int32_t);
         std::array<char, 4096> error
         {
         };
-        const auto result = reinterpret_cast<Entry>(address)(&objects, run, context, error.data(), static_cast<int32_t>(error.size()));
+        const auto result = reinterpret_cast<Entry>(address)(&objects, run, context, error.data(), static_cast<int32_t>(error.size()),
+            arguments.data(), static_cast<int32_t>(arguments.size()));
         if (error[0] != '\0')
         {
             throw std::runtime_error(error.data());

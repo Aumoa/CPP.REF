@@ -24,11 +24,15 @@ internal static class VisualStudioCodeGenerator
 
         string Portable(string path) => path.Replace('\\', '/');
         var database = Portable(NativeCompilation.DatabaseDirectory(project, configurationName));
-        var tool = Portable(Path.Combine(project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj"));
+        var tool = Portable(Path.Combine(project.EngineRoot ?? project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj"));
+        var toolArguments = File.Exists(tool)
+            ? new[] { "run", "--project", tool, "--no-launch-profile", "--" }
+            : [Portable(typeof(VisualStudioCodeGenerator).Assembly.Location)];
         string[] Arguments(string operation) =>
         [
-            "run", "--project", tool, "--no-launch-profile", "--", operation,
-            "--project", project.Root, "--target", project.Target.Name, "--platform", project.Platform,
+            ..toolArguments, operation,
+            "--project", project.ManifestPath, "--target", project.Target.Name, "--platform", project.Platform,
+            ..project.EngineManifestPath is { } engine ? ["--engine", engine] : Array.Empty<string>(),
             "--architecture", project.Architecture, "--configuration", configurationName.ToString(),
             "--compiler", compiler,
         ];
@@ -83,7 +87,7 @@ internal static class VisualStudioCodeGenerator
                 request = "launch",
                 program = Portable(executable),
                 cwd = project.Root,
-                args = Array.Empty<string>(),
+                args = project.OpensGameProject ? ["--project", project.ManifestPath] : Array.Empty<string>(),
                 preLaunchTask = $"build {label}",
             });
         }

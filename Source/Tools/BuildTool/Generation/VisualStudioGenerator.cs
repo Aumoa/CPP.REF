@@ -26,6 +26,12 @@ internal static class VisualStudioGenerator
 
     private static string Relative(string directory, string path) => Win(Path.GetRelativePath(directory, path));
 
+    private static string ProjectFilePath(string directory, string path)
+    {
+        var relative = Relative(directory, path);
+        return Path.IsPathRooted(relative) ? relative : "$(MSBuildThisFileDirectory)" + relative;
+    }
+
     private static string ProjectPath(EvaluatedProject project, string module) =>
         Path.Combine(project.Root, "Artifacts", "Projects", project.Target.Name, module, module + ".vcxproj");
 
@@ -34,6 +40,9 @@ internal static class VisualStudioGenerator
     private static bool IsExecutable(EvaluatedProject project, string id) =>
         project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
         string.Equals(project.Target.EntryModule, id, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsStartup(EvaluatedProject project, string id) =>
+        string.Equals(project.Target.StartupModule ?? project.Target.EntryModule, id, StringComparison.OrdinalIgnoreCase);
 
     private static bool HasNativeProject(EvaluatedModule module) => !module.IsThirdParty || !module.Sources.IsEmpty;
 
@@ -177,10 +186,10 @@ internal static class VisualStudioGenerator
             var module = configuration.Modules[id];
             var debug = configuration.Name == BuildConfiguration.Debug;
             var compile = ModuleSettings.For(configuration, module);
-            var includes = compile.Includes.Select(path => "$(MSBuildThisFileDirectory)" + Relative(directory, path));
+            var includes = compile.Includes.Select(path => ProjectFilePath(directory, path));
             var defines = compile.Definitions;
             var forcedInclude = compile.ForcedInclude is { } header
-                ? "$(MSBuildThisFileDirectory)" + Relative(directory, header) : "";
+                ? ProjectFilePath(directory, header) : "";
 
             string Output(string kind) => "$(MSBuildThisFileDirectory)" + Relative(directory,
                 Path.Combine(project.Root, "Artifacts", kind, project.Target.Name, project.Platform, project.Architecture,
@@ -193,20 +202,35 @@ internal static class VisualStudioGenerator
                     Path.Combine(project.Root, "Artifacts", "Obj", "VisualStudio", project.Target.Name,
                         project.Platform, project.Architecture, configuration.Name.ToString(), id)) + "\\"),
                 E("TargetName", id)));
-            var toolProject = Path.Combine(project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
+            var toolProject = Path.Combine(project.EngineRoot ?? project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
             var tool = File.Exists(toolProject)
                 ? $"dotnet run --project \"{toolProject}\" --configuration $(Configuration) --no-launch-profile --"
                 : $"dotnet \"{typeof(VisualStudioGenerator).Assembly.Location}\"";
-            string Command(string operation) => tool + $" {operation} --project \"{project.Root}\" --target {project.Target.Name}" +
+            var isStartup = IsStartup(project, id);
+            var isExecutable = IsExecutable(project, id);
+            string Command(string operation) => tool + $" {operation} --project \"{project.ManifestPath}\" --target {project.Target.Name}" +
+                (project.EngineManifestPath is { } engine ? $" --engine \"{engine}\"" : "") +
                 " --platform Windows --architecture x64 --configuration $(Configuration)" +
-                (string.Equals(id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? "" : $" --module {id}");
+                (isStartup || string.Equals(id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? "" : $" --module {id}");
+            var launchesEditor = project.OpensGameProject && (isStartup || isExecutable);
+            var outputModule = launchesEditor ? project.Configurations[0].Modules[project.Target.EntryModule].Id : id;
             var binary = Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, "Windows", "x64",
-                configuration.Name.ToString(), id, id + (IsExecutable(project, id) ? ".exe" : ".lib"));
+                configuration.Name.ToString(), outputModule, outputModule + (launchesEditor || isExecutable ? ".exe" : ".lib"));
+            var debugger = launchesEditor
+                ? new[]
+                {
+                    E("LocalDebuggerCommand", binary),
+                    E("LocalDebuggerCommandArguments", $"--project \"{project.ManifestPath}\""),
+                    E("LocalDebuggerWorkingDirectory", project.Root),
+                    E("DebuggerFlavor", "WindowsLocalDebugger"),
+                }
+                : Array.Empty<XElement>();
             xml.Add(E("PropertyGroup", A("Condition", Condition(configuration.Name)),
+                debugger,
                 E("NMakeBuildCommandLine", Command("build")),
                 E("NMakeReBuildCommandLine", Command("rebuild")),
                 E("NMakeCleanCommandLine", Command("clean")),
-                E("NMakeOutput", module.Sources.IsEmpty && !module.Definition.GenerateReflection ? "" : binary),
+                E("NMakeOutput", !launchesEditor && module.Sources.IsEmpty && !module.Definition.GenerateReflection ? "" : binary),
                 E("NMakeIncludeSearchPath", string.Join(';', includes)),
                 E("NMakeForcedIncludes", forcedInclude),
                 E("NMakePreprocessorDefinitions", string.Join(';', defines.Prepend(debug ? "_DEBUG" : "NDEBUG")) + ";UNICODE;_UNICODE"),
@@ -307,23 +331,31 @@ internal static class VisualStudioGenerator
             return folder;
         }
 
-        Folder(owner).Add(new XElement("File", new XAttribute("Path", "libe.project.json")));
-        var buildTool = project.Tools.FirstOrDefault(path => Path.GetFileName(path) == "BuildTool.csproj");
+        Folder(owner).Add(new XElement("File", new XAttribute("Path", SolutionPath(project.ManifestPath))));
+        if (project.EngineManifestPath is { } engine)
+        {
+            Folder("Engine").Add(new XElement("File", new XAttribute("Path", SolutionPath(engine))));
+        }
+        var engineTool = project.EngineRoot is { } engineRoot
+            ? Path.Combine(engineRoot, "Source", "Tools", "BuildTool", "BuildTool.csproj") : null;
+        var buildTool = project.Tools.FirstOrDefault(path => engineTool is null
+            ? Path.GetFileName(path) == "BuildTool.csproj"
+            : path.Equals(engineTool, StringComparison.OrdinalIgnoreCase));
         foreach (var module in project.Configurations[0].Modules.Values
             .Where(HasNativeProject)
-            .OrderBy(module => string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .OrderBy(module => IsStartup(project, module.Id) ? 0 : 1)
             .ThenBy(module => module.Id, StringComparer.Ordinal))
         {
             var folder = module.IsThirdParty ? "ThirdParty"
-                : module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{module.Definition.Role}";
-            var name = DisplayName(project, module);
-            var entry = string.Equals(module.Id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
+                : module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{module.Owner}/{module.Definition.Role}";
+            var startup = IsStartup(project, module.Id);
+            var name = startup && project.Target.StartupModule is not null ? module.Id : DisplayName(project, module);
             var element = new XElement("Project",
                 new XAttribute("Path", SolutionPath(ProjectPath(project, module.Id))),
                 new XAttribute("DisplayName", name),
-                entry ? new XAttribute("DefaultStartup", "true") : null,
+                startup ? new XAttribute("DefaultStartup", "true") : null,
                 new XElement("Platform", new XAttribute("Project", "x64")));
-            if (!entry)
+            if (!startup)
             {
                 element.Add(new XElement("Build", new XAttribute("Project", "false")));
             }
@@ -356,7 +388,7 @@ internal static class VisualStudioGenerator
 
         foreach (var pair in ManagedProjectModel.Create(project, project.Configurations[0]))
         {
-            var folder = pair.Module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{owner}/{pair.Module.Definition.Role}";
+            var folder = pair.Module.Definition.Role == ModuleRole.Tool ? "Tools" : $"{pair.Module.Owner}/{pair.Module.Definition.Role}";
             Folder(folder).Add(new XElement("Project",
                 new XAttribute("Path", SolutionPath(ManagedPaths.ProjectPath(project, pair))),
                 new XAttribute("DisplayName", pair.AssemblyName + ".Script"),

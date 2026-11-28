@@ -5,7 +5,7 @@ using BuildTool.Rules;
 namespace BuildTool.ProjectModel;
 
 internal sealed record EvaluatedModule(
-    ModuleDefinition Definition, string Directory, string RulesPath,
+    ModuleDefinition Definition, string Directory, string RulesPath, string ProjectRoot, ProjectOwner Owner,
     ImmutableArray<string> Sources, ImmutableArray<string> Headers,
     ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> TestDirectories, ImmutableArray<string> SolutionFiles)
 {
@@ -23,13 +23,18 @@ internal sealed record EvaluatedModule(
 internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules);
 
 internal sealed record EvaluatedProject(
-    string Root, Manifest Manifest, TargetDefinition Target, string Platform, string Architecture,
+    string Root, string ManifestPath, Manifest Manifest, TargetDefinition Target, string Platform, string Architecture,
     ImmutableArray<EvaluatedConfiguration> Configurations, ImmutableArray<string> Tools,
-    ImmutableArray<TargetDefinition> Targets)
+    ImmutableArray<TargetDefinition> Targets, string? EngineManifestPath)
 {
+    public string? EngineRoot => Path.GetDirectoryName(EngineManifestPath);
+    public bool OpensGameProject => Manifest.Owner == ProjectOwner.Game &&
+        Target.OutputKind != TargetOutputKind.StaticLibrary &&
+        Configurations[0].Modules[Target.EntryModule].Definition.Role == ModuleRole.Editor;
+
     public static async Task<EvaluatedProject> LoadAsync(
         string path, string targetName, string platform, string architecture,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, string? enginePath = null)
     {
         if (!((platform is "Windows" or "Linux" && architecture == "x64") || (platform == "MacOS" && architecture == "arm64")))
         {
@@ -39,17 +44,27 @@ internal sealed record EvaluatedProject(
         var root = Path.GetDirectoryName(path)!;
         var manifest = Manifest.Load(path);
         var discovery = ProjectDiscovery.Scan(root);
-        var targets = discovery.Targets;
-        var target = targets.SingleOrDefault(t => t.Name == targetName)
-            ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", targets.Select(t => t.Name))}");
-        var tools = discovery.Tools;
+        var engineRoot = Path.GetDirectoryName(enginePath);
+        if (enginePath is not null && (manifest.Owner != ProjectOwner.Game || Manifest.Load(enginePath).Owner != ProjectOwner.Engine))
+        {
+            throw new InvalidOperationException("--engine requires a Game project and an Engine manifest.");
+        }
+
+        var engine = engineRoot is null ? null : ProjectDiscovery.Scan(engineRoot);
+        var target = discovery.Targets.SingleOrDefault(t => t.Name == targetName)
+            ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", discovery.Targets.Select(t => t.Name))}");
+        var targets = discovery.Targets.AddRange(engine?.Targets ?? []);
+        var tools = discovery.Tools.AddRange(engine?.Tools ?? []);
         using var rules = await RuleCompiler.LoadAsync(discovery.ModuleFiles, cancellationToken);
+        using var engineRules = engine is null ? null : await RuleCompiler.LoadAsync(engine.ModuleFiles, cancellationToken);
         var configurations = ImmutableArray.CreateBuilder<EvaluatedConfiguration>();
         foreach (var configuration in Enum.GetValues<BuildConfiguration>())
         {
             var all = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
             var unsupported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var compiled in rules.Rules)
+            var compiledRules = rules.Rules.Select(rule => (Rule: rule, Root: root, Owner: manifest.Owner))
+                .Concat(engineRules?.Rules.Select(rule => (Rule: rule, Root: engineRoot!, Owner: ProjectOwner.Engine)) ?? []);
+            foreach (var (compiled, ownerRoot, owner) in compiledRules)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var directory = Path.GetDirectoryName(compiled.FilePath)!;
@@ -64,7 +79,7 @@ internal sealed record EvaluatedProject(
                     }
                     continue;
                 }
-                var definition = rule.Evaluate(new(root, directory, target.Name, platform, architecture, configuration, target.OutputKind))
+                var definition = rule.Evaluate(new(ownerRoot, directory, target.Name, platform, architecture, configuration, target.OutputKind))
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 definition = definition with
                 {
@@ -124,10 +139,10 @@ internal sealed record EvaluatedProject(
                 }
 
                 var solutionFiles = rule is ThirdPartyRules
-                    ? ResolveSolutionFiles(root, directory, compiled.FilePath, definition.SolutionDirectories, definition.SolutionFiles)
+                    ? ResolveSolutionFiles(ownerRoot, directory, compiled.FilePath, definition.SolutionDirectories, definition.SolutionFiles)
                     : ImmutableArray<string>.Empty;
-                var publicIncludes = ResolveDirectories(root, directory, definition.PublicIncludePaths);
-                var privateIncludes = ResolveDirectories(root, directory, definition.PrivateIncludePaths);
+                var publicIncludes = ResolveDirectories(ownerRoot, directory, definition.PublicIncludePaths);
+                var privateIncludes = ResolveDirectories(ownerRoot, directory, definition.PrivateIncludePaths);
                 if (definition.Shaders.IsDefault || definition.Shaders.Any(shader =>
                     shader is null || !Regex.IsMatch(shader.Name, @"^[A-Za-z][A-Za-z0-9]*$") ||
                     (platform == "MacOS"
@@ -147,7 +162,7 @@ internal sealed record EvaluatedProject(
                         throw new InvalidOperationException($"{definition.Id}: expected a module-relative shader source.");
                     }
 
-                    var shaderPath = Manifest.InputPath(root, Path.GetRelativePath(root, Path.GetFullPath(shader.Source, directory)));
+                    var shaderPath = Manifest.InputPath(ownerRoot, Path.GetRelativePath(ownerRoot, Path.GetFullPath(shader.Source, directory)));
                     if (!File.Exists(shaderPath))
                     {
                         throw new InvalidOperationException($"Shader source does not exist: {shaderPath}");
@@ -160,9 +175,9 @@ internal sealed record EvaluatedProject(
                         platform, architecture, configuration.ToString(), definition.Id, "Shaders"));
                 }
 
-                var testDirectories = ResolveDirectories(root, directory, definition.TestPaths);
-                var sourceDirs = ResolveDirectories(root, directory, definition.SourceDirectories);
-                var explicitSources = ResolveDirectories(root, directory, definition.SourceFiles);
+                var testDirectories = ResolveDirectories(ownerRoot, directory, definition.TestPaths);
+                var sourceDirs = ResolveDirectories(ownerRoot, directory, definition.SourceDirectories);
+                var explicitSources = ResolveDirectories(ownerRoot, directory, definition.SourceFiles);
                 foreach (var source in explicitSources)
                 {
                     if (!File.Exists(source) || !new[]
@@ -196,7 +211,7 @@ internal sealed record EvaluatedProject(
 
                 if (!all.TryAdd(
                     definition.Id,
-                    new(definition, directory, compiled.FilePath,
+                    new(definition, directory, compiled.FilePath, ownerRoot, owner,
                         sources, headers, publicIncludes, privateIncludes, testDirectories, solutionFiles)))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
@@ -251,6 +266,11 @@ internal sealed record EvaluatedProject(
                     if (module.Definition.Role == ModuleRole.Runtime && other.Definition.Role == ModuleRole.Editor)
                     {
                         throw new InvalidOperationException($"Runtime module {id} cannot depend on Editor module {dependency}.");
+                    }
+
+                    if (module.Owner == ProjectOwner.Engine && other.Owner == ProjectOwner.Game)
+                    {
+                        throw new InvalidOperationException($"Engine module {id} cannot depend on Game module {dependency}.");
                     }
 
                     Visit(dependency);
@@ -346,6 +366,10 @@ internal sealed record EvaluatedProject(
                 {
                     throw new InvalidOperationException($"Unknown target entry: {registered.EntryModule} in {registered.FilePath}");
                 }
+                if (!registered.AdditionalModules.IsDefaultOrEmpty && registered.AdditionalModules.Any(id => !all.ContainsKey(id) && !unsupported.Contains(id)))
+                {
+                    throw new InvalidOperationException($"Unknown additional module in {registered.FilePath}. Check additionalModules and --engine.");
+                }
             }
 
             if (unsupported.Contains(target.EntryModule))
@@ -357,6 +381,10 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException("A third-party dependency cannot be a target entry module.");
             }
             Select(target.EntryModule);
+            foreach (var id in target.AdditionalModules)
+            {
+                Select(id);
+            }
             if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Sources.IsEmpty)
             {
                 throw new InvalidOperationException("An executable entry module must contain C++ sources.");
@@ -386,7 +414,14 @@ internal sealed record EvaluatedProject(
             }
         }
 
-        var project = new EvaluatedProject(root, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets);
+        var project = new EvaluatedProject(root, path, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets, enginePath);
+        if (target.StartupModule is { } startupModule &&
+            (!project.OpensGameProject || !first.TryGetValue(startupModule, out var startup) ||
+                startup.IsThirdParty || startup.Owner != ProjectOwner.Game))
+        {
+            throw new InvalidOperationException($"startupModule must name a Game module in the selected editor target: {target.FilePath}");
+        }
+
         foreach (var configuration in project.Configurations)
         {
             ManagedProjectModel.Create(project, configuration);

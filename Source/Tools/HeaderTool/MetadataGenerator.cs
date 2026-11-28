@@ -146,16 +146,18 @@ public static partial class MetadataGenerator
         string moduleDirectory,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? includePaths = null,
-        ImmutableArray<ReflectedType> suppliedTypes = default)
+        ImmutableArray<ReflectedType> suppliedTypes = default,
+        string? outputProjectRoot = null)
     {
         projectRoot = Path.GetFullPath(projectRoot);
         moduleDirectory = Path.GetFullPath(moduleDirectory);
         ValidateModule(module);
         ValidateProjectPaths(projectRoot, moduleDirectory);
 
-        if (!File.Exists(Path.Combine(projectRoot, "libe.project.json")))
+        if (!File.Exists(Path.Combine(projectRoot, "libe.project.json")) &&
+            !Directory.EnumerateFiles(projectRoot).Any(path => path.EndsWith(".libeproj", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException($"No libe.project.json found in project root '{projectRoot}'.");
+            throw new InvalidOperationException($"No project manifest found in project root '{projectRoot}'.");
         }
 
         var includeDirectories = includePaths ?? [Path.Combine(moduleDirectory, "Public"), Path.Combine(moduleDirectory, "Private")];
@@ -165,7 +167,7 @@ public static partial class MetadataGenerator
 
         var metadata = new ReflectionMetadata(1, module, types);
         var modulePath = module.Replace('.', Path.DirectorySeparatorChar);
-        var outputPath = Path.Combine(projectRoot, "Artifacts", "Generated", "Reflection", modulePath, "TypeMetadata.json");
+        var outputPath = Path.Combine(outputProjectRoot ?? projectRoot, "Artifacts", "Generated", "Reflection", modulePath, "TypeMetadata.json");
         var serialized = JsonSerializer.SerializeToUtf8Bytes(metadata, JsonOptions);
         await WriteIfChangedAsync(outputPath, serialized, cancellationToken);
         return new(outputPath, metadata);

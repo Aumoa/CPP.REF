@@ -36,7 +36,7 @@ internal sealed record ProjectDiscovery(
         {
             if (!Directory.Exists(directory) ||
                 (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
-                File.Exists(Path.Combine(directory, "libe.project.json")))
+                Manifest.IsProjectRoot(directory))
             {
                 return;
             }

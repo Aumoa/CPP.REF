@@ -21,6 +21,8 @@ public sealed class Launch : ModuleRules
                 : "Entry/Console",
         ],
         PrivateDefinitions = context.Platform == "Windows" ? ["WIN32_LEAN_AND_MEAN", "NOMINMAX"] : [],
+        SystemLibraries = context.Platform == "Windows" && context.OutputKind == TargetOutputKind.WindowedExecutable
+            ? ["shell32.lib"] : [],
         LinkWholeArchive = true,
     };
 }

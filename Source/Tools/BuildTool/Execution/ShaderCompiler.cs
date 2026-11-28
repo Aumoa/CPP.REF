@@ -30,7 +30,6 @@ internal static class ShaderCompiler
             "Linux" => ["LIBE_SHADER_D3D12=0", "LIBE_SHADER_VULKAN=1"],
             _ => throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}."),
         };
-        var commonIncludes = Path.Combine(project.Root, "Assets", "Shaders");
         var tool = FindDxc();
         // Include support libraries from common SDK/distribution layouts, not just the driver executable.
         var toolDirectory = Path.GetDirectoryName(tool)!;
@@ -50,6 +49,7 @@ internal static class ShaderCompiler
         var pending = new List<ShaderAction>();
         foreach (var module in modules)
         {
+            var commonIncludes = Path.Combine(module.ProjectRoot, "Assets", "Shaders");
             foreach (var shader in module.Definition.Shaders)
             {
                 var directory = Path.Combine(objectRoot, module.Id, "Shaders");

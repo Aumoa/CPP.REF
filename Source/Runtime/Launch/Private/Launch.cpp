@@ -49,7 +49,7 @@ namespace libe
         }
     }
 
-    int LaunchApplication() noexcept
+    int LaunchApplication(std::span<const char* const> arguments) noexcept
     {
         try
         {
@@ -64,7 +64,7 @@ namespace libe
                     throw std::runtime_error("The target native object binding API could not be initialized.");
                 }
 
-                result = RunManagedApplication(managed, *application.Objects, RunNative, &application);
+                result = RunManagedApplication(managed, *application.Objects, RunNative, &application, arguments);
             }
             else
             {

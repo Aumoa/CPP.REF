@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WindowDesc.h"
+#include <span>
 
 namespace libe
 {
@@ -16,5 +17,5 @@ namespace libe
     ApplicationDesc GetApplicationDesc();
 
     // Native entry points call this common startup/engine-loop/exception boundary.
-    int LaunchApplication() noexcept;
+    int LaunchApplication(std::span<const char* const> arguments = {}) noexcept;
 }

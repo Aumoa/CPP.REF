@@ -50,7 +50,7 @@ internal sealed record ManagedProjectModel(
                 continue;
             }
 
-            var sources = definition.ScriptsPath.SelectMany(path => AuthoredFiles(project.Root, module.Directory, path, true))
+            var sources = definition.ScriptsPath.SelectMany(path => AuthoredFiles(module.ProjectRoot, module.Directory, path, true))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToImmutableArray();
             var references = definition.ManagedReferences.AsEnumerable();
             if (!module.Id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase))
@@ -101,7 +101,7 @@ internal sealed record ManagedProjectModel(
                 references = references.Append(mapping.ProviderModule);
                 foreach (var path in mapping.InputFiles)
                 {
-                    inputs.UnionWith(AuthoredFiles(project.Root, module.Directory, path, false));
+                    inputs.UnionWith(AuthoredFiles(module.ProjectRoot, module.Directory, path, false));
                 }
             }
 
@@ -115,6 +115,10 @@ internal sealed record ManagedProjectModel(
                 if (definition.Role == ModuleRole.Runtime && modules[id].Definition.Role == ModuleRole.Editor)
                 {
                     Error($"Runtime managed project cannot reference Editor provider {id}.");
+                }
+                if (module.Owner == ProjectOwner.Engine && modules[id].Owner == ProjectOwner.Game)
+                {
+                    Error($"Engine managed project cannot reference Game provider {id}.");
                 }
             }
             // A mapping may be implemented by its own assembly, but an explicit self-reference is an error.
@@ -179,7 +183,7 @@ internal sealed record ManagedProjectModel(
                 {
                     "Artifacts", "bin", "obj", ".git", ".vs",
                 }.Contains(Path.GetFileName(current), StringComparer.OrdinalIgnoreCase) ||
-                Directory.Exists(current) && File.Exists(Path.Combine(current, "libe.project.json")))
+                Directory.Exists(current) && Manifest.IsProjectRoot(current))
             {
                 throw new InvalidOperationException($"Managed input crosses generated, nested-project or reparse directory: {relative}");
             }
@@ -216,7 +220,7 @@ internal sealed record ManagedProjectModel(
                     {
                         "Artifacts", "bin", "obj", ".git", ".vs",
                     }.Contains(Path.GetFileName(child), StringComparer.OrdinalIgnoreCase) &&
-                        !File.Exists(Path.Combine(child, "libe.project.json")))
+                        !Manifest.IsProjectRoot(child))
                     {
                         Walk(child);
                     }

@@ -343,6 +343,97 @@ public sealed class GenerationTests
     }
 
     [Fact]
+    public async Task EmptyFolderCanBeInitializedAndGeneratedAsAGame()
+    {
+        using var fixture = new GenerationFixture();
+        var directory = Directory.CreateDirectory(Path.Combine(fixture.Root, "External Game")).FullName;
+        var manifest = Path.Combine(directory, "Sample.libeproj");
+        using var log = new StringWriter();
+
+        async Task<CommandResult> Run(params string[] args)
+        {
+            log.GetStringBuilder().Clear();
+            var exitCode = await Program.RunAsync(args, log, log, default);
+            return new(exitCode, log.ToString());
+        }
+
+        Task<CommandResult> Generate(string project) => Run("generate", "--project", project,
+            "--target", "Sample", "--platform", "Windows", "--architecture", "x64");
+
+        (await Generate(directory)).AssertFailure("No project manifest");
+        (await Run("init", "--project", directory, "--name", "Sample")).AssertSuccess();
+        (await Run("init", "--project", directory, "--name", "Sample")).AssertFailure("existing empty directory");
+        (await Generate(directory)).AssertSuccess();
+
+        var solution = File.ReadAllText(Path.Combine(directory, "Sample.slnx"));
+        Assert.Contains("Sample.libeproj", OwnerSection(solution, "Game"));
+        Assert.Contains("DefaultStartup=\"true\"", solution);
+        File.Copy(manifest, Path.Combine(directory, "Other.libeproj"));
+        (await Generate(directory)).AssertFailure("Multiple project manifests");
+        (await Generate(manifest)).AssertSuccess();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GameEditorTargetCombinesProjectRootsAndPassesTheManifestToTheDebugger(bool startFromGame)
+    {
+        using var engine = new GenerationFixture();
+        engine.Module("Entry", role: "Editor");
+        engine.Module("EngineRuntime");
+        var engineManifest = engine.WriteDefinitions();
+
+        using var game = new GenerationFixture();
+        game.Manifest["owner"] = "Game";
+        game.Module("Gameplay", """PrivateDependencies = ["test.EngineRuntime"],""");
+        game.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        game.Targets["Targets/Test.Target.json"]["additionalModules"] = new JsonArray("test.Gameplay");
+        if (startFromGame)
+        {
+            game.Targets["Targets/Test.Target.json"]["startupModule"] = "test.Gameplay";
+        }
+        var gameManifest = Path.Combine(game.Root, "Game.libeproj");
+        File.Move(game.WriteDefinitions(), gameManifest);
+
+        using var log = new StringWriter();
+        var exitCode = await Program.RunAsync(
+            ["generate", "--project", game.Root, "--engine", engine.Root, "--target", "Test", "--platform", "Windows", "--architecture", "x64"],
+            log, log, default);
+        Assert.True(exitCode == 0, log.ToString());
+
+        var solution = XDocument.Load(game.SolutionPath);
+        var startup = Assert.Single(solution.Descendants("Project"), project => (bool?)project.Attribute("DefaultStartup") == true);
+        Assert.Equal(startFromGame ? "/Game/Runtime/" : "/Engine/Editor/", (string?)startup.Parent!.Attribute("Name"));
+        Assert.Contains(solution.Descendants("Folder"), folder => (string?)folder.Attribute("Name") == "/Engine/Runtime/");
+        Assert.Contains(solution.Descendants("Folder"), folder => (string?)folder.Attribute("Name") == "/Game/Runtime/" &&
+            folder.Elements("Project").Any(project => ((string?)project.Attribute("Path"))!.EndsWith("test.Gameplay.vcxproj")));
+
+        var entry = game.Project("Entry");
+        var startProject = startFromGame ? game.Project("Gameplay") : entry;
+        if (startFromGame)
+        {
+            Assert.Equal("test.Gameplay", (string?)startup.Attribute("DisplayName"));
+            var editor = Assert.Single(solution.Descendants("Project"), project =>
+                ((string?)project.Attribute("Path"))?.EndsWith("test.Entry.vcxproj") == true);
+            Assert.Equal("false", (string?)editor.Element("Build")?.Attribute("Project"));
+        }
+        var commands = startProject.Descendants(Ns + "NMakeBuildCommandLine").ToArray();
+        Assert.Equal(2, commands.Length);
+        Assert.All(commands, command =>
+        {
+            Assert.Contains($"--engine \"{engineManifest}\"", command.Value);
+            Assert.DoesNotContain("--module", command.Value);
+        });
+        var debuggerArguments = startProject.Descendants(Ns + "LocalDebuggerCommandArguments").ToArray();
+        Assert.Equal(2, debuggerArguments.Length);
+        Assert.All(debuggerArguments, value => Assert.Equal($"--project \"{gameManifest}\"", value.Value));
+        var executables = startProject.Descendants(Ns + "LocalDebuggerCommand").Select(value => value.Value).ToArray();
+        Assert.Equal(2, executables.Length);
+        Assert.All(executables, executable => Assert.EndsWith("test.Entry.exe", executable));
+        Assert.Equal(executables, startProject.Descendants(Ns + "NMakeOutput").Select(value => value.Value));
+    }
+
+    [Fact]
     public async Task PublicDependenciesExportSettingsAndPrivateDependenciesStopPropagation()
     {
         using var fixture = new GenerationFixture();
@@ -467,7 +558,7 @@ public sealed class GenerationTests
         Write("Source/Tools/Extra/obj/Hidden.csproj", "<Project />");
         Write("Source/Tools/Extra/Artifacts/Hidden.csproj", "<Project />");
         Write("Targets/obj/Invalid.Target.json", "invalid JSON");
-        Write("Source/Nested/libe.project.json", "{}");
+        Write("Source/Nested/Nested.libeproj", "{}");
         Write("Source/Nested/Invalid.Module.cs", "invalid C#");
         Write("Source/Tools/Nested/libe.project.json", "{}");
         Write("Source/Tools/Nested/Hidden.csproj", "<Project />");

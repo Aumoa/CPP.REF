@@ -1,9 +1,23 @@
+using System.Text.Json;
+
 namespace libe;
 
 public static class EditorStartup
 {
+    internal static EditorProject? CurrentProject
+    {
+        get;
+        private set;
+    }
+
     public static void Start()
     {
+        CurrentProject = OpenProject(ScriptApplication.Arguments);
+        if (CurrentProject is { } project)
+        {
+            Console.WriteLine($"Opened game project '{project.Name}' ({project.ManifestPath}).");
+        }
+
         using var toolbar = CreateRegion(Region.Toolbar, 36);
         using var outliner = CreateRegion(Region.Outliner);
         using var viewport = CreateRegion(Region.Viewport);
@@ -43,6 +57,41 @@ public static class EditorStartup
         workspace.Install(root, outliner, viewport, properties);
     }
 
+    private static EditorProject? OpenProject(IReadOnlyList<string> arguments)
+    {
+        string? manifestPath = null;
+        for (var index = 0; index < arguments.Count; ++index)
+        {
+            if (arguments[index] != "--project")
+            {
+                continue;
+            }
+            if (manifestPath is not null || index + 1 == arguments.Count ||
+                arguments[index + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Supply one --project <game manifest> argument.");
+            }
+            manifestPath = Path.GetFullPath(arguments[++index]);
+        }
+
+        if (manifestPath is null)
+        {
+            return null;
+        }
+
+        using var file = File.OpenRead(manifestPath);
+        using var definition = JsonDocument.Parse(file);
+        var manifest = definition.RootElement;
+        var name = manifest.GetProperty("name").GetString();
+        if (manifest.GetProperty("schemaVersion").GetInt32() != 3 ||
+            manifest.GetProperty("owner").GetString() != "Game" || string.IsNullOrWhiteSpace(name))
+        {
+            throw new InvalidDataException($"Expected a version 3 Game manifest: {manifestPath}");
+        }
+
+        return new EditorProject(name, manifestPath);
+    }
+
     private static EditorRegion CreateRegion(Region kind, float height = 0)
     {
         var region = new EditorRegion();
@@ -65,5 +114,10 @@ public static class EditorStartup
         Outliner,
         Viewport,
         Properties,
+    }
+
+    internal sealed record EditorProject(string Name, string ManifestPath)
+    {
+        public string Root => Path.GetDirectoryName(ManifestPath)!;
     }
 }
