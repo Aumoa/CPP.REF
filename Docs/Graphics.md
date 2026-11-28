@@ -71,7 +71,7 @@ an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
 converts channel order during readback. The test needs a usable graphics device
 or software driver, with no desktop session or screen-capture permissions.
 
-The shared probe verifies that a Box casts a visible shadow onto a separate
+The shared probe adds a Box through the Outliner and verifies that it casts a visible shadow onto a separate
 Plane receiver, and that lifting it widens the shadow's transition in both views.
 It also checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,

@@ -492,7 +492,7 @@ namespace
         Require(camera.IsActive(), "The camera was not reactivated.");
 
         std::vector<PlatformEvent> deactivateBox;
-        AppendClick(deactivateBox, MouseButton::Left, 36, 70);
+        AppendClick(deactivateBox, MouseButton::Left, 36, 90);
         AppendClick(deactivateBox, MouseButton::Left, checkboxX, 53);
         Capture(engine, "box-inactive", deactivateBox);
         Require(!box.IsActive(), "The Box was not deactivated.");
@@ -638,16 +638,11 @@ namespace
             GetApplicationDesc().Configure(engine);
 
             const auto scene = engine.GetScene();
-            SharedPtr<Actor> box;
             SharedPtr<Actor> camera;
             SharedPtr<Actor> light;
             scene->ForEachActor([&](Actor& actor)
             {
-                if (actor.GetName() == String(u"Box"))
-                {
-                    box = actor.AsRef().AsPtr();
-                }
-                if (actor.GetName() == String(u"Main Camera"))
+                if (actor.GetName() == String(u"Main Camera") && actor.GetComponent<CameraComponent>())
                 {
                     camera = actor.AsRef().AsPtr();
                 }
@@ -656,13 +651,30 @@ namespace
                     light = actor.AsRef().AsPtr();
                 }
             });
-            Require(box && camera && light && scene->GetActorCount() == 3, "The editor did not create its default scene.");
+            Require(camera && light && scene->GetActorCount() == 2,
+                "A new editor scene should contain only the main camera and directional light.");
+
+            auto createBox = MenuAction(120, 134);
+            AppendClick(createBox, MouseButton::Left, 36, 120);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, createBox);
+            SharedPtr<Actor> box;
+            scene->ForEachActor([&](Actor& actor)
+            {
+                if (actor.GetName() == String(u"Box") && actor.GetComponent<StaticMeshComponent>())
+                {
+                    box = actor.AsRef();
+                }
+            });
+            Require(box && scene->GetActorCount() == 3, "The editor did not create a Box from the Outliner.");
+            box->GetTransform().Position[0] = 1.0f;
+            box->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
+
             VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
-            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(90, 214));
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
             Require(!light, "Delete Actor did not remove the default Directional Light.");
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);

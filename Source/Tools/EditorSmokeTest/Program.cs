@@ -141,7 +141,7 @@ internal static class Program
             }
 
             var initialFrame = await CaptureFrame("initial", frame =>
-                frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
+                frame.HasDefaultPaneWidths() && !frame.HasStaticMeshBox());
             initialFrame.TryGetSplitters(out var initial);
 
             if (project is not null)

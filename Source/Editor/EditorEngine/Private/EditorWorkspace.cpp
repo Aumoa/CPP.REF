@@ -485,13 +485,6 @@ namespace libe
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
                 m_gameView->SetCamera(actor->AddComponent<CameraComponent>());
 
-                const auto box = scene->CreateActor();
-                box->SetName(String(u"Box"));
-                auto& boxTransform = box->GetTransform();
-                boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
-                boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
-                box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
-
                 const auto light = scene->CreateActor();
                 light->SetName(String(u"Directional Light"));
                 ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
