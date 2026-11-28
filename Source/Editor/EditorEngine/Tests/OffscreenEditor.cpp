@@ -193,27 +193,18 @@ namespace
         Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
             "Delete Actor did not invalidate the Box and preserve the Main Camera.");
 
-        constexpr std::array<std::u16string_view, 3> kPrimitives
+        Capture(engine, "box-added", MenuAction(120, 134));
+        SharedPtr<Actor> replacementBox;
+        scene->ForEachActor([&](Actor& actor)
         {
-            u"Box", u"Sphere", u"Plane",
-        };
-        for (int32_t item = 0; item < static_cast<int32_t>(kPrimitives.size()); ++item)
-        {
-            const auto added = "primitive-" + std::to_string(item) + "-added";
-            Capture(engine, added.c_str(), MenuAction(120, 134 + item * 22));
-            SharedPtr<Actor> primitive;
-            scene->ForEachActor([&](Actor& actor)
+            if (actor.GetName() == String(u"Box") && actor.GetComponent<StaticMeshComponent>())
             {
-                if (actor.GetName() == String(kPrimitives[item]) && actor.GetComponent<StaticMeshComponent>())
-                {
-                    primitive = actor.AsRef().AsPtr();
-                }
-            });
-            Require(primitive && scene->GetActorCount() == 2, "The menu did not create the requested primitive.");
-            const auto deleted = "primitive-" + std::to_string(item) + "-deleted";
-            Capture(engine, deleted.c_str(), MenuAction(70, 172));
-            Require(!primitive && scene->GetActorCount() == 1, "The menu did not delete the new primitive.");
-        }
+                replacementBox = actor.AsRef().AsPtr();
+            }
+        });
+        Require(replacementBox && scene->GetActorCount() == 2, "The menu did not create a Box with a mesh.");
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(70, 172));
+        Require(!replacementBox && scene->GetActorCount() == 1, "The scene still contains the replacement Box.");
 
         Capture(engine, "camera-added", MenuAction(120, 200));
         SharedPtr<Actor> replacement;

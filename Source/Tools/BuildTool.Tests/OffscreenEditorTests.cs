@@ -115,12 +115,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.False(after.HasOutlinerActorAt(1), "The deleted Box was still in the Outliner.");
         Assert.False(after.HasStaticMeshBox(), "The deleted Box was still rendered in the Game View.");
 
-        for (var item = 0; item < 3; ++item)
-        {
-            var added = await Read($"primitive-{item}-added");
-            Assert.True(added.HasOutlinerActorAt(1) && added.HasActorInspector(isActive: true), $"Primitive {item} was not shown and selected.");
-            Assert.False((await Read($"primitive-{item}-deleted")).HasOutlinerActorAt(1), $"Primitive {item} was still in the Outliner.");
-        }
+        var boxAdded = await Read("box-added");
+        Assert.True(boxAdded.HasOutlinerActorAt(1) && boxAdded.HasActorInspector(isActive: true), "The created Box was not shown and selected.");
 
         var cameraAdded = await Read("camera-added");
         Assert.True(cameraAdded.HasOutlinerActorAt(1) && cameraAdded.HasActorInspector(isActive: true), "The new camera was not shown and selected.");

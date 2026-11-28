@@ -30,15 +30,18 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path. The standalone device tests do not reference presentation APIs.
+Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path.
 
-On a Metal-capable macOS arm64 host, run the Debug/Release lifecycle tests with:
+Run the shared Debug lifecycle test on a desktop host with a compatible graphics driver:
 
 ```sh
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalDeviceSupportsLifecycle
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~HostDeviceSupportsInitializationShutdownAndReinitialization
 ```
 
-Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally initialize the device with a real Cocoa window surface. The test builds through BuildTool, verifies an unchanged second build has no compile/link actions, and exercises invalid surfaces, missing metadata before/after initialization, duplicate initialization, repeated shutdown/reinitialization and RAII destruction. It uses runtime checks in both configurations, not assertions removed by Release. macOS-only tests report Skipped on other hosts; GUI tests also report Skipped without their opt-in. These are device lifecycle checks, not rendered-pixel or GPU submission validation.
+The shared probe checks malformed surface rejection, metadata availability,
+duplicate initialization, repeated shutdown and reinitialization, headless
+swapchain rejection, and RAII cleanup. The Metal swapchain test covers
+initialization with a real Cocoa surface.
 
 ### Windowless editor regression
 
@@ -60,7 +63,7 @@ The shared probe checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
 simulates right-button camera movement and mouse look, and checks that Game View
 still uses its own camera. It also checks actor rename, cancel and activation,
-Box rendering and deletion, primitive creation/deletion, camera replacement
+Box rendering, deletion and recreation, camera replacement
 and the no-camera screen. A single Debug fixture build covers the whole sequence.
 
 
@@ -78,13 +81,13 @@ LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.c
 
 The C# runner enables Metal API Validation and builds/runs Debug and Release native probes. They exercise clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
 
-Pixel verification is a separate test with explicit screen-capture prerequisites:
+Enable compositor pixel checks on the same test with screen-capture access:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainDisplaysExpectedPixels
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainClearsResizesAndRestores
 ```
 
-Without this opt-in the pixel test reports Skipped. When requested, it requires successful screencapture and matching red, blue and green center pixels after initial display, resize and restoration; capture failure fails the test. Captures live beneath `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalSwapchainCaptures/<Configuration>/`. On liberty-MacMini, command submission/lifecycle checks passed with Metal validation enabled, but window capture previously returned `could not create image from window`. Displayed pixels and screenshots remain unverified there; the pixel test is not enabled in that environment.
+The opt-in adds pixel assertions to the same native run. It requires successful screencapture and matching red, blue and green center pixels after initial display, resize and restoration; capture failure fails the test. Captures live beneath `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalSwapchainCaptures/<Configuration>/`. On liberty-MacMini, command submission/lifecycle checks passed with Metal validation enabled, but window capture previously returned `could not create image from window`. Displayed pixels and screenshots remain unverified there; the pixel test is not enabled in that environment.
 
 ### Metal pipelines and triangle validation
 
@@ -137,8 +140,7 @@ The Debug/Release probe draws an RGB-interpolated triangle with scale/translatio
 nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
 It checks failed initialization/retry, wrong stages, duplicate creation,
 draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
-resize, minimize/restore, swapchain recreation, retained native-device lifetime, and no-op
-builds. Metal API Validation is enabled and diagnostics are treated as failures.
+resize, minimize/restore, swapchain recreation, and retained native-device lifetime. Metal API Validation is enabled and diagnostics are treated as failures.
 
 The textured overlay verifies a 2x2 linear RGBA8 upload followed by a bottom-right
 1x1 Update after Draw and before Present. Three unchanged texels and the new texel
@@ -147,10 +149,10 @@ are overwritten immediately after Initialize/Update, and updates also run after 
 device wrapper is shut down, validating synchronous input consumption and retained-device use.
 
 For independent screenshot sampling of background, alpha overlay, three RGB-weighted
-points and the interpolated center, opt in separately:
+points and the interpolated center, enable capture in the same probe:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDisplaysExpectedPixels
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
 ```
 
 This test requires screen-capture authorization and fails on capture errors. It writes
