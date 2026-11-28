@@ -260,6 +260,8 @@ namespace
             const auto skyOffset = (100 * kWidth + kViewX) * 4;
             Require(initial[skyOffset + 2] > ambient[skyOffset + 2] + 20,
                 "Disabling the Directional Light did not dim the default sky.");
+            Require(changed[skyOffset + 2] + 35 < initial[skyOffset + 2],
+                "Lowering the sun below the horizon did not produce a night sky.");
 
             light.SetActive(true);
             for (const auto yaw : {0.28f, -0.28f})
@@ -286,6 +288,13 @@ namespace
                 Require(yaw > 0.0f ? leftPixels > 30 && rightPixels == 0 : rightPixels > 30 && leftPixels == 0,
                     "The default sky sun did not follow the Directional Light rotation.");
             }
+            light.GetTransform().Rotation =
+                Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float>);
+            const auto dusk = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const auto horizonY = tabOffset == 4 ? kMiddleY : kMiddleY - 100;
+            const auto duskOffset = (static_cast<std::size_t>(horizonY) * kWidth + kViewX - 100) * 4;
+            Require(dusk[duskOffset] - dusk[duskOffset + 2] > 35,
+                "A light at the horizon did not produce a warm sunset.");
             light.GetTransform().Rotation = initialRotation;
         }
         (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
