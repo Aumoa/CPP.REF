@@ -248,8 +248,17 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasStaticMeshBox()
+    public bool IsOutlinerRowSelected(int row)
     {
+        var offset = ((48 + row * 22) * Width + 95) * 3;
+        return Pixels[offset + 2] > 105 && Pixels[offset + 2] - Pixels[offset] > 55;
+    }
+
+    public bool HasStaticMeshBox() => TryGetStaticMeshPixel(out _);
+
+    public bool TryGetStaticMeshPixel(out (int X, int Y) point)
+    {
+        point = default;
         if (!TryGetSplitters(out var handles))
         {
             return false;
@@ -270,6 +279,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                     Math.Abs(green - Pixels[opposite + 1]) <= 2 &&
                     Math.Abs(blue - Pixels[opposite + 2]) <= 2)
                 {
+                    point = (x + 4, y + 4);
                     return true;
                 }
             }

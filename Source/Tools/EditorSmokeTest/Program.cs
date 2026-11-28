@@ -133,6 +133,21 @@ internal static class Program
             scene.TryGetGroundOrigin(out var originX);
             var viewX = (initial.Left + initial.Right) / 2;
             var viewY = scene.Height / 2;
+            if (project is not null)
+            {
+                if (!scene.TryGetStaticMeshPixel(out var box))
+                {
+                    throw new InvalidOperationException("No static mesh pixel was available for the picking probe.");
+                }
+
+                probe.Click(box.X, box.Y);
+                await CaptureFrame("scene-view-picked", frame =>
+                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true), sceneView: true);
+                probe.Click(viewX, 65);
+                await CaptureFrame("scene-view-cleared", frame =>
+                    !frame.IsOutlinerRowSelected(1) && !frame.HasActorInspector(isActive: true), sceneView: true);
+            }
+
             probe.SetStrafeRight(viewX, viewY, down: true);
             try
             {

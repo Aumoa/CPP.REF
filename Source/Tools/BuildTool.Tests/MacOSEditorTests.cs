@@ -61,7 +61,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(14, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(16, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
@@ -71,6 +71,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         {
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
             "scene-view", "scene-view-strafed", "scene-view-look",
+            "scene-view-picked", "scene-view-cleared",
             "actor-inspector", "actor-inactive",
             "outliner-menu", "box-deleted", "box-added",
         })
@@ -112,6 +113,16 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             {
                 sceneBrightness = frame.GetViewportBrightness(0.5, 0.18);
                 Assert.True(frame.TryGetGroundOrigin(out originX), "Scene View must show the origin and both axes.");
+            }
+            if (name == "scene-view-picked")
+            {
+                Assert.True(frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true),
+                    "Clicking the Box did not select it in the Outliner and Properties.");
+            }
+            if (name == "scene-view-cleared")
+            {
+                Assert.False(frame.IsOutlinerRowSelected(1) || frame.HasActorInspector(isActive: true),
+                    "Clicking empty space left the Box selected.");
             }
             if (name == "scene-view-strafed")
             {

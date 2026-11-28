@@ -1,4 +1,6 @@
 #include "EditorWorkspace.h"
+#include "EditorSelection.h"
+#include "ScenePicking.h"
 #include "CameraComponent.h"
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
@@ -363,7 +365,7 @@ namespace libe
                     m_menuLabels[index] = MakeShared<TextBlock>(String(kActorCreations[index].Label), font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
-                RebuildOutliner(*scene, nullptr);
+                RebuildOutliner(*scene);
             }
 
             virtual void Arrange(uint32_t width, uint32_t height) noexcept override
@@ -445,7 +447,8 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (ClickTab(x, y) || ClickRegion(button->X, button->Y))
+                            else if (ClickTab(x, y) || ClickRegion(button->X, button->Y) ||
+                                ClickSceneView(button->X, button->Y))
                             {
                                 m_editorClick = true;
                                 capture.Mouse = true;
@@ -588,28 +591,23 @@ namespace libe
             }
 
         private:
-            void RebuildOutliner(Scene& scene, const Actor* selected)
+            void RebuildOutliner(Scene& scene)
             {
                 const auto outliner = m_outlinerRegion.Lock();
                 outliner->ClearRows();
                 m_actors.clear();
-                std::optional<std::size_t> selectedRow;
                 scene.ForEachActor([&](Actor& actor)
                 {
                     const auto row = m_actors.size();
                     outliner->SetRow(row, GetOutlinerName(actor, row));
                     m_actors.emplace_back(actor.AsRef());
-                    if (&actor == selected)
-                    {
-                        selectedRow = row;
-                    }
                 });
-                SelectActor(selectedRow);
+                m_paintDirty = true;
             }
 
             std::size_t GetMenuRowCount() const noexcept
             {
-                return kDeleteMenuRow + (m_selected.has_value() ? 1 : 0);
+                return kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0);
             }
 
             bool OpenOutlinerMenu(const MouseButtonEvent& button)
@@ -623,15 +621,7 @@ namespace libe
                 }
 
                 m_propertiesEditor.FinishEdit(false);
-                auto row = outliner->GetRowAt(x, y, m_actors.size());
-                if (row && m_actors[*row].IsExpired())
-                {
-                    row.reset();
-                }
-                if (row != m_selected)
-                {
-                    SelectActor(row);
-                }
+                SelectOutlinerRow(*outliner, x, y);
 
                 const auto root = ToPixels(m_root->GetBounds());
                 const uint32_t height = static_cast<uint32_t>(GetMenuRowCount()) * kRowHeight + 2 * kMenuPadding;
@@ -731,9 +721,10 @@ namespace libe
                 }
                 if (row == kDeleteMenuRow)
                 {
-                    if (m_selected && scene->DestroyActor(m_actors[*m_selected].Lock()))
+                    if (scene->DestroyActor(m_selection.GetActor()))
                     {
-                        RebuildOutliner(*scene, nullptr);
+                        SelectActor(nullptr);
+                        RebuildOutliner(*scene);
                     }
                     return;
                 }
@@ -752,7 +743,8 @@ namespace libe
                     actor->AddComponent<CameraComponent>();
                 }
                 scene->AddActor(actor);
-                RebuildOutliner(*scene, actor.Get());
+                RebuildOutliner(*scene);
+                SelectActor(actor);
             }
 
             void PaintMenu()
@@ -893,9 +885,37 @@ namespace libe
                 return MouseCursor::Arrow;
             }
 
-            void SelectActor(std::optional<std::size_t> row)
+            std::optional<std::size_t> FindOutlinerRow(const SharedPtr<Actor>& selected) const noexcept
             {
-                m_selected = row;
+                if (!selected)
+                {
+                    return std::nullopt;
+                }
+
+                for (std::size_t row = 0; row < m_actors.size(); ++row)
+                {
+                    if (m_actors[row].Lock() == selected)
+                    {
+                        return row;
+                    }
+                }
+                return std::nullopt;
+            }
+
+            void SelectOutlinerRow(const EditorRegion& outliner, float x, float y)
+            {
+                const auto row = outliner.GetRowAt(x, y, m_actors.size());
+                SelectActor(row ? m_actors[*row].Lock() : nullptr);
+            }
+
+            void SelectActor(const SharedPtr<Actor>& actor)
+            {
+                if (actor == m_selection.GetActor() && (actor || !m_selectedName))
+                {
+                    return;
+                }
+
+                m_selection.SetActor(actor);
                 m_selectedName.reset();
                 m_cursorDirty = true;
                 m_paintDirty = true;
@@ -905,18 +925,44 @@ namespace libe
                     properties->ClearRows();
                 }
 
-                if (!row)
+                if (!actor)
                 {
                     m_propertiesEditor.AddHeading(String(u"No Actor selected"));
                     return;
                 }
 
-                const auto& target = m_actors[*row];
-                if (auto actor = target.Lock())
+                m_selectedName = actor->GetName();
+                const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
+                m_inspector.Build(m_propertiesEditor, m_drawers, actor, isCamera);
+            }
+
+            bool ClickSceneView(int32_t x, int32_t y)
+            {
+                const auto region = m_viewport.Lock();
+                if (!IsSceneView() || !region)
                 {
-                    const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
-                    m_inspector.Build(m_propertiesEditor, m_drawers, target, isCamera);
+                    return false;
                 }
+
+                const auto viewport = ToPixels(region->GetBounds());
+                if (x < 0 || y < 0 ||
+                    static_cast<uint32_t>(x) < viewport.X || static_cast<uint32_t>(x) >= viewport.X + viewport.Width ||
+                    static_cast<uint32_t>(y) < viewport.Y || static_cast<uint32_t>(y) >= viewport.Y + viewport.Height)
+                {
+                    return false;
+                }
+
+                if (const auto scene = m_gameScene.Lock())
+                {
+                    const auto view = m_sceneCamera.CreateRenderView(m_scenePose, viewport);
+                    const auto actor = PickSceneActor(*scene, view, x, y);
+                    if (actor && !FindOutlinerRow(actor))
+                    {
+                        RebuildOutliner(*scene);
+                    }
+                    SelectActor(actor);
+                }
+                return true;
             }
 
             bool ClickRegion(int32_t mouseX, int32_t mouseY)
@@ -925,16 +971,7 @@ namespace libe
                 const auto y = static_cast<float>(mouseY);
                 if (const auto outliner = m_outlinerRegion.Lock(); outliner && outliner->GetBounds().Contains(x, y))
                 {
-                    auto row = outliner->GetRowAt(x, y, m_actors.size());
-                    if (row && m_actors[*row].IsExpired())
-                    {
-                        row.reset();
-                    }
-
-                    if (row != m_selected)
-                    {
-                        SelectActor(row);
-                    }
+                    SelectOutlinerRow(*outliner, x, y);
                     return true;
                 }
 
@@ -952,25 +989,23 @@ namespace libe
 
             void RefreshProperties()
             {
-                if (m_selected)
+                if (const auto actor = m_selection.GetActor())
                 {
-                    if (const auto actor = m_actors[*m_selected].Lock())
+                    const auto& name = actor->GetName();
+                    if (m_selectedName != name)
                     {
-                        const auto& name = actor->GetName();
-                        if (m_selectedName != name)
+                        const auto row = FindOutlinerRow(actor);
+                        if (auto outliner = m_outlinerRegion.Lock(); outliner && row)
                         {
-                            if (auto outliner = m_outlinerRegion.Lock())
-                            {
-                                outliner->SetRow(*m_selected, GetOutlinerName(*actor, *m_selected));
-                                m_paintDirty = true;
-                            }
-                            m_selectedName = name;
+                            outliner->SetRow(*row, GetOutlinerName(*actor, *row));
+                            m_paintDirty = true;
                         }
+                        m_selectedName = name;
                     }
-                    else
-                    {
-                        SelectActor(std::nullopt);
-                    }
+                }
+                else if (m_selectedName)
+                {
+                    SelectActor(nullptr);
                 }
 
                 if (auto properties = m_properties.Lock())
@@ -1004,7 +1039,7 @@ namespace libe
                     std::optional<std::size_t> highlighted;
                     if (region->GetKind() == EditorRegion::Kind::Outliner)
                     {
-                        highlighted = m_selected;
+                        highlighted = FindOutlinerRow(m_selection.GetActor());
                     }
                     region->Paint(m_draws, highlighted,
                         region->GetKind() == EditorRegion::Kind::Properties ? &m_propertiesEditor : nullptr);
@@ -1034,7 +1069,7 @@ namespace libe
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
-            std::optional<std::size_t> m_selected;
+            EditorSelection m_selection;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
             bool m_openNewScene;
