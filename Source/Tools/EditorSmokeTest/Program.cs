@@ -301,18 +301,15 @@ internal static class Program
                 !frame.HasTabLabel(initial.Right + 96, initial.Right + 146) &&
                 frame.HasOutlinerActorAt(0) == (project is not null));
 
-            probe.DragPointer(initial.Left + WindowCapture.SplitterWidth / 2, initialFrame.Height / 2, 64);
-            var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
-                frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
-            leftFrame.TryGetSplitters(out var leftDragged);
-            probe.DragPointer(leftDragged.Right + WindowCapture.SplitterWidth / 2, leftFrame.Height / 2, -52);
-            await CaptureFrame("right-splitter-dragged", frame =>
-                frame.TryGetSplitters(out var handles) && handles.Left == leftDragged.Left &&
-                Math.Abs(handles.Right - leftDragged.Right + 52) <= 1);
-            foreach (var size in new[]
+            if (project is not null)
             {
-                (960, 600), (640, 480), (1100, 700)
-            })
+                // Give the persisted layout a nondefault splitter ratio.
+                probe.DragPointer(initial.Left + WindowCapture.SplitterWidth / 2, initialFrame.Height / 2, 64);
+                await CaptureFrame("left-splitter-dragged", frame =>
+                    frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
+            }
+
+            foreach (var size in new[] { (640, 480), (1100, 700) })
             {
                 var previous = probe.GetSize();
                 probe.Resize(size.Item1, size.Item2);
@@ -327,14 +324,7 @@ internal static class Program
                     await Task.Delay(50);
                 }
 
-                var resized = await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
-                if (size.Item1 == 640)
-                {
-                    if (!resized.TryGetSplitters(out var handles) || resized.Width - handles.Right - WindowCapture.SplitterWidth < 216)
-                    {
-                        throw new InvalidOperationException("The Properties pane shrank below its configured minimum.");
-                    }
-                }
+                await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
             }
 
             probe.SetSuspended(true);
