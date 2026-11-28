@@ -129,6 +129,7 @@ namespace libe
     struct PlatformApplication::State
     {
         HWND WindowHandle = nullptr;
+        HWND DragPreview = nullptr;
         HCURSOR ClientCursor = nullptr;
         MouseCursor CursorShape = MouseCursor::Arrow;
         bool IsClosing = false;
@@ -154,6 +155,10 @@ namespace libe
 
         ~State() noexcept
         {
+            if (DragPreview != nullptr)
+            {
+                ::DestroyWindow(DragPreview);
+            }
             if (WindowHandle != nullptr)
             {
                 ::DestroyWindow(WindowHandle);
@@ -293,7 +298,8 @@ namespace libe
                             state->MouseButtons[index] = false;
                             state->Push(MouseButtonEvent
                             {
-                                static_cast<MouseButton>(index), false,
+                                .Button = static_cast<MouseButton>(index),
+                                .IsCanceled = true,
                             });
                         }
                     }
@@ -389,8 +395,21 @@ namespace libe
         }
 
         auto state = std::make_unique<State>();
+        int x = CW_USEDEFAULT;
+        int y = CW_USEDEFAULT;
+        if (desc.Position)
+        {
+            const POINT point{static_cast<LONG>(desc.Position->X), static_cast<LONG>(desc.Position->Y)};
+            MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+            if (GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor))
+            {
+                const auto& work = monitor.rcWork;
+                x = std::clamp(point.x, work.left, std::max(work.left, work.right - (rectangle.right - rectangle.left)));
+                y = std::clamp(point.y, work.top, std::max(work.top, work.bottom - (rectangle.bottom - rectangle.top)));
+            }
+        }
         state->WindowHandle = CreateWindowExW(0, kWindowClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
+            x, y, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
             nullptr, nullptr, instance, state.get());
         if (state->WindowHandle == nullptr)
         {
@@ -399,6 +418,57 @@ namespace libe
 
         ShowWindow(state->WindowHandle, SW_SHOW);
         m_state = std::move(state);
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        POINT point{static_cast<LONG>(client.X), static_cast<LONG>(client.Y)};
+        ::ClientToScreen(m_state->WindowHandle, &point);
+        return WindowPoint{static_cast<double>(point.x), static_cast<double>(point.y)};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        POINT point{static_cast<LONG>(screen.X), static_cast<LONG>(screen.Y)};
+        ::ScreenToClient(m_state->WindowHandle, &point);
+        return WindowPoint{static_cast<double>(point.x), static_cast<double>(point.y)};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr int kWidth = 108;
+        constexpr int kHeight = 26;
+        constexpr int kOffset = 14;
+        auto& preview = m_state->DragPreview;
+        if (preview == nullptr)
+        {
+            preview = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                L"STATIC", L"Move tab", WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
+                0, 0, kWidth, kHeight, m_state->WindowHandle, nullptr, GetModuleHandleW(nullptr), nullptr);
+            if (preview == nullptr)
+            {
+                return;
+            }
+            SetLayeredWindowAttributes(preview, 0, 230, LWA_ALPHA);
+            SendMessageW(preview, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+        }
+
+        const POINT point{static_cast<LONG>(screen.X), static_cast<LONG>(screen.Y)};
+        MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+        const bool hasWorkArea = GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
+        const auto x = hasWorkArea && point.x + kOffset + kWidth > monitor.rcWork.right
+            ? point.x - kOffset - kWidth : point.x + kOffset;
+        const auto y = hasWorkArea && point.y + kOffset + kHeight > monitor.rcWork.bottom
+            ? point.y - kOffset - kHeight : point.y + kOffset;
+        SetWindowPos(preview, HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        if (m_state->DragPreview != nullptr)
+        {
+            ShowWindow(m_state->DragPreview, SW_HIDE);
+        }
     }
 
     void PlatformApplication::CloseWindow() noexcept

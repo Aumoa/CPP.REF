@@ -108,7 +108,29 @@ namespace
         }
     }
 
-    bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles)
+    NSWindow* FindWindow(NSString* title, bool visibleOnly = false)
+    {
+        for (NSWindow* window in NSApp.windows)
+        {
+            if ([window.title isEqualToString:title] && (!visibleOnly || window.isVisible))
+            {
+                return window;
+            }
+        }
+        return nil;
+    }
+
+    NSPoint ConvertClientPoint(NSWindow* source, NSWindow* destination, double x, double y)
+    {
+        NSView* view = source.contentView;
+        const auto origin = [view convertPoint:[view convertPointFromBacking:NSMakePoint(x, y)] toView:nil];
+        const auto screen = [source convertPointToScreen:origin];
+        NSView* target = destination.contentView;
+        const auto point = [target convertPoint:[destination convertPointFromScreen:screen] fromView:nil];
+        return [target convertPointToBacking:point];
+    }
+
+    bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles, bool expectsSplitters = true)
     {
         NSBitmapImageRep* image = Capture(window, directory, name);
         NSView* view = window.contentView;
@@ -145,20 +167,20 @@ namespace
             }
         }
         std::size_t count = 0;
-        for (uint32_t x = 0; x + 7 < size[0] && count < handles.size(); ++x)
+        for (uint32_t x = 0; x + 3 < size[0] && count < handles.size(); ++x)
         {
             const auto pixel = (static_cast<size_t>(size[1] - 8) * size[0] + x) * 3;
-            const auto handle = std::span(rgb).subspan(pixel, 8 * 3);
+            const auto handle = std::span(rgb).subspan(pixel, 4 * 3);
             if (std::ranges::all_of(handle, [](uint8_t channel)
             {
                 return channel >= 108 && channel <= 128;
             }))
             {
                 handles[count++] = x;
-                x += 7;
+                x += 3;
             }
         }
-        if (count < handles.size())
+        if (expectsSplitters && count < handles.size())
         {
             return false;
         }
@@ -198,10 +220,10 @@ int main(int argc, char** argv)
         const auto validationStart = std::chrono::steady_clock::now();
         NSTimer* timer = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer* timer)
         {
-            NSWindow* window = NSApp.windows.firstObject;
+            NSWindow* window = FindWindow(@"Chess - Editor");
             try
             {
-                Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(15),
+                Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(25),
                     "Timed out waiting for editor window readiness.");
                 Require(window != nil, "Production editor did not open its window.");
                 switch (stage)
@@ -247,7 +269,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    DragSplitter(window, handles[0] + 4,
+                    DragSplitter(window, handles[0] + 2,
                         [window.contentView convertSizeToBacking:window.contentView.bounds.size].height / 2, 48);
                     break;
                 case 5:
@@ -257,7 +279,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    DragSplitter(window, handles[1] + 4,
+                    DragSplitter(window, handles[1] + 2,
                         [window.contentView convertSizeToBacking:window.contentView.bounds.size].height / 2, -32);
                     break;
                 case 6:
@@ -267,7 +289,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[0] + 8 + 115, 14);
+                    Click(window, handles[0] + 4 + 115, 14);
                     break;
                 case 7:
                     if (!Validate(window, directory, @"scene-view.png", handles))
@@ -278,7 +300,7 @@ int main(int argc, char** argv)
                     ++stage;
                     {
                         const auto height = [window.contentView convertSizeToBacking:window.contentView.bounds.size].height - 30;
-                        Click(window, (handles[0] + handles[1] + 8) / 2 + 0.13 * height, 30 + 0.67 * height);
+                        Click(window, (handles[0] + handles[1] + 4) / 2 + 0.13 * height, 30 + 0.67 * height);
                     }
                     break;
                 case 8:
@@ -290,7 +312,7 @@ int main(int argc, char** argv)
                     ++stage;
                     {
                         const auto height = [window.contentView convertSizeToBacking:window.contentView.bounds.size].height - 30;
-                        DragSplitter(window, (handles[0] + handles[1] + 8) / 2 + 0.135 * height + 38,
+                        DragSplitter(window, (handles[0] + handles[1] + 4) / 2 + 0.135 * height + 38,
                             30 + 0.67 * height, 28);
                     }
                     break;
@@ -354,7 +376,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[1] + 8 + 20, 53);
+                    Click(window, handles[1] + 4 + 20, 53);
                     break;
                 case 14:
                     if (!Validate(window, directory, @"actor-inactive.png", handles))
@@ -363,7 +385,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[1] + 8 + 20, 53);
+                    Click(window, handles[1] + 4 + 20, 53);
                     RightClick(window, 24, 70);
                     break;
                 case 15:
@@ -387,6 +409,118 @@ int main(int argc, char** argv)
                     break;
                 case 17:
                     if (!Validate(window, directory, @"box-added.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, handles[0] + 4 + 20, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, handles[0] + 4 + 230, 14);
+                    break;
+                case 18:
+                    if (!Validate(window, directory, @"tab-reorder-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseUp, handles[0] + 4 + 230, 14);
+                    break;
+                case 19:
+                    if (!Validate(window, directory, @"tab-reordered.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, handles[0] + 4 + 120, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, 160, 250);
+                    break;
+                case 20:
+                    if (!Validate(window, directory, @"tab-transfer-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseUp, 160, 250);
+                    break;
+                case 21:
+                    if (!Validate(window, directory, @"tab-transferred.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    // Keep Properties' original group occupied during the temporary split.
+                    SendMouse(window, NSEventTypeLeftMouseDown, 108, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, handles[1] + 150, 14);
+                    SendMouse(window, NSEventTypeLeftMouseUp, handles[1] + 150, 14);
+                    // Drop Properties at the bottom edge of the centre group.
+                    SendMouse(window, NSEventTypeLeftMouseDown, handles[1] + 24, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, (handles[0] + handles[1]) / 2, 475);
+                    SendMouse(window, NSEventTypeLeftMouseUp, (handles[0] + handles[1]) / 2, 475);
+                    break;
+                case 22:
+                    if (!Validate(window, directory, @"tab-split-bottom.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, handles[0] + 24, 266);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, handles[1] + 24, 14);
+                    SendMouse(window, NSEventTypeLeftMouseUp, handles[1] + 24, 14);
+                    break;
+                case 23:
+                    if (!Validate(window, directory, @"tab-split-collapsed.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, 150, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, -40, 160);
+                    break;
+                case 24:
+                    if (FindWindow(@"Move tab", true) == nil)
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseUp, -40, 160);
+                    break;
+                case 25:
+                {
+                    NSWindow* floating = FindWindow(@"libeEngine - Floating", true);
+                    auto unused = handles;
+                    if (floating == nil || !Validate(floating, directory, @"tab-floating.png", unused, false))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    const auto point = ConvertClientPoint(window, floating, handles[1] + 24, 14);
+                    SendMouse(floating, NSEventTypeLeftMouseDown, 20, 14);
+                    SendMouse(floating, NSEventTypeLeftMouseDragged, point.x, point.y);
+                    SendMouse(floating, NSEventTypeLeftMouseUp, point.x, point.y);
+                    break;
+                }
+                case 26:
+                    if (FindWindow(@"libeEngine - Floating", true) != nil ||
+                        !Validate(window, directory, @"tab-redocked.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, 20, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, handles[0] + 12, 14);
+                    SendMouse(window, NSEventTypeLeftMouseUp, handles[0] + 12, 14);
+                    break;
+                case 27:
+                    if (!Validate(window, directory, @"default-group-collapsed.png", handles, false))
                     {
                         break;
                     }
@@ -418,7 +552,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 18)
+        if (result != 0 || stage != 28)
         {
             return 1;
         }

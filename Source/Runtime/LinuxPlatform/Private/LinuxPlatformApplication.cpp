@@ -169,6 +169,7 @@ namespace libe
     {
         Display* DisplayHandle = nullptr;
         Window WindowHandle = 0;
+        Window DragPreview = 0;
         MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
         Cursor HorizontalCursor = 0;
         Cursor VerticalCursor = 0;
@@ -229,8 +230,10 @@ namespace libe
         }
 
         const int screen = DefaultScreen(state->DisplayHandle);
+        const int x = desc.Position ? static_cast<int>(desc.Position->X) : 100;
+        const int y = desc.Position ? static_cast<int>(desc.Position->Y) : 100;
         state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, RootWindow(state->DisplayHandle, screen),
-            100, 100, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+            x, y, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
         if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
@@ -266,9 +269,89 @@ namespace libe
         const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
         XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
+        if (desc.Position)
+        {
+            XSizeHints hints{};
+            hints.flags = USPosition;
+            hints.x = x;
+            hints.y = y;
+            XSetWMNormalHints(state->DisplayHandle, state->WindowHandle, &hints);
+        }
         XMapWindow(state->DisplayHandle, state->WindowHandle);
         XFlush(state->DisplayHandle);
         m_state = std::move(state);
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, m_state->WindowHandle, DefaultRootWindow(m_state->DisplayHandle),
+            static_cast<int>(client.X), static_cast<int>(client.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, DefaultRootWindow(m_state->DisplayHandle), m_state->WindowHandle,
+            static_cast<int>(screen.X), static_cast<int>(screen.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr int kWidth = 108;
+        constexpr int kHeight = 26;
+        constexpr int kOffset = 14;
+        constexpr char kTitle[] = "Move tab";
+        auto* display = m_state->DisplayHandle;
+        const auto screenIndex = DefaultScreen(display);
+        auto& preview = m_state->DragPreview;
+        if (preview == 0)
+        {
+            XSetWindowAttributes attributes
+            {
+            };
+            attributes.background_pixel = WhitePixel(display, screenIndex);
+            attributes.border_pixel = BlackPixel(display, screenIndex);
+            attributes.override_redirect = True;
+            preview = XCreateWindow(display, DefaultRootWindow(display), 0, 0, kWidth, kHeight, 1,
+                CopyFromParent, InputOutput, nullptr, CWBackPixel | CWBorderPixel | CWOverrideRedirect, &attributes);
+            if (preview == 0)
+            {
+                return;
+            }
+            const auto utf8 = XInternAtom(display, "UTF8_STRING", False);
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_NAME", False), utf8, 8, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(kTitle), sizeof(kTitle) - 1);
+            const auto pid = static_cast<unsigned long>(getpid());
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_PID", False), XA_CARDINAL, 32, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(&pid), 1);
+        }
+
+        const auto pointerX = static_cast<int>(screen.X);
+        const auto pointerY = static_cast<int>(screen.Y);
+        const auto x = pointerX + kOffset + kWidth > DisplayWidth(display, screenIndex)
+            ? pointerX - kOffset - kWidth : pointerX + kOffset;
+        const auto y = pointerY + kOffset + kHeight > DisplayHeight(display, screenIndex)
+            ? pointerY - kOffset - kHeight : pointerY + kOffset;
+        XMoveWindow(display, preview, x, y);
+        XMapRaised(display, preview);
+        XDrawString(display, preview, DefaultGC(display, screenIndex), 28, 17, kTitle, sizeof(kTitle) - 1);
+        XFlush(display);
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        if (m_state->DragPreview != 0)
+        {
+            XUnmapWindow(m_state->DisplayHandle, m_state->DragPreview);
+            XFlush(m_state->DisplayHandle);
+        }
     }
 
     void PlatformApplication::CloseWindow() noexcept

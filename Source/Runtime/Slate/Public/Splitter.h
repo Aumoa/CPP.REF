@@ -12,6 +12,7 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        static constexpr float kHandleSize = 4;
         Splitter() noexcept;
 
         // Horizontal means side-by-side. The first child is on the left or top.
@@ -48,7 +49,6 @@ namespace libe
             float StartRatio;
         };
 
-        static constexpr float kHandleSize = 8;
         void ResetHandle() noexcept;
         std::optional<Drag> m_drag;
         SlateRect m_handleBounds;

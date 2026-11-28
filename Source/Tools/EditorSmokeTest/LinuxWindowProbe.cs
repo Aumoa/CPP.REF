@@ -17,9 +17,9 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override bool Find(int processId) => FindChild(XDefaultRootWindow(display), processId, 0);
+    public override bool Find(int processId, string? title = null) => FindChild(XDefaultRootWindow(display), processId, 0, title);
 
-    private bool FindChild(nuint parent, int processId, int depth)
+    private bool FindChild(nuint parent, int processId, int depth, string? title)
     {
         if (depth > 4 || XQueryTree(display, parent, out _, out _, out var children, out var count) == 0)
         {
@@ -36,7 +36,8 @@ internal sealed class LinuxWindowProbe : WindowProbe
                 try
                 {
                     if (format == 32 && items == 1 && value != 0 && Marshal.ReadIntPtr(value) == processId &&
-                        XGetWindowAttributes(display, child, out var attributes) != 0 && attributes.MapState == 2)
+                        XGetWindowAttributes(display, child, out var attributes) != 0 && attributes.MapState == 2 &&
+                        (title is null || ReadTitle(child) == title))
                     {
                         window = child;
                         return true;
@@ -50,7 +51,7 @@ internal sealed class LinuxWindowProbe : WindowProbe
                     }
                 }
 
-                if (FindChild(child, processId, depth + 1))
+                if (FindChild(child, processId, depth + 1, title))
                 {
                     return true;
                 }
@@ -67,7 +68,9 @@ internal sealed class LinuxWindowProbe : WindowProbe
         return false;
     }
 
-    public override string GetTitle()
+    public override string GetTitle() => ReadTitle(window);
+
+    private string ReadTitle(nuint window)
     {
         var utf8 = XInternAtom(display, "UTF8_STRING", false);
         XGetWindowProperty(display, window, XInternAtom(display, "_NET_WM_NAME", false), 0, 4096,
@@ -85,6 +88,19 @@ internal sealed class LinuxWindowProbe : WindowProbe
             }
         }
     }
+
+    public override (int X, int Y) GetScreenOrigin()
+    {
+        if (XTranslateCoordinates(display, window, XDefaultRootWindow(display), 0, 0, out var x, out var y, out _) == 0)
+        {
+            throw new InvalidOperationException("XTranslateCoordinates failed.");
+        }
+        return (x, y);
+    }
+
+    [DllImport(X11)]
+    private static extern int XTranslateCoordinates(nint display, nuint source, nuint destination,
+        int sourceX, int sourceY, out int x, out int y, out nuint child);
 
     public override (int Width, int Height) GetSize()
     {
@@ -234,6 +250,12 @@ internal sealed class LinuxWindowProbe : WindowProbe
     {
         SendPointer(4, 1 << 2, x, y, 1, 0);
         SendPointer(6, 1 << 6, x + deltaX, y + deltaY, 0, 1 << 8);
+        XSync(display, false);
+    }
+
+    public override void MovePointerDrag(int x, int y)
+    {
+        SendPointer(6, 1 << 6, x, y, 0, 1 << 8);
         XSync(display, false);
     }
 

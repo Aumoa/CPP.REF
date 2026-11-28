@@ -61,7 +61,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(17, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(26, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
@@ -75,6 +75,8 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             "scene-view-picked", "gizmo-committed", "scene-view-cleared",
             "actor-inspector", "actor-inactive",
             "outliner-menu", "box-deleted", "box-added",
+            "tab-reorder-preview", "tab-reordered", "tab-transfer-preview", "tab-transferred",
+            "tab-split-bottom", "tab-split-collapsed", "tab-floating", "tab-redocked", "default-group-collapsed",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -86,6 +88,42 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             {
                 Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
             }
+            if (name == "default-group-collapsed")
+            {
+                Assert.True(!frame.TryGetSplitters(out _) && frame.HasActiveTabAt(20),
+                    "The default left group did not collapse after its last tab moved away.");
+                continue;
+            }
+
+            if (name == "tab-floating")
+            {
+                Assert.True(frame.HasActiveTabAt(15) && frame.GetBrightnessAt(width / 2, 100) > 280,
+                    "Game View did not render in its floating window.");
+                continue;
+            }
+
+            if (name.StartsWith("tab-", StringComparison.Ordinal))
+            {
+                Assert.True(frame.TryGetSplitters(out var tabSplitters));
+                var viewportLeft = tabSplitters.Left + EditorSmokeTest.WindowCapture.SplitterWidth;
+                var valid = name switch
+                {
+                    "tab-reorder-preview" => frame.HasTabDropMarker(viewportLeft + 150, viewportLeft + 215),
+                    "tab-reordered" => frame.HasActiveTabAt(viewportLeft + 120) && !frame.HasActiveTabAt(viewportLeft + 8),
+                    "tab-transfer-preview" => frame.HasTabDropMarker(122, 145),
+                    "tab-transferred" => frame.HasActiveTabAt(150) && frame.HasActiveTabAt(viewportLeft + 8) &&
+                        frame.TryGetTranslationHandle(1, out _) && frame.GetBrightnessAt(150, 120) > 280,
+                    "tab-split-bottom" => frame.HasActiveTabAt(viewportLeft + 20,
+                        (height + EditorSmokeTest.WindowCapture.SplitterWidth) / 2 + 29),
+                    "tab-split-collapsed" => frame.HasActiveTabAt(tabSplitters.Right + 24),
+                    "tab-redocked" => frame.HasActiveTabAt(tabSplitters.Right + 24) &&
+                        frame.GetBrightnessAt(tabSplitters.Right + 90, 130) > 280,
+                    _ => false,
+                };
+                Assert.True(valid, $"Editor tab drag pixels did not match in {name}.");
+                continue;
+            }
+
             var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal) || name == "gizmo-committed";
             var isActive = name != "actor-inactive";
             Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView, hasActiveCamera: isActive),

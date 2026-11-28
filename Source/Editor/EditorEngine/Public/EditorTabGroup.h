@@ -21,9 +21,15 @@ namespace libe
         void Register(String id, String title, const SharedRef<EditorWindow>& window);
         bool Open(const String& id);
         bool Close(const String& id);
+        bool HasRegisteredWindows() const noexcept;
         const EditorWindow* GetActiveWindow() const noexcept;
         bool HitsTabBar(float x, float y) const noexcept;
+        EditorWindow* GetTabAt(float x, float y) const noexcept;
         void SelectTab(float x, float y);
+        bool CanMoveTab(const EditorWindow& window, const EditorTabGroup& destination) const noexcept;
+        std::size_t GetInsertionIndex(float x, float y) const noexcept;
+        SlateRect GetInsertionMarker(std::size_t index) const noexcept;
+        void MoveTab(EditorWindow& window, EditorTabGroup& destination, std::size_t index);
         void CloseTab(float x, float y);
         bool ConsumePaintChange() noexcept;
         void Paint(std::vector<SlateColorRect>& draws) const;
@@ -44,6 +50,7 @@ namespace libe
         Tab* FindTab(const String& id) noexcept;
         bool IsOpen(const Tab& tab) const noexcept;
         void Activate(Tab& tab);
+        void SelectFirstOpen() noexcept;
         void RefreshLayout() noexcept;
 
         std::vector<Tab> m_tabs;

@@ -32,6 +32,11 @@ namespace libe
         void CloseWindow() noexcept;
         void SetMouseCursor(MouseCursor cursor) noexcept;
         WindowSurface GetWindowSurface() const;
+        WindowPoint ToScreen(WindowPoint client) const noexcept;
+        WindowPoint FromScreen(WindowPoint screen) const noexcept;
+        // Native, non-activating feedback for a pointer drag, with no render surface.
+        void ShowDragPreview(WindowPoint screen) const noexcept;
+        void HideDragPreview() const noexcept;
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();
         bool WaitForEvents();

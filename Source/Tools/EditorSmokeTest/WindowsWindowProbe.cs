@@ -8,8 +8,9 @@ internal sealed class WindowsWindowProbe : WindowProbe
     private nint window;
     private Point? cursorBeforeStrafe;
 
-    public override bool Find(int processId)
+    public override bool Find(int processId, string? title = null)
     {
+        window = 0;
         EnumWindows((candidate, _) =>
         {
             GetWindowThreadProcessId(candidate, out var owner);
@@ -18,13 +19,19 @@ internal sealed class WindowsWindowProbe : WindowProbe
                 return true;
             }
 
+            if (title is not null && ReadTitle(candidate) != title)
+            {
+                return true;
+            }
             window = candidate;
             return false;
         }, 0);
         return window != 0;
     }
 
-    public override string GetTitle()
+    public override string GetTitle() => ReadTitle(window);
+
+    private static string ReadTitle(nint window)
     {
         var title = new StringBuilder(GetWindowTextLength(window) + 1);
         GetWindowText(window, title, title.Capacity);
@@ -36,6 +43,16 @@ internal sealed class WindowsWindowProbe : WindowProbe
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint window, StringBuilder text, int capacity);
+
+    public override (int X, int Y) GetScreenOrigin()
+    {
+        var point = new Point();
+        if (!ClientToScreen(window, ref point))
+        {
+            throw new InvalidOperationException("ClientToScreen failed.");
+        }
+        return (point.X, point.Y);
+    }
 
     public override (int Width, int Height) GetSize()
     {
@@ -192,12 +209,25 @@ internal sealed class WindowsWindowProbe : WindowProbe
     public override void BeginPointerDrag(int x, int y, int deltaX, int deltaY = 0)
     {
         PostPointer(0x0201, x, y, 1);
-        PostPointer(0x0200, x + deltaX, y + deltaY, 1);
+        MovePointerDrag(x + deltaX, y + deltaY);
+    }
+
+    public override void MovePointerDrag(int x, int y)
+    {
+        PostPointer(0x0200, x, y, 1);
     }
 
     public override void EndPointerDrag(int x, int y)
     {
         PostPointer(0x0202, x, y, 0);
+    }
+
+    public void LosePointerCapture()
+    {
+        if (!PostMessageW(window, 0x0215, 0, 0))
+        {
+            throw new InvalidOperationException("Posting WM_CAPTURECHANGED failed.");
+        }
     }
 
     private void PostPointer(uint message, int x, int y, nuint buttons)

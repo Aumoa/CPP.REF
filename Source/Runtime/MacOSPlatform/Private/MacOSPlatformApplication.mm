@@ -433,8 +433,13 @@ namespace libe
 {
     struct PlatformApplication::State : WindowState
     {
+        NSPanel* DragPreview = nil;
+
         ~State() noexcept
         {
+            [DragPreview orderOut:nil];
+            [DragPreview close];
+            [DragPreview release];
             [Window setDelegate:nil];
             [Window orderOut:nil];
             [Window close];
@@ -500,13 +505,88 @@ namespace libe
             [state->Window setContentView:view];
             [state->Window setTitle:title];
             [state->Window setAcceptsMouseMovedEvents:YES];
-            [state->Window center];
+            if (desc.Position)
+            {
+                [state->Window setFrameTopLeftPoint:NSMakePoint(desc.Position->X, desc.Position->Y)];
+            }
+            else
+            {
+                [state->Window center];
+            }
             [state->Window makeKeyAndOrderFront:nil];
             [state->Window makeFirstResponder:view];
             [NSApp activateIgnoringOtherApps:YES];
             state->RethrowError();
             m_state = std::move(state);
         }
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        const auto point = [m_state->View convertPointFromBacking:NSMakePoint(client.X, client.Y)];
+        const auto windowPoint = [m_state->View convertPoint:point toView:nil];
+        const auto screen = [m_state->Window convertPointToScreen:windowPoint];
+        return WindowPoint{screen.x, screen.y};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        const auto windowPoint = [m_state->Window convertPointFromScreen:NSMakePoint(screen.X, screen.Y)];
+        const auto point = [m_state->View convertPoint:windowPoint fromView:nil];
+        const auto client = [m_state->View convertPointToBacking:point];
+        return WindowPoint{client.x, client.y};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr CGFloat kWidth = 108;
+        constexpr CGFloat kHeight = 26;
+        constexpr CGFloat kOffset = 14;
+        @autoreleasepool
+        {
+            auto& preview = m_state->DragPreview;
+            if (preview == nil)
+            {
+                preview = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, kHeight)
+                    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered defer:NO];
+                [preview setReleasedWhenClosed:NO];
+                [preview setTitle:@"Move tab"];
+                [preview setLevel:NSFloatingWindowLevel];
+                [preview setIgnoresMouseEvents:YES];
+                [preview setBackgroundColor:[NSColor windowBackgroundColor]];
+                [preview setAlphaValue:0.9];
+                NSTextField* label = [NSTextField labelWithString:@"Move tab"];
+                [label setFrame:NSMakeRect(0, 4, kWidth, kHeight - 8)];
+                [label setAlignment:NSTextAlignmentCenter];
+                [[preview contentView] addSubview:label];
+            }
+
+            auto x = screen.X + kOffset;
+            auto y = screen.Y - kOffset - kHeight;
+            for (NSScreen* display in [NSScreen screens])
+            {
+                if (NSPointInRect(NSMakePoint(screen.X, screen.Y), display.frame))
+                {
+                    if (x + kWidth > NSMaxX(display.visibleFrame))
+                    {
+                        x = screen.X - kOffset - kWidth;
+                    }
+                    if (y < NSMinY(display.visibleFrame))
+                    {
+                        y = screen.Y + kOffset;
+                    }
+                    break;
+                }
+            }
+            [preview setFrameOrigin:NSMakePoint(x, y)];
+            [preview orderFront:nil];
+        }
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        [m_state->DragPreview orderOut:nil];
     }
 
     void PlatformApplication::CloseWindow() noexcept
