@@ -7,6 +7,32 @@ namespace EditorSmokeTest;
 internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 {
     public const int SplitterWidth = 4;
+    public const int ToolbarHeight = 36;
+
+    public WindowCapture CropToolbar()
+    {
+        var rows = Math.Min(Height, ToolbarHeight);
+        return new WindowCapture(Width, Height - rows, Pixels.AsSpan(rows * Width * 3).ToArray());
+    }
+
+    public bool HasPlayToolbar(bool? isPlaying = null)
+    {
+        if (Height < ToolbarHeight || Width < 132)
+        {
+            return false;
+        }
+
+        var center = Width / 2;
+        var background = GetBrightnessAt(0, 9);
+        var play = GetBrightnessAt(center - 60, 9);
+        var stop = GetBrightnessAt(center + 60, 9);
+        if (background < 50 || play <= background + 35 || stop <= background + 35)
+        {
+            return false;
+        }
+
+        return isPlaying is null || (play > stop + 100) == isPlaying;
+    }
 
     public bool TryGetSplitters(out (int Left, int Right) splitters)
     {

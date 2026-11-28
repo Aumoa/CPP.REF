@@ -1,0 +1,99 @@
+#include "PlayScene.h"
+#include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
+#include "MovementComponent.h"
+#include "RotatorComponent.h"
+#include "StaticMeshComponent.h"
+#include "Type.h"
+#include <typeinfo>
+
+namespace libe
+{
+    namespace
+    {
+        SharedPtr<Component> CopyComponent(Actor& target, const Component& source)
+        {
+            // Exact types prevent silently slicing native subclasses or managed virtual proxies.
+            const auto& type = typeid(source);
+            if (type == typeid(CameraComponent))
+            {
+                return target.AddComponent<CameraComponent>(static_cast<const CameraComponent&>(source).GetCamera());
+            }
+            if (type == typeid(DirectionalLightComponent))
+            {
+                const auto& light = static_cast<const DirectionalLightComponent&>(source);
+                const auto copy = target.AddComponent<DirectionalLightComponent>();
+                copy->SetColor(light.GetColor());
+                copy->SetIntensity(light.GetIntensity());
+                return copy;
+            }
+            if (type == typeid(MovementComponent))
+            {
+                return target.AddComponent<MovementComponent>();
+            }
+            if (type == typeid(RotatorComponent))
+            {
+                return target.AddComponent<RotatorComponent>();
+            }
+            if (type == typeid(StaticMeshComponent))
+            {
+                const auto copy = target.AddComponent<StaticMeshComponent>();
+                copy->SetMesh(static_cast<const StaticMeshComponent&>(source).GetMesh());
+                return copy;
+            }
+            return {};
+        }
+
+        String DescribeType(const Object& object, const Type& baseType)
+        {
+            const auto* type = object.GetType();
+            if (type == &baseType)
+            {
+                return type->GetFullName() + String(u" (derived type)");
+            }
+            return type->GetFullName();
+        }
+    }
+
+    SharedPtr<Scene> CreatePlayScene(const Scene& source, String& unsupportedType)
+    {
+        const auto target = MakeShared<Scene>();
+        bool copied = true;
+        source.ForEachActor([&](const Actor& actor)
+        {
+            if (!copied)
+            {
+                return;
+            }
+            if (typeid(actor) != typeid(Actor))
+            {
+                unsupportedType = DescribeType(actor, *Actor::StaticType());
+                copied = false;
+                return;
+            }
+
+            const auto copy = target->CreateActor();
+            copy->SetName(actor.GetName());
+            copy->SetTransform(actor.GetTransform());
+            copy->SetActive(actor.IsActive());
+            copy->SetTickEnabled(actor.IsTickEnabled());
+            actor.ForEachComponent([&](const Component& component)
+            {
+                if (!copied)
+                {
+                    return;
+                }
+                if (const auto duplicate = CopyComponent(*copy, component))
+                {
+                    duplicate->SetTickEnabled(component.IsTickEnabled());
+                }
+                else
+                {
+                    unsupportedType = component.GetType()->GetFullName();
+                    copied = false;
+                }
+            }, Actor::ComponentOrder::Attachment);
+        });
+        return copied ? target.AsPtr() : SharedPtr<Scene>();
+    }
+}
