@@ -8,6 +8,7 @@
 #include "Engine.h"
 #include "FontFace.h"
 #include "RhiViewport.h"
+#include "PlatformDefines.h"
 #include "PropertiesEditor.h"
 #include "PropertyDrawer.h"
 #include "Splitter.h"
@@ -15,6 +16,8 @@
 #include "WeakPtr.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -108,7 +111,48 @@ namespace libe
             return String::Format(u"{} {}", kind, row + 1);
         }
 
-        String GetDisplayText(const String& text, const FontFace& font)
+        std::vector<std::shared_ptr<FontFace>> LoadEditorFallbackFonts()
+        {
+            std::vector<std::filesystem::path> paths;
+#if PLATFORM_WINDOWS
+            wchar_t* systemRoot = nullptr;
+            std::size_t length = 0;
+            const auto result = _wdupenv_s(&systemRoot, &length, L"SystemRoot");
+            const std::unique_ptr<wchar_t, decltype(&std::free)> windows(systemRoot, &std::free);
+            if (result == 0 && windows)
+            {
+                const auto fonts = std::filesystem::path(windows.get()) / "Fonts";
+                paths = {fonts / "malgun.ttf", fonts / "meiryo.ttc", fonts / "msyh.ttc"};
+            }
+#elif PLATFORM_MACOS
+            paths = {"/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/PingFang.ttc",
+                "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc"};
+#elif PLATFORM_LINUX
+            paths = {"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+                "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"};
+#endif
+            std::vector<std::shared_ptr<FontFace>> fonts;
+            for (const auto& path : paths)
+            {
+                std::error_code error;
+                if (std::filesystem::is_regular_file(path, error))
+                {
+                    try
+                    {
+                        fonts.push_back(std::make_shared<FontFace>(path));
+                    }
+                    catch (const std::runtime_error&)
+                    {
+                        // System font files are optional.
+                    }
+                }
+            }
+            return fonts;
+        }
+
+        String GetDisplayText(const String& text, const FontFace& font,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts)
         {
             const auto units = text.View();
             std::optional<std::u16string> display;
@@ -123,7 +167,11 @@ namespace libe
                 }
                 const bool isPrintableAscii = scalar >= 0x20 && scalar <= 0x7e;
                 const bool replace = !isPrintableAscii && (scalar < 0xa0 ||
-                    (scalar >= 0xd800 && scalar <= 0xdfff) || !font.HasGlyph(scalar));
+                    (scalar >= 0xd800 && scalar <= 0xdfff) ||
+                    (!font.HasGlyph(scalar) && std::ranges::none_of(fallbackFonts, [scalar](const auto& fallback)
+                    {
+                        return fallback->HasGlyph(scalar);
+                    })));
                 if (replace)
                 {
                     if (!display)
@@ -230,9 +278,9 @@ namespace libe
         }
 
         void PaintLabel(std::vector<SlateColorRect>& draws, const TextBlock& text,
-            const RhiViewport& clip, uint32_t y, uint32_t inset = kInset)
+            const RhiViewport& clip, uint32_t y, int32_t inset = kInset)
         {
-            for (const auto& glyph : text.Paint(static_cast<int32_t>(clip.X + inset), static_cast<int32_t>(y)))
+            for (const auto& glyph : text.Paint(static_cast<int32_t>(clip.X) + inset, static_cast<int32_t>(y)))
             {
                 AppendClipped(draws, glyph, clip);
             }
@@ -264,11 +312,12 @@ namespace libe
             return nullptr;
         }
 
-        void PrepareTree(Widget& widget, const std::shared_ptr<FontFace>& font)
+        void PrepareTree(Widget& widget, const std::shared_ptr<FontFace>& font,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts)
         {
             if (auto* region = dynamic_cast<EditorRegion*>(&widget))
             {
-                region->Prepare(font);
+                region->Prepare(font, fallbackFonts);
             }
             else if (auto* dock = dynamic_cast<EditorDockWindow*>(&widget))
             {
@@ -278,7 +327,7 @@ namespace libe
             {
                 for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
                 {
-                    PrepareTree(*panel->GetChild(index), font);
+                    PrepareTree(*panel->GetChild(index), font, fallbackFonts);
                 }
             }
         }
@@ -337,7 +386,7 @@ namespace libe
 #include <AbelRegular.inc>
                 };
                 const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kEditorFont)));
-                PrepareTree(*m_root, font);
+                PrepareTree(*m_root, font, LoadEditorFallbackFonts());
                 m_root->Measure();
                 m_noCameraLabel = MakeShared<TextBlock>(String(u"No camera"), font, 16.0f, kTextColor);
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
@@ -383,6 +432,10 @@ namespace libe
                     m_gizmo.Hide();
                     CloseMenu();
                     m_root->Arrange(bounds);
+                    if (const auto outliner = m_outlinerRegion.Lock())
+                    {
+                        outliner->ScrollRows(0);
+                    }
                     m_paintDirty = true;
                     m_cursorDirty = true;
                 }
@@ -397,6 +450,11 @@ namespace libe
                 };
                 for (const auto& event : events)
                 {
+                    if (const auto* key = std::get_if<KeyEvent>(&event))
+                    {
+                        m_editKeys.SetDown(key->KeyCode, key->IsDown);
+                    }
+
                     if (HandleGizmoInput(event, capture) || HandleMenuInput(event, capture))
                     {
                         continue;
@@ -443,6 +501,21 @@ namespace libe
                         {
                             const auto x = static_cast<float>(button->X);
                             const auto y = static_cast<float>(button->Y);
+                            m_outlinerFocused = false;
+                            const auto properties = m_properties.Lock();
+                            if (properties && m_propertiesEditor.GetTextField())
+                            {
+                                const auto hit = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y);
+                                if (hit && hit->Index == m_propertiesEditor.GetTextField())
+                                {
+                                    PlaceTextCaret(*properties, hit->Index, x, true);
+                                    m_editorClick = true;
+                                    capture.Mouse = true;
+                                    capture.Keyboard = true;
+                                    continue;
+                                }
+                            }
+
                             m_propertiesEditor.FinishEdit(false);
                             if (auto* splitter = FindSplitterHandle(*m_root, x, y); splitter && splitter->BeginDrag(x, y))
                             {
@@ -475,11 +548,22 @@ namespace libe
                             m_propertiesEditor.DragTo(move->X);
                         }
                     }
+                    else if (const auto* wheel = std::get_if<MouseWheelEvent>(&event); wheel && m_pointer)
+                    {
+                        if (const auto outliner = m_outlinerRegion.Lock(); outliner &&
+                            outliner->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                        {
+                            const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
+                            m_paintDirty |= outliner->ScrollRows(-steps);
+                            capture.Mouse = true;
+                        }
+                    }
                     else if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
                     {
                         FinishDrag(true);
                         m_gizmo.FinishDrag(true);
                         CloseMenu();
+                        m_editKeys.Clear();
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
                         m_isLooking = false;
@@ -496,13 +580,23 @@ namespace libe
                         }
                         else if (m_propertiesEditor.GetEditedField())
                         {
-                            m_propertiesEditor.HandleKey(key->KeyCode);
+                            const bool shift = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
+                            m_propertiesEditor.HandleKey(key->KeyCode, shift, key->HasShortcutModifier);
+                            capture.Keyboard = true;
                         }
                         else if (key->KeyCode == Key::Escape && !m_captured.IsExpired())
                         {
                             FinishDrag(true);
                             capture.Keyboard = true;
                         }
+                        else if (m_outlinerFocused && m_captured.IsExpired())
+                        {
+                            capture.Keyboard |= HandleOutlinerKey(*key);
+                        }
+                    }
+                    else if (const auto* composition = std::get_if<TextCompositionEvent>(&event))
+                    {
+                        m_propertiesEditor.SetComposition(composition->Text);
                     }
                     else if (const auto* text = std::get_if<TextInputEvent>(&event); text && m_propertiesEditor.GetEditedField())
                     {
@@ -516,6 +610,24 @@ namespace libe
                     m_cursorDirty = false;
                 }
                 return capture;
+            }
+
+            virtual std::optional<TextInputArea> GetTextInputArea() const noexcept override
+            {
+                const auto properties = m_properties.Lock();
+                const auto index = m_propertiesEditor.GetTextField();
+                if (!properties || !index)
+                {
+                    return std::nullopt;
+                }
+
+                const auto row = m_propertiesEditor.GetRowLayout(properties->GetBounds(), index->Row);
+                const auto field = m_propertiesEditor.GetFieldLayout(row, *index);
+                return TextInputArea
+                {
+                    static_cast<int32_t>(field.Value.X + 4),
+                    static_cast<int32_t>(field.Value.Y + field.Value.Height),
+                };
             }
 
             virtual MouseCursor GetMouseCursor() const noexcept override
@@ -663,6 +775,44 @@ namespace libe
                 m_paintDirty = true;
             }
 
+            bool HandleOutlinerKey(const KeyEvent& key)
+            {
+                const auto selected = m_selection.GetActor();
+                switch (key.KeyCode)
+                {
+                case Key::F2:
+                    if (selected && !key.IsRepeat)
+                    {
+                        m_propertiesEditor.BeginNameEdit();
+                    }
+                    return true;
+                case Key::Delete:
+                    if (selected && !key.IsRepeat)
+                    {
+                        RunMenuAction(kDeleteMenuRow);
+                    }
+                    return true;
+                case Key::Up:
+                case Key::Down:
+                    if (!m_actors.empty())
+                    {
+                        const auto current = FindOutlinerRow(selected);
+                        auto row = current.value_or(key.KeyCode == Key::Up ? m_actors.size() - 1 : 0);
+                        if (current)
+                        {
+                            row = key.KeyCode == Key::Up ? row - (row != 0) : std::min(row + 1, m_actors.size() - 1);
+                        }
+                        if (row != current)
+                        {
+                            SelectActor(m_actors[row].Lock());
+                        }
+                    }
+                    return true;
+                default:
+                    return false;
+                }
+            }
+
             std::size_t GetMenuRowCount() const noexcept
             {
                 return kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0);
@@ -679,6 +829,7 @@ namespace libe
                 }
 
                 m_propertiesEditor.FinishEdit(false);
+                m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
 
                 const auto root = ToPixels(m_root->GetBounds());
@@ -741,6 +892,11 @@ namespace libe
                     {
                         const auto row = GetMenuRowAt(button->X, button->Y);
                         CloseMenu();
+                        if (button->Button == MouseButton::Right)
+                        {
+                            // Let the regular right-click route hit-test the underlying panel.
+                            return false;
+                        }
                         if (button->Button == MouseButton::Left)
                         {
                             m_editorClick = true;
@@ -750,6 +906,10 @@ namespace libe
                             }
                         }
                     }
+                    return true;
+                }
+                if (std::holds_alternative<MouseWheelEvent>(event))
+                {
                     return true;
                 }
                 if (const auto* move = std::get_if<MouseMoveEvent>(&event))
@@ -767,7 +927,8 @@ namespace libe
                     }
                     return true;
                 }
-                return std::holds_alternative<TextInputEvent>(event);
+                return std::holds_alternative<TextInputEvent>(event) ||
+                    std::holds_alternative<TextCompositionEvent>(event);
             }
 
             void RunMenuAction(std::size_t row)
@@ -991,6 +1152,14 @@ namespace libe
                     return;
                 }
 
+                if (const auto row = FindOutlinerRow(actor))
+                {
+                    if (const auto outliner = m_outlinerRegion.Lock())
+                    {
+                        outliner->RevealRow(*row);
+                    }
+                }
+
                 m_selectedName = actor->GetName();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_propertiesEditor, m_drawers, actor, isCamera);
@@ -1030,12 +1199,22 @@ namespace libe
                 return true;
             }
 
+            void PlaceTextCaret(const EditorRegion& region, PropertiesEditor::FieldIndex index, float x, bool alreadyFocused)
+            {
+                const auto row = m_propertiesEditor.GetRowLayout(region.GetBounds(), index.Row);
+                const auto layout = m_propertiesEditor.GetFieldLayout(row, index);
+                const auto offset = region.FindTextCaret(m_propertiesEditor.GetTextEditBuffer(), layout.Value.X,
+                    x, alreadyFocused);
+                m_propertiesEditor.PlaceTextCaret(offset);
+            }
+
             bool ClickRegion(int32_t mouseX, int32_t mouseY)
             {
                 const auto x = static_cast<float>(mouseX);
                 const auto y = static_cast<float>(mouseY);
                 if (const auto outliner = m_outlinerRegion.Lock(); outliner && outliner->GetBounds().Contains(x, y))
                 {
+                    m_outlinerFocused = true;
                     SelectOutlinerRow(*outliner, x, y);
                     return true;
                 }
@@ -1045,6 +1224,10 @@ namespace libe
                     if (const auto field = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y))
                     {
                         m_propertiesEditor.BeginEdit(field->Index, field->IsLabel ? std::optional(mouseX) : std::nullopt);
+                        if (m_propertiesEditor.GetTextField())
+                        {
+                            PlaceTextCaret(*properties, field->Index, x, false);
+                        }
                     }
                     return true;
                 }
@@ -1161,6 +1344,8 @@ namespace libe
             std::optional<MouseMoveEvent> m_pointer;
             MouseCursor m_cursor = MouseCursor::Arrow;
             bool m_cursorDirty = true;
+            KeyboardState m_editKeys;
+            bool m_outlinerFocused = false;
             bool m_editorClick = false;
             bool m_paintDirty = true;
         };
@@ -1315,18 +1500,24 @@ namespace libe
         return m_kind;
     }
 
-    void EditorRegion::Prepare(const std::shared_ptr<FontFace>& font)
+    void EditorRegion::Prepare(const std::shared_ptr<FontFace>& font,
+        std::span<const std::shared_ptr<FontFace>> fallbackFonts)
     {
         m_font = font;
+        m_fallbackFonts.assign(fallbackFonts.begin(), fallbackFonts.end());
+        if (m_kind == Kind::Properties)
+        {
+            m_caretPrefix = MakeShared<TextBlock>(String(), m_font, 16.0f, kTextColor, m_fallbackFonts);
+        }
     }
 
     void EditorRegion::SetRow(std::size_t index, String text)
     {
-        text = GetDisplayText(text, *m_font);
+        text = GetDisplayText(text, *m_font, m_fallbackFonts);
         check(index <= m_rows.size());
         if (index == m_rows.size())
         {
-            m_rows.emplace_back(MakeShared<TextBlock>(std::move(text), m_font, 16.0f, kTextColor));
+            m_rows.emplace_back(MakeShared<TextBlock>(std::move(text), m_font, 16.0f, kTextColor, m_fallbackFonts));
         }
         else
         {
@@ -1337,6 +1528,39 @@ namespace libe
     void EditorRegion::ClearRows() noexcept
     {
         m_rows.clear();
+        m_firstVisibleRow = 0;
+        m_textScroll = 0;
+    }
+
+    std::size_t EditorRegion::GetVisibleRowCount() const noexcept
+    {
+        const auto height = ToPixels(GetBounds()).Height;
+        return height > kFirstRowTop ? std::max(1u, (height - kFirstRowTop) / kRowHeight) : 1;
+    }
+
+    bool EditorRegion::ScrollRows(int rows) noexcept
+    {
+        const auto previous = m_firstVisibleRow;
+        const auto visible = GetVisibleRowCount();
+        const auto limit = m_rows.size() > visible ? m_rows.size() - visible : 0;
+        m_firstVisibleRow = static_cast<std::size_t>(std::clamp(
+            static_cast<int64_t>(previous) + rows, int64_t{0}, static_cast<int64_t>(limit)));
+        return previous != m_firstVisibleRow;
+    }
+
+    bool EditorRegion::RevealRow(std::size_t row) noexcept
+    {
+        const auto previous = m_firstVisibleRow;
+        const auto visible = GetVisibleRowCount();
+        if (row < previous)
+        {
+            m_firstVisibleRow = row;
+        }
+        else if (row - previous >= visible)
+        {
+            m_firstVisibleRow = row - visible + 1;
+        }
+        return previous != m_firstVisibleRow;
     }
 
     std::optional<std::size_t> EditorRegion::GetRowAt(float x, float y, std::size_t rowCount) const noexcept
@@ -1348,8 +1572,50 @@ namespace libe
             return {};
         }
 
-        const auto row = static_cast<std::size_t>(y - rowTop) / kRowHeight;
+        const auto row = m_firstVisibleRow + static_cast<std::size_t>(y - rowTop) / kRowHeight;
         return row < rowCount ? std::optional(row) : std::nullopt;
+    }
+
+    std::size_t EditorRegion::FindTextCaret(std::u16string_view text, float fieldX, float clickX, bool alreadyFocused) const
+    {
+        const auto target = clickX - fieldX - 4 + static_cast<float>(alreadyFocused ? m_textScroll : 0);
+        const auto measure = [&](std::size_t offset)
+        {
+            m_caretPrefix->SetText(GetDisplayText(String(text.substr(0, offset)), *m_font, m_fallbackFonts));
+            return m_caretPrefix->GetSize()[0];
+        };
+        const auto splitsSurrogate = [&](std::size_t offset)
+        {
+            return offset != 0 && offset < text.size() &&
+                text[offset - 1] >= 0xd800 && text[offset - 1] <= 0xdbff &&
+                text[offset] >= 0xdc00 && text[offset] <= 0xdfff;
+        };
+
+        std::size_t first = 0;
+        auto last = text.size();
+        while (first < last)
+        {
+            auto start = first + (last - first) / 2;
+            if (splitsSurrogate(start))
+            {
+                --start;
+            }
+            auto end = start + 1;
+            if (splitsSurrogate(end))
+            {
+                ++end;
+            }
+
+            if (target < (measure(start) + measure(end)) * 0.5f)
+            {
+                last = start;
+            }
+            else
+            {
+                first = end;
+            }
+        }
+        return first;
     }
 
     void EditorRegion::Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
@@ -1377,7 +1643,7 @@ namespace libe
         {
             const auto edited = properties->GetEditedField();
             const auto paintCell = [&](const SlateRect& rect, const TextBlock& text,
-                const std::array<float, 4>* color, uint32_t inset = 4)
+                const std::array<float, 4>* color, int32_t inset = 4, bool focused = false, bool textEditing = false)
             {
                 auto clip = ToPixels(rect);
                 if (clip.Y >= bottom || clip.IsEmpty())
@@ -1389,7 +1655,71 @@ namespace libe
                 {
                     Fill(draws, clip, *color);
                 }
-                PaintLabel(draws, text, clip, clip.Y + 3, inset);
+                if (!focused || clip.Height < 5)
+                {
+                    PaintLabel(draws, text, clip, clip.Y + 3, inset);
+                    return;
+                }
+
+                constexpr std::array<float, 4> kFocusColor
+                {
+                    0.23f, 0.50f, 0.84f, 1.0f,
+                };
+                Fill(draws, RhiViewport{clip.X, clip.Y + clip.Height - 1, clip.Width, 1}, kFocusColor);
+
+                int32_t beforeComposition = 0;
+                auto advance = static_cast<int32_t>(std::lround(text.GetSize()[0]));
+                bool hasComposition = false;
+                if (textEditing)
+                {
+                    const auto decoration = properties->GetTextEditDecoration();
+                    const auto measure = [&](std::u16string_view prefix)
+                    {
+                        m_caretPrefix->SetText(GetDisplayText(String(prefix), *m_font, m_fallbackFonts));
+                        return static_cast<int32_t>(std::lround(m_caretPrefix->GetSize()[0]));
+                    };
+                    if (decoration.IsSelected && advance > 0)
+                    {
+                        const auto selection = std::min(inset + advance, static_cast<int32_t>(clip.Width) - 1);
+                        if (selection > inset)
+                        {
+                            Fill(draws, RhiViewport{clip.X + static_cast<uint32_t>(inset), clip.Y + 2,
+                                static_cast<uint32_t>(selection - inset), clip.Height - 4}, kRowHighlight);
+                        }
+                    }
+                    else
+                    {
+                        advance = measure(decoration.BeforeCaret);
+                        hasComposition = !decoration.Composition.empty();
+                        if (hasComposition)
+                        {
+                            beforeComposition = advance;
+                            auto throughComposition = std::u16string(decoration.BeforeCaret);
+                            throughComposition.append(decoration.Composition);
+                            advance = measure(throughComposition);
+                        }
+                    }
+                }
+
+                const auto caret = std::clamp(inset + advance, 0, static_cast<int32_t>(clip.Width) - 1);
+                if (textEditing)
+                {
+                    m_textScroll = inset + advance - caret;
+                }
+                PaintLabel(draws, text, clip, clip.Y + 3, caret - advance);
+                if (hasComposition)
+                {
+                    const auto start = std::max(0, caret - (advance - beforeComposition));
+                    if (start < caret)
+                    {
+                        Fill(draws, RhiViewport{clip.X + static_cast<uint32_t>(start), clip.Y + clip.Height - 4,
+                            static_cast<uint32_t>(caret - start), 1}, kTextColor);
+                    }
+                }
+                if (!properties->IsDragging())
+                {
+                    Fill(draws, RhiViewport{clip.X + static_cast<uint32_t>(caret), clip.Y + 2, 1, clip.Height - 5}, kTextColor);
+                }
             };
 
             std::size_t textIndex = 0;
@@ -1409,7 +1739,6 @@ namespace libe
                 {
                     const PropertiesEditor::FieldIndex index{row, column};
                     const auto field = properties->GetFieldLayout(layout, index);
-                    const auto& color = edited == index ? kRowHighlight : kFieldColor;
                     check(textIndex + 1 < m_rows.size());
                     if (const auto isChecked = properties->GetCheckboxValue(index))
                     {
@@ -1418,14 +1747,15 @@ namespace libe
                         continue;
                     }
                     paintCell(field.Label, *m_rows[textIndex++], nullptr, 1);
-                    paintCell(field.Value, *m_rows[textIndex++], &color);
+                    paintCell(field.Value, *m_rows[textIndex++], &kFieldColor, 4, edited == index,
+                        properties->GetTextField() == index);
                 }
             }
             return;
         }
 
         auto top = bounds.Y + kFirstRowTop;
-        for (std::size_t index = 0; index < m_rows.size() && top < bottom; ++index, top += kRowHeight)
+        for (std::size_t index = m_firstVisibleRow; index < m_rows.size() && top < bottom; ++index, top += kRowHeight)
         {
             if (highlighted == index)
             {

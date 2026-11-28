@@ -174,12 +174,52 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void FinishTextEdit(bool cancel)
+    public void CommitImeText(string text)
     {
-        if (!PostMessageW(window, 0x0100, cancel ? 0x1bu : 0x0du, 1) ||
-            !PostMessageW(window, 0x0101, cancel ? 0x1bu : 0x0du, unchecked((int)0xc0000001)))
+        // Drive the default composition message path without changing the user's input language.
+        PostKeyboard(0x010d, 0, 0);
+        FinishTextEdit(cancel: false);
+        foreach (var codeUnit in text)
         {
-            throw new InvalidOperationException("Posting editor edit completion failed.");
+            PostKeyboard(0x0286, codeUnit, 1);
+        }
+        PostKeyboard(0x010e, 0, 0);
+    }
+
+    public override void FinishTextEdit(bool cancel) => TapKey(cancel ? 0x1bu : 0x0du);
+
+    public override void PressKey(EditKey key, bool shift = false)
+    {
+        if (shift)
+        {
+            PostKeyboard(0x0100, 0x10, 0x002a0001);
+        }
+
+        TapKey(key switch
+        {
+            EditKey.Tab => 0x09u,
+            EditKey.Rename => 0x71u,
+            EditKey.Delete => 0x2eu,
+            _ => throw new ArgumentOutOfRangeException(nameof(key)),
+        });
+
+        if (shift)
+        {
+            PostKeyboard(0x0101, 0x10, unchecked((int)0xc02a0001));
+        }
+    }
+
+    private void TapKey(uint key)
+    {
+        PostKeyboard(0x0100, key, 1);
+        PostKeyboard(0x0101, key, unchecked((int)0xc0000001));
+    }
+
+    private void PostKeyboard(uint message, uint value, int flags)
+    {
+        if (!PostMessageW(window, message, value, flags))
+        {
+            throw new InvalidOperationException("Posting editor keyboard event failed.");
         }
     }
 

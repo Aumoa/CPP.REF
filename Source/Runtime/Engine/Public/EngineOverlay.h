@@ -29,6 +29,10 @@ namespace libe
         {
             return MouseCursor::Arrow;
         }
+        virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
+        {
+            return std::nullopt;
+        }
         virtual std::span<const SlateColorRect> Paint() = 0;
     };
 }
