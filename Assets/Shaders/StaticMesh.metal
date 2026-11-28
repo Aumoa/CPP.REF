@@ -60,38 +60,30 @@ vertex VertexOutput VertexMain(VertexInput input [[stage_in]], constant MeshCons
     };
 }
 
-float ShadowVisibility(depth2d<float> shadowDepth, float4 position, float diffuse)
-{
-    const float3 light = position.xyz / position.w;
-    const float2 uv = light.xy * float2(0.5, -0.5) + 0.5;
-    if (any(uv < 0.0) || any(uv > 1.0) || light.z < 0.0 || light.z > 1.0)
-    {
-        return 1.0;
-    }
+using ShadowMapTexture = depth2d<float, access::read>;
 
-    constexpr sampler pointClamp(coord::normalized, address::clamp_to_edge, filter::nearest,
-        compare_func::less_equal);
-    const float2 texel = 1.0 / float2(shadowDepth.get_width(), shadowDepth.get_height());
-    const float depth = light.z - (0.00025 + 0.00125 * (1.0 - diffuse));
-    float visible = 0.0;
-    for (int y = -1; y <= 1; ++y)
-    {
-        for (int x = -1; x <= 1; ++x)
-        {
-            visible += shadowDepth.sample_compare(pointClamp, uv + float2(x, y) * texel, depth);
-        }
-    }
-    return visible / 9.0;
+float ReadShadowDepth(ShadowMapTexture map, int2 texel)
+{
+    return map.read(uint2(texel));
 }
 
+#include "ShadowFiltering.inc"
+
 fragment float4 PixelMain(VertexOutput input [[stage_in]], constant MeshConstants& mesh [[buffer(1)]],
-    depth2d<float> shadowDepth [[texture(0)]])
+    ShadowMapTexture shadowDepth [[texture(0)]])
 {
     const float lengthSquared = dot(input.Normal, input.Normal);
     const float diffuse = lengthSquared > 0.0
         ? saturate(dot(input.Normal, mesh.TowardLight.xyz) * rsqrt(lengthSquared))
         : 0.0;
-    const float visibility = diffuse > 0.0 && any(mesh.Radiance.xyz > 0.0)
-        ? ShadowVisibility(shadowDepth, input.ShadowPosition, diffuse) : 1.0;
+    const float3 shadowCoordinate = GetShadowCoordinate(input.ShadowPosition);
+    const float2 depthGradient = GetReceiverDepthGradient(dfdx(shadowCoordinate), dfdy(shadowCoordinate));
+    float visibility = 1.0;
+    if (diffuse > 0.0 && any(mesh.Radiance.xyz > 0.0))
+    {
+        const int2 dimensions = int2(shadowDepth.get_width(), shadowDepth.get_height());
+        const float2 spread = float2(mesh.InverseScale.w, mesh.TowardLight.w);
+        visibility = ShadowVisibility(shadowDepth, dimensions, shadowCoordinate, depthGradient, spread, diffuse);
+    }
     return float4(input.Color * (0.25 + diffuse * visibility * mesh.Radiance.xyz), 1.0);
 }

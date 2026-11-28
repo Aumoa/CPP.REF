@@ -6,6 +6,7 @@
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <fstream>
@@ -306,7 +307,8 @@ namespace
         const auto originalBox = box.GetTransform();
         const auto originalLight = light.GetTransform();
         camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.25f);
-        box.GetTransform().Position = Vector3f(0.0f, 1.1f, -1.5f);
+        auto& boxPosition = box.GetTransform().Position;
+        boxPosition = Vector3f(0.0f, 0.5f, -1.5f);
         light.GetTransform().Rotation =
             Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), 1.15f) *
             Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.65f);
@@ -322,31 +324,47 @@ namespace
                 engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
             const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
             box.SetActive(true);
-            const auto shadowPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
-            const std::vector<uint8_t> shadow(shadowPixels.begin(), shadowPixels.end());
-            receiver->SetActive(false);
-            const auto withoutReceiver = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
 
-            // Demand ambient-only receiver pixels where the Box itself is absent from the camera image.
-            int occluded = 0;
-            for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+            const auto viewName = tabOffset == 4 ? "Game View" : "Scene View";
+            const auto measureShadow = [&](float boxHeight)
             {
-                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                boxPosition[1] = boxHeight;
+                const auto shadedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                const std::vector<uint8_t> shaded(shadedPixels.begin(), shadedPixels.end());
+                receiver->SetActive(false);
+                const auto withoutReceiver = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+
+                constexpr int kAmbientRed = 118;
+                int occluded = 0;
+                int penumbra = 0;
+                for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
                 {
-                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
-                    if (lit[offset] > 175 && std::abs(shadow[offset] - 118) <= 2 &&
-                        std::abs(shadow[offset + 1] - 66) <= 2 && std::abs(shadow[offset + 2] - 31) <= 2 &&
-                        withoutReceiver[offset] <= withoutReceiver[offset + 2])
+                    for (int32_t x = kViewLeft; x < kRightHandle; ++x)
                     {
-                        ++occluded;
+                        const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                        if (lit[offset] <= 175 || withoutReceiver[offset] > withoutReceiver[offset + 2])
+                        {
+                            continue;
+                        }
+
+                        occluded += std::abs(shaded[offset] - kAmbientRed) <= 2 ? 1 : 0;
+                        penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
                     }
                 }
-            }
+                receiver->SetActive(true);
+                Require(occluded > 60, "The Box did not cast a visible shadow onto the Plane.");
 
-            Require(occluded > 60, tabOffset == 4
-                ? "The Box did not cast a visible shadow onto the Plane in Game View."
-                : "The Box did not cast a visible shadow onto the Plane in Scene View.");
-            receiver->SetActive(true);
+                // Normalize the transition area by a length proportional to the projected shadow's perimeter.
+                return static_cast<float>(penumbra) / std::sqrt(static_cast<float>(occluded + penumbra));
+            };
+
+            const auto contactEdgeWidth = measureShadow(0.5f);
+            const auto liftedEdgeWidth = measureShadow(2.3f);
+            std::cout << viewName << " shadow penumbra metric: contact " << contactEdgeWidth
+                << ", lifted " << liftedEdgeWidth << '\n';
+            Require(liftedEdgeWidth > contactEdgeWidth * 1.5f + 0.25f, tabOffset == 4
+                ? "Lifting the Box did not widen the penumbra in Game View."
+                : "Lifting the Box did not widen the penumbra in Scene View.");
         }
 
         scene.DestroyActor(receiver);

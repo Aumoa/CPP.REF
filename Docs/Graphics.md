@@ -16,7 +16,7 @@ The color pass has its own depth attachment, cleared to 1.0 each frame. Mesh pip
 
 Before the color pass, RenderCore renders active static meshes from the first active Directional Light into one 2048 × 2048 depth map. It fits an orthographic projection to the mesh bounds in light space, independently of the camera. Each frame target lazily allocates and reuses its sampleable depth attachment. The depth pass uses a position-only vertex shader and forward depth.
 
-The opaque pass projects receivers into the light's clip space and compares their depth to the map with a slope-dependent receiver bias and a 3 × 3 percentage-closer filter. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
+The opaque pass uses percentage-closer soft shadows (PCSS). It projects receivers into the light's clip space and searches the existing map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and a fixed 3-degree light angular radius, then filters using 16 depth comparisons. Both the search and filter radii are capped at 16 texels. The receiver's local depth gradient adjusts comparisons across the kernel to reduce self-shadowing on slopes. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
 
 This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
 
@@ -70,7 +70,8 @@ converts channel order during readback. The test needs a usable graphics device
 or software driver, with no desktop session or screen-capture permissions.
 
 The shared probe verifies that a Box casts a visible shadow onto a separate
-Plane receiver in both views. It also checks the default dock layout, both splitter drags and the
+Plane receiver, and that lifting it widens the shadow's transition in both views.
+It also checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
 checks mesh picking and one translation-gizmo axis through preview, Escape and
 commit, simulates right-button camera movement and mouse look, and checks that Game View

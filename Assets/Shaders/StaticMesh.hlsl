@@ -52,34 +52,14 @@ VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3
     return output;
 }
 
-float ShadowVisibility(float4 position, float diffuse)
-{
-    const float3 light = position.xyz / position.w;
-    const float2 uv = light.xy * float2(0.5, -0.5) + 0.5;
-    if (any(uv < 0.0) || any(uv > 1.0) || light.z < 0.0 || light.z > 1.0)
-    {
-        return 1.0;
-    }
+typedef Texture2D<float> ShadowMapTexture;
 
-    uint width;
-    uint height;
-    ShadowDepth.GetDimensions(width, height);
-    const int2 dimensions = int2(width, height);
-    const int2 center = int2(uv * dimensions);
-    const float depth = light.z - (0.00025 + 0.00125 * (1.0 - diffuse));
-    float visible = 0.0;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
-        {
-            const int2 texel = clamp(center + int2(x, y), int2(0, 0), dimensions - 1);
-            visible += depth <= ShadowDepth.Load(int3(texel, 0)) ? 1.0 : 0.0;
-        }
-    }
-    return visible / 9.0;
+float ReadShadowDepth(ShadowMapTexture map, int2 texel)
+{
+    return map.Load(int3(texel, 0));
 }
+
+#include "ShadowFiltering.inc"
 
 float4 PixelMain(VertexOutput input) : SV_Target
 {
@@ -87,7 +67,16 @@ float4 PixelMain(VertexOutput input) : SV_Target
     const float diffuse = lengthSquared > 0.0
         ? saturate(dot(input.Normal, Mesh.TowardLight.xyz) * rsqrt(lengthSquared))
         : 0.0;
-    const float visibility = diffuse > 0.0 && any(Mesh.Radiance.xyz > 0.0)
-        ? ShadowVisibility(input.ShadowPosition, diffuse) : 1.0;
+    const float3 shadowCoordinate = GetShadowCoordinate(input.ShadowPosition);
+    const float2 depthGradient = GetReceiverDepthGradient(ddx(shadowCoordinate), ddy(shadowCoordinate));
+    float visibility = 1.0;
+    if (diffuse > 0.0 && any(Mesh.Radiance.xyz > 0.0))
+    {
+        uint width;
+        uint height;
+        ShadowDepth.GetDimensions(width, height);
+        const float2 spread = float2(Mesh.InverseScale.w, Mesh.TowardLight.w);
+        visibility = ShadowVisibility(ShadowDepth, int2(width, height), shadowCoordinate, depthGradient, spread, diffuse);
+    }
     return float4(input.Color * (0.25 + diffuse * visibility * Mesh.Radiance.xyz), 1.0);
 }

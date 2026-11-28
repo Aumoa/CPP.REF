@@ -18,6 +18,14 @@ namespace libe
 {
     namespace
     {
+        constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
+
+        struct LightProjection
+        {
+            Matrix4x4f WorldToShadow;
+            Vector2f PenumbraTexelsPerDepth;
+        };
+
         struct MeshDraw
         {
             Matrix4x4f LocalToWorld;
@@ -64,7 +72,7 @@ namespace libe
             }
         }
 
-        Matrix4x4f FitLightProjection(Matrix4x4f worldToLight, const Vector3f& minimum, const Vector3f& maximum)
+        LightProjection FitLightProjection(Matrix4x4f worldToLight, const Vector3f& minimum, const Vector3f& maximum)
         {
             // Reserve padding for the PCF kernel and degenerate bounds such as a single plane.
             const auto span = maximum - minimum;
@@ -72,15 +80,23 @@ namespace libe
             const float width = std::max(1.0f, span[0] * 1.02f);
             const float height = std::max(1.0f, span[1] * 1.02f);
             const float depthPadding = std::max(0.1f, span[2] * 0.01f);
+            const float depthRange = span[2] + 2.0f * depthPadding;
             worldToLight[3][0] = -middle[0];
             worldToLight[3][1] = -middle[1];
             worldToLight[3][2] = -(maximum[2] + depthPadding);
-            return worldToLight * Matrix4x4f::OrthographicRightHanded(
-                width, height, 0.0f, span[2] + 2.0f * depthPadding);
+
+            // Orthographic depth is linear. Convert a normalized depth gap to a penumbra radius in texels.
+            const float spread = depthRange * std::tan(kDirectionalLightAngularRadiusRadians) *
+                RhiDepthMapPass::kResolution;
+            return LightProjection
+            {
+                .WorldToShadow = worldToLight * Matrix4x4f::OrthographicRightHanded(width, height, 0.0f, depthRange),
+                .PenumbraTexelsPerDepth = Vector2f(spread / width, spread / height),
+            };
         }
 
         void RecordLitMesh(RhiFrame& target, const RhiViewport& viewport, const MeshDraw& draw,
-            const Matrix4x4f& worldToClip, const DirectionalLight& light)
+            const Matrix4x4f& worldToClip, const DirectionalLight& light, const Vector2f& penumbraTexelsPerDepth)
         {
             // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
             float scaleFactor = 1.0f;
@@ -105,6 +121,9 @@ namespace libe
                 constants[28 + axis] = light.Radiance[axis];
             }
             constants[19] = rotation.W;
+            // The last lanes of InverseScale and TowardLight hold the horizontal and vertical spread.
+            constants[23] = penumbraTexelsPerDepth[0];
+            constants[27] = penumbraTexelsPerDepth[1];
 
             target.Draw(RhiDrawCommand
             {
@@ -243,11 +262,10 @@ namespace libe
         std::array<float, 16> clipToShadow
         {
         };
-        Matrix4x4f worldToShadow;
+        const auto projection = castsShadows ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
         if (castsShadows)
         {
-            worldToShadow = FitLightProjection(worldToLight, minimum, maximum);
-            WriteMatrix(worldToClip.Inverse() * worldToShadow, clipToShadow);
+            WriteMatrix(worldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
         }
         target.SetDepthMapTransform(clipToShadow);
         for (const auto& draw : draws)
@@ -257,7 +275,7 @@ namespace libe
                 RhiDrawConstants constants
                 {
                 };
-                WriteMatrix(draw.LocalToWorld * worldToShadow, std::span(constants).first<16>());
+                WriteMatrix(draw.LocalToWorld * projection.WorldToShadow, std::span(constants).first<16>());
                 target.Draw(RhiDrawCommand
                 {
                     .Pipeline = draw.DepthPipeline,
@@ -271,7 +289,7 @@ namespace libe
                     },
                 });
             }
-            RecordLitMesh(target, viewport, draw, worldToClip, light);
+            RecordLitMesh(target, viewport, draw, worldToClip, light, projection.PenumbraTexelsPerDepth);
         }
     }
 
