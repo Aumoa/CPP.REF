@@ -1,0 +1,6 @@
+# Numerics
+
+- Read the [runtime math contract](../../../Docs/AgentGuides/Runtime.md#actor-and-numerics) before changing spatial types or their operations. Preserve generic dimensions, scalar types and constexpr evaluation. Specialization is allowed. Review changes that constrain those forms or require substantial alignment or packing work from game code.
+- Optimize common graphics math toward at most twice the DirectXMath time on equivalent workloads, continuing until that target is met or a hardware or contract limit is demonstrated. Preserve validity and error behavior. Document benchmark scope and evidence for any limit.
+- Use [BenchmarkNumerics.ps1](../../../Scripts/BenchmarkNumerics.ps1) for the Windows Release comparison against SDK DirectXMath. Keep inputs and checksums outside timing, preserve SIMD-enabled comparisons, and distinguish robust math operations from diagnostic fast formulas. Keep methodology, current results and measured limits in [NumericsOptimization.md](../../../Docs/NumericsOptimization.md). Track benchmark sources, scripts and the report. Store run CSVs, assembly dumps and binaries under ignored `Artifacts/`.
+- Preserve superseded measurements in Git history.
