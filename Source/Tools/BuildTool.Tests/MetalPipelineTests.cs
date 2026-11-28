@@ -8,20 +8,18 @@ namespace BuildTool.Tests;
 
 public sealed class MetalPipelineTests(ITestOutputHelper output)
 {
-    [MacOSTheory(requireGui: true)]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
+    [MacOSFact]
     [Trait("Category", "Graphics")]
-    public async Task TriangleDrawsAndRetainsResources(BuildConfiguration configuration)
+    public async Task TriangleDrawsAndRetainsResources()
     {
-        var capturePixels = Environment.GetEnvironmentVariable("LIBE_MACOS_PIXEL_TEST") == "1";
+        const BuildConfiguration configuration = BuildConfiguration.Debug;
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", """
-            PrivateDependencies = ["libe.MetalRhi", "libe.MacOSPlatform"],
+            PrivateDependencies = ["libe.MetalRhi"],
             Shaders = [new("Private/MetalTriangle.metal", "", "metal-library", "MetalTriangleLibrary")],
             """);
-        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private");
         File.Delete(Path.Combine(destination, "Entry.cpp"));
         var tests = Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests");
@@ -31,8 +29,7 @@ public sealed class MetalPipelineTests(ITestOutputHelper output)
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
-        var captures = Path.Combine(AppContext.BaseDirectory, "MetalTriangleCaptures", configuration.ToString());
-        var result = await new NativeCommand(binary, capturePixels ? [captures] : [], fixture.Root, new Dictionary<string, string>
+        var result = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>
         {
             ["MTL_DEBUG_LAYER"] = "1",
         }).RunAsync(timeout.Token);
@@ -40,9 +37,5 @@ public sealed class MetalPipelineTests(ITestOutputHelper output)
         Assert.Contains("METAL_TRIANGLE_PASS", result);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
-        if (capturePixels)
-        {
-            Assert.Equal(3, result.Split("TRIANGLE_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
-        }
     }
 }

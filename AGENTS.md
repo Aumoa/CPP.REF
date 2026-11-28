@@ -72,6 +72,7 @@ When source files are added, removed, renamed, or moved, or another change affec
 - Choose the smallest reliable verification for the risk. Use a Debug `check` for an internal invariant exercised by normal use and focused manual verification for straightforward, readily visible behavior. When permanent coverage is valuable, prefer a focused test and reuse its existing build, fixture, or offscreen harness where practical. Use a real window when the contract requires native input or presentation.
 - Create temporary feature-specific tests as needed during development. When the feature is complete, remove temporary tests and any fixtures used only by them if the tests fall below the permanent coverage threshold above. Retain tests that meet it.
 - Apply the same standard when expanding a suite. Consolidate or remove overlapping cases when they catch the same failure. Keep coverage for distinct, costly regressions in areas such as lifetime, ABI boundaries, and error recovery.
+- Choose validation for the current change. Skip tests that open real windows by default, even for editor or rendering changes, and use focused offscreen or headless coverage when it verifies the affected behavior. Run the smallest real-window test only when the change warrants checking native input, window management, swapchain presentation, or another behavior that requires the OS window. Run window tests when the user explicitly requests them. Keep automated real-window tests opt-in and identify any window behavior left unverified when it matters to the change.
 
 ## Tool Tests
 

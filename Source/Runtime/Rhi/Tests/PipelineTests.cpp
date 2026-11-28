@@ -1,7 +1,6 @@
-#include "PlatformApplication.h"
 #include "RhiDevice.h"
+#include "RhiOffscreenTarget.h"
 #include "RhiPipeline.h"
-#include "RhiSwapchain.h"
 #include "TestVertex.h"
 #include "TestPixel.h"
 #include <array>
@@ -11,6 +10,12 @@
 
 namespace
 {
+    constexpr uint32_t kExtent = 32;
+    constexpr std::array<float, 4> kClearColor
+    {
+        0.0f, 0.0f, 0.0f, 1.0f,
+    };
+
     void Require(bool condition)
     {
         if (!condition)
@@ -24,12 +29,10 @@ int main()
 {
     try
     {
-        libe::PlatformApplication application;
-        application.OpenWindow(libe::WindowDesc());
         libe::RhiDevice device;
-        device.Initialize(application.GetWindowSurface());
-        libe::RhiSwapchain swapchain;
-        swapchain.Initialize(device);
+        device.Initialize();
+        libe::RhiOffscreenTarget target;
+        target.Initialize(device);
         const libe::RhiPipelineDesc desc
         {
             .VertexShader = std::as_bytes(std::span(libe::shaders::kTestVertex)),
@@ -38,41 +41,45 @@ int main()
         auto pipeline = std::make_shared<libe::RhiPipeline>();
         pipeline->Initialize(device, desc);
         std::weak_ptr<libe::RhiPipeline> weak = pipeline;
-        swapchain.BeginFrame(1280, 720, { 0.0f, 0.0f, 0.0f, 1.0f });
+        target.BeginFrame(kExtent, kExtent, kClearColor);
         libe::RhiDrawCommand draw
         {
             .Pipeline = pipeline,
             .Constants = {},
             .ConstantCount = 8,
             .VertexCount = 3,
-            .Viewport = { .Width = 1280, .Height = 720 },
+            .Viewport =
+            {
+                .Width = kExtent,
+                .Height = kExtent,
+            },
         };
-        swapchain.Draw(draw);
+        target.Draw(draw);
         pipeline.reset();
         draw.Pipeline.reset();
         Require(!weak.expired());
-        swapchain.Present();
+        (void)target.ReadPixels();
         Require(weak.expired());
 
         pipeline = std::make_shared<libe::RhiPipeline>();
         pipeline->Initialize(device, desc);
         weak = pipeline;
-        swapchain.BeginFrame(1280, 720, { 0.0f, 0.0f, 0.0f, 1.0f });
+        target.BeginFrame(kExtent, kExtent, kClearColor);
         draw.Pipeline = pipeline;
-        swapchain.Draw(draw);
+        target.Draw(draw);
         pipeline.reset();
         draw.Pipeline.reset();
-        swapchain.CancelFrame();
+        target.CancelFrame();
         Require(weak.expired());
 
         pipeline = std::make_shared<libe::RhiPipeline>();
         pipeline->Initialize(device, desc);
-        swapchain.Shutdown();
-        swapchain.Initialize(device);
-        swapchain.BeginFrame(1280, 720, { 0.0f, 0.0f, 0.0f, 1.0f });
+        target.Shutdown();
+        target.Initialize(device);
+        target.BeginFrame(kExtent, kExtent, kClearColor);
         draw.Pipeline = pipeline;
-        swapchain.Draw(draw);
-        swapchain.Present();
+        target.Draw(draw);
+        (void)target.ReadPixels();
         draw.Pipeline.reset();
         pipeline.reset();
 
@@ -80,25 +87,24 @@ int main()
         other.Initialize();
         pipeline = std::make_shared<libe::RhiPipeline>();
         pipeline->Initialize(other, desc);
-        swapchain.BeginFrame(1280, 720, { 0.0f, 0.0f, 0.0f, 1.0f });
+        target.BeginFrame(kExtent, kExtent, kClearColor);
         draw.Pipeline = pipeline;
         bool rejected = false;
         try
         {
-            swapchain.Draw(draw);
+            target.Draw(draw);
         }
         catch (const std::logic_error&)
         {
             rejected = true;
         }
         Require(rejected);
-        swapchain.CancelFrame();
+        target.CancelFrame();
         other.Shutdown();
         draw.Pipeline.reset();
         pipeline.reset();
-        swapchain.Shutdown();
+        target.Shutdown();
         device.Shutdown();
-        application.CloseWindow();
         std::cout << "Pipeline lifetime checks passed.\n";
         return 0;
     }

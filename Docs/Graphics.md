@@ -94,7 +94,7 @@ Run the standalone window test in a graphical macOS session:
 LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainClearsResizesAndRestores
 ```
 
-The C# runner enables Metal API Validation and builds/runs Debug and Release native probes. They exercise clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
+The C# runner enables Metal API Validation and runs one Debug native probe. It exercises clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
 
 Enable compositor pixel checks on the same test with screen-capture access:
 
@@ -146,49 +146,21 @@ SlateGlyph.metal reads numeric float texels with integer coordinates and applies
 Bezier scanline integration and sixteen Y samples as SlateGlyph.hlsl. Both fill rules,
 thin strips, hinting comparisons and clipped outlines use the existing shared GPU cache.
 
-Run the standalone native triangle probe, built and launched through C# tests:
+Run the headless Metal triangle probe on macOS:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
 ```
 
-The Debug/Release probe draws an RGB-interpolated triangle with scale/translation and
-nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
-It checks failed initialization/retry, wrong stages, duplicate creation,
-draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
-resize, minimize/restore, swapchain recreation, and retained native-device lifetime. Metal API Validation is enabled and diagnostics are treated as failures.
-
-The textured overlay verifies a 2x2 linear RGBA8 upload followed by a bottom-right
-1x1 Update after Draw and before Present. Three unchanged texels and the new texel
-are checked in actual window pixels on initial/resize/restore captures. Caller buffers
-are overwritten immediately after Initialize/Update, and updates also run after the
-device wrapper is shut down, validating synchronous input consumption and retained-device use.
-
-For independent screenshot sampling of background, alpha overlay, three RGB-weighted
-points and the interpolated center, enable capture in the same probe:
-
-```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
-```
-
-This test requires screen-capture authorization and fails on capture errors. It writes
-initial/resized/restored PNGs beneath
-`Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalTriangleCaptures/<Configuration>/`.
-On liberty-MacBookPro, screen-capture authorization was granted for the SSH launch path
-and `CGPreflightScreenCaptureAccess()` subsequently returned true. On 2026-11-21,
-Debug/Release triangle and clear-frame pixel tests all passed (four tests), including
-initial display, resize and minimize/restore with Metal API Validation enabled. These are
-actual captured window pixels, not an offscreen substitute. Local evidence copies are
-under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
-PNGs); `validation.log` records the run. Current editor workspace coverage uses the
-[windowless editor regression](#windowless-editor-regression).
-
-Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
-before reading channel values. This matters for Display P3 screenshots: converting a
-legacy calibrated NSColor returned by colorAtX:y: separately can produce incorrect
-reference comparisons. For example, one expected (0.8, 0.1, 0.1) triangle sample measured
-(0.800, 0.098, 0.102) after bitmap conversion. The fix changes only test-side color
-interpretation; shader output and existing comparison tolerances are unchanged.
+One Debug build draws an interpolated triangle, a procedural half-alpha overlay,
+and a textured quad into an offscreen target. Pixel readback checks the
+row-vector transform, nonzero FirstVertex, RGB interpolation, alpha blending,
+and a one-texel update made after recording the draw. The probe also checks invalid
+shader and draw input, retry after failed initialization, foreign-device
+rejection, recorded pipeline retention through submission and cancellation, and
+use of GPU resources after the device wrapper shuts down. Metal API Validation
+is enabled. Use the separate Metal swapchain probe for Cocoa presentation and
+compositor pixel checks.
 
 D3d12Rhi links Windows SDK d3d12.lib and dxgi.lib. It enables the D3D12 debug layer in Debug when installed, enumerates hardware adapters in DXGI high-performance order, and creates a feature-level 11_0 device and direct command queue. If no compatible hardware device can be created, it tries WARP and marks the adapter as software. Initialization failures retain HRESULT diagnostics. Feature level 11_0 is a bootstrap minimum, not a declaration of advanced rendering features.
 

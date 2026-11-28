@@ -16,9 +16,8 @@ public sealed class PipelineTests
         fixture.CopyEngineRuntime();
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         var backend = OperatingSystem.IsWindows() ? "libe.D3d12Rhi" : "libe.VulkanRhi";
-        var platformBackend = OperatingSystem.IsWindows() ? "libe.WindowsPlatform" : "libe.LinuxPlatform";
         fixture.Module("Entry", $$"""
-            PrivateDependencies = ["libe.Rhi", "{{backend}}", "{{platformBackend}}"],
+            PrivateDependencies = ["libe.Rhi", "{{backend}}"],
             Shaders =
             [
                 new("../../../Assets/Shaders/SlateColor.hlsl", "VertexMain", "vs_6_0", "TestVertex"),
@@ -33,15 +32,8 @@ public sealed class PipelineTests
         var installation = await Installation.DiscoverAsync(platform, "default", CancellationToken.None);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "x64", "Debug", "test.Entry",
             installation.BinaryName("test.Entry", true));
-        var environment = new Dictionary<string, string>();
-        foreach (var name in new[] { "DISPLAY", "XAUTHORITY" })
-        {
-            if (Environment.GetEnvironmentVariable(name) is { } value)
-            {
-                environment[name] = value;
-            }
-        }
-        var diagnostics = await new NativeCommand(binary, [], fixture.Root, environment).RunAsync(CancellationToken.None);
+        var diagnostics = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>())
+            .RunAsync(CancellationToken.None);
         Assert.Contains("Pipeline lifetime checks passed.", diagnostics);
     }
 }
