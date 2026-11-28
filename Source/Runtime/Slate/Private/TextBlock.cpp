@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -90,6 +91,43 @@ namespace libe
         const double adjustment = m_font->GetKerning(left, right) * static_cast<double>(m_pixelHeight);
         m_kerning.emplace(key, adjustment);
         return adjustment;
+    }
+
+    String TextBlock::ReplaceUnsupportedGlyphs(const String& text, const FontFace& font,
+        std::span<const std::shared_ptr<FontFace>> fallbackFonts)
+    {
+        const auto units = text.View();
+        std::optional<std::u16string> display;
+        for (std::size_t index = 0; index < units.size();)
+        {
+            const auto first = index;
+            char32_t scalar = units[index++];
+            if (scalar >= 0xd800 && scalar <= 0xdbff && index < units.size() &&
+                units[index] >= 0xdc00 && units[index] <= 0xdfff)
+            {
+                scalar = 0x10000 + ((scalar - 0xd800) << 10) + (units[index++] - 0xdc00);
+            }
+            const bool isPrintableAscii = scalar >= 0x20 && scalar <= 0x7e;
+            const bool replace = !isPrintableAscii && (scalar < 0xa0 ||
+                (scalar >= 0xd800 && scalar <= 0xdfff) ||
+                (!font.HasGlyph(scalar) && std::ranges::none_of(fallbackFonts, [scalar](const auto& fallback)
+                {
+                    return fallback->HasGlyph(scalar);
+                })));
+            if (replace)
+            {
+                if (!display)
+                {
+                    display.emplace(units.substr(0, first));
+                }
+                display->push_back(u'?');
+            }
+            else if (display)
+            {
+                display->append(units.substr(first, index - first));
+            }
+        }
+        return display ? String(*display) : text;
     }
 
     void TextBlock::SetText(String text)

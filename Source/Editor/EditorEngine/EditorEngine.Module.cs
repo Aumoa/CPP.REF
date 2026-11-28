@@ -35,5 +35,14 @@ public sealed class EditorEngine : ModuleRules
         ManagedReferences = ["libe.Slate", "libe.SlateCore"],
         PublicDependencies = ["libe.Slate", "libe.SlateCore"],
         PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Font", "ThirdParty.Abel"],
+        RuntimeAssets =
+        [
+            "../../../Assets/Meshes/Primitives/Box.libeasset",
+            "../../../Assets/Meshes/Primitives/Box.libeasset.meta",
+            "../../../Assets/Meshes/Primitives/Sphere.libeasset",
+            "../../../Assets/Meshes/Primitives/Sphere.libeasset.meta",
+            "../../../Assets/Meshes/Primitives/Plane.libeasset",
+            "../../../Assets/Meshes/Primitives/Plane.libeasset.meta",
+        ],
     };
 }

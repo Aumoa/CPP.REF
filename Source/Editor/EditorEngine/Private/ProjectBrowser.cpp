@@ -1,0 +1,440 @@
+#include "ProjectBrowser.h"
+#include "KeyboardState.h"
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace libe
+{
+    namespace
+    {
+        char16_t FoldAscii(char16_t value) noexcept
+        {
+            return value >= u'A' && value <= u'Z' ? static_cast<char16_t>(value + (u'a' - u'A')) : value;
+        }
+
+        bool Matches(std::u16string_view name, std::u16string_view query) noexcept
+        {
+            return query.empty() || std::ranges::search(name, query, {}, FoldAscii, FoldAscii).begin() != name.end();
+        }
+    }
+
+    ProjectBrowser::ProjectBrowser(const std::filesystem::path& projectRoot)
+        : m_root(projectRoot.empty() ? std::filesystem::path() : projectRoot / "Assets")
+        , m_directory(m_root)
+        , m_expanded
+        {
+            m_root,
+        }
+    {
+    }
+
+    void ProjectBrowser::Prepare(const std::shared_ptr<FontFace>& font,
+        std::span<const std::shared_ptr<FontFace>> fallbackFonts)
+    {
+        m_font = font;
+        m_fallbackFonts.assign(fallbackFonts.begin(), fallbackFonts.end());
+        m_tree = MakeShared<ListView>(font, fallbackFonts);
+        m_contents = MakeShared<ListView>(font, fallbackFonts);
+        m_filter = MakeShared<TextBox>(font, String(u"Filter names"), 256, fallbackFonts);
+        constexpr std::array<float, 4> kLabelColor
+        {
+            0.78f, 0.82f, 0.88f, 1.0f,
+        };
+        m_upLabel = MakeShared<TextBlock>(String(u"Up"), font, 15.0f, kLabelColor);
+        m_refreshLabel = MakeShared<TextBlock>(String(u"Refresh"), font, 15.0f, kLabelColor);
+        m_pathLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor, fallbackFonts);
+        m_statusLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor);
+        Refresh();
+    }
+
+    void ProjectBrowser::Refresh()
+    {
+        if (m_root.empty())
+        {
+            m_statusLabel->SetText(String(u"Open a game project to browse assets"));
+            return;
+        }
+
+        std::error_code error;
+        m_canonicalRoot = std::filesystem::canonical(m_root, error);
+        while (m_directory != m_root && !IsBrowsableDirectory(m_directory))
+        {
+            m_directory = m_directory.parent_path();
+        }
+        m_readError = false;
+        m_entries = ReadDirectory(m_directory, false, m_readError);
+        if (std::ranges::find(m_entries, m_selection, &Entry::Path) == m_entries.end())
+        {
+            m_selection.clear();
+        }
+
+        RebuildTree();
+        RebuildContents();
+    }
+
+    bool ProjectBrowser::IsBrowsableDirectory(const std::filesystem::path& path) const
+    {
+        if (m_canonicalRoot.empty())
+        {
+            return false;
+        }
+
+        std::error_code error;
+        const auto resolved = std::filesystem::canonical(path, error);
+        const auto relative = path.lexically_relative(m_root);
+        // Compare the resolved destination to the expected path to exclude junctions and symlinks.
+        return !error && !relative.empty() && *relative.begin() != ".." &&
+            (path == m_root ? resolved == m_canonicalRoot : resolved == m_canonicalRoot / relative) &&
+            std::filesystem::is_directory(resolved, error);
+    }
+
+    std::vector<ProjectBrowser::Entry> ProjectBrowser::ReadDirectory(
+        const std::filesystem::path& path, bool directoriesOnly, bool& failed) const
+    {
+        std::vector<Entry> entries;
+        if (!IsBrowsableDirectory(path))
+        {
+            failed = true;
+            return entries;
+        }
+
+        std::error_code error;
+        std::filesystem::directory_iterator cursor(path, error);
+        const std::filesystem::directory_iterator end;
+        while (!error && cursor != end)
+        {
+            std::error_code entryError;
+            const auto status = cursor->symlink_status(entryError);
+            const auto& child = cursor->path();
+            const bool folder = std::filesystem::is_directory(status);
+            const bool metadata = child.extension() == ".meta" && child.stem().extension() == ".libeasset";
+            if (!entryError && ((folder && IsBrowsableDirectory(child)) ||
+                (!directoriesOnly && std::filesystem::is_regular_file(status) && !metadata)))
+            {
+                entries.push_back(Entry
+                {
+                    child, folder,
+                });
+            }
+            cursor.increment(error);
+        }
+
+        failed = static_cast<bool>(error);
+        std::ranges::sort(entries, [](const Entry& a, const Entry& b)
+        {
+            return a.IsDirectory != b.IsDirectory ? a.IsDirectory : a.Path < b.Path;
+        });
+        return entries;
+    }
+
+    void ProjectBrowser::Open(const std::filesystem::path& folder)
+    {
+        if (!IsBrowsableDirectory(folder) || folder == m_directory)
+        {
+            return;
+        }
+
+        m_directory = folder;
+        for (auto parent = folder; parent != m_root; parent = parent.parent_path())
+        {
+            m_expanded.insert(parent);
+        }
+        m_expanded.insert(m_root);
+        m_selection.clear();
+        m_contents->ScrollToStart();
+        Refresh();
+    }
+
+    void ProjectBrowser::RebuildTree()
+    {
+        m_folders.clear();
+        std::vector<ListView::Row> rows;
+        std::optional<std::size_t> selected;
+        AppendFolders(m_root, 0, rows, selected);
+        m_tree->SetRows(std::move(rows));
+        m_tree->SetSelectedRow(selected);
+    }
+
+    void ProjectBrowser::AppendFolders(const std::filesystem::path& directory, std::size_t depth,
+        std::vector<ListView::Row>& rows, std::optional<std::size_t>& selected)
+    {
+        // Keep folder labels visible as indentation grows in a narrow pane.
+        const float inset = 6.0f + static_cast<float>(std::min<std::size_t>(depth, 4)) * 9.0f;
+        const bool expanded = m_expanded.contains(directory);
+        if (directory == m_directory)
+        {
+            selected = rows.size();
+        }
+        const auto filename = directory.filename().u16string();
+        m_folders.push_back(FolderRow
+        {
+            directory, inset,
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = Display(String((expanded ? u"-  " : u"+  ") + filename)),
+            .TextInset = inset,
+        });
+
+        if (expanded)
+        {
+            bool failed = false;
+            for (const auto& entry : ReadDirectory(directory, true, failed))
+            {
+                AppendFolders(entry.Path, depth + 1, rows, selected);
+            }
+        }
+    }
+
+    void ProjectBrowser::RebuildContents()
+    {
+        m_visibleEntries.clear();
+        std::vector<ListView::Row> rows;
+        std::optional<std::size_t> selected;
+        const auto query = m_filter->GetText();
+        for (std::size_t index = 0; index < m_entries.size(); ++index)
+        {
+            const auto& entry = m_entries[index];
+            auto name = entry.Path.filename().u16string();
+            if (!Matches(name, query))
+            {
+                continue;
+            }
+
+            if (entry.Path == m_selection)
+            {
+                selected = rows.size();
+            }
+            m_visibleEntries.push_back(index);
+            if (entry.IsDirectory)
+            {
+                name = u"> " + name;
+            }
+            rows.push_back(ListView::Row
+            {
+                .Text = Display(String(name)),
+            });
+        }
+
+        m_contents->SetRows(std::move(rows));
+        m_contents->SetSelectedRow(selected);
+        m_pathLabel->SetText(Display(String(m_directory.lexically_relative(m_root.parent_path()).generic_u16string())));
+        if (m_readError)
+        {
+            m_statusLabel->SetText(String(u"Folder unavailable"));
+        }
+        else
+        {
+            m_statusLabel->SetText(String(query.empty() ? u"Folder is empty" : u"No matching items"));
+        }
+    }
+
+    void ProjectBrowser::Arrange(const SlateRect& bounds) noexcept
+    {
+        const float x = bounds.X + 6;
+        const float y = bounds.Y + 6;
+        const float width = std::max(0.0f, bounds.Width - 12);
+        const float height = std::max(0.0f, bounds.Height - 58);
+        const float treeWidth = width >= 230 ? std::clamp(width * 0.4f, 90.0f, 240.0f) : 0;
+        const float divider = treeWidth > 0 ? 4.0f : 0;
+        const float refreshWidth = std::clamp(width - 35, 0.0f, 57.0f);
+        m_layout = Layout
+        {
+            .Up =
+            {
+                x, y, std::min(29.0f, width), 22,
+            },
+            .Refresh =
+            {
+                x + std::min(35.0f, width), y, refreshWidth, 22,
+            },
+            .Search =
+            {
+                x + std::min(98.0f, width), y, std::max(0.0f, width - 98), 22,
+            },
+            .Path =
+            {
+                x, y + 25, width, 20,
+            },
+            .Tree =
+            {
+                x, y + 47, treeWidth, height,
+            },
+            .Contents =
+            {
+                x + treeWidth + divider, y + 47, width - treeWidth - divider, height,
+            },
+        };
+        m_tree->Arrange(m_layout.Tree);
+        m_contents->Arrange(m_layout.Contents);
+        m_filter->Arrange(m_layout.Search);
+    }
+
+    ProjectBrowser::ClickResult ProjectBrowser::Click(float x, float y)
+    {
+        m_filterFocused = !m_root.empty() && m_layout.Search.Contains(x, y);
+        if (m_root.empty() || m_filterFocused)
+        {
+            return ClickResult::Handled;
+        }
+
+        if (m_layout.Up.Contains(x, y) && CanGoUp())
+        {
+            Open(m_directory.parent_path());
+        }
+        else if (m_layout.Refresh.Contains(x, y))
+        {
+            Refresh();
+            return ClickResult::Refresh;
+        }
+        else if (const auto folderRow = m_tree->HitTest(x, y))
+        {
+            const auto folder = m_folders[*folderRow];
+            if (x >= m_layout.Tree.X + folder.ExpanderInset - 3 &&
+                x < m_layout.Tree.X + folder.ExpanderInset + 13)
+            {
+                if (!m_expanded.erase(folder.Path))
+                {
+                    m_expanded.insert(folder.Path);
+                }
+                RebuildTree();
+            }
+            else
+            {
+                Open(folder.Path);
+            }
+        }
+        else if (const auto row = m_contents->HitTest(x, y))
+        {
+            const auto& entry = m_entries[m_visibleEntries[*row]];
+            if (entry.IsDirectory)
+            {
+                Open(entry.Path);
+            }
+            else
+            {
+                m_selection = entry.Path;
+                m_contents->SetSelectedRow(row);
+                return ClickResult::File;
+            }
+        }
+        return ClickResult::Handled;
+    }
+
+    bool ProjectBrowser::Scroll(float x, float y, float vertical) noexcept
+    {
+        if (m_layout.Tree.Contains(x, y))
+        {
+            return m_tree->Scroll(vertical);
+        }
+        return m_layout.Contents.Contains(x, y) && m_contents->Scroll(vertical);
+    }
+
+    bool ProjectBrowser::HandleKey(Key key)
+    {
+        if (key == Key::Enter)
+        {
+            return Blur();
+        }
+        if (key == Key::Backspace ? m_filter->Backspace() : key == Key::Escape && m_filter->Clear())
+        {
+            m_contents->ScrollToStart();
+            RebuildContents();
+            return true;
+        }
+        return key == Key::Escape && Blur();
+    }
+
+    bool ProjectBrowser::HandleText(char32_t scalar)
+    {
+        if (!m_filter->Insert(scalar))
+        {
+            return false;
+        }
+
+        m_contents->ScrollToStart();
+        RebuildContents();
+        return true;
+    }
+
+    bool ProjectBrowser::Blur() noexcept
+    {
+        if (m_filterFocused)
+        {
+            m_filter->ClearComposition();
+        }
+        return std::exchange(m_filterFocused, false);
+    }
+
+    bool ProjectBrowser::SetComposition(std::u16string_view composition)
+    {
+        return m_filter->SetComposition(composition);
+    }
+
+    String ProjectBrowser::Display(String text) const
+    {
+        return TextBlock::ReplaceUnsupportedGlyphs(text, *m_font, m_fallbackFonts);
+    }
+
+    const std::filesystem::path& ProjectBrowser::GetRoot() const noexcept
+    {
+        return m_root;
+    }
+
+    const std::filesystem::path& ProjectBrowser::GetSelectedFile() const noexcept
+    {
+        return m_selection;
+    }
+
+    const ProjectBrowser::Layout& ProjectBrowser::GetLayout() const noexcept
+    {
+        return m_layout;
+    }
+
+    bool ProjectBrowser::CanGoUp() const noexcept
+    {
+        return m_directory != m_root;
+    }
+
+    bool ProjectBrowser::HasFilterFocus() const noexcept
+    {
+        return m_filterFocused;
+    }
+
+    ListView& ProjectBrowser::GetTree() noexcept
+    {
+        return *m_tree;
+    }
+
+    ListView& ProjectBrowser::GetContents() noexcept
+    {
+        return *m_contents;
+    }
+
+    const TextBlock& ProjectBrowser::GetUpLabel() const noexcept
+    {
+        return *m_upLabel;
+    }
+
+    const TextBlock& ProjectBrowser::GetRefreshLabel() const noexcept
+    {
+        return *m_refreshLabel;
+    }
+
+    const TextBlock& ProjectBrowser::GetFilterLabel()
+    {
+        return m_filter->GetLabel();
+    }
+
+    const TextBlock& ProjectBrowser::GetPathLabel() const noexcept
+    {
+        return *m_pathLabel;
+    }
+
+    const TextBlock& ProjectBrowser::GetStatusLabel() const noexcept
+    {
+        return *m_statusLabel;
+    }
+}

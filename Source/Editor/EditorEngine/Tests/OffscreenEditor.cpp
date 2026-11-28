@@ -3,7 +3,8 @@
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
-#include "PrimitiveMeshes.h"
+#include "AssetRegistry.h"
+#include "PlatformProcess.h"
 #include "StaticMeshComponent.h"
 #include "Splitter.h"
 #include <array>
@@ -316,7 +317,13 @@ namespace
         const auto receiver = scene.CreateActor();
         receiver->GetTransform().Position = Vector3f(0.0f, 0.0f, -1.5f);
         receiver->GetTransform().Scale = Vector3f(12.0f, 1.0f, 12.0f);
-        receiver->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreatePlane());
+        AssetRegistry assets(
+        {
+            PlatformProcess::GetExecutablePath().parent_path() / "Assets",
+        });
+        Require(assets.Refresh().empty(), "Could not index the deployed engine assets.");
+        receiver->AddComponent<StaticMeshComponent>()->SetMesh(
+            assets.LoadStaticMesh("4eefa7e1-241d-4041-9933-1c2694855894"));
 
         for (const auto tabOffset : {4, 115})
         {

@@ -24,6 +24,8 @@ namespace libe
             std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
         void SetText(String text);
         const String& GetText() const noexcept;
+        static String ReplaceUnsupportedGlyphs(const String& text, const FontFace& font,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
         // Logical advance width (including spaces) and line-box height; ink may overhang.
         std::array<float, 2> GetSize() const noexcept;
         // Origin is the top-left line box. Negative ink/origins are clipped at target zero.

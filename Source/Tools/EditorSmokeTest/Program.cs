@@ -170,7 +170,7 @@ internal static class Program
             await CaptureFrame("script-window-transferred", frame => !frame.HasScriptTabTitle());
 
             var viewportLeft = initial.Left + WindowCapture.SplitterWidth;
-            var middleY = initialFrame.Height / 2;
+            var outlinerCenterY = initialFrame.Height * 3 / 10;
             probe.BeginPointerDrag(viewportLeft + 20, tabY, 210);
             await CaptureFrame("tab-reorder-preview", frame =>
                 frame.HasTabDropMarker(viewportLeft + 150, viewportLeft + 215));
@@ -191,10 +191,10 @@ internal static class Program
             await CaptureFrame("tab-reordered", frame => frame.HasActiveTabAt(viewportLeft + 120) &&
                 !frame.HasActiveTabAt(viewportLeft + 8), requireDefaultWorkspace: false);
 
-            probe.BeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), middleY - tabY);
+            probe.BeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), outlinerCenterY - tabY);
             await CaptureFrame("tab-transfer-preview", frame => frame.HasTabDropMarker(60, 95),
                 requireDefaultWorkspace: false);
-            probe.EndPointerDrag(160, middleY);
+            probe.EndPointerDrag(160, outlinerCenterY);
             await CaptureFrame("tab-transferred", frame =>
                 frame.HasActiveTabAt(105) && frame.HasActiveTabAt(viewportLeft + 8) &&
                 frame.TryGetGroundOrigin(out _) &&
@@ -453,6 +453,10 @@ internal static class Program
                 restored = await CaptureFrame("workspace-after-layout-restart");
             }
 
+            // Close the Project tab before exercising the empty main workspace.
+            var projectTabY = (int)MathF.Round((restored.Height - WindowCapture.SplitterWidth) * 0.6f) +
+                WindowCapture.SplitterWidth + tabY;
+            probe.CloseTab(20, projectTabY);
             restored.TryGetSplitters(out var restoredSplitters);
             probe.CloseTab(restoredSplitters.Right + 24, tabY);
             await CaptureFrame("default-properties-group-collapsed", frame =>

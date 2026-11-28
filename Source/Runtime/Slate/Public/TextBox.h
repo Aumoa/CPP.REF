@@ -1,0 +1,34 @@
+#pragma once
+
+#include "TextBlock.h"
+#include "TextBox.generated.h"
+
+namespace libe
+{
+    // Single-line append/backspace editor. The caller routes focus and platform input.
+    LIBECLASS()
+    class TextBox final : public Widget
+    {
+        GENERATED_BODY()
+
+    public:
+        TextBox(std::shared_ptr<FontFace> font, String placeholder, std::size_t maxUnits,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
+        bool Insert(char32_t scalar);
+        bool Backspace() noexcept;
+        bool Clear() noexcept;
+        bool SetComposition(std::u16string_view composition);
+        void ClearComposition() noexcept;
+        std::u16string_view GetText() const noexcept;
+        const TextBlock& GetLabel();
+
+    private:
+        std::shared_ptr<FontFace> m_font;
+        std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
+        String m_placeholder;
+        std::u16string m_text;
+        std::u16string m_composition;
+        std::size_t m_maxUnits;
+        SharedRef<TextBlock> m_label;
+    };
+}

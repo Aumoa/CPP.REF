@@ -26,6 +26,7 @@ namespace libe
 
         bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept;
         std::optional<SharedPtr<Actor>> Pick(Scene& scene, const SharedPtr<Actor>& selected, int32_t x, int32_t y);
+        std::optional<Vector3f> FindPlacement(Scene& scene, int32_t x, int32_t y) const;
         void ResetGizmo() noexcept;
         virtual void OnDeactivate() override;
 

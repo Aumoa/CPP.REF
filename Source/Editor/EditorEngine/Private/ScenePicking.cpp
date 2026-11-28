@@ -13,6 +13,26 @@ namespace libe
             return Vector3f(point[0], point[1], point[2]) / point[3];
         }
 
+        struct SceneRay
+        {
+            Vector3f Origin;
+            Vector3f Direction;
+        };
+
+        SceneRay MakeSceneRay(const RenderView& view, int32_t x, int32_t y)
+        {
+            const auto& viewport = view.GetViewport();
+            const float ndcX = 2.0f * (static_cast<float>(x) - viewport.X + 0.5f) / viewport.Width - 1.0f;
+            const float ndcY = 1.0f - 2.0f * (static_cast<float>(y) - viewport.Y + 0.5f) / viewport.Height;
+            const auto clipToWorld = view.GetViewProjectionMatrix().Inverse();
+            const auto origin = Unproject(clipToWorld, ndcX, ndcY, 0.0f);
+            return SceneRay
+            {
+                .Origin = origin,
+                .Direction = Unproject(clipToWorld, ndcX, ndcY, 1.0f) - origin,
+            };
+        }
+
         // Test both windings, matching the static mesh pipeline. The ray spans the view's depth range.
         void IntersectTriangle(const Vector3f& origin, const Vector3f& ray,
             const Vector3f& a, const Vector3f& b, const Vector3f& c, float& nearest) noexcept
@@ -36,52 +56,69 @@ namespace libe
                 nearest = distance;
             }
         }
-    }
-
-    SharedPtr<Actor> PickSceneActor(Scene& scene, const RenderView& view, int32_t x, int32_t y)
-    {
-        const auto& viewport = view.GetViewport();
-        const float ndcX = 2.0f * (static_cast<float>(x) - viewport.X + 0.5f) / viewport.Width - 1.0f;
-        const float ndcY = 1.0f - 2.0f * (static_cast<float>(y) - viewport.Y + 0.5f) / viewport.Height;
-        const auto clipToWorld = view.GetViewProjectionMatrix().Inverse();
-        const auto origin = Unproject(clipToWorld, ndcX, ndcY, 0.0f);
-        const auto ray = Unproject(clipToWorld, ndcX, ndcY, 1.0f) - origin;
-
-        float nearest = 1.0f;
-        SharedPtr<Actor> selected;
-        scene.ForEachActor([&](Actor& actor)
+        SharedPtr<Actor> TraceMeshes(Scene& scene, const SceneRay& ray, float& nearest)
         {
-            if (!actor.IsActive())
+            SharedPtr<Actor> selected;
+            scene.ForEachActor([&](Actor& actor)
             {
-                return;
-            }
-
-            const float previousNearest = nearest;
-            actor.ForEachComponent([&](const Component& component)
-            {
-                const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
-                const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMeshAsset>();
-                if (!mesh)
+                if (!actor.IsActive())
                 {
                     return;
                 }
 
+                const float previousNearest = nearest;
                 const auto model = actor.GetTransform().GetMatrix();
-                const auto vertices = mesh->GetVertices();
-                const auto indices = mesh->GetIndices();
-                for (std::size_t index = 0; index < indices.size(); index += 3)
+                actor.ForEachComponent([&](const Component& component)
                 {
-                    IntersectTriangle(origin, ray,
-                        model.TransformPoint(vertices[indices[index]].Position),
-                        model.TransformPoint(vertices[indices[index + 1]].Position),
-                        model.TransformPoint(vertices[indices[index + 2]].Position), nearest);
+                    const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
+                    const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMeshAsset>();
+                    if (!mesh)
+                    {
+                        return;
+                    }
+
+                    const auto vertices = mesh->GetVertices();
+                    const auto indices = mesh->GetIndices();
+                    for (std::size_t index = 0; index < indices.size(); index += 3)
+                    {
+                        IntersectTriangle(ray.Origin, ray.Direction,
+                            model.TransformPoint(vertices[indices[index]].Position),
+                            model.TransformPoint(vertices[indices[index + 1]].Position),
+                            model.TransformPoint(vertices[indices[index + 2]].Position), nearest);
+                    }
+                });
+                if (nearest < previousNearest)
+                {
+                    selected = actor.AsRef();
                 }
             });
-            if (nearest < previousNearest)
+            return selected;
+        }
+    }
+
+    SharedPtr<Actor> PickSceneActor(Scene& scene, const RenderView& view, int32_t x, int32_t y)
+    {
+        float nearest = 1.0f;
+        return TraceMeshes(scene, MakeSceneRay(view, x, y), nearest);
+    }
+
+    std::optional<Vector3f> FindScenePlacement(Scene& scene, const RenderView& view, int32_t x, int32_t y)
+    {
+        const auto ray = MakeSceneRay(view, x, y);
+        float nearest = 1.0f;
+        if (TraceMeshes(scene, ray, nearest))
+        {
+            return ray.Origin + ray.Direction * nearest;
+        }
+        if (ray.Direction[1] != 0.0f)
+        {
+            const float distance = -ray.Origin[1] / ray.Direction[1];
+            if (distance >= 0.0f && distance <= 1.0f)
             {
-                selected = actor.AsRef();
+                const auto position = ray.Origin + ray.Direction * distance;
+                return Vector3f(position[0], 0.0f, position[2]);
             }
-        });
-        return selected;
+        }
+        return std::nullopt;
     }
 }

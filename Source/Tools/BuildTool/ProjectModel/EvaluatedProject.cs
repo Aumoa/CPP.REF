@@ -110,6 +110,7 @@ internal sealed record EvaluatedProject(
                     definition.PrivateDefinitions,
                     definition.SystemLibraries,
                     definition.Frameworks,
+                    definition.RuntimeAssets,
                 })
                 {
                     if (values.IsDefault || values.Any(string.IsNullOrWhiteSpace))
