@@ -1,4 +1,5 @@
 #include "EditorWorkspace.h"
+#include "ComponentInspector.h"
 #include "EditorSelection.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
@@ -63,6 +64,20 @@ namespace libe
             },
         };
         constexpr auto kDeleteMenuRow = std::size(kActorCreations);
+        enum class MenuKind
+        {
+            Outliner,
+            AddComponent,
+            RemoveComponent,
+        };
+
+        struct WorkspaceMenu
+        {
+            RhiViewport Bounds;
+            MenuKind Kind;
+            WeakPtr<Component> ComponentTarget;
+        };
+
         constexpr std::array<float, 4> kTextColor
         {
             0.78f, 0.82f, 0.88f, 1,
@@ -415,6 +430,23 @@ namespace libe
                     m_menuLabels[index] = MakeShared<TextBlock>(String(kActorCreations[index].Label), font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
+                const auto* componentType = Component::StaticType();
+                for (const auto* type : componentType->GetAssembly()->GetTypes())
+                {
+                    if (type != componentType && componentType->IsAssignableFrom(*type) && type->CanCreateInstance())
+                    {
+                        m_addComponentTypes.push_back(type);
+                    }
+                }
+                std::ranges::sort(m_addComponentTypes, {}, [](const Type* type)
+                {
+                    return type->GetName().View();
+                });
+                for (const auto* type : m_addComponentTypes)
+                {
+                    m_addComponentLabels.push_back(MakeShared<TextBlock>(type->GetName(), font, 16.0f, kTextColor));
+                }
+                m_removeComponentLabel = MakeShared<TextBlock>(String(u"Remove Component"), font, 16.0f, kTextColor);
                 RebuildOutliner(*scene);
             }
 
@@ -555,6 +587,17 @@ namespace libe
                         {
                             const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
                             m_paintDirty |= outliner->ScrollRows(-steps);
+                            capture.Mouse = true;
+                        }
+                        else if (const auto properties = m_properties.Lock(); properties &&
+                            properties->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                        {
+                            if (!m_propertiesEditor.GetEditedField())
+                            {
+                                const bool scrolled = m_propertiesEditor.Scroll(properties->GetBounds(), -wheel->Vertical);
+                                m_cursorDirty |= scrolled;
+                                m_paintDirty |= scrolled;
+                            }
                             capture.Mouse = true;
                         }
                     }
@@ -813,11 +856,6 @@ namespace libe
                 }
             }
 
-            std::size_t GetMenuRowCount() const noexcept
-            {
-                return kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0);
-            }
-
             bool OpenOutlinerMenu(const MouseButtonEvent& button)
             {
                 const auto outliner = m_outlinerRegion.Lock();
@@ -831,32 +869,38 @@ namespace libe
                 m_propertiesEditor.FinishEdit(false);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
+                OpenMenu(button.X, button.Y, MenuKind::Outliner, kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0));
+                return true;
+            }
 
+            void OpenMenu(int32_t x, int32_t y, MenuKind kind, std::size_t rowCount, WeakPtr<Component> target = {})
+            {
                 const auto root = ToPixels(m_root->GetBounds());
-                const uint32_t height = static_cast<uint32_t>(GetMenuRowCount()) * kRowHeight + 2 * kMenuPadding;
-                if (root.Width < kMenuWidth || root.Height < height)
+                const uint32_t height = static_cast<uint32_t>(rowCount) * kRowHeight + 2 * kMenuPadding;
+                if (rowCount == 0 || root.Width < kMenuWidth || root.Height < height)
                 {
-                    return true;
+                    return;
                 }
 
-                m_menu = RhiViewport
+                m_menu = WorkspaceMenu
                 {
-                    .X = std::min(static_cast<uint32_t>(button.X), root.Width - kMenuWidth),
-                    .Y = std::min(static_cast<uint32_t>(button.Y), root.Height - height),
-                    .Width = kMenuWidth,
-                    .Height = height,
+                    .Bounds =
+                    {
+                        .X = std::min(static_cast<uint32_t>(x), root.Width - kMenuWidth),
+                        .Y = std::min(static_cast<uint32_t>(y), root.Height - height),
+                        .Width = kMenuWidth,
+                        .Height = height,
+                    },
+                    .Kind = kind,
+                    .ComponentTarget = std::move(target),
                 };
-                m_pointer = MouseMoveEvent
-                {
-                    button.X, button.Y,
-                };
+                m_pointer = MouseMoveEvent{x, y};
                 m_paintDirty = true;
-                return true;
             }
 
             std::optional<std::size_t> GetMenuRowAt(int32_t x, int32_t y) const noexcept
             {
-                const auto& menu = *m_menu;
+                const auto& menu = m_menu->Bounds;
                 const auto left = static_cast<int32_t>(menu.X + kMenuPadding);
                 const auto top = static_cast<int32_t>(menu.Y + kMenuPadding);
                 if (x < left || x >= left + static_cast<int32_t>(menu.Width - 2 * kMenuPadding) ||
@@ -891,6 +935,8 @@ namespace libe
                     if (button->IsDown)
                     {
                         const auto row = GetMenuRowAt(button->X, button->Y);
+                        const auto kind = m_menu->Kind;
+                        auto component = std::move(m_menu->ComponentTarget);
                         CloseMenu();
                         if (button->Button == MouseButton::Right)
                         {
@@ -902,7 +948,7 @@ namespace libe
                             m_editorClick = true;
                             if (row)
                             {
-                                RunMenuAction(*row);
+                                RunPopupAction(kind, *row, component);
                             }
                         }
                     }
@@ -966,6 +1012,29 @@ namespace libe
                 SelectActor(actor);
             }
 
+            void RunPopupAction(MenuKind kind, std::size_t row, const WeakPtr<Component>& component)
+            {
+                if (kind == MenuKind::Outliner)
+                {
+                    RunMenuAction(row);
+                }
+                else if (const auto actor = m_selection.GetActor())
+                {
+                    if (kind == MenuKind::AddComponent)
+                    {
+                        actor->AddComponent(*m_addComponentTypes[row]);
+                    }
+                    else
+                    {
+                        actor->RemoveComponent(component.Lock());
+                    }
+                    if (const auto selected = m_selection.GetActor())
+                    {
+                        RebuildProperties(selected);
+                    }
+                }
+            }
+
             void PaintMenu()
             {
                 if (!m_menu)
@@ -973,14 +1042,15 @@ namespace libe
                     return;
                 }
 
-                const auto& menu = *m_menu;
+                const auto& menu = m_menu->Bounds;
                 Fill(m_draws, menu, kMenuBorder);
                 Fill(m_draws, RhiViewport
                 {
                     menu.X + 1, menu.Y + 1, menu.Width - 2, menu.Height - 2,
                 }, kMenuBackground);
                 const auto hover = m_pointer ? GetMenuRowAt(m_pointer->X, m_pointer->Y) : std::nullopt;
-                for (std::size_t index = 0; index < GetMenuRowCount(); ++index)
+                const auto rowCount = (menu.Height - 2 * kMenuPadding) / kRowHeight;
+                for (uint32_t index = 0; index < rowCount; ++index)
                 {
                     const RhiViewport row
                     {
@@ -991,7 +1061,9 @@ namespace libe
                     {
                         Fill(m_draws, row, kRowHighlight);
                     }
-                    PaintLabel(m_draws, *m_menuLabels[index], row, row.Y + 2, 8);
+                    const auto& label = m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
+                        (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
+                    PaintLabel(m_draws, *label, row, row.Y + 2, 8);
                 }
             }
 
@@ -1134,21 +1206,17 @@ namespace libe
                     return;
                 }
 
+                CloseMenu();
                 m_selection.SetActor(actor);
                 m_gizmo.FinishDrag(true);
                 m_gizmo.Hide();
                 m_selectedName.reset();
                 m_cursorDirty = true;
                 m_paintDirty = true;
-                m_propertiesEditor.Clear();
-                if (auto properties = m_properties.Lock())
-                {
-                    properties->ClearRows();
-                }
+                RebuildProperties(actor);
 
                 if (!actor)
                 {
-                    m_propertiesEditor.AddHeading(String(u"No Actor selected"));
                     return;
                 }
 
@@ -1161,8 +1229,27 @@ namespace libe
                 }
 
                 m_selectedName = actor->GetName();
+            }
+
+            void RebuildProperties(const SharedPtr<Actor>& actor)
+            {
+                m_propertiesEditor.FinishEdit(true);
+                m_propertiesEditor.Clear();
+                if (auto properties = m_properties.Lock())
+                {
+                    properties->ClearRows();
+                }
+                if (!actor)
+                {
+                    m_propertiesEditor.AddHeading(String(u"No Actor selected"));
+                    return;
+                }
+
+                m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_propertiesEditor, m_drawers, actor, isCamera);
+                m_componentInspector.Build(m_propertiesEditor, m_drawers, *actor);
+                m_propertiesEditor.AddButton(String(u"Add Component"));
             }
 
             bool ClickSceneView(int32_t x, int32_t y)
@@ -1221,7 +1308,20 @@ namespace libe
 
                 if (const auto properties = m_properties.Lock(); properties && properties->GetBounds().Contains(x, y))
                 {
-                    if (const auto field = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y))
+                    const auto& bounds = properties->GetBounds();
+                    if (const auto action = m_propertiesEditor.GetActionAt(bounds, x, y))
+                    {
+                        const auto layout = m_propertiesEditor.GetRowLayout(bounds, *action);
+                        if (layout.Kind == PropertiesEditor::RowKind::Button)
+                        {
+                            OpenMenu(mouseX, mouseY, MenuKind::AddComponent, m_addComponentTypes.size());
+                        }
+                        else if (const auto component = m_componentInspector.GetComponentAt(*action))
+                        {
+                            OpenMenu(mouseX, mouseY, MenuKind::RemoveComponent, 1, component);
+                        }
+                    }
+                    else if (const auto field = m_propertiesEditor.GetFieldAt(bounds, x, y))
                     {
                         m_propertiesEditor.BeginEdit(field->Index, field->IsLabel ? std::optional(mouseX) : std::nullopt);
                         if (m_propertiesEditor.GetTextField())
@@ -1239,6 +1339,11 @@ namespace libe
             {
                 if (const auto actor = m_selection.GetActor())
                 {
+                    if (m_componentRevision != actor->GetComponentRevision())
+                    {
+                        RebuildProperties(actor);
+                        m_cursorDirty = true;
+                    }
                     const auto& name = actor->GetName();
                     if (m_selectedName != name)
                     {
@@ -1321,12 +1426,17 @@ namespace libe
             TranslationGizmo m_gizmo;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
+            ComponentInspector m_componentInspector;
+            uint64_t m_componentRevision = 0;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
             WeakPtr<const CameraComponent> m_gameCamera;
             SharedPtr<TextBlock> m_noCameraLabel;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
-            std::optional<RhiViewport> m_menu;
+            std::vector<const Type*> m_addComponentTypes;
+            std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
+            SharedPtr<TextBlock> m_removeComponentLabel;
+            std::optional<WorkspaceMenu> m_menu;
             Camera m_sceneCamera;
             Transformf m_scenePose
             {
@@ -1730,10 +1840,40 @@ namespace libe
                 {
                     break;
                 }
+                if (layout.Label.Y < static_cast<float>(bounds.Y))
+                {
+                    textIndex += 1 + 2 * properties->GetFieldCount(row);
+                    continue;
+                }
                 check(textIndex < m_rows.size());
-                const auto* headerColor = layout.Kind == PropertiesEditor::RowKind::Section ? &kInspectorSectionColor :
-                    (layout.Kind == PropertiesEditor::RowKind::Inline ? &kInspectorHeaderColor : nullptr);
-                paintCell(layout.Label, *m_rows[textIndex++], headerColor, headerColor ? 8 : 4);
+                using RowKind = PropertiesEditor::RowKind;
+                const auto* headerColor = layout.Kind == RowKind::Section || layout.Kind == RowKind::ComponentSection ?
+                    &kInspectorSectionColor : (layout.Kind == RowKind::Inline ? &kInspectorHeaderColor : nullptr);
+                const auto& label = *m_rows[textIndex++];
+                if (layout.Kind == RowKind::Button)
+                {
+                    const auto inset = static_cast<int32_t>(std::max(4.0f, (layout.Label.Width - label.GetSize()[0]) * 0.5f));
+                    paintCell(layout.Label, label, &kFieldColor, inset);
+                }
+                else
+                {
+                    paintCell(layout.Label, label, headerColor, headerColor ? 8 : 4);
+                }
+                if (layout.Kind == RowKind::ComponentSection)
+                {
+                    auto menu = ToPixels(layout.Content);
+                    menu.Height = std::min(menu.Height, bottom - menu.Y);
+                    Fill(draws, menu, kFieldColor);
+                    if (menu.Width >= 12 && menu.Height >= 14)
+                    {
+                        const auto centerX = menu.X + menu.Width / 2;
+                        const auto dotY = menu.Y + 12;
+                        for (uint32_t x = centerX - 5; x <= centerX + 3; x += 4)
+                        {
+                            Fill(draws, RhiViewport{x, dotY, 2, 2}, kTextColor);
+                        }
+                    }
+                }
                 const auto count = properties->GetFieldCount(row);
                 for (std::size_t column = 0; column < count; ++column)
                 {

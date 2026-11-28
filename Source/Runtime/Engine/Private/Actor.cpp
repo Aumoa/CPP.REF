@@ -1,6 +1,7 @@
 #include "Actor.h"
 #include "Scene.h"
 
+#include <algorithm>
 #include <limits>
 #include <type_traits>
 
@@ -17,12 +18,14 @@ namespace libe
         {
             SharedPtr<Component> Value;
             std::optional<ObjectBorrow<Component>> Lifetime;
+            uint64_t AttachmentRevision = 0;
             uint32_t Next = kInvalidComponent;
             bool IsPendingRemove = false;
         };
 
         std::vector<Slot> Slots;
         std::size_t Count = 0;
+        uint64_t Revision = 0;
         uint32_t FirstFree = kInvalidComponent;
         uint32_t FirstPending = kInvalidComponent;
 
@@ -48,6 +51,7 @@ namespace libe
             slot.Next = FirstPending;
             FirstPending = index;
             --Count;
+            ++Revision;
             slot.Value.Destroy();
         }
     };
@@ -203,6 +207,7 @@ namespace libe
         slot.IsPendingRemove = false;
         slot.Next = kInvalidComponent;
         ++m_components->Count;
+        slot.AttachmentRevision = ++m_components->Revision;
     }
 
     bool Actor::ContainsComponent(const SharedPtr<const Component>& component) const noexcept
@@ -214,6 +219,11 @@ namespace libe
     std::size_t Actor::GetComponentCount() const noexcept
     {
         return CanAccessComponents() && m_components ? m_components->Count : 0;
+    }
+
+    uint64_t Actor::GetComponentRevision() const noexcept
+    {
+        return m_components ? m_components->Revision : 0;
     }
 
     SharedRef<Component> Actor::AddComponent(const Type& type)
@@ -418,7 +428,7 @@ namespace libe
         m_isFlushingComponents = false;
     }
 
-    std::vector<SharedPtr<Component>> Actor::SnapshotComponents() const
+    std::vector<SharedPtr<Component>> Actor::SnapshotComponents(ComponentOrder order) const
     {
         std::vector<SharedPtr<Component>> snapshot;
         snapshot.reserve(GetComponentCount());
@@ -431,6 +441,14 @@ namespace libe
                 {
                     snapshot.push_back(slot.Value);
                 }
+            }
+
+            if (order == ComponentOrder::Attachment)
+            {
+                std::ranges::sort(snapshot, {}, [this](const SharedPtr<Component>& entry)
+                {
+                    return m_components->Slots[entry.Get()->m_ownerIndex].AttachmentRevision;
+                });
             }
         }
 

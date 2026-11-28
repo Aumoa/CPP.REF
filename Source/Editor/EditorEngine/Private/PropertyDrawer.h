@@ -17,6 +17,8 @@ namespace libe
     public:
         virtual ~PropertyHandle() = default;
         virtual std::type_index GetValueType() const noexcept = 0;
+
+        String Label;
     };
 
     template<class T>
@@ -63,10 +65,23 @@ namespace libe
     class PropertyDrawerRegistry
     {
     public:
+        using DrawField = void (*)(PropertiesEditor&, const PropertyHandle&);
+
         void RegisterAssembly(const Assembly& assembly);
-        void Build(PropertiesEditor& view, const PropertyHandle& property) const;
+        void Build(PropertiesEditor& view, const PropertyHandle& property, DrawField custom = nullptr) const;
 
     private:
         std::unordered_map<std::type_index, SharedRef<PropertyDrawer>> m_drawers;
+    };
+
+    LIBECLASS()
+    class FloatPropertyDrawer final : public PropertyDrawer
+    {
+        GENERATED_BODY()
+
+    public:
+        virtual std::type_index GetValueType() const noexcept override;
+        virtual void Build(PropertiesEditor& view, const PropertyHandle& property) const override;
+        static void BuildNumber(PropertiesEditor& view, const PropertyHandle& property, double dragStep);
     };
 }
