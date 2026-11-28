@@ -32,6 +32,7 @@ namespace libe
         void CloseWindow() noexcept;
         void SetMouseCursor(MouseCursor cursor) noexcept;
         WindowSurface GetWindowSurface() const;
+        WindowGeometry GetWindowGeometry() const noexcept;
         WindowPoint ToScreen(WindowPoint client) const noexcept;
         WindowPoint FromScreen(WindowPoint screen) const noexcept;
         // Native, non-activating feedback for a pointer drag, with no render surface.

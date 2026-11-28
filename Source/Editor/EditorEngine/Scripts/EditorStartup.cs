@@ -40,6 +40,13 @@ public static class EditorStartup
         body.AddChild(viewportAndProperties);
 
         using var workspace = new EditorWorkspace();
+        if (CurrentProject is { } layoutProject)
+        {
+            var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+            var name = Path.GetFileNameWithoutExtension(layoutProject.ManifestPath);
+            workspace.SetLayoutPath(Path.Combine(layoutProject.Root, "Artifacts", "Editor", $"{name}.{platform}.layout"));
+        }
+
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
         workspace.Install(body, outliner, viewport, properties, CurrentProject is not null);

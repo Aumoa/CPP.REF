@@ -22,6 +22,9 @@ namespace libe
         bool Open(const String& id);
         bool Close(const String& id);
         bool HasRegisteredWindows() const noexcept;
+        std::vector<String> GetOpenTabIds() const;
+        const String* GetActiveTabId() const noexcept;
+        EditorWindow* FindOpenTab(const String& id) noexcept;
         const EditorWindow* GetActiveWindow() const noexcept;
         bool HitsTabBar(float x, float y) const noexcept;
         EditorWindow* GetTabAt(float x, float y) const noexcept;

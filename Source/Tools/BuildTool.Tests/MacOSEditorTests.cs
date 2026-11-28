@@ -61,9 +61,21 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(26, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(27, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+        var savedLayoutPath = Path.Combine(fixture.Root, "Artifacts", "Editor", "Chess.MacOS.layout");
+        var savedLayout = await File.ReadAllTextAsync(savedLayoutPath, timeout.Token);
+        var restored = await new NativeCommand(binary, [captures, "--project", gameManifest, "--verify-restored-layout"],
+            Path.GetTempPath(), new Dictionary<string, string>
+            {
+                ["MTL_DEBUG_LAYER"] = "1",
+            }).RunAsync(timeout.Token);
+        Assert.Contains("layout-reopened-floating.png", restored);
+        Assert.DoesNotContain("Could not restore the editor layout", restored);
+        Assert.DoesNotContain("Could not save the editor layout", restored);
+        Assert.Equal(savedLayout, await File.ReadAllTextAsync(savedLayoutPath, timeout.Token));
+
         var handles = new Dictionary<string, (int Left, int Right)>();
         var sceneBrightness = 0;
         var originX = 0;
@@ -185,10 +197,10 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             handles.Add(name, splitters);
         }
 
-        var restored = handles["restored"];
+        var restoredHandles = handles["restored"];
         var leftDragged = handles["left-splitter-dragged"];
         var rightDragged = handles["right-splitter-dragged"];
-        Assert.InRange(leftDragged.Left - restored.Left, 47, 49);
+        Assert.InRange(leftDragged.Left - restoredHandles.Left, 47, 49);
         Assert.Equal(leftDragged.Left, rightDragged.Left);
         Assert.InRange(leftDragged.Right - rightDragged.Right, 31, 33);
     }

@@ -199,11 +199,12 @@ int main(int argc, char** argv)
 {
     @autoreleasepool
     {
-        if (argc != 4)
+        if (argc != 4 && argc != 5)
         {
             std::fputs("Expected an editor capture directory and --project <manifest>.\n", stderr);
             return 1;
         }
+        const bool restoring = argc == 5;
         NSString* directory = [NSString stringWithUTF8String:argv[1]];
         if (directory == nil || ![[NSFileManager defaultManager] createDirectoryAtPath:directory
             withIntermediateDirectories:YES attributes:nil error:nil])
@@ -223,9 +224,29 @@ int main(int argc, char** argv)
             NSWindow* window = FindWindow(@"Chess - Editor");
             try
             {
-                Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(25),
+                Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(28),
                     "Timed out waiting for editor window readiness.");
                 Require(window != nil, "Production editor did not open its window.");
+                if (restoring)
+                {
+                    NSWindow* floating = FindWindow(@"libeEngine - Floating", true);
+                    if (floating == nil || floating.contentView.bounds.size.width != 420 ||
+                        floating.contentView.bounds.size.height != 300)
+                    {
+                        return;
+                    }
+
+                    if (!Validate(window, directory, @"layout-reopened-main.png", handles, false) ||
+                        !Validate(floating, directory, @"layout-reopened-floating.png", handles, false))
+                    {
+                        return;
+                    }
+                    stage = 30;
+                    [timer invalidate];
+                    [window performClose:nil];
+                    return;
+                }
+
                 switch (stage)
                 {
                 case 0:
@@ -526,9 +547,37 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
+                    SendMouse(window, NSEventTypeLeftMouseDown, handles[0] + 24, 14);
+                    SendMouse(window, NSEventTypeLeftMouseDragged, -40, 160);
+                    SendMouse(window, NSEventTypeLeftMouseUp, -40, 160);
+                    break;
+                case 28:
+                {
+                    NSWindow* floating = FindWindow(@"libeEngine - Floating", true);
+                    if (floating == nil)
+                    {
+                        break;
+                    }
+
+                    [floating setContentSize:NSMakeSize(420, 300)];
+                    const auto bounds = floating.frame;
+                    [floating setFrameTopLeftPoint:NSMakePoint(NSMinX(bounds) + 40, NSMaxY(bounds) - 20)];
+                    ++stage;
+                    break;
+                }
+                case 29:
+                {
+                    NSWindow* floating = FindWindow(@"libeEngine - Floating", true);
+                    if (floating == nil || !Validate(floating, directory, @"layout-before-floating.png", handles, false))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [timer invalidate];
                     [window performClose:nil];
                     break;
+                }
                 }
             }
             catch (...)
@@ -552,7 +601,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 28)
+        if (result != 0 || stage != 30)
         {
             return 1;
         }

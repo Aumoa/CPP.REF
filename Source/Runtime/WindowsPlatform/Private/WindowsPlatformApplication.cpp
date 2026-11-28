@@ -130,6 +130,7 @@ namespace libe
     {
         HWND WindowHandle = nullptr;
         HWND DragPreview = nullptr;
+        WindowGeometry RestoredGeometry;
         HCURSOR ClientCursor = nullptr;
         MouseCursor CursorShape = MouseCursor::Arrow;
         bool IsClosing = false;
@@ -176,6 +177,21 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_WINDOWPOSCHANGED && !IsIconic(window))
+                {
+                    RECT outer{};
+                    RECT client{};
+                    if (GetWindowRect(window, &outer) && GetClientRect(window, &client) &&
+                        client.right > 0 && client.bottom > 0)
+                    {
+                        state->RestoredGeometry = WindowGeometry
+                        {
+                            .Position = WindowPoint{static_cast<double>(outer.left), static_cast<double>(outer.top)},
+                            .Width = static_cast<uint32_t>(client.right),
+                            .Height = static_cast<uint32_t>(client.bottom),
+                        };
+                    }
+                }
                 if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT && state->ClientCursor != nullptr)
                 {
                     ::SetCursor(state->ClientCursor);
@@ -418,6 +434,11 @@ namespace libe
 
         ShowWindow(state->WindowHandle, SW_SHOW);
         m_state = std::move(state);
+    }
+
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        return m_state->RestoredGeometry;
     }
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept

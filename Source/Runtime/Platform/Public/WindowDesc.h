@@ -13,6 +13,13 @@ namespace libe
         double Y = 0;
     };
 
+    struct WindowGeometry
+    {
+        WindowPoint Position;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+    };
+
     struct WindowDesc
     {
         std::string Title = "libeEngine";

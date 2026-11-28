@@ -26,6 +26,11 @@ internal static class Program
         var project = args.Length == 3 ? Path.GetFullPath(args[2]) : null;
         if (project is not null)
         {
+            var fixture = Path.Combine(Path.GetFullPath(args[1]), "LayoutFixtures", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(fixture);
+            var isolatedManifest = Path.Combine(fixture, Path.GetFileName(project));
+            File.Copy(project, isolatedManifest);
+            project = isolatedManifest;
             process.StartInfo.ArgumentList.Add("--project");
             process.StartInfo.ArgumentList.Add(project);
         }
@@ -36,7 +41,8 @@ internal static class Program
             started = process.Start();
             var standardError = process.StandardError.ReadToEndAsync();
             var standardOutput = process.StandardOutput.ReadToEndAsync();
-            async Task<string> ReadDiagnostics() => (await standardError) + (await standardOutput);
+            var earlierDiagnostics = string.Empty;
+            async Task<string> ReadDiagnostics() => earlierDiagnostics + (await standardError) + (await standardOutput);
             using WindowProbe probe = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe();
             var timeout = Stopwatch.StartNew();
             while (!probe.Find(process.Id))
@@ -473,6 +479,85 @@ internal static class Program
             }
 
             var restored = await CaptureFrame("restored");
+            if (project is not null)
+            {
+                restored.TryGetSplitters(out var before);
+                var gameTabX = before.Left + WindowCapture.SplitterWidth + 20;
+                probe.BeginPointerDrag(gameTabX, tabY, outsideX - gameTabX, outsideY - tabY);
+                probe.EndPointerDrag(outsideX, outsideY);
+                using WindowProbe savedFloat = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe();
+                await CaptureFrame("layout-before-restart", frame => savedFloat.Find(process.Id, "libeEngine - Floating") &&
+                    frame.TryGetSplitters(out var handles) && handles == before,
+                    requireDefaultWorkspace: false);
+                savedFloat.Resize(448, 330);
+                await CaptureFrame("floating-before-restart", _ => savedFloat.GetSize().Width is >= 410 and <= 448 &&
+                    savedFloat.GetSize().Height is >= 280 and <= 330, requireDefaultWorkspace: false);
+                var savedSize = savedFloat.GetSize();
+                var savedOrigin = savedFloat.GetScreenOrigin();
+
+                probe.Close();
+                using (var closing = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                {
+                    await process.WaitForExitAsync(closing.Token);
+                }
+                if (process.ExitCode != 0)
+                {
+                    throw new InvalidOperationException($"Editor failed while saving the layout: {await ReadDiagnostics()}");
+                }
+                earlierDiagnostics = await ReadDiagnostics();
+                var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+                var layoutPath = Path.Combine(Path.GetDirectoryName(project)!, "Artifacts", "Editor",
+                    $"{Path.GetFileNameWithoutExtension(project)}.{platform}.layout");
+                if (!File.Exists(layoutPath))
+                {
+                    throw new InvalidOperationException("The Chess editor did not save its project layout.");
+                }
+
+                started = process.Start();
+                standardError = process.StandardError.ReadToEndAsync();
+                standardOutput = process.StandardOutput.ReadToEndAsync();
+                timeout.Restart();
+                while (!probe.Find(process.Id, expectedTitle))
+                {
+                    if (process.HasExited || timeout.Elapsed > TimeSpan.FromSeconds(10))
+                    {
+                        throw new InvalidOperationException("The editor did not reopen the project layout.");
+                    }
+                    await Task.Delay(50);
+                }
+
+                probe.Resize(1100, 700);
+                await CaptureFrame("layout-after-restart", frame =>
+                    frame.Width == restored.Width && frame.Height == restored.Height &&
+                    frame.TryGetSplitters(out var handles) && handles == before &&
+                    frame.HasActiveTabAt(before.Left + WindowCapture.SplitterWidth + 20) &&
+                    savedFloat.Find(process.Id, "libeEngine - Floating"), requireDefaultWorkspace: false);
+
+                var restoredSize = savedFloat.GetSize();
+                var restoredOrigin = savedFloat.GetScreenOrigin();
+                timeout.Restart();
+                while (restoredSize != savedSize || Math.Abs(restoredOrigin.X - savedOrigin.X) > 2 ||
+                    Math.Abs(restoredOrigin.Y - savedOrigin.Y) > 2)
+                {
+                    if (timeout.Elapsed > TimeSpan.FromSeconds(3))
+                    {
+                        throw new InvalidOperationException($"Floating window geometry changed after restart: " +
+                            $"{savedOrigin} {savedSize} to {restoredOrigin} {restoredSize}.");
+                    }
+                    await Task.Delay(50);
+                    restoredSize = savedFloat.GetSize();
+                    restoredOrigin = savedFloat.GetScreenOrigin();
+                }
+
+                // A closed secondary window returns its tab to the workspace. Restore the viewport for collapse checks.
+                var mainScreenOrigin = probe.GetScreenOrigin();
+                var targetX = mainScreenOrigin.X + before.Left + WindowCapture.SplitterWidth + 8 - restoredOrigin.X;
+                var targetY = mainScreenOrigin.Y + tabY - restoredOrigin.Y;
+                savedFloat.BeginPointerDrag(20, tabY, targetX - 20, targetY - tabY);
+                savedFloat.EndPointerDrag(targetX, targetY);
+                restored = await CaptureFrame("workspace-after-layout-restart");
+            }
+
             restored.TryGetSplitters(out var restoredSplitters);
             probe.CloseTab(restoredSplitters.Right + 24, tabY);
             await CaptureFrame("default-properties-group-collapsed", frame =>
@@ -522,6 +607,12 @@ internal static class Program
                 !diagnostics.Contains($"({project}).", StringComparison.Ordinal)))
             {
                 throw new InvalidOperationException($"Editor did not report opening {project}.\n{diagnostics}");
+            }
+
+            if (diagnostics.Contains("Could not save the editor layout", StringComparison.Ordinal) ||
+                diagnostics.Contains("Could not restore the editor layout", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Editor layout persistence reported an error: {diagnostics}");
             }
 
             if (diagnostics.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) ||

@@ -66,3 +66,15 @@ public partial class EditorTabGroup
         }
     }
 }
+
+public partial class EditorWorkspace
+{
+    public unsafe void SetLayoutPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        fixed (char* data = path)
+        {
+            SetLayoutPath(new EditorText(data, path.Length));
+        }
+    }
+}

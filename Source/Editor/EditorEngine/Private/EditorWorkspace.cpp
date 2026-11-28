@@ -1,4 +1,5 @@
 #include "EditorWorkspace.h"
+#include "DockLayout.h"
 #include "EditorText.h"
 #include "EditorSelection.h"
 #include "ColorBlock.h"
@@ -17,6 +18,8 @@
 #include "WeakPtr.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <set>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -340,13 +343,14 @@ namespace libe
             WorkspaceOverlay(const SharedRef<Widget>& root,
                 const SharedRef<OutlinerWindow>& outliner, const SharedRef<PropertiesWindow>& properties,
                 const SharedRef<SceneViewWindow>& sceneView, const SharedRef<GameViewWindow>& gameView,
-                const ActorInspector& inspector, bool openNewScene)
+                const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_properties(properties)
                 , m_sceneView(sceneView)
                 , m_gameView(gameView)
                 , m_inspector(inspector)
+                , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
             {
             }
@@ -369,6 +373,7 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_gameView->Prepare(font);
                 m_properties->GetEditor().AddHeading(String(u"No Actor selected"));
+                RestoreDockLayout();
 
                 if (!m_openNewScene)
                 {
@@ -395,6 +400,45 @@ namespace libe
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
                 RebuildOutliner(*scene);
+            }
+
+            virtual void OnMainWindowClose() noexcept override
+            {
+                if (m_layoutPath.empty())
+                {
+                    return;
+                }
+
+                try
+                {
+                    FinishDrag(true);
+                    DockLayout layout
+                    {
+                        .Main = CaptureLayout(*m_root),
+                        .Floating = {},
+                    };
+                    for (const auto& window : m_floatingWindows)
+                    {
+                        if (window->IsClosing || !FindGroup(*window->Root, true))
+                        {
+                            continue;
+                        }
+                        const auto geometry = window->Application.GetWindowGeometry();
+                        if (geometry.Width != 0 && geometry.Height != 0)
+                        {
+                            layout.Floating.push_back(FloatingDockLayout
+                            {
+                                .Geometry = geometry,
+                                .Root = CaptureLayout(*window->Root),
+                            });
+                        }
+                    }
+                    WriteDockLayout(m_layoutPath, layout);
+                }
+                catch (const std::exception& error)
+                {
+                    std::fprintf(stderr, "Could not save the editor layout: %s\n", error.what());
+                }
             }
 
             virtual void Arrange(uint32_t width, uint32_t height) noexcept override
@@ -1130,30 +1174,215 @@ namespace libe
                 return m_inputApplication != m_mainApplication ? tryWindow(m_root, *m_mainApplication) : TabDrop();
             }
 
-            void FloatTab(EditorTabGroup& source, EditorWindow& window, WindowPoint position)
+            static DockLayoutNode CaptureLayout(const Widget& widget)
             {
-                auto floating = std::make_unique<FloatingWindow>();
+                if (const auto* group = dynamic_cast<const EditorTabGroup*>(&widget))
+                {
+                    DockLayoutNode node;
+                    node.Tabs = group->GetOpenTabIds();
+                    if (const auto* active = group->GetActiveTabId())
+                    {
+                        node.ActiveTab = static_cast<std::size_t>(std::ranges::find(node.Tabs, *active) - node.Tabs.begin());
+                    }
+                    return node;
+                }
+                if (const auto* splitter = dynamic_cast<const Splitter*>(&widget); splitter && splitter->GetChildCount() == 2)
+                {
+                    return DockLayoutNode
+                    {
+                        .Children =
+                        {
+                            std::make_unique<DockLayoutNode>(CaptureLayout(*splitter->GetChild(0))),
+                            std::make_unique<DockLayoutNode>(CaptureLayout(*splitter->GetChild(1))),
+                        },
+                        .IsHorizontal = splitter->IsHorizontal(),
+                        .Ratio = splitter->GetRatio(),
+                        .MinimumSizes = splitter->GetMinimumSizes(),
+                        .Tabs = {},
+                    };
+                }
+
+                throw std::runtime_error("Unsupported widget in an editor dock layout.");
+            }
+
+            static void CollectGroups(Widget& widget, std::vector<SharedPtr<EditorTabGroup>>& groups)
+            {
+                if (auto* group = dynamic_cast<EditorTabGroup*>(&widget))
+                {
+                    groups.push_back(group->AsRef().AsPtr());
+                }
+                else if (auto* panel = dynamic_cast<Panel*>(&widget))
+                {
+                    for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
+                    {
+                        CollectGroups(*panel->GetChild(index), groups);
+                    }
+                }
+            }
+
+            struct StagedTabGroup
+            {
+                const DockLayoutNode* Layout;
+                SharedPtr<EditorTabGroup> Group;
+            };
+
+            static SharedRef<Widget> StageLayout(const DockLayoutNode& node, std::vector<StagedTabGroup>& groups)
+            {
+                if (node.Children[0])
+                {
+                    const auto splitter = MakeShared<Splitter>();
+                    splitter->SetHorizontal(node.IsHorizontal);
+                    splitter->SetRatio(node.Ratio);
+                    splitter->SetMinimumSizes(node.MinimumSizes[0], node.MinimumSizes[1]);
+                    for (const auto& child : node.Children)
+                    {
+                        splitter->AddChild(StageLayout(*child, groups));
+                    }
+                    return splitter;
+                }
+
                 const auto group = MakeShared<EditorTabGroup>();
-                floating->Root = group;
-                floating->Home = source.AsRef().AsPtr();
-                const auto size = source.GetBounds();
-                floating->Application.OpenWindow(WindowDesc
+                groups.push_back(StagedTabGroup
+                {
+                    .Layout = &node,
+                    .Group = group,
+                });
+                return group;
+            }
+
+            static std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
+                const WindowGeometry& bounds)
+            {
+                auto window = std::make_unique<FloatingWindow>();
+                window->Root = root;
+                window->Application.OpenWindow(WindowDesc
                 {
                     .Title = "libeEngine - Floating",
-                    .Width = static_cast<uint32_t>(std::clamp(size.Width, 320.0f, 800.0f)),
-                    .Height = static_cast<uint32_t>(std::clamp(size.Height, 240.0f, 560.0f)),
-                    .Position = position,
+                    .Width = bounds.Width,
+                    .Height = bounds.Height,
+                    .Position = bounds.Position,
                 });
 
-                const auto surface = floating->Application.GetWindowSurface();
-                floating->Renderer.Initialize(surface);
-                m_floatingWindows.reserve(m_floatingWindows.size() + 1);
-                source.MoveTab(window, *group, 0);
-                group->Arrange(SlateRect
+                const auto surface = window->Application.GetWindowSurface();
+                window->Renderer.Initialize(surface);
+                root->Arrange(SlateRect
                 {
                     .Width = static_cast<float>(surface.Width),
                     .Height = static_cast<float>(surface.Height),
                 });
+                return window;
+            }
+
+            void RestoreDockLayout()
+            {
+                if (m_layoutPath.empty())
+                {
+                    return;
+                }
+
+                std::optional<DockLayout> layout;
+                std::vector<SharedPtr<EditorTabGroup>> sources;
+                std::vector<StagedTabGroup> targets;
+                std::vector<std::unique_ptr<FloatingWindow>> floating;
+                SharedPtr<Widget> root;
+                const auto sourceOf = [&](const String& id)
+                {
+                    const auto source = std::ranges::find_if(sources, [&](const auto& group)
+                    {
+                        return group->FindOpenTab(id) != nullptr;
+                    });
+                    return source == sources.end() ? nullptr : source->Get();
+                };
+                try
+                {
+                    layout = ReadDockLayout(m_layoutPath);
+                    if (!layout)
+                    {
+                        return;
+                    }
+
+                    CollectGroups(*m_root, sources);
+                    root = StageLayout(layout->Main, targets);
+                    for (const auto& window : layout->Floating)
+                    {
+                        floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                    }
+
+                    std::set<String> used;
+                    for (const auto& target : targets)
+                    {
+                        for (const auto& id : target.Layout->Tabs)
+                        {
+                            if (!sourceOf(id) || !used.insert(id).second)
+                            {
+                                throw std::runtime_error("The layout contains an unknown or duplicate editor tab ID.");
+                            }
+                        }
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    std::fprintf(stderr, "Could not restore the editor layout: %s\n", error.what());
+                    return;
+                }
+
+                for (const auto& target : targets)
+                {
+                    const auto& tabs = target.Layout->Tabs;
+                    for (std::size_t index = 0; index < tabs.size(); ++index)
+                    {
+                        const auto& id = tabs[index];
+                        auto* source = sourceOf(id);
+                        source->MoveTab(*source->FindOpenTab(id), *target.Group, index);
+                    }
+                    if (!tabs.empty())
+                    {
+                        target.Group->Open(tabs[target.Layout->ActiveTab]);
+                    }
+                }
+
+                for (const auto& source : sources)
+                {
+                    for (const auto& id : source->GetOpenTabIds())
+                    {
+                        source->Close(id);
+                    }
+                    if (source->HasRegisteredWindows())
+                    {
+                        if (auto* parent = source->GetParent())
+                        {
+                            parent->RemoveChild(*source);
+                        }
+                        m_detachedGroups.push_back(source);
+                    }
+                }
+
+                auto previous = std::exchange(m_root, std::move(root));
+                if (std::ranges::none_of(m_detachedGroups, [&](const auto& group)
+                {
+                    return group.Get() == previous.Get();
+                }))
+                {
+                    previous.Destroy();
+                }
+                m_floatingWindows = std::move(floating);
+                m_root->Measure();
+                m_paintDirty = true;
+            }
+
+            void FloatTab(EditorTabGroup& source, EditorWindow& window, WindowPoint position)
+            {
+                const auto group = MakeShared<EditorTabGroup>();
+                const auto size = source.GetBounds();
+                auto floating = CreateFloatingWindow(group, WindowGeometry
+                {
+                    .Position = position,
+                    .Width = static_cast<uint32_t>(std::clamp(size.Width, 320.0f, 800.0f)),
+                    .Height = static_cast<uint32_t>(std::clamp(size.Height, 240.0f, 560.0f)),
+                });
+                floating->Home = source.AsRef().AsPtr();
+                m_floatingWindows.reserve(m_floatingWindows.size() + 1);
+                source.MoveTab(window, *group, 0);
                 m_floatingWindows.push_back(std::move(floating));
             }
 
@@ -1731,6 +1960,7 @@ namespace libe
             EditorSelection m_selection;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
+            std::filesystem::path m_layoutPath;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
@@ -2178,6 +2408,38 @@ namespace libe
         return !m_tabs.empty();
     }
 
+    std::vector<String> EditorTabGroup::GetOpenTabIds() const
+    {
+        std::vector<String> ids;
+        ids.reserve(GetChildCount());
+        for (const auto& tab : m_tabs)
+        {
+            if (IsOpen(tab))
+            {
+                ids.push_back(tab.Id);
+            }
+        }
+        return ids;
+    }
+
+    const String* EditorTabGroup::GetActiveTabId() const noexcept
+    {
+        for (const auto& tab : m_tabs)
+        {
+            if (IsOpen(tab) && tab.Window.Get() == m_active.Get())
+            {
+                return &tab.Id;
+            }
+        }
+        return nullptr;
+    }
+
+    EditorWindow* EditorTabGroup::FindOpenTab(const String& id) noexcept
+    {
+        const auto* tab = FindTab(id);
+        return tab && IsOpen(*tab) ? tab->Window.Get() : nullptr;
+    }
+
     const EditorWindow* EditorTabGroup::GetActiveWindow() const noexcept
     {
         return m_active.Get();
@@ -2569,6 +2831,11 @@ namespace libe
         }
     }
 
+    void EditorWorkspace::SetLayoutPath(const EditorText& path)
+    {
+        m_layoutPath = static_cast<std::filesystem::path>(path.Value);
+    }
+
     void EditorWorkspace::AddActorProperty(int property)
     {
         m_inspector.AddProperty(property);
@@ -2615,7 +2882,7 @@ namespace libe
         propertiesGroup->Open(kPropertiesId);
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
-            outliner, properties, sceneView, gameView, m_inspector, openNewScene);
+            outliner, properties, sceneView, gameView, m_inspector, m_layoutPath, openNewScene);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

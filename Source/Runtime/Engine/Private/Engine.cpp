@@ -37,7 +37,15 @@ namespace libe
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
-        if (!isOpen || !m_scene)
+        if (!isOpen)
+        {
+            if (m_overlay)
+            {
+                m_overlay->OnMainWindowClose();
+            }
+            return false;
+        }
+        if (!m_scene)
         {
             return false;
         }

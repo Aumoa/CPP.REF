@@ -109,6 +109,11 @@ namespace libe
         second->Arrange(axis.Slice(bounds, firstLength + handle, usable - firstLength));
     }
 
+    std::array<float, 2> Splitter::GetMinimumSizes() const noexcept
+    {
+        return {m_firstMinimum, m_secondMinimum};
+    }
+
     SlateRect Splitter::GetHandleBounds() const noexcept
     {
         return m_handleBounds;

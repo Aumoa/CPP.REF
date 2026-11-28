@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <stdexcept>
 #include <utility>
@@ -519,6 +520,18 @@ namespace libe
             state->RethrowError();
             m_state = std::move(state);
         }
+    }
+
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        const auto frame = [m_state->Window frame];
+        const auto content = [m_state->View bounds];
+        return WindowGeometry
+        {
+            .Position = WindowPoint{NSMinX(frame), NSMaxY(frame)},
+            .Width = static_cast<uint32_t>(std::round(content.size.width)),
+            .Height = static_cast<uint32_t>(std::round(content.size.height)),
+        };
     }
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept

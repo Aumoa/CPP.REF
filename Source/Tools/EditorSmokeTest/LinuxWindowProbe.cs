@@ -5,6 +5,9 @@ namespace EditorSmokeTest;
 internal sealed class LinuxWindowProbe : WindowProbe
 {
     private const string X11 = "libX11.so.6";
+    private static readonly XErrorHandler s_findErrorHandler = HandleFindError;
+    private static readonly nint s_findErrorHandlerAddress = Marshal.GetFunctionPointerForDelegate(s_findErrorHandler);
+    private static nint s_previousErrorHandler;
     private readonly nint display;
     private nuint window;
 
@@ -17,7 +20,44 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override bool Find(int processId, string? title = null) => FindChild(XDefaultRootWindow(display), processId, 0, title);
+    public override bool Find(int processId, string? title = null)
+    {
+        // A preview or floating window can disappear between XQueryTree and the property reads.
+        s_previousErrorHandler = XSetErrorHandler(s_findErrorHandlerAddress);
+        try
+        {
+            return FindChild(XDefaultRootWindow(display), processId, 0, title);
+        }
+        finally
+        {
+            XSetErrorHandler(s_previousErrorHandler);
+        }
+    }
+
+    private static int HandleFindError(nint source, ref XErrorEvent error)
+    {
+        const byte badWindow = 3;
+        return error.ErrorCode == badWindow ? 0 :
+            Marshal.GetDelegateForFunctionPointer<XErrorHandler>(s_previousErrorHandler)(source, ref error);
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int XErrorHandler(nint source, ref XErrorEvent error);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XErrorEvent
+    {
+        public int Type;
+        public nint Display;
+        public nuint ResourceId;
+        public nuint Serial;
+        public byte ErrorCode;
+        public byte RequestCode;
+        public byte MinorCode;
+    }
+
+    [DllImport(X11)]
+    private static extern nint XSetErrorHandler(nint handler);
 
     private bool FindChild(nuint parent, int processId, int depth, string? title)
     {
@@ -31,11 +71,11 @@ internal sealed class LinuxWindowProbe : WindowProbe
             for (var index = 0; index < count; ++index)
             {
                 var child = (nuint)Marshal.ReadIntPtr(children, index * nint.Size);
-                XGetWindowProperty(display, child, XInternAtom(display, "_NET_WM_PID", false), 0, 1,
+                var status = XGetWindowProperty(display, child, XInternAtom(display, "_NET_WM_PID", false), 0, 1,
                     false, 6, out _, out var format, out var items, out _, out var value);
                 try
                 {
-                    if (format == 32 && items == 1 && value != 0 && Marshal.ReadIntPtr(value) == processId &&
+                    if (status == 0 && format == 32 && items == 1 && value != 0 && Marshal.ReadIntPtr(value) == processId &&
                         XGetWindowAttributes(display, child, out var attributes) != 0 && attributes.MapState == 2 &&
                         (title is null || ReadTitle(child) == title))
                     {

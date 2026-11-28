@@ -5,6 +5,7 @@
 #include "Panel.h"
 #include "PropertiesEditor.h"
 #include "TextBlock.h"
+#include <filesystem>
 #include <optional>
 #include "EditorWorkspace.generated.h"
 
@@ -65,6 +66,8 @@ namespace libe
         LIBEFUNCTION()
         void AddActorProperty(int property);
         LIBEFUNCTION()
+        void SetLayoutPath(const EditorText& path);
+        LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
@@ -72,6 +75,7 @@ namespace libe
 
     private:
         ActorInspector m_inspector;
+        std::filesystem::path m_layoutPath;
     };
 
     void ConfigureEditorWorkspace(Engine& engine);
