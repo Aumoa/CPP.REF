@@ -6,6 +6,7 @@ namespace EditorSmokeTest;
 internal sealed class WindowsWindowProbe : WindowProbe
 {
     private nint window;
+    private Point? cursorBeforeStrafe;
 
     public override bool Find(int processId)
     {
@@ -134,6 +135,34 @@ internal sealed class WindowsWindowProbe : WindowProbe
         PostPointer(0x0205, x, y + deltaY, 0);
     }
 
+    public override void SetStrafeRight(int x, int y, bool down)
+    {
+        if (down)
+        {
+            // SetCapture can generate a real mouse move. Start it at the synthetic press position.
+            var press = new Point
+            {
+                X = x,
+                Y = y,
+            };
+            if (!GetCursorPos(out var cursor) || !ClientToScreen(window, ref press) || !SetCursorPos(press.X, press.Y))
+            {
+                throw new InvalidOperationException("Positioning the cursor for editor strafe failed.");
+            }
+            cursorBeforeStrafe = cursor;
+        }
+        if (!PostMessageW(window, down ? 0x0100u : 0x0101u, 'D', down ? 1 : unchecked((int)0xc0000001)))
+        {
+            throw new InvalidOperationException("Posting editor keyboard event failed.");
+        }
+        PostPointer(down ? 0x0204u : 0x0205u, x, y, down ? 2u : 0u);
+        if (!down && cursorBeforeStrafe is { } previous)
+        {
+            cursorBeforeStrafe = null;
+            SetCursorPos(previous.X, previous.Y);
+        }
+    }
+
     public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         PostPointer(0x0201, x, y, 1);
@@ -193,6 +222,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
     private static extern bool ShowWindow(nint window, int command);
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(nint window, ref Point point);
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     private static extern nint GetDC(nint window);
     [DllImport("user32.dll")]

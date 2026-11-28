@@ -375,7 +375,7 @@ namespace libe
                 return m_cursor;
             }
 
-            virtual std::optional<RenderView> UpdateView(const InputState& input, float deltaTime) override
+            virtual std::optional<OverlayView> UpdateView(const InputState& input, float deltaTime) override
             {
                 const auto viewportRegion = m_viewport.Lock();
                 if (!viewportRegion)
@@ -398,7 +398,11 @@ namespace libe
                     {
                         MoveSceneCamera(input.GetKeyboard(), deltaTime);
                     }
-                    return m_sceneCamera.CreateRenderView(m_scenePose, viewport);
+                    return OverlayView
+                    {
+                        .View = m_sceneCamera.CreateRenderView(m_scenePose, viewport),
+                        .ShowsGroundGrid = true,
+                    };
                 }
 
                 const auto camera = FindGameCamera();
@@ -409,7 +413,10 @@ namespace libe
                 {
                     return std::nullopt;
                 }
-                return camera->CreateRenderView(viewport);
+                return OverlayView
+                {
+                    .View = camera->CreateRenderView(viewport),
+                };
             }
 
             virtual std::span<const SlateColorRect> Paint() override

@@ -8,6 +8,12 @@
 
 namespace libe
 {
+    struct OverlayView
+    {
+        RenderView View;
+        bool ShowsGroundGrid = false;
+    };
+
     // Optional application UI composed by Engine over the frame clear.
     class EngineOverlay
     {
@@ -15,7 +21,7 @@ namespace libe
         virtual ~EngineOverlay() = default;
         virtual void Arrange(uint32_t width, uint32_t height) noexcept = 0;
         virtual InputCapture HandleInput(std::span<const PlatformEvent> events) = 0;
-        virtual std::optional<RenderView> UpdateView(const InputState&, float)
+        virtual std::optional<OverlayView> UpdateView(const InputState&, float)
         {
             return std::nullopt;
         }

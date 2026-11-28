@@ -2,6 +2,7 @@
 
 #include "EngineOverlay.h"
 #include "FrameTimer.h"
+#include "GroundGridRenderer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
@@ -34,6 +35,7 @@ namespace libe
         PlatformApplication m_application;
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;
+        GroundGridRenderer m_groundGridRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();

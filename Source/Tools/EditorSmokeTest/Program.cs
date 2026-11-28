@@ -126,11 +126,25 @@ internal static class Program
             var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(initial.Left + 8 + 115, 14);
-            var scene = await CaptureFrame("scene-view", sceneView: true);
-            var brightness = scene.GetViewportBrightness(0.5, 0.35);
-            probe.Look((initial.Left + initial.Right) / 2, scene.Height / 2, -100);
+            var scene = await CaptureFrame("scene-view", frame => frame.TryGetGroundOrigin(out _), sceneView: true);
+            var skyBrightness = scene.GetViewportBrightness(0.5, 0.18);
+            scene.TryGetGroundOrigin(out var originX);
+            var viewX = (initial.Left + initial.Right) / 2;
+            var viewY = scene.Height / 2;
+            probe.SetStrafeRight(viewX, viewY, down: true);
+            try
+            {
+                await Task.Delay(200);
+            }
+            finally
+            {
+                probe.SetStrafeRight(viewX, viewY, down: false);
+            }
+            await CaptureFrame("scene-view-strafed", frame =>
+                frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 20, sceneView: true);
+            probe.Look(viewX, viewY, -100);
             await CaptureFrame("scene-view-look", frame =>
-                Math.Abs(frame.GetViewportBrightness(0.5, 0.35) - brightness) > 45, sceneView: true);
+                Math.Abs(frame.GetViewportBrightness(0.5, 0.18) - skyBrightness) > 45, sceneView: true);
             probe.Click(initial.Left + 12, 14);
             await CaptureFrame("game-view", frame =>
                 frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
@@ -235,7 +249,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} camera workspace, Game/Scene tabs, Scene mouse look, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} camera workspace, Scene-only grid, right-button strafe and look, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -266,6 +280,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract void SetSuspended(bool suspended);
     public abstract void Click(int x, int y);
     public abstract void Look(int x, int y, int deltaY);
+    public abstract void SetStrafeRight(int x, int y, bool down);
     public void DragPointer(int x, int y, int deltaX)
     {
         BeginPointerDrag(x, y, deltaX);

@@ -96,9 +96,15 @@ namespace libe
 
         if (m_overlay)
         {
-            if (const auto view = m_overlay->UpdateView(m_inputState, deltaTime))
+            if (const auto overlayView = m_overlay->UpdateView(m_inputState, deltaTime))
             {
-                m_skyRenderer.Record(target, view->GetViewport(), view->GetViewMatrix(), view->GetProjectionMatrix());
+                const auto& view = overlayView->View;
+                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix());
+                if (overlayView->ShowsGroundGrid)
+                {
+                    m_groundGridRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
+                        view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
+                }
             }
             m_slateRenderer.Record(&target, surface.Width, surface.Height, m_overlay->Paint());
         }
@@ -147,6 +153,7 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_slateRenderer.Shutdown();
+        m_groundGridRenderer.Shutdown();
         m_skyRenderer.Shutdown();
         m_renderContext.Shutdown();
         m_application.CloseWindow();

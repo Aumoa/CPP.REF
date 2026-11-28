@@ -180,6 +180,25 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
+    public override void SetStrafeRight(int x, int y, bool down)
+    {
+        var key = new KeyEvent
+        {
+            Type = down ? 2 : 3,
+            Display = display,
+            Window = window,
+            Root = XDefaultRootWindow(display),
+            KeyCode = XKeysymToKeycode(display, 'd'),
+            SameScreen = 1,
+        };
+        if (key.KeyCode == 0 || XSendKeyEvent(display, window, false, down ? 1 : 2, ref key) == 0)
+        {
+            throw new InvalidOperationException("Sending editor keyboard event failed.");
+        }
+        SendPointer(down ? 4 : 5, down ? 1 << 2 : 1 << 3, x, y, 3, down ? 0u : 1u << 10);
+        XSync(display, false);
+    }
+
     public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         SendPointer(4, 1 << 2, x, y, 1, 0);
@@ -247,6 +266,17 @@ internal sealed class LinuxWindowProbe : WindowProbe
         [FieldOffset(40)] public nuint MessageType;
         [FieldOffset(48)] public int Format;
         [FieldOffset(56)] public nint Data0;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 192)]
+    private struct KeyEvent
+    {
+        [FieldOffset(0)] public int Type;
+        [FieldOffset(24)] public nint Display;
+        [FieldOffset(32)] public nuint Window;
+        [FieldOffset(40)] public nuint Root;
+        [FieldOffset(84)] public uint KeyCode;
+        [FieldOffset(88)] public int SameScreen;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 192)]
@@ -319,7 +349,11 @@ internal sealed class LinuxWindowProbe : WindowProbe
     [DllImport(X11)]
     private static extern int XSendEvent(nint display, nuint window, bool propagate, nint mask, ref ClientMessage message);
     [DllImport(X11, EntryPoint = "XSendEvent")]
+    private static extern int XSendKeyEvent(nint display, nuint window, bool propagate, nint mask, ref KeyEvent message);
+    [DllImport(X11, EntryPoint = "XSendEvent")]
     private static extern int XSendPointerEvent(nint display, nuint window, bool propagate, nint mask, ref PointerEvent message);
+    [DllImport(X11)]
+    private static extern byte XKeysymToKeycode(nint display, nuint keysym);
     [DllImport(X11)]
     private static extern int XSync(nint display, bool discard);
     [DllImport(X11)]

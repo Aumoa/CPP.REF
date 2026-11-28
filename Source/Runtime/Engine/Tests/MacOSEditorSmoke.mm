@@ -1,6 +1,7 @@
 #include "Launch.h"
 
 #import <Cocoa/Cocoa.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -83,6 +84,24 @@ namespace
         SendMouse(window, NSEventTypeLeftMouseUp, x + delta, y);
     }
 
+    void SetStrafeRight(NSWindow* window, double x, double y, bool down)
+    {
+        NSEvent* event = [NSEvent keyEventWithType:(down ? NSEventTypeKeyDown : NSEventTypeKeyUp)
+            location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:window.windowNumber context:nil characters:@"d" charactersIgnoringModifiers:@"d"
+            isARepeat:NO keyCode:2];
+        if (down)
+        {
+            [window.contentView keyDown:event];
+            SendMouse(window, NSEventTypeRightMouseDown, x, y);
+        }
+        else
+        {
+            [window.contentView keyUp:event];
+            SendMouse(window, NSEventTypeRightMouseUp, x, y);
+        }
+    }
+
     bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles)
     {
         NSBitmapImageRep* image = Capture(window, directory, name);
@@ -123,9 +142,11 @@ namespace
         for (uint32_t x = 0; x + 7 < size[0] && count < handles.size(); ++x)
         {
             const auto pixel = (static_cast<size_t>(size[1] - 8) * size[0] + x) * 3;
-            if (rgb[pixel] >= 108 && rgb[pixel] <= 128 &&
-                rgb[pixel + 1] >= 108 && rgb[pixel + 1] <= 128 &&
-                rgb[pixel + 2] >= 108 && rgb[pixel + 2] <= 128)
+            const auto handle = std::span(rgb).subspan(pixel, 8 * 3);
+            if (std::ranges::all_of(handle, [](uint8_t channel)
+            {
+                return channel >= 108 && channel <= 128;
+            }))
             {
                 handles[count++] = x;
                 x += 7;
@@ -253,12 +274,30 @@ int main(int argc, char** argv)
                         const auto extent = [window.contentView convertSizeToBacking:window.contentView.bounds.size];
                         const auto x = (handles[0] + handles[1]) / 2;
                         const auto y = extent.height / 2;
+                        SetStrafeRight(window, x, y, true);
+                        [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:NO block:^(NSTimer*)
+                        {
+                            SetStrafeRight(window, x, y, false);
+                        }];
+                    }
+                    break;
+                case 8:
+                    if (!Validate(window, directory, @"scene-view-strafed.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    {
+                        const auto extent = [window.contentView convertSizeToBacking:window.contentView.bounds.size];
+                        const auto x = (handles[0] + handles[1]) / 2;
+                        const auto y = extent.height / 2;
                         SendMouse(window, NSEventTypeRightMouseDown, x, y);
                         SendMouse(window, NSEventTypeRightMouseDragged, x, y - 100);
                         SendMouse(window, NSEventTypeRightMouseUp, x, y - 100);
                     }
                     break;
-                case 8:
+                case 9:
                     if (!Validate(window, directory, @"scene-view-look.png", handles))
                     {
                         break;
@@ -291,7 +330,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 9)
+        if (result != 0 || stage != 10)
         {
             return 1;
         }

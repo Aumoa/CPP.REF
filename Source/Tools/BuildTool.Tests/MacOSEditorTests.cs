@@ -61,15 +61,16 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(8, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(9, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
         var sceneBrightness = 0;
+        var originX = 0;
         foreach (var name in new[]
         {
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
-            "scene-view", "scene-view-look",
+            "scene-view", "scene-view-strafed", "scene-view-look",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -86,11 +87,18 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
                 $"Editor workspace pixels did not match in {name} ({width}x{height}).");
             if (name == "scene-view")
             {
-                sceneBrightness = frame.GetViewportBrightness(0.5, 0.35);
+                sceneBrightness = frame.GetViewportBrightness(0.5, 0.18);
+                Assert.True(frame.TryGetGroundOrigin(out originX), "Scene View must show the origin and both axes.");
+            }
+            if (name == "scene-view-strafed")
+            {
+                Assert.True(frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 15,
+                    "Scene View strafe did not move the ground reference to the left.");
             }
             if (name == "scene-view-look")
             {
-                Assert.True(Math.Abs(frame.GetViewportBrightness(0.5, 0.35) - sceneBrightness) > 45);
+                Assert.True(Math.Abs(frame.GetViewportBrightness(0.5, 0.18) - sceneBrightness) > 45,
+                    "Scene View look did not change the visible sky.");
             }
             Assert.True(frame.TryGetSplitters(out var splitters));
             handles.Add(name, splitters);

@@ -19,8 +19,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         for (var x = 0; x + 7 < Width; ++x)
         {
             var pixel = (y * Width + x) * 3;
-            if (Pixels[pixel] is < 108 or > 128 ||
-                Pixels[pixel + 1] is < 108 or > 128 || Pixels[pixel + 2] is < 108 or > 128)
+            if (Pixels.AsSpan(pixel, 8 * 3).IndexOfAnyExceptInRange((byte)108, (byte)128) >= 0)
             {
                 continue;
             }
@@ -119,7 +118,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
         if (sceneView || hasGameCamera)
         {
-            return GetViewportBrightness(0.5, 0.18) > 280 && GetViewportBrightness(0.5, 0.82) > 160;
+            return GetViewportBrightness(0.5, 0.18) > 280 && GetViewportBrightness(0.5, 0.82) > 160 &&
+                (sceneView || !TryGetGroundOrigin(out _));
         }
 
         var message = false;
@@ -140,6 +140,44 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
         return message;
+    }
+
+    public bool TryGetGroundOrigin(out int originX)
+    {
+        originX = 0;
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        var markerPixels = 0;
+        var redAxis = false;
+        var blueAxis = false;
+        for (var y = Height / 2; y < Height; ++y)
+        {
+            for (var x = handles.Left + 8; x < handles.Right; ++x)
+            {
+                var offset = (y * Width + x) * 3;
+                var red = Pixels[offset];
+                var green = Pixels[offset + 1];
+                var blue = Pixels[offset + 2];
+                redAxis |= red > 200 && green < 135 && blue < 130;
+                blueAxis |= blue > 200 && blue - green > 45 && red < 125;
+                if (red > 225 && green > 180 && blue < 128)
+                {
+                    originX += x;
+                    ++markerPixels;
+                }
+            }
+        }
+
+        if (markerPixels < 4 || !redAxis || !blueAxis)
+        {
+            return false;
+        }
+
+        originX /= markerPixels;
+        return true;
     }
 
     public int GetViewportBrightness(double x, double y)

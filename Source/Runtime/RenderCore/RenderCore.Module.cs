@@ -15,10 +15,13 @@ public sealed class RenderCore : ModuleRules
         Shaders = context.Platform == "MacOS" ?
         [
             new("../../../Assets/Shaders/Sky.metal", "", "metal-library", "SkyLibrary"),
+            new("../../../Assets/Shaders/GroundGrid.metal", "", "metal-library", "GroundGridLibrary"),
         ] :
         [
             new("../../../Assets/Shaders/Sky.hlsl", "VertexMain", "vs_6_0", "SkyVertex"),
             new("../../../Assets/Shaders/Sky.hlsl", "PixelMain", "ps_6_0", "SkyPixel"),
+            new("../../../Assets/Shaders/GroundGrid.hlsl", "VertexMain", "vs_6_0", "GroundGridVertex"),
+            new("../../../Assets/Shaders/GroundGrid.hlsl", "PixelMain", "ps_6_0", "GroundGridPixel"),
         ],
         PrivateDependencies = context.Platform switch
         {
