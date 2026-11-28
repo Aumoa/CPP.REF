@@ -13,7 +13,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
     [DesktopFact]
     [Trait("Category", "Graphics")]
-    public async Task OutlinerDeleteRemovesBoxFromSceneAndRenderedFrame()
+    public async Task EditorWorkspaceHandlesInputAndRendersViews()
     {
         // Generated binding response-file paths are deeper than those of the small build fixtures.
         using var fixture = new GenerationFixture(shortPath: true);
@@ -65,33 +65,93 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.DoesNotContain("SYNC-HAZARD", result, StringComparison.Ordinal);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
 
-        var before = await ReadCapture(runDirectory, "before", timeout.Token);
-        Assert.True(before.HasCameraWorkspace(hasCameraActor: true, sceneView: false), "The Game View camera did not draw.");
-        Assert.True(before.HasOutlinerActorAt(1), "The Box was missing from the Outliner.");
-        Assert.True(before.HasStaticMeshBox(), "The Box was missing from the Game View.");
+        await VerifyWorkspace(runDirectory, timeout.Token);
+    }
 
-        var menu = await ReadCapture(runDirectory, "menu", timeout.Token);
-        Assert.True(menu.HasOutlinerMenuAt(24, 70), "Right-clicking the Box did not open the Outliner menu.");
+    private static async Task VerifyWorkspace(string directory, CancellationToken cancellationToken)
+    {
+        Task<EditorSmokeTest.WindowCapture> Read(string name) =>
+            ReadCapture(directory, name, Width, Height, cancellationToken);
 
-        var after = await ReadCapture(runDirectory, "after", timeout.Token);
-        Assert.True(after.HasCameraWorkspace(hasCameraActor: true, sceneView: false),
-            "Deleting the Box interfered with the Game View camera.");
+        var before = await Read("before");
+        Assert.True(before.HasDefaultPaneWidths(), "The default pane widths changed.");
+        Assert.True(before.HasCameraWorkspace(hasCameraActor: true), "The Game View camera did not draw.");
+        Assert.True(before.HasOutlinerActorAt(1) && before.HasStaticMeshBox(), "The Box was missing from the workspace.");
+
+        var scene = await Read("scene-view");
+        Assert.True(scene.HasCameraWorkspace(hasCameraActor: true, sceneView: true), "Scene View did not draw.");
+        Assert.True(scene.HasStaticMeshBox(), "The Box was missing from Scene View.");
+        Assert.True(scene.TryGetGroundOrigin(out var originX), "Scene View is missing the grid origin or axes.");
+        var strafed = await Read("scene-view-strafed");
+        Assert.True(strafed.TryGetGroundOrigin(out var movedX) && movedX < originX - 20,
+            "Strafing the Scene View camera did not move the ground origin to the left.");
+        var look = await Read("scene-view-look");
+        Assert.True(look.HasCameraWorkspace(hasCameraActor: true, sceneView: true), "Scene View did not draw after mouse look.");
+        Assert.True(Enumerable.Range(1, 5).Count(column =>
+        {
+            var x = column / 6.0;
+            return Math.Abs(look.GetViewportBrightness(x, 0.18) - strafed.GetViewportBrightness(x, 0.18)) > 22;
+        }) >= 2, "Mouse look did not change the Scene View sky.");
+        var game = await Read("game-view");
+        Assert.True(game.HasCameraWorkspace(hasCameraActor: true), "Game View did not draw after switching back.");
+        Assert.Equal(before.GetViewportBrightness(0.5, 0.35), game.GetViewportBrightness(0.5, 0.35));
+        Assert.True(game.HasStaticMeshBox(), "The Scene View controls affected the Game View camera.");
+
+        var renamed = await Read("actor-renamed");
+        Assert.True(renamed.HasActorInspector(isActive: true) && renamed.GetActorNameWidth() > before.GetActorNameWidth() + 15,
+            "The renamed camera was not shown in the Outliner and Properties.");
+        var inactive = await Read("actor-inactive");
+        Assert.True(inactive.HasActorInspector(isActive: false) && inactive.GetActorNameWidth() == renamed.GetActorNameWidth(),
+            "The camera edit was not cancelled or its disabled state was not shown.");
+        Assert.True(inactive.HasCameraWorkspace(hasCameraActor: true, hasActiveCamera: false),
+            "Disabling the camera did not show the no-camera view.");
+        Assert.True((await Read("actor-active")).HasCameraWorkspace(hasCameraActor: true), "Re-enabling the camera did not restore Game View.");
+        Assert.False((await Read("box-inactive")).HasStaticMeshBox(), "The disabled Box was still visible.");
+        Assert.True((await Read("box-active")).HasStaticMeshBox(), "Re-enabling the Box did not restore its mesh.");
+
+        Assert.True((await Read("menu")).HasOutlinerMenuAt(24, 70), "Right-clicking the Box did not open the Outliner menu.");
+        var after = await Read("after");
+        Assert.True(after.HasCameraWorkspace(hasCameraActor: true), "Deleting the Box interfered with the Game View camera.");
         Assert.False(after.HasOutlinerActorAt(1), "The deleted Box was still in the Outliner.");
         Assert.False(after.HasStaticMeshBox(), "The deleted Box was still rendered in the Game View.");
+
+        for (var item = 0; item < 3; ++item)
+        {
+            var added = await Read($"primitive-{item}-added");
+            Assert.True(added.HasOutlinerActorAt(1) && added.HasActorInspector(isActive: true), $"Primitive {item} was not shown and selected.");
+            Assert.False((await Read($"primitive-{item}-deleted")).HasOutlinerActorAt(1), $"Primitive {item} was still in the Outliner.");
+        }
+
+        var cameraAdded = await Read("camera-added");
+        Assert.True(cameraAdded.HasOutlinerActorAt(1) && cameraAdded.HasActorInspector(isActive: true), "The new camera was not shown and selected.");
+        var fallback = await Read("camera-fallback");
+        Assert.True(fallback.HasOutlinerActorAt(0) && !fallback.HasOutlinerActorAt(1), "The old camera was still in the Outliner.");
+        Assert.True(fallback.HasCameraWorkspace(hasCameraActor: true), "Game View did not render from the replacement camera.");
+        Assert.True((await Read("no-camera")).HasCameraWorkspace(hasCameraActor: false), "The empty scene did not show the no-camera view.");
+
+        Assert.True(before.TryGetSplitters(out var initial));
+        Assert.True((await Read("left-splitter")).TryGetSplitters(out var left));
+        Assert.InRange(left.Left - initial.Left, 63, 65);
+        Assert.True((await Read("right-splitter")).TryGetSplitters(out var right));
+        Assert.Equal(left.Left, right.Left);
+        Assert.InRange(left.Right - right.Right, 51, 53);
+        var small = await ReadCapture(directory, "small", 640, 480, cancellationToken);
+        Assert.True(small.TryGetSplitters(out var compact));
+        Assert.True(small.Width - compact.Right - 8 >= 216, "The Properties pane shrank below its minimum width.");
     }
 
     private static async Task<EditorSmokeTest.WindowCapture> ReadCapture(string directory, string name,
-        CancellationToken cancellationToken)
+        int width, int height, CancellationToken cancellationToken)
     {
         var rgba = await File.ReadAllBytesAsync(Path.Combine(directory, name + ".rgba"), cancellationToken);
-        Assert.Equal(Width * Height * 4, rgba.Length);
-        var rgb = new byte[Width * Height * 3];
-        for (var pixel = 0; pixel < Width * Height; ++pixel)
+        Assert.Equal(width * height * 4, rgba.Length);
+        var rgb = new byte[width * height * 3];
+        for (var pixel = 0; pixel < width * height; ++pixel)
         {
             rgba.AsSpan(pixel * 4, 3).CopyTo(rgb.AsSpan(pixel * 3, 3));
         }
 
-        return new EditorSmokeTest.WindowCapture(Width, Height, rgb);
+        return new EditorSmokeTest.WindowCapture(width, height, rgb);
     }
 
     private sealed class DesktopFactAttribute : FactAttribute

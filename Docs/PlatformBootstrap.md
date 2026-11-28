@@ -81,44 +81,31 @@ as metallib bytes; running from another working directory requires no shader fil
 macOS generation emits a build plan without replacing the Windows editing solution.
 BuildEditor.ps1 and the external EditorSmokeTest executable remain Windows/WSL tools.
 
-For repeatable Debug/Release window validation on a logged-in macOS graphical session:
+For editor rendering and workspace input, run the windowless regression on macOS
+as on Windows and Linux. For Cocoa event delivery and Metal presentation changes,
+run the focused native-window tests from a graphical session:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSEditorTests --verbosity normal
+LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter 'FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents|FullyQualifiedName~MetalSwapchainClearsResizesAndRestores'
 ```
 
-The C# tests build an isolated fixture from production LaunchApplication, Engine,
-renderer/backend sources, and EditorEngine's window configuration. Only the fixture's
-main is replaced by a native UI-thread driver; production modules have no test hooks.
-The driver captures actual window pixels, converts the embedded screenshot profile to
-sRGB for comparisons, and exports unscaled client RGB bytes to the same C# WindowCapture
-validator used on Windows/Linux. It opens a game and checks the default camera in the Outliner, Game and Scene View sky, mouse look, splitter drags,
-resize, minimize/restore, native close and exit 0.
-It runs with Metal API Validation and checks stdout/stderr. A second unchanged build must perform no native work.
-Screen-capture authorization is required; capture failures fail the opted-in test.
-Captures are saved beneath
-`Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MacOSEditorCaptures/<Configuration>/`.
-This probe does not measure idle CPU on macOS.
-
-Follow-up validation on 2026-11-21 covered the former black-clear/triangle/FPS scene
-on macOS arm64 with Metal API Validation: Debug/Release actual window pixels,
-resize, minimize/restore and clean close passed. NativeTextBlockLayout also passed
-in Debug/Release, and the FontFace regression test passed (five focused cases total).
-The initial Debug probe exposed a test readiness race: its first screenshot could
-precede the first half-second FPS sample and contain FPS: --. The former probe
-polled for a numeric suffix before advancing, with a 15-second overall readiness
-limit, while the shared C# validator still checks the complete scene. No production
-entry point, renderer, timer or FPS behavior was changed to accommodate the test.
-
-On 2026-11-21, liberty-MacBookPro passed both editor configurations and actual window
-pixel checks. The regular EditorEngine target was also built in Debug/Release and its
-unmodified Debug executable was launched and captured separately. Windows D3D12 and
-WSL Linux Vulkan Debug GUI regression probes passed, including camera movement and idle
-wait. App-bundle packaging, signing, Intel Macs and iOS remain unverified/unimplemented.
+The Cocoa probe checks native key and text delivery, resize and close. The Metal
+probe checks swapchain submission, resize and minimize/restore. See
+[Metal presentation](Graphics.md#metal-presentation) for opt-in compositor pixel diagnostics.
 
 ## Validation
 
-`EditorSmokeTest` is a small authored C# tool included in the solution. It starts the editor from a different working directory, locates a visible window by process ID, verifies actual swapchain pixel colors, resizes it three times, suspends/restores the window (Win32 minimize/restore or X11 unmap/remap), captures PNGs, checks that the suspended editor waits without occupying a CPU core, sends the native close protocol, and requires exit code 0. It kills only its own child if a check times out. Linux uses the x64 Xlib ABI; the tool is not a general GUI automation framework.
+Run `OffscreenEditorTests` for routine workspace regressions on Windows, Linux
+or macOS. The test drives both splitter handles, camera controls, Scene View and
+Game View, actor editing and Outliner actions through the production editor.
+See [windowless editor regression](Graphics.md#windowless-editor-regression).
+
+Use `EditorSmokeTest` explicitly when validating native window integration on
+Windows or WSL. The tool locates the visible editor by process ID, posts a
+native mouse click, checks one resize and subsequent presentation, suspends and
+restores the window, checks suspended CPU wait, then requests native close and
+requires exit code 0. If a game manifest is supplied, the tool also tests native
+text and Enter key delivery. It saves a PNG when a pixel probe times out.
 
 The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/<Configuration>/`, so an older WSL .NET installation does not prevent GUI validation. It does not install a system-wide runtime. A visible Windows desktop or working DISPLAY/WSLg session is required; a headless invocation must not be reported as a passing GUI test.
 

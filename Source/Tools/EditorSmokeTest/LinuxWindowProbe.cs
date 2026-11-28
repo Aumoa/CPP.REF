@@ -165,26 +165,10 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override void Click(int x, int y, bool rightButton = false)
+    public override void Click(int x, int y)
     {
-        var button = rightButton ? 3u : 1u;
-        SendPointer(4, 1 << 2, x, y, button, 0);
-        SendPointer(5, 1 << 3, x, y, button, 1u << (7 + (int)button));
-        XSync(display, false);
-    }
-
-    public override void Look(int x, int y, int deltaY)
-    {
-        SendPointer(4, 1 << 2, x, y, 3, 0);
-        SendPointer(6, 1 << 6, x, y + deltaY, 0, 1 << 10);
-        SendPointer(5, 1 << 3, x, y + deltaY, 3, 1 << 10);
-        XSync(display, false);
-    }
-
-    public override void SetStrafeRight(int x, int y, bool down)
-    {
-        SendKey('d', down);
-        SendPointer(down ? 4 : 5, down ? 1 << 2 : 1 << 3, x, y, 3, down ? 0u : 1u << 10);
+        SendPointer(4, 1 << 2, x, y, 1, 0);
+        SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
         XSync(display, false);
     }
 
@@ -198,9 +182,9 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
-    public override void FinishTextEdit(bool cancel)
+    public override void CommitTextEdit()
     {
-        var keysym = cancel ? 0xff1bu : 0xff0du;
+        const nuint keysym = 0xff0d;
         SendKey(keysym, down: true);
         SendKey(keysym, down: false);
         XSync(display, false);
@@ -221,19 +205,6 @@ internal sealed class LinuxWindowProbe : WindowProbe
         {
             throw new InvalidOperationException("Sending editor keyboard event failed.");
         }
-    }
-
-    public override void BeginPointerDrag(int x, int y, int deltaX)
-    {
-        SendPointer(4, 1 << 2, x, y, 1, 0);
-        SendPointer(6, 1 << 6, x + deltaX, y, 0, 1 << 8);
-        XSync(display, false);
-    }
-
-    public override void EndPointerDrag(int x, int y)
-    {
-        SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
-        XSync(display, false);
     }
 
     private void SendPointer(int type, int mask, int x, int y, uint button, uint state)

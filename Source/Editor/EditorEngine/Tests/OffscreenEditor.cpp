@@ -1,11 +1,16 @@
+#include "CameraComponent.h"
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
+#include "StaticMeshComponent.h"
 #include <array>
 #include <exception>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
@@ -17,6 +22,12 @@ namespace
     constexpr uint32_t kWidth = 1281;
     constexpr uint32_t kHeight = 720;
     constexpr float kDeltaTime = 1.0f / 60.0f;
+    constexpr int32_t kHandleWidth = 8;
+    constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
+    constexpr int32_t kViewLeft = kLeftHandle + kHandleWidth;
+    constexpr int32_t kRightHandle = kViewLeft + static_cast<int32_t>((kWidth - kViewLeft - kHandleWidth) * 0.65f);
+    constexpr int32_t kViewX = (kViewLeft + kRightHandle) / 2;
+    constexpr int32_t kMiddleY = kHeight / 2;
 
     void Require(bool condition, const char* message)
     {
@@ -26,35 +37,207 @@ namespace
         }
     }
 
-    void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>())
+    void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
+        uint32_t width = kWidth, uint32_t height = kHeight, float deltaTime = kDeltaTime)
     {
-        const auto pixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, events);
-        Require(pixels.size() == kWidth * kHeight * 4, "Offscreen readback returned an unexpected pixel count.");
+        const auto pixels = engine.TickOffscreen(width, height, deltaTime, events);
+        Require(pixels.size() == width * height * 4, "Offscreen readback returned an unexpected pixel count.");
 
-        std::ofstream file(fileName, std::ios::binary);
+        std::ofstream file(std::string(fileName) + ".rgba", std::ios::binary);
         file.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+        file.close();
         Require(file.good(), "Cannot write offscreen capture.");
+    }
+
+    MouseButtonEvent Button(MouseButton button, bool down, int32_t x, int32_t y)
+    {
+        return MouseButtonEvent
+        {
+            .Button = button,
+            .IsDown = down,
+            .X = x,
+            .Y = y,
+        };
     }
 
     std::array<PlatformEvent, 2> Click(MouseButton button, int32_t x, int32_t y)
     {
         return
         {
-            MouseButtonEvent
+            Button(button, true, x, y),
+            Button(button, false, x, y),
+        };
+    }
+
+    std::array<PlatformEvent, 3> Drag(MouseButton button, int32_t x, int32_t y, int32_t deltaX, int32_t deltaY)
+    {
+        return
+        {
+            Button(button, true, x, y),
+            MouseMoveEvent
             {
-                .Button = button,
-                .IsDown = true,
-                .X = x,
-                .Y = y,
+                .X = x + deltaX,
+                .Y = y + deltaY,
             },
-            MouseButtonEvent
+            Button(button, false, x + deltaX, y + deltaY),
+        };
+    }
+
+    void AppendClick(std::vector<PlatformEvent>& events, MouseButton button, int32_t x, int32_t y)
+    {
+        const auto click = Click(button, x, y);
+        events.insert(events.end(), click.begin(), click.end());
+    }
+
+    std::vector<PlatformEvent> EditName(std::u32string_view text, Key finish)
+    {
+        std::vector<PlatformEvent> events;
+        AppendClick(events, MouseButton::Left, kWidth - 80, 48);
+        for (const auto character : text)
+        {
+            events.emplace_back(TextInputEvent
             {
-                .Button = button,
-                .IsDown = false,
-                .X = x,
-                .Y = y,
+                .CodePoint = character,
+            });
+        }
+        events.emplace_back(KeyEvent
+        {
+            .KeyCode = finish,
+            .IsDown = true,
+        });
+        events.emplace_back(KeyEvent
+        {
+            .KeyCode = finish,
+            .IsDown = false,
+        });
+        return events;
+    }
+
+    void VerifyViews(Engine& engine)
+    {
+        Capture(engine, "before");
+        Capture(engine, "scene-view", Click(MouseButton::Left, kViewLeft + 115, 14));
+        const std::array<PlatformEvent, 2> strafe
+        {
+            Button(MouseButton::Right, true, kViewX, kMiddleY),
+            KeyEvent
+            {
+                .KeyCode = Key::D,
+                .IsDown = true,
             },
         };
+        Capture(engine, "scene-view-strafed", strafe, kWidth, kHeight, 0.2f);
+
+        const std::array<PlatformEvent, 4> look
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::D,
+                .IsDown = false,
+            },
+            Button(MouseButton::Right, false, kViewX, kMiddleY),
+            Button(MouseButton::Right, true, kViewX, kMiddleY),
+            MouseMoveEvent
+            {
+                .X = kViewX,
+                .Y = kMiddleY - 100,
+            },
+        };
+        Capture(engine, "scene-view-look", look);
+        std::vector<PlatformEvent> gameView;
+        gameView.emplace_back(Button(MouseButton::Right, false, kViewX, kMiddleY - 100));
+        AppendClick(gameView, MouseButton::Left, kViewLeft + 4, 14);
+        Capture(engine, "game-view", gameView);
+    }
+
+    void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
+    {
+        auto rename = EditName(U"inspection camera", Key::Enter);
+        const auto select = Click(MouseButton::Left, 36, 46);
+        rename.insert(rename.begin(), select.begin(), select.end());
+        Capture(engine, "actor-renamed", rename);
+        const auto name = camera.GetName();
+        Require(name != String(u"Main Camera"), "The actor rename was not committed.");
+
+        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
+        const auto checkboxX = kRightHandle + kHandleWidth + 20;
+        AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
+        Capture(engine, "actor-inactive", cancelAndDeactivate);
+        Require(camera.GetName() == name && !camera.IsActive(), "Cancel or camera deactivation failed.");
+        Capture(engine, "actor-active", Click(MouseButton::Left, checkboxX, 53));
+        Require(camera.IsActive(), "The camera was not reactivated.");
+
+        std::vector<PlatformEvent> deactivateBox;
+        AppendClick(deactivateBox, MouseButton::Left, 36, 70);
+        AppendClick(deactivateBox, MouseButton::Left, checkboxX, 53);
+        Capture(engine, "box-inactive", deactivateBox);
+        Require(!box.IsActive(), "The Box was not deactivated.");
+        Capture(engine, "box-active", Click(MouseButton::Left, checkboxX, 53));
+        Require(box.IsActive(), "The Box was not reactivated.");
+    }
+
+    std::vector<PlatformEvent> MenuAction(int32_t openY, int32_t actionY)
+    {
+        std::vector<PlatformEvent> events;
+        AppendClick(events, MouseButton::Right, 24, openY);
+        AppendClick(events, MouseButton::Left, 44, actionY);
+        return events;
+    }
+
+    void VerifyOutliner(Engine& engine, const SharedPtr<Scene>& scene,
+        const SharedPtr<Actor>& camera, const SharedPtr<Actor>& box)
+    {
+        Capture(engine, "menu", Click(MouseButton::Right, 24, 70));
+        Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
+        Capture(engine, "after", Click(MouseButton::Left, 44, 172));
+        Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
+            "Delete Actor did not invalidate the Box and preserve the Main Camera.");
+
+        constexpr std::array<std::u16string_view, 3> kPrimitives
+        {
+            u"Box", u"Sphere", u"Plane",
+        };
+        for (int32_t item = 0; item < static_cast<int32_t>(kPrimitives.size()); ++item)
+        {
+            const auto added = "primitive-" + std::to_string(item) + "-added";
+            Capture(engine, added.c_str(), MenuAction(120, 134 + item * 22));
+            SharedPtr<Actor> primitive;
+            scene->ForEachActor([&](Actor& actor)
+            {
+                if (actor.GetName() == String(kPrimitives[item]) && actor.GetComponent<StaticMeshComponent>())
+                {
+                    primitive = actor.AsRef().AsPtr();
+                }
+            });
+            Require(primitive && scene->GetActorCount() == 2, "The menu did not create the requested primitive.");
+            const auto deleted = "primitive-" + std::to_string(item) + "-deleted";
+            Capture(engine, deleted.c_str(), MenuAction(70, 172));
+            Require(!primitive && scene->GetActorCount() == 1, "The menu did not delete the new primitive.");
+        }
+
+        Capture(engine, "camera-added", MenuAction(120, 200));
+        SharedPtr<Actor> replacement;
+        scene->ForEachActor([&](Actor& actor)
+        {
+            if (&actor != camera.Get() && actor.GetComponent<CameraComponent>())
+            {
+                replacement = actor.AsRef().AsPtr();
+            }
+        });
+        Require(replacement && scene->GetActorCount() == 2, "The menu did not create a camera.");
+        Capture(engine, "camera-fallback", MenuAction(46, 148));
+        Require(!camera && scene->ContainsActor(replacement) && scene->GetActorCount() == 1, "Camera replacement failed.");
+        Capture(engine, "no-camera", MenuAction(46, 148));
+        Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
+    }
+
+    void VerifySplitters(Engine& engine)
+    {
+        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + 4, kMiddleY, 64, 0));
+        // The nested splitter keeps its ratio as its parent shrinks.
+        constexpr auto movedRight = kRightHandle + 22;
+        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + 4, kMiddleY, -52, 0));
+        Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 
     struct Probe
@@ -87,12 +270,10 @@ namespace
                 }
             });
             Require(box && camera && scene->GetActorCount() == 2, "The editor did not create its default scene.");
-            Capture(engine, "before.rgba");
-            Capture(engine, "menu.rgba", Click(MouseButton::Right, 24, 70));
-            Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
-            Capture(engine, "after.rgba", Click(MouseButton::Left, 44, 172));
-            Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
-                "Delete Actor did not invalidate the Box and preserve the Main Camera.");
+            VerifyViews(engine);
+            VerifyInspector(engine, *camera, *box);
+            VerifyOutliner(engine, scene, camera, box);
+            VerifySplitters(engine);
 
             return 0;
         }

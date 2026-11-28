@@ -53,6 +53,18 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             Math.Abs(Width - handles.Right - handleWidth - propertiesWidth) <= 1;
     }
 
+    public bool IsViewTabSelected(bool sceneView)
+    {
+        const int accentY = 29;
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        var x = handles.Left + 8 + (sceneView ? 119 : 4);
+        return x < handles.Right && Pixels[(accentY * Width + x) * 3 + 2] > 170;
+    }
+
     public bool HasCameraWorkspace(bool hasCameraActor, bool sceneView = false, bool hasActiveCamera = true)
     {
         const int viewportTop = 30;

@@ -54,10 +54,15 @@ fixed timestep and synthetic PlatformEvent clicks. D3D12, Vulkan and Metal wait
 for GPU work and return tightly packed, top-down sRGB RGBA8 pixels. Vulkan copies
 an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
 converts channel order during readback. The test needs a usable graphics device
-or software driver, with no desktop session or screen-capture permissions. The probe checks
-the initial Box, the Outliner context menu and the frame after deletion. It also
-checks that the Box is invalidated in the scene and the Main Camera remains live.
-Window event translation and presentation have their own window smoke tests.
+or software driver, with no desktop session or screen-capture permissions.
+
+The shared probe checks the default dock layout, both splitter drags and the
+Properties minimum width at a smaller extent. It draws the Scene View grid,
+simulates right-button camera movement and mouse look, and checks that Game View
+still uses its own camera. It also checks actor rename, cancel and activation,
+Box rendering and deletion, primitive creation/deletion, camera replacement
+and the no-camera screen. A single Debug fixture build covers the whole sequence.
+
 
 ### Metal presentation
 
@@ -157,10 +162,8 @@ Debug/Release triangle and clear-frame pixel tests all passed (four tests), incl
 initial display, resize and minimize/restore with Metal API Validation enabled. These are
 actual captured window pixels, not an offscreen substitute. Local evidence copies are
 under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
-PNGs); `validation.log` records the run. The macOS editor is now integrated separately:
-MacOSEditorTests validates production LaunchApplication, Engine, editor window configuration,
-the scene camera/triangle and Slate color/image rendering in both configurations. See
-[macOS editor commands and validation scope](PlatformBootstrap.md#build-and-run-on-macos).
+PNGs); `validation.log` records the run. Current editor workspace coverage uses the
+[windowless editor regression](#windowless-editor-regression).
 
 Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
 before reading channel values. This matters for Display P3 screenshots: converting a
@@ -294,11 +297,19 @@ Metal sets displaySyncEnabled=NO, using the existing presentDrawable call withou
 
 GPU resource synchronization is retained. Vulkan waits for its single command buffer's prior submission fence before reuse, uses image-acquire/present semaphores, and waits for device idle during recreation, pipeline replacement or resource teardown. Metal waitUntilCompleted preserves the synchronous texture-update and resource-lifetime contract, and reports command-buffer errors. Drawable acquisition can also block when the available pool is exhausted. These are resource/queue back-pressure, not fixed-duration CPU sleeps or a VSync policy. Removing them safely requires a separate frames-in-flight/resource-lifetime design; simply deleting them could race texture writes or reuse in-flight resources.
 
-Validation used no performance measurements: Windows Debug regression and WSL Linux Debug visible-window checks passed for black clear, triangle, numeric FPS, resize, suspend/restore, camera movement and close. Linux also passed with Khronos validation plus synchronization validation enabled. On macOS arm64, Debug/Release MacOSEditorTests and MetalSwapchainClearsResizesAndRestores passed (four cases) with Metal API Validation. Existing supported-mode fallback paths are selected by queried capabilities; FIFO-only and MAILBOX-only surfaces were not forced for testing. Generated editing projects were refreshed by the normal editor scripts. WSL establishes the software Vulkan path, not every Linux driver/compositor, and display configuration can still constrain presentation.
+Validation used no performance measurements: Windows Debug regression and WSL Linux Debug visible-window checks passed for black clear, triangle, numeric FPS, resize, suspend/restore, camera movement and close. Linux also passed with Khronos validation plus synchronization validation enabled. On macOS arm64, the former Debug/Release editor window suite and MetalSwapchainClearsResizesAndRestores passed (four cases) with Metal API Validation. Existing supported-mode fallback paths are selected by queried capabilities; FIFO-only and MAILBOX-only surfaces were not forced for testing. Generated editing projects were refreshed by the normal editor scripts. WSL establishes the software Vulkan path, not every Linux driver/compositor, and display configuration can still constrain presentation.
 
 ## Validation and current limits
 
-Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks the dock tabs, both splitter drags, Game View camera or no-camera output, and Scene View with a ground reference, right-button strafe, and mouse look. It validates three resizes, suspend/restore, suspended CPU wait and native close. Captures go to `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. The optional second argument overrides the capture directory. The optional third argument passes a game manifest and verifies the project opened. A visible desktop or WSLg session is required. Earlier rendering probes are documented below as historical results.
+`Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest` opts into native window
+integration checks. The smoke observes one Win32/X11 mouse click via the presented
+tab accent, then verifies resize, suspend/restore, suspended CPU wait and native
+close. With a game manifest it also verifies native text editing and the project
+window title. Windows captures the composited desktop and Linux reads the mapped
+X11 drawable. On pixel timeout it saves a failure PNG under
+`Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. The tool's optional
+second argument overrides this directory and its optional third argument supplies
+the game manifest. A visible desktop or WSLg session is required.
 
 C# ShaderBuildTests verify no-op builds, HLSL include content changes even with preserved timestamps, deleted generated headers, invalid output names and compiler failure/recovery. C# RhiTests verify platform graphs and compile/run a native host lifecycle probe, including rejection of swapchains on headless/uninitialized devices. The host graphics test has Category=Graphics and requires a compatible device/software driver. Use dotnet test with --filter Category=Graphics to run it alone, or --filter Category!=Graphics when explicitly validating only non-graphics tests. A skipped category is not a graphics pass.
 

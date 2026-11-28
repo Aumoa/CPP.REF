@@ -6,7 +6,6 @@ namespace EditorSmokeTest;
 internal sealed class WindowsWindowProbe : WindowProbe
 {
     private nint window;
-    private Point? cursorBeforeStrafe;
 
     public override bool Find(int processId)
     {
@@ -122,45 +121,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void Click(int x, int y, bool rightButton = false)
+    public override void Click(int x, int y)
     {
-        PostPointer(rightButton ? 0x0204u : 0x0201u, x, y, rightButton ? 2u : 1u);
-        PostPointer(rightButton ? 0x0205u : 0x0202u, x, y, 0);
-    }
-
-    public override void Look(int x, int y, int deltaY)
-    {
-        PostPointer(0x0204, x, y, 2);
-        PostPointer(0x0200, x, y + deltaY, 2);
-        PostPointer(0x0205, x, y + deltaY, 0);
-    }
-
-    public override void SetStrafeRight(int x, int y, bool down)
-    {
-        if (down)
-        {
-            // SetCapture can generate a real mouse move. Start it at the synthetic press position.
-            var press = new Point
-            {
-                X = x,
-                Y = y,
-            };
-            if (!GetCursorPos(out var cursor) || !ClientToScreen(window, ref press) || !SetCursorPos(press.X, press.Y))
-            {
-                throw new InvalidOperationException("Positioning the cursor for editor strafe failed.");
-            }
-            cursorBeforeStrafe = cursor;
-        }
-        if (!PostMessageW(window, down ? 0x0100u : 0x0101u, 'D', down ? 1 : unchecked((int)0xc0000001)))
-        {
-            throw new InvalidOperationException("Posting editor keyboard event failed.");
-        }
-        PostPointer(down ? 0x0204u : 0x0205u, x, y, down ? 2u : 0u);
-        if (!down && cursorBeforeStrafe is { } previous)
-        {
-            cursorBeforeStrafe = null;
-            SetCursorPos(previous.X, previous.Y);
-        }
+        PostPointer(0x0201, x, y, 1);
+        PostPointer(0x0202, x, y, 0);
     }
 
     public override void TypeText(string text)
@@ -174,24 +138,13 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void FinishTextEdit(bool cancel)
+    public override void CommitTextEdit()
     {
-        if (!PostMessageW(window, 0x0100, cancel ? 0x1bu : 0x0du, 1) ||
-            !PostMessageW(window, 0x0101, cancel ? 0x1bu : 0x0du, unchecked((int)0xc0000001)))
+        if (!PostMessageW(window, 0x0100, 0x0d, 1) ||
+            !PostMessageW(window, 0x0101, 0x0d, unchecked((int)0xc0000001)))
         {
             throw new InvalidOperationException("Posting editor edit completion failed.");
         }
-    }
-
-    public override void BeginPointerDrag(int x, int y, int deltaX)
-    {
-        PostPointer(0x0201, x, y, 1);
-        PostPointer(0x0200, x + deltaX, y, 1);
-    }
-
-    public override void EndPointerDrag(int x, int y)
-    {
-        PostPointer(0x0202, x, y, 0);
     }
 
     private void PostPointer(uint message, int x, int y, nuint buttons)
@@ -242,10 +195,6 @@ internal sealed class WindowsWindowProbe : WindowProbe
     private static extern bool ShowWindow(nint window, int command);
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(nint window, ref Point point);
-    [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out Point point);
-    [DllImport("user32.dll")]
-    private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     private static extern nint GetDC(nint window);
     [DllImport("user32.dll")]
