@@ -101,8 +101,16 @@ internal static class Program
                 captures = Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             }
 
+            void WorkspaceClick(int x, int y) => probe.Click(x, y + WindowCapture.ToolbarHeight);
+            void WorkspaceCloseTab(int x, int y) => probe.CloseTab(x, y + WindowCapture.ToolbarHeight);
+            void WorkspaceBeginPointerDrag(int x, int y, int dx, int dy = 0) =>
+                probe.BeginPointerDrag(x, y + WindowCapture.ToolbarHeight, dx, dy);
+            void WorkspaceMovePointerDrag(int x, int y) => probe.MovePointerDrag(x, y + WindowCapture.ToolbarHeight);
+            void WorkspaceEndPointerDrag(int x, int y) => probe.EndPointerDrag(x, y + WindowCapture.ToolbarHeight);
+            void WorkspaceDragPointer(int x, int y, int dx) => probe.DragPointer(x, y + WindowCapture.ToolbarHeight, dx);
+
             async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
-                bool sceneView = false, bool hasActiveCamera = true, bool requireDefaultWorkspace = true)
+                bool sceneView = false, bool hasActiveCamera = true, bool requireDefaultWorkspace = true, bool? isPlaying = null)
             {
                 timeout.Restart();
                 while (true)
@@ -113,11 +121,13 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if ((!requireDefaultWorkspace || capture.HasCameraWorkspace(project is not null, sceneView, hasActiveCamera)) &&
-                        (check is null || check(capture)))
+                    var workspace = capture.CropToolbar();
+                    if (capture.HasPlayToolbar(isPlaying) &&
+                        (!requireDefaultWorkspace || workspace.HasCameraWorkspace(project is not null, sceneView, hasActiveCamera)) &&
+                        (check is null || check(workspace)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
-                        return capture;
+                        return workspace;
                     }
 
                     if (timeout.Elapsed > TimeSpan.FromSeconds(10))
@@ -131,21 +141,26 @@ internal static class Program
             }
 
             var initialFrame = await CaptureFrame("initial", frame =>
-                frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
+                frame.HasDefaultPaneWidths() && !frame.HasStaticMeshBox());
             initialFrame.TryGetSplitters(out var initial);
 
             if (project is not null)
             {
+                probe.Click(initialFrame.Width / 2 - 34, WindowCapture.ToolbarHeight / 2);
+                await CaptureFrame("toolbar-playing", isPlaying: true);
+                probe.Click(initialFrame.Width / 2 + 34, WindowCapture.ToolbarHeight / 2);
+                await CaptureFrame("toolbar-stopped", isPlaying: false);
+
                 // Exercise delivery of native text input and Enter once.
-                probe.Click(36, 68);
-                probe.Click(initialFrame.Width - 80, 48);
+                WorkspaceClick(36, 68);
+                WorkspaceClick(initialFrame.Width - 80, 48);
                 probe.TypeText("native input smoke");
                 probe.FinishTextEdit(cancel: false);
                 var renamed = await CaptureFrame("native text input", frame => frame.GetActorNameWidth() > initialFrame.GetActorNameWidth());
                 if (probe is WindowsWindowProbe imeProbe)
                 {
                     // Keep one check that native IME messages enter the editor's text input path.
-                    probe.Click(initialFrame.Width - 80, 48);
+                    WorkspaceClick(initialFrame.Width - 80, 48);
                     await CaptureFrame("native IME focus", frame => frame.GetNameCaretX() > 0);
                     imeProbe.CommitImeText("\uD3B8\uC9D1\uD14C\uC2A4\uD2B8\uCE74\uBA54\uB77C");
                     await CaptureFrame("native IME pending", frame =>
@@ -158,20 +173,20 @@ internal static class Program
 
             // Outliner and the managed example are tabs in the same group.
             var scriptTabX = 108;
-            probe.Click(scriptTabX, 14);
+            WorkspaceClick(scriptTabX, 14);
             await CaptureFrame("script-window-open", frame => frame.HasScriptWindowContent(), requireDefaultWorkspace: false);
             // Keep a second tab in Properties while exercising temporary viewport splits.
             const int tabY = 14;
             var propertiesTabX = initial.Right + 28;
             var scriptDestination = initial.Right + 160;
-            probe.BeginPointerDrag(scriptTabX, tabY, scriptDestination - scriptTabX);
-            probe.EndPointerDrag(scriptDestination, tabY);
-            probe.Click(propertiesTabX, tabY);
+            WorkspaceBeginPointerDrag(scriptTabX, tabY, scriptDestination - scriptTabX);
+            WorkspaceEndPointerDrag(scriptDestination, tabY);
+            WorkspaceClick(propertiesTabX, tabY);
             await CaptureFrame("script-window-transferred", frame => !frame.HasScriptTabTitle());
 
             var viewportLeft = initial.Left + WindowCapture.SplitterWidth;
             var outlinerCenterY = initialFrame.Height * 3 / 10;
-            probe.BeginPointerDrag(viewportLeft + 20, tabY, 210);
+            WorkspaceBeginPointerDrag(viewportLeft + 20, tabY, 210);
             await CaptureFrame("tab-reorder-preview", frame =>
                 frame.HasTabDropMarker(viewportLeft + 150, viewportLeft + 215));
             if (probe is WindowsWindowProbe windows)
@@ -182,49 +197,49 @@ internal static class Program
             {
                 probe.FinishTextEdit(cancel: true);
             }
-            probe.EndPointerDrag(viewportLeft + 230, tabY);
+            WorkspaceEndPointerDrag(viewportLeft + 230, tabY);
             await CaptureFrame("tab-reorder-cancelled", frame =>
                 !frame.HasTabDropMarker(viewportLeft, initial.Right));
 
-            probe.BeginPointerDrag(viewportLeft + 20, tabY, 210);
-            probe.EndPointerDrag(viewportLeft + 230, tabY);
+            WorkspaceBeginPointerDrag(viewportLeft + 20, tabY, 210);
+            WorkspaceEndPointerDrag(viewportLeft + 230, tabY);
             await CaptureFrame("tab-reordered", frame => frame.HasActiveTabAt(viewportLeft + 120) &&
                 !frame.HasActiveTabAt(viewportLeft + 8), requireDefaultWorkspace: false);
 
-            probe.BeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), outlinerCenterY - tabY);
+            WorkspaceBeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), outlinerCenterY - tabY);
             await CaptureFrame("tab-transfer-preview", frame => frame.HasTabDropMarker(60, 95),
                 requireDefaultWorkspace: false);
-            probe.EndPointerDrag(160, outlinerCenterY);
+            WorkspaceEndPointerDrag(160, outlinerCenterY);
             await CaptureFrame("tab-transferred", frame =>
                 frame.HasActiveTabAt(105) && frame.HasActiveTabAt(viewportLeft + 8) &&
                 frame.TryGetGroundOrigin(out _) &&
                 (project is not null ? frame.GetBrightnessAt(150, 120) > 280 : frame.GetBrightnessAt(150, 120) < 20),
                 requireDefaultWorkspace: false);
 
-            probe.BeginPointerDrag(105, tabY, viewportLeft + 8 - 105);
-            probe.EndPointerDrag(viewportLeft + 8, tabY);
+            WorkspaceBeginPointerDrag(105, tabY, viewportLeft + 8 - 105);
+            WorkspaceEndPointerDrag(viewportLeft + 8, tabY);
             await CaptureFrame("tab-transfer-returned", frame => frame.HasActiveTabAt(viewportLeft + 8));
 
             var viewCenterX = (viewportLeft + initial.Right) / 2;
             var splitDropY = initialFrame.Height - 30;
-            probe.BeginPointerDrag(propertiesTabX, tabY, viewCenterX - propertiesTabX, splitDropY - tabY);
+            WorkspaceBeginPointerDrag(propertiesTabX, tabY, viewCenterX - propertiesTabX, splitDropY - tabY);
             await CaptureFrame("tab-split-preview", frame =>
                 frame.GetBrightnessAt(viewportLeft + 30, splitDropY) >
                     initialFrame.GetBrightnessAt(viewportLeft + 30, splitDropY) + 40,
                 requireDefaultWorkspace: false);
-            probe.EndPointerDrag(viewCenterX, splitDropY);
+            WorkspaceEndPointerDrag(viewCenterX, splitDropY);
             var splitTabTop = (initialFrame.Height + WindowCapture.SplitterWidth) / 2;
             await CaptureFrame("tab-split-bottom", frame =>
                 frame.HasActiveTabAt(viewportLeft + 20, splitTabTop + 29), requireDefaultWorkspace: false);
             var splitTabY = splitTabTop + tabY;
-            probe.BeginPointerDrag(viewportLeft + 20, splitTabY, propertiesTabX - viewportLeft - 20, tabY - splitTabY);
-            probe.EndPointerDrag(propertiesTabX, tabY);
+            WorkspaceBeginPointerDrag(viewportLeft + 20, splitTabY, propertiesTabX - viewportLeft - 20, tabY - splitTabY);
+            WorkspaceEndPointerDrag(propertiesTabX, tabY);
             await CaptureFrame("tab-split-collapsed");
 
             var mainOrigin = probe.GetScreenOrigin();
             const int outsideX = -64;
             const int outsideY = 180;
-            probe.BeginPointerDrag(viewportLeft + 20, tabY, outsideX - viewportLeft - 20, outsideY - tabY);
+            WorkspaceBeginPointerDrag(viewportLeft + 20, tabY, outsideX - viewportLeft - 20, outsideY - tabY);
             using (WindowProbe preview = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe())
             {
                 async Task WaitForPreview(string phase, Func<bool> matches)
@@ -243,14 +258,14 @@ internal static class Program
                 const string previewTitle = "Move tab";
                 await WaitForPreview("appear outside the editor", () => preview.Find(process.Id, previewTitle));
                 var first = preview.GetScreenOrigin();
-                probe.MovePointerDrag(outsideX, outsideY + 36);
+                WorkspaceMovePointerDrag(outsideX, outsideY + 36);
                 await WaitForPreview("follow the pointer", () => preview.Find(process.Id, previewTitle) && preview.GetScreenOrigin().Y != first.Y);
-                probe.MovePointerDrag(viewportLeft + 20, tabY);
+                WorkspaceMovePointerDrag(viewportLeft + 20, tabY);
                 await WaitForPreview("hide inside the editor", () => !preview.Find(process.Id, previewTitle));
-                probe.MovePointerDrag(outsideX, outsideY);
+                WorkspaceMovePointerDrag(outsideX, outsideY);
                 await WaitForPreview("reappear outside the editor", () => preview.Find(process.Id, previewTitle));
             }
-            probe.EndPointerDrag(outsideX, outsideY);
+            WorkspaceEndPointerDrag(outsideX, outsideY);
             using (WindowProbe floating = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe())
             {
                 timeout.Restart();
@@ -281,7 +296,7 @@ internal static class Program
 
                 var origin = floating.GetScreenOrigin();
                 var dockX = mainOrigin.X + initial.Right + 16 - origin.X;
-                var dockY = mainOrigin.Y + tabY - origin.Y;
+                var dockY = mainOrigin.Y + WindowCapture.ToolbarHeight + tabY - origin.Y;
                 floating.BeginPointerDrag(20, tabY, dockX - 20, dockY - tabY);
                 floating.EndPointerDrag(dockX, dockY);
                 await CaptureFrame("tab-redocked", frame =>
@@ -293,10 +308,10 @@ internal static class Program
             }
 
             var gameOnRightX = initial.Right + 16;
-            probe.BeginPointerDrag(gameOnRightX, tabY, viewportLeft + 8 - gameOnRightX);
-            probe.EndPointerDrag(viewportLeft + 8, tabY);
+            WorkspaceBeginPointerDrag(gameOnRightX, tabY, viewportLeft + 8 - gameOnRightX);
+            WorkspaceEndPointerDrag(viewportLeft + 8, tabY);
             await CaptureFrame("tab-workspace-restored");
-            probe.CloseTab(initial.Right + 112, tabY);
+            WorkspaceCloseTab(initial.Right + 112, tabY);
             await CaptureFrame("script-window-closed", frame =>
                 !frame.HasTabLabel(initial.Right + 96, initial.Right + 146) &&
                 frame.HasOutlinerActorAt(0) == (project is not null));
@@ -304,7 +319,7 @@ internal static class Program
             if (project is not null)
             {
                 // Give the persisted layout a nondefault splitter ratio.
-                probe.DragPointer(initial.Left + WindowCapture.SplitterWidth / 2, initialFrame.Height / 2, 64);
+                WorkspaceDragPointer(initial.Left + WindowCapture.SplitterWidth / 2, outlinerCenterY, 64);
                 await CaptureFrame("left-splitter-dragged", frame =>
                     frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
             }
@@ -368,8 +383,8 @@ internal static class Program
             {
                 restored.TryGetSplitters(out var before);
                 var gameTabX = before.Left + WindowCapture.SplitterWidth + 20;
-                probe.BeginPointerDrag(gameTabX, tabY, outsideX - gameTabX, outsideY - tabY);
-                probe.EndPointerDrag(outsideX, outsideY);
+                WorkspaceBeginPointerDrag(gameTabX, tabY, outsideX - gameTabX, outsideY - tabY);
+                WorkspaceEndPointerDrag(outsideX, outsideY);
                 using WindowProbe savedFloat = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe();
                 await CaptureFrame("layout-before-restart", frame => savedFloat.Find(process.Id, "libeEngine - Floating") &&
                     frame.TryGetSplitters(out var handles) && handles == before,
@@ -437,7 +452,7 @@ internal static class Program
                 // A closed secondary window returns its tab to the workspace. Restore the viewport for collapse checks.
                 var mainScreenOrigin = probe.GetScreenOrigin();
                 var targetX = mainScreenOrigin.X + before.Left + WindowCapture.SplitterWidth + 8 - restoredOrigin.X;
-                var targetY = mainScreenOrigin.Y + tabY - restoredOrigin.Y;
+                var targetY = mainScreenOrigin.Y + WindowCapture.ToolbarHeight + tabY - restoredOrigin.Y;
                 savedFloat.BeginPointerDrag(20, tabY, targetX - 20, targetY - tabY);
                 savedFloat.EndPointerDrag(targetX, targetY);
                 restored = await CaptureFrame("workspace-after-layout-restart");
@@ -446,27 +461,27 @@ internal static class Program
             // Close the Project tab before exercising the empty main workspace.
             var projectTabY = (int)MathF.Round((restored.Height - WindowCapture.SplitterWidth) * 0.6f) +
                 WindowCapture.SplitterWidth + tabY;
-            probe.CloseTab(20, projectTabY);
+            WorkspaceCloseTab(20, projectTabY);
             restored.TryGetSplitters(out var restoredSplitters);
-            probe.CloseTab(restoredSplitters.Right + 24, tabY);
+            WorkspaceCloseTab(restoredSplitters.Right + 24, tabY);
             await CaptureFrame("default-properties-group-collapsed", frame =>
                 !frame.TryGetSplitters(out _) &&
                 (project is not null ? frame.GetBrightnessAt(frame.Width - 40, 100) > 280 :
                     frame.GetBrightnessAt(frame.Width - 40, 100) < 20), requireDefaultWorkspace: false);
 
-            probe.CloseTab(20, tabY);
+            WorkspaceCloseTab(20, tabY);
             await CaptureFrame("default-outliner-group-collapsed", frame =>
                 !frame.TryGetSplitters(out _) && frame.HasActiveTabAt(20) &&
                 (project is not null ? frame.GetBrightnessAt(50, 100) > 280 : frame.GetBrightnessAt(50, 100) < 20),
                 requireDefaultWorkspace: false);
 
-            probe.BeginPointerDrag(20, tabY, outsideX - 20, outsideY - tabY);
-            probe.EndPointerDrag(outsideX, outsideY);
+            WorkspaceBeginPointerDrag(20, tabY, outsideX - 20, outsideY - tabY);
+            WorkspaceEndPointerDrag(outsideX, outsideY);
             using (WindowProbe detachedGame = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe())
             {
                 await CaptureFrame("last-game-tab-detached", _ => detachedGame.Find(process.Id, "libeEngine - Floating"),
                     requireDefaultWorkspace: false);
-                probe.CloseTab(20, tabY);
+                WorkspaceCloseTab(20, tabY);
                 var empty = await CaptureFrame("main-layout-empty", frame =>
                     frame.GetBrightnessAt(20, tabY) < 8 && frame.GetBrightnessAt(frame.Width / 2, 100) < 8,
                     requireDefaultWorkspace: false);
@@ -474,7 +489,7 @@ internal static class Program
                 var mainScreen = probe.GetScreenOrigin();
                 var floatingScreen = detachedGame.GetScreenOrigin();
                 var restoreX = mainScreen.X + empty.Width - 40 - floatingScreen.X;
-                var restoreY = mainScreen.Y + empty.Height / 2 - floatingScreen.Y;
+                var restoreY = mainScreen.Y + WindowCapture.ToolbarHeight + empty.Height / 2 - floatingScreen.Y;
                 detachedGame.BeginPointerDrag(20, tabY, restoreX - 20, restoreY - tabY);
                 detachedGame.EndPointerDrag(restoreX, restoreY);
                 await CaptureFrame("main-layout-redocked", frame =>

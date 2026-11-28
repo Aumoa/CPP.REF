@@ -108,7 +108,8 @@ Registry operations pin MakeShared-owned Scenes through callbacks, construction 
 Legacy stack/unique-owned parents must outlive their operations. All access requires the
 owner thread; these pins are not synchronization. Engine owns its root Scene and explicitly
 destroys it on shutdown, failed initialization and destruction despite external owners.
-Engine.GetScene returns retained const/mutable views, and returns empty after shutdown.
+Engine.GetScene returns a retained view of the live simulation scene when one is set,
+or of the engine-owned scene otherwise. It returns empty after shutdown.
 
 During registry cleanup, creation/iteration throw std::logic_error, DestroyActor returns
 false and Clear is a no-op. Native destructors are cleanup rather than gameplay callbacks.
@@ -160,7 +161,8 @@ a new file. Choose a new path beneath the game's Assets directory. Linux loads t
 After saving, the Project panel opens the containing folder and selects the scene.
 
 **Open** loads the scene selected in the Project panel. **New** starts an untitled scene
-with a Main Camera. If there are unsaved changes, repeat **New** or **Open** to confirm
+with a Main Camera and a Directional Light. Stop Play In Editor before saving or changing scenes.
+If there are unsaved changes, repeat **New** or **Open** to confirm
 discarding them, or press Escape to cancel.
 
 The editor reopens the last successfully opened or saved scene for the project on startup.
@@ -172,7 +174,7 @@ Track both the `.libeasset` YAML payload and its `.libeasset.meta` file with `ty
 Overwriting a scene replaces its payload and preserves the metadata GUID. Save As creates
 a new scene GUID. Version 1 stores base Actor names, active and tick flags, position,
 quaternion rotation (X, Y, Z, W), scale and ordered components with tick flags. Camera,
-Static Mesh, Directional Light and Movement have explicit codecs. Meshes use asset GUIDs
+Static Mesh, Directional Light, Movement and Rotator have explicit codecs. Meshes use asset GUIDs
 resolved from the engine and game asset roots. Selection, docking and Scene View navigation
 remain editor state. Script subclasses and arbitrary reflected fields have no version 1 codec.
 

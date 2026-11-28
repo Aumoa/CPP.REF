@@ -87,7 +87,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.True(before.HasDefaultPaneWidths(), "The default pane widths changed.");
         Assert.True(before.HasCameraWorkspace(hasCameraActor: true), "The Game View camera did not draw.");
         Assert.True(before.HasOutlinerSceneHeader(), "The untitled scene heading was missing.");
-        Assert.True(before.HasOutlinerActorAt(1) && before.HasStaticMeshBox(), "The Box was missing from the workspace.");
+        Assert.True(before.HasOutlinerActorAt(2) && before.HasStaticMeshBox(), "The added Box was missing from the workspace.");
 
         var scene = await Read("scene-view");
         Assert.True(scene.HasCameraWorkspace(hasCameraActor: true, sceneView: true), "Scene View did not draw.");
@@ -96,7 +96,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var preview = await Read("gizmo-preview");
         var cancelled = await Read("gizmo-cancelled");
         var committed = await Read("gizmo-committed");
-        Assert.True(preview.IsOutlinerRowSelected(1) && preview.HasActorInspector(isActive: true),
+        Assert.True(preview.IsOutlinerRowSelected(2) && preview.HasActorInspector(isActive: true),
             "Picking the Box did not propagate selection to Outliner and Properties.");
         Assert.False(cancelled.HasSamePositionText(preview), "Properties did not display the restored position after Escape.");
         Assert.True(committed.HasSamePositionText(preview), "Properties did not display the committed position after release.");

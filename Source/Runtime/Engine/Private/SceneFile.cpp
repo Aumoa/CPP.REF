@@ -5,6 +5,7 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
+#include "RotatorComponent.h"
 #include "Scene.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
@@ -477,6 +478,7 @@ namespace libe
             Codec<CameraComponent>("Camera"),
             Codec<DirectionalLightComponent>("DirectionalLight"),
             Codec<MovementComponent>("Movement"),
+            Codec<RotatorComponent>("Rotator"),
             Codec<StaticMeshComponent>("StaticMesh"),
         };
 

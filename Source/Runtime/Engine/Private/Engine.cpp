@@ -47,6 +47,7 @@ namespace libe
             if (!m_scene)
             {
                 m_scene = MakeShared<Scene>();
+                m_simulationScene = m_scene;
             }
 
             m_renderer.Initialize(m_application.GetWindowSurface());
@@ -67,6 +68,7 @@ namespace libe
             if (!m_scene)
             {
                 m_scene = MakeShared<Scene>();
+                m_simulationScene = m_scene;
             }
 
             m_renderer.InitializeOffscreen();
@@ -86,7 +88,7 @@ namespace libe
             throw std::logic_error("An offscreen frame requires a live scene.");
         }
 
-        m_scene->Tick(deltaTime);
+        TickSimulation(deltaTime);
         if (!m_scene)
         {
             throw std::logic_error("The scene was destroyed during the offscreen frame.");
@@ -94,7 +96,7 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws);
+        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws);
     }
 
     bool Engine::Tick()
@@ -127,7 +129,7 @@ namespace libe
         }
 
         const float deltaTime = m_frameTimer.Advance();
-        m_scene->Tick(deltaTime);
+        TickSimulation(deltaTime);
         if (!m_scene)
         {
             return false;
@@ -147,7 +149,7 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *m_scene, views, draws);
+        m_renderer.Render(surface, *GetScene(), views, draws);
         return true;
     }
 
@@ -302,11 +304,26 @@ namespace libe
 
     SharedPtr<Scene> Engine::GetScene() noexcept
     {
-        return m_scene;
+        return GetPresentedScene();
     }
 
     SharedPtr<const Scene> Engine::GetScene() const noexcept
     {
+        return GetPresentedScene();
+    }
+
+    void Engine::SetSimulationScene(const SharedPtr<Scene>& scene) noexcept
+    {
+        m_simulationScene = scene;
+        m_frameTimer.Reset();
+    }
+
+    SharedPtr<Scene> Engine::GetPresentedScene() const noexcept
+    {
+        if (auto scene = m_simulationScene.Lock())
+        {
+            return scene;
+        }
         return m_scene;
     }
 
@@ -317,7 +334,19 @@ namespace libe
         m_scene = scene;
         if (previous != m_scene)
         {
+            if (previous && m_simulationScene.Lock() == previous)
+            {
+                SetSimulationScene(m_scene);
+            }
             previous.Destroy();
+        }
+    }
+
+    void Engine::TickSimulation(float deltaTime)
+    {
+        if (const auto scene = m_simulationScene.Lock())
+        {
+            scene->Tick(deltaTime);
         }
     }
 
@@ -356,6 +385,7 @@ namespace libe
     void Engine::Shutdown() noexcept
     {
         m_overlay.reset();
+        m_simulationScene.Reset();
         m_scene.Destroy();
         m_scene.Reset();
         m_renderer.Shutdown();
