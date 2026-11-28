@@ -333,13 +333,6 @@ namespace
             Click(MouseButton::Left, kViewLeft + 4, 14));
         box.SetActive(true);
         const auto contact = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
-        const auto preferredMethod = engine.GetLastLightingMethod();
-        const auto toggle = Click(MouseButton::Left, kRightHandle - 40, kHeight - 22);
-        const auto raster = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, toggle);
-        Require(engine.GetLastLightingMethod() == LightingMethod::Rasterize,
-            "The comparison button did not switch to raster lighting with the Directional Light disabled.");
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, toggle);
-        Require(engine.GetLastLightingMethod() == preferredMethod, "The comparison button did not restore the original mode.");
         receiver->SetActive(false);
         const auto withoutPlane = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
         receiver->SetActive(true);
@@ -355,7 +348,6 @@ namespace
 
         int ambientOccluded = 0;
         int distantOccluded = 0;
-        int rasterOccluded = 0;
         for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
         {
             for (int32_t x = kViewLeft; x < kRightHandle; ++x)
@@ -368,7 +360,6 @@ namespace
                 }
                 ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
                 distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
-                rasterOccluded += raster[offset] + 5 < open[offset] ? 1 : 0;
             }
         }
         std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
@@ -376,7 +367,6 @@ namespace
         Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
             "Ambient occlusion did not match the device's ray query capability.");
         Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
-        Require(rasterOccluded == 0, "Raster lighting applied ambient occlusion.");
 
         for (const auto tabOffset : {4, 115})
         {

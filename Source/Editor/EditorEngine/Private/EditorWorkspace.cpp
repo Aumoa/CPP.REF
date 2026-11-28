@@ -35,8 +35,6 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInset = 12;
-        constexpr uint32_t kLightingButtonWidth = 168;
-        constexpr uint32_t kLightingButtonHeight = 24;
         constexpr uint32_t kTabBarHeight = 30;
         constexpr std::array<float, 4> kTabDropColor
         {
@@ -429,7 +427,6 @@ namespace libe
 
             void Prepare(Engine& engine)
             {
-                m_engine = &engine;
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
                 m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
@@ -448,7 +445,6 @@ namespace libe
 
                 const auto scene = engine.GetScene();
                 m_gameScene = scene;
-                m_lightingButton = MakeShared<TextBlock>(String(u"Ray Tracing + AO"), font, 16.0f, kTextColor);
                 const auto actor = scene->CreateActor();
                 actor->SetName(String(u"Main Camera"));
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
@@ -691,8 +687,8 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (ClickLightingButton(*layout, x, y) || BeginTabPress(x, y) ||
-                                ClickProjectBrowser(x, y) || ClickRegion(button->X, button->Y) ||
+                            else if (BeginTabPress(x, y) || ClickProjectBrowser(x, y) ||
+                                ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
                                 m_editorClick = true;
@@ -878,11 +874,6 @@ namespace libe
                 return WantsMouseLook(*m_root);
             }
 
-            virtual LightingPreference GetLightingPreference() const noexcept override
-            {
-                return m_lightingPreference;
-            }
-
             bool WantsMouseLook(const Widget& root) const noexcept
             {
                 return m_sceneView->IsLooking() && IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root);
@@ -920,106 +911,20 @@ namespace libe
             {
                 RefreshProperties();
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
-                const auto lightingMethod = m_engine->GetLastLightingMethod();
-                m_paintDirty |= lightingMethod != m_mainLightingMethod;
                 if (m_paintDirty)
                 {
-                    PaintWindow(*m_root, *m_mainApplication, lightingMethod, m_draws);
-                    m_mainLightingMethod = lightingMethod;
+                    PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
                 }
                 return m_draws;
             }
 
-            RhiViewport GetLightingButtonBounds(const Widget& root) const noexcept
-            {
-                if (!m_lightingButton)
-                {
-                    return {};
-                }
-                const EditorWindow* view = nullptr;
-                if (IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root))
-                {
-                    view = m_sceneView.Get();
-                }
-                else if (m_gameView->HasCamera() && IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
-                {
-                    view = m_gameView.Get();
-                }
-                if (!view)
-                {
-                    return {};
-                }
-
-                const auto bounds = ToPixels(view->GetBounds());
-                if (bounds.Width < kLightingButtonWidth + 2 * kInset || bounds.Height < kLightingButtonHeight + 2 * kInset)
-                {
-                    return {};
-                }
-                return RhiViewport
-                {
-                    .X = bounds.X + bounds.Width - kLightingButtonWidth - kInset,
-                    .Y = bounds.Y + bounds.Height - kLightingButtonHeight - kInset,
-                    .Width = kLightingButtonWidth,
-                    .Height = kLightingButtonHeight,
-                };
-            }
-
-            bool IsLightingButtonAt(const Widget& root, float x, float y) const noexcept
-            {
-                const auto bounds = GetLightingButtonBounds(root);
-                return x >= bounds.X && x < bounds.X + bounds.Width && y >= bounds.Y && y < bounds.Y + bounds.Height;
-            }
-
-            bool ClickLightingButton(const Widget& root, float x, float y)
-            {
-                if (!IsLightingButtonAt(root, x, y))
-                {
-                    return false;
-                }
-                m_lightingPreference = m_lightingPreference == LightingPreference::RayTracing
-                    ? LightingPreference::Rasterize : LightingPreference::RayTracing;
-                m_paintDirty = true;
-                return true;
-            }
-
-            void PaintLightingButton(const Widget& root, LightingMethod method, std::vector<SlateColorRect>& draws)
-            {
-                const auto bounds = GetLightingButtonBounds(root);
-                if (bounds.IsEmpty())
-                {
-                    return;
-                }
-                const bool prefersRays = m_lightingPreference == LightingPreference::RayTracing;
-                const char16_t* label = nullptr;
-                switch (method)
-                {
-                case LightingMethod::RayTracing:
-                    label = u"Ray Tracing + AO";
-                    break;
-                case LightingMethod::Rasterize:
-                    label = prefersRays ? u"Rasterize (fallback)" : u"Rasterize (PCSS)";
-                    break;
-                case LightingMethod::None:
-                    label = prefersRays ? u"Ray Tracing + AO" : u"Rasterize (PCSS)";
-                    break;
-                }
-                if (m_lightingButton->GetText().View() != label)
-                {
-                    m_lightingButton->SetText(String(label));
-                }
-                Fill(draws, bounds, kMenuBackground);
-                PaintLabel(draws, *m_lightingButton, bounds, bounds.Y + 3, 8);
-            }
-
-            void PaintWindow(const Widget& root, const PlatformApplication& application, LightingMethod lightingMethod,
-                std::vector<SlateColorRect>& draws)
+            void PaintWindow(const Widget& root, const PlatformApplication& application, std::vector<SlateColorRect>& draws)
             {
                 draws.clear();
                 const auto captured = m_captured.Lock();
                 m_outlinerRegion->SetHighlightedRow(FindOutlinerRow(m_selection.GetActor()));
                 PaintTree(root, captured.Get(), ToPixels(root.GetBounds()), draws);
-                PaintLightingButton(root, lightingMethod, draws);
                 if (m_projectAssetDrag && m_projectAssetDrag->Target == &application)
                 {
                     const auto viewport = ToPixels(m_sceneView->GetBounds());
@@ -1125,8 +1030,8 @@ namespace libe
                     if (!window.IsClosing && surface.Width != 0 && surface.Height != 0)
                     {
                         const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
-                        PaintWindow(*window.Root, window.Application, window.Renderer.GetLastLightingMethod(), window.Draws);
-                        window.Renderer.Render(surface, *scene, views, window.Draws, m_lightingPreference);
+                        PaintWindow(*window.Root, window.Application, window.Draws);
+                        window.Renderer.Render(surface, *scene, views, window.Draws);
                         presented = true;
                     }
                 }
@@ -1554,7 +1459,7 @@ namespace libe
                         .Application = &application,
                         .Point = point,
                         .IsScene = IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, layout) &&
-                            m_sceneView->GetBounds().Contains(x, y) && !IsLightingButtonAt(layout, x, y),
+                            m_sceneView->GetBounds().Contains(x, y),
                     };
                 };
 
@@ -2738,7 +2643,6 @@ namespace libe
             std::vector<SharedPtr<EditorTabGroup>> m_detachedGroups;
             SharedPtr<Widget> m_root;
             SharedPtr<Widget>* m_inputLayout = nullptr;
-            const Engine* m_engine = nullptr;
             const PlatformApplication* m_mainApplication = nullptr;
             const PlatformApplication* m_inputApplication = nullptr;
             const PlatformApplication* m_pointerApplication = nullptr;
@@ -2761,9 +2665,6 @@ namespace libe
             std::filesystem::path m_layoutPath;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
-            SharedPtr<TextBlock> m_lightingButton;
-            LightingPreference m_lightingPreference = LightingPreference::RayTracing;
-            LightingMethod m_mainLightingMethod = LightingMethod::None;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
@@ -2792,11 +2693,6 @@ namespace libe
     void GameViewWindow::SetCamera(const SharedRef<CameraComponent>& camera) noexcept
     {
         m_camera = camera;
-    }
-
-    bool GameViewWindow::HasCamera() const noexcept
-    {
-        return m_hasCamera;
     }
 
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)

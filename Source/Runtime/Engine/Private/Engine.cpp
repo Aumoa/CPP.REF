@@ -94,8 +94,7 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        const auto lighting = m_overlay ? m_overlay->GetLightingPreference() : LightingPreference::RayTracing;
-        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws, lighting);
+        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws);
     }
 
     bool Engine::Tick()
@@ -148,8 +147,7 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        const auto lighting = m_overlay ? m_overlay->GetLightingPreference() : LightingPreference::RayTracing;
-        m_renderer.Render(surface, *m_scene, views, draws, lighting);
+        m_renderer.Render(surface, *m_scene, views, draws);
         return true;
     }
 
@@ -172,7 +170,7 @@ namespace libe
     }
 
     void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-        std::span<const SlateColorRect> draws, LightingPreference lighting)
+        std::span<const SlateColorRect> draws)
     {
         const std::array<float, 4> color
         {
@@ -183,9 +181,8 @@ namespace libe
         target.BeginFrame(surface.Width, surface.Height, color);
         try
         {
-            const auto method = RecordFrame(target, surface.Width, surface.Height, scene, views, draws, lighting);
+            RecordFrame(target, surface.Width, surface.Height, scene, views, draws);
             target.Present();
-            m_lastLightingMethod = method;
         }
         catch (...)
         {
@@ -195,7 +192,7 @@ namespace libe
     }
 
     std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, LightingPreference lighting)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
     {
         const std::array<float, 4> color
         {
@@ -206,21 +203,14 @@ namespace libe
         target.BeginFrame(width, height, color);
         try
         {
-            const auto method = RecordFrame(target, width, height, scene, views, draws, lighting);
-            auto pixels = target.ReadPixels();
-            m_lastLightingMethod = method;
-            return pixels;
+            RecordFrame(target, width, height, scene, views, draws);
+            return target.ReadPixels();
         }
         catch (...)
         {
             target.CancelFrame();
             throw;
         }
-    }
-
-    LightingMethod WindowRenderer::GetLastLightingMethod() const noexcept
-    {
-        return m_lastLightingMethod;
     }
 
     bool Engine::ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed)
@@ -253,11 +243,10 @@ namespace libe
         return static_cast<bool>(m_scene);
     }
 
-    LightingMethod WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, LightingPreference lighting)
+    void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
-        auto method = LightingMethod::None;
 
         if (!views.empty())
         {
@@ -305,11 +294,10 @@ namespace libe
                     }
                 });
             });
-            method = m_staticMeshRenderer.Record(device, target, meshViews, instances, light, lighting);
+            m_staticMeshRenderer.Record(device, target, meshViews, instances, light);
         }
 
         m_slateRenderer.Record(&target, width, height, draws);
-        return method;
     }
 
     SharedPtr<Scene> Engine::GetScene() noexcept
@@ -325,11 +313,6 @@ namespace libe
     const PlatformApplication& Engine::GetApplication() const noexcept
     {
         return m_application;
-    }
-
-    LightingMethod Engine::GetLastLightingMethod() const noexcept
-    {
-        return m_renderer.GetLastLightingMethod();
     }
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
@@ -369,7 +352,6 @@ namespace libe
 
     void WindowRenderer::Shutdown() noexcept
     {
-        m_lastLightingMethod = LightingMethod::None;
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_renderContext.GetOffscreenTarget().CancelFrame();
