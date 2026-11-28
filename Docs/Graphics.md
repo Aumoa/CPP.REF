@@ -1,6 +1,6 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
@@ -19,6 +19,8 @@ Before the color pass, RenderCore renders active static meshes from the first ac
 The opaque pass uses percentage-closer soft shadows (PCSS). It projects receivers into the light's clip space and searches the existing map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and a fixed 3-degree light angular radius, then filters using 16 depth comparisons. Both the search and filter radii are capped at 16 texels. The receiver's local depth gradient adjusts comparisons across the kernel to reduce self-shadowing on slopes. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
 
 This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
+
+Each window or offscreen target records the map once per frame and binds a separate clip-to-shadow transform for each viewport. Docking Game View and Scene View side by side shares the map, and a floating native window renders with its own device and frame target.
 
 ## Image decoding and texture upload
 

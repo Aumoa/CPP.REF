@@ -1,6 +1,5 @@
 #include "ActorInspector.h"
 #include "Actor.h"
-#include "DirectionalLightComponent.h"
 #include "PropertiesEditor.h"
 #include "TransformDrawer.h"
 #include "WeakPtr.h"
@@ -150,29 +149,6 @@ namespace libe
         {
             const auto& fields = property.Drawers[isCamera ? 1 : 0];
             kProperties[property.Id].Build(view, drawers, target, fields);
-        }
-
-        if (auto actor = target.Lock())
-        {
-            if (auto light = actor->GetComponent<DirectionalLightComponent>())
-            {
-                const WeakPtr<DirectionalLightComponent> weakLight(light);
-                auto intensity = BindObjectValue<float>(
-                    view, weakLight, &DirectionalLightComponent::GetIntensity,
-                    [](DirectionalLightComponent& component, float value)
-                    {
-                        component.SetIntensity(std::max(0.0f, value));
-                    });
-                view.AddSection(String(u"Directional Light"));
-                view.AddRow(String(u"Intensity"),
-                {
-                    PropertiesEditor::NumberField
-                    {
-                        .Label = String(),
-                        .Binding = std::move(intensity),
-                    },
-                });
-            }
         }
     }
 }

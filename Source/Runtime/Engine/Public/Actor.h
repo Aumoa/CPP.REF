@@ -109,14 +109,22 @@ namespace libe
 
         bool ContainsComponent(const SharedPtr<const Component>& component) const noexcept;
         std::size_t GetComponentCount() const noexcept;
+        // Changes when the live component list changes on the owning thread.
+        uint64_t GetComponentRevision() const noexcept;
         LIBEFUNCTION()
         bool RemoveComponent(const SharedPtr<Component>& component) noexcept;
         LIBEFUNCTION()
         void ClearComponents() noexcept;
 
+        enum class ComponentOrder
+        {
+            Registry,
+            Attachment,
+        };
+
         template<class Visitor>
             requires std::invocable<Visitor&, Component&>
-        void ForEachComponent(Visitor&& visitor)
+        void ForEachComponent(Visitor&& visitor, ComponentOrder order = ComponentOrder::Registry)
         {
             const ComponentScope scope(*this);
             if (!scope.IsActive())
@@ -124,7 +132,7 @@ namespace libe
                 throw std::logic_error("Cannot visit components of an unavailable or cleaning Actor.");
             }
 
-            const auto snapshot = SnapshotComponents();
+            const auto snapshot = SnapshotComponents(order);
             for (const auto& reference : snapshot)
             {
                 if (auto* component = reference.Get())
@@ -136,7 +144,7 @@ namespace libe
 
         template<class Visitor>
             requires std::invocable<Visitor&, const Component&>
-        void ForEachComponent(Visitor&& visitor) const
+        void ForEachComponent(Visitor&& visitor, ComponentOrder order = ComponentOrder::Registry) const
         {
             const ComponentScope scope(*this);
             if (!scope.IsActive())
@@ -144,7 +152,7 @@ namespace libe
                 throw std::logic_error("Cannot visit components of an unavailable or cleaning Actor.");
             }
 
-            const auto snapshot = SnapshotComponents();
+            const auto snapshot = SnapshotComponents(order);
             for (const auto& reference : snapshot)
             {
                 if (const auto* component = reference.Get())
@@ -187,7 +195,7 @@ namespace libe
         void InsertComponent(const SharedRef<Component>& component);
         SharedPtr<Component> FindComponentMatching(bool (*match)(Component&) noexcept) noexcept;
         SharedPtr<const Component> FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept;
-        std::vector<SharedPtr<Component>> SnapshotComponents() const;
+        std::vector<SharedPtr<Component>> SnapshotComponents(ComponentOrder order = ComponentOrder::Registry) const;
         void MarkAllComponents() const noexcept;
         void FlushComponents() const noexcept;
         void PrepareForDestroy() noexcept;

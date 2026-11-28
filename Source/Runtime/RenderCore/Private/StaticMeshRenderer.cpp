@@ -96,7 +96,8 @@ namespace libe
         }
 
         void RecordLitMesh(RhiFrame& target, const RhiViewport& viewport, const MeshDraw& draw,
-            const Matrix4x4f& worldToClip, const DirectionalLight& light, const Vector2f& penumbraTexelsPerDepth)
+            const Matrix4x4f& worldToClip, const DirectionalLight& light, const Vector2f& penumbraTexelsPerDepth,
+            uint32_t depthMapTransformIndex)
         {
             // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
             float scaleFactor = 1.0f;
@@ -132,6 +133,7 @@ namespace libe
                 .ConstantCount = static_cast<uint32_t>(constants.size()),
                 .VertexCount = draw.VertexCount,
                 .Viewport = viewport,
+                .DepthMapTransformIndex = depthMapTransformIndex,
             });
         }
     }
@@ -224,10 +226,10 @@ namespace libe
         }).first->second;
     }
 
-    void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
-        std::span<const StaticMeshInstance> instances, const Matrix4x4f& worldToClip, const DirectionalLight& light)
+    void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
     {
-        if (instances.empty())
+        if (instances.empty() || views.empty())
         {
             return;
         }
@@ -259,18 +261,27 @@ namespace libe
             });
         }
 
-        std::array<float, 16> clipToShadow
-        {
-        };
         const auto projection = castsShadows ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
+        for (const auto& view : views)
+        {
+            RhiDepthMapTransform clipToShadow
+            {
+            };
+            if (castsShadows)
+            {
+                WriteMatrix(view.WorldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
+            }
+            const auto transformIndex = target.AddDepthMapTransform(clipToShadow);
+            for (const auto& draw : draws)
+            {
+                RecordLitMesh(target, view.Viewport, draw, view.WorldToClip, light, projection.PenumbraTexelsPerDepth,
+                    transformIndex);
+            }
+        }
+
         if (castsShadows)
         {
-            WriteMatrix(worldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
-        }
-        target.SetDepthMapTransform(clipToShadow);
-        for (const auto& draw : draws)
-        {
-            if (castsShadows)
+            for (const auto& draw : draws)
             {
                 RhiDrawConstants constants
                 {
@@ -289,7 +300,6 @@ namespace libe
                     },
                 });
             }
-            RecordLitMesh(target, viewport, draw, worldToClip, light, projection.PenumbraTexelsPerDepth);
         }
     }
 

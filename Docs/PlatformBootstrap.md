@@ -96,16 +96,19 @@ probe checks swapchain submission, resize and minimize/restore. See
 ## Validation
 
 Run `OffscreenEditorTests` for routine workspace regressions on Windows, Linux
-or macOS. The test drives both splitter handles, camera controls, Scene View and
-Game View, actor editing and Outliner actions through the production editor.
+or macOS. The test drives tab reordering, both splitter handles, camera controls,
+Scene View and Game View, actor editing and Outliner actions through the
+production editor.
 See [windowless editor regression](Graphics.md#windowless-editor-regression).
 
 Use `EditorSmokeTest` explicitly when validating native window integration on
-Windows or WSL. The tool locates the visible editor by process ID, posts a
-native mouse click, checks one resize and subsequent presentation, suspends and
-restores the window, checks suspended CPU wait, then requests native close and
-requires exit code 0. If a game manifest is supplied, the tool also tests native
-text and Enter key delivery. It saves a PNG when a pixel probe times out.
+Windows or WSL. The tool locates the visible editor by process ID and exercises
+native tab drags, splitters, floating-window previews, redocking, resize,
+suspend and restore. If a game manifest is supplied, the tool copies it into
+an isolated test project, checks native text entry, and restarts the editor to
+verify that tab placement, splitter ratios and floating window geometry persist.
+The Windows test also exercises the IME message path. The tool saves a PNG when
+a pixel probe times out.
 
 The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/<Configuration>/`, so an older WSL .NET installation does not prevent GUI validation. It does not install a system-wide runtime. A visible Windows desktop or working DISPLAY/WSLg session is required; a headless invocation must not be reported as a passing GUI test.
 

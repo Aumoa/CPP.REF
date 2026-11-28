@@ -62,6 +62,8 @@ namespace libe
             VkImageView View = VK_NULL_HANDLE;
             VkRenderPass Pass = VK_NULL_HANDLE;
             VkFramebuffer Framebuffer = VK_NULL_HANDLE;
+            uint32_t TransformStride = 0;
+            std::size_t TransformCapacity = 0;
             VkBuffer TransformBuffer = VK_NULL_HANDLE;
             VkDeviceMemory TransformMemory = VK_NULL_HANDLE;
             VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
@@ -671,7 +673,7 @@ namespace libe
             return true;
         }
         void Initialize();
-        void CreateDepthMap();
+        void CreateDepthMap(std::size_t transformCount);
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap);
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
         void RecordDepthMap(const RhiDepthMapPass& depthMap);
@@ -719,7 +721,7 @@ namespace libe
         Check(vkCreateFence(Device->Device, &fence, nullptr, &Fence), "vkCreateFence");
     }
 
-    void VulkanFrameTarget::CreateDepthMap()
+    void VulkanFrameTarget::CreateDepthMap(std::size_t transformCount)
     {
         const auto device = Device->Device;
         auto result = std::make_unique<DepthMapState>();
@@ -810,12 +812,22 @@ namespace libe
         };
         Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create depth map framebuffer");
 
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(Device->PhysicalDevice, &properties);
+        const auto alignment = properties.limits.minUniformBufferOffsetAlignment;
+        const auto stride = (sizeof(RhiDepthMapTransform) + alignment - 1) & ~(alignment - 1);
+        if (transformCount > std::numeric_limits<uint32_t>::max() / stride)
+        {
+            throw std::length_error("Too many depth map transforms for Vulkan dynamic offsets.");
+        }
+        result->TransformStride = static_cast<uint32_t>(stride);
+        result->TransformCapacity = transformCount;
         const VkBufferCreateInfo buffer
         {
             .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .size = sizeof(RhiDepthMapPass::SampleTransform),
+            .size = transformCount * stride,
             .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .queueFamilyIndexCount = 0,
@@ -850,7 +862,7 @@ namespace libe
                 VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
             },
             {
-                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
             },
         };
         const VkDescriptorPoolCreateInfo pool
@@ -882,7 +894,7 @@ namespace libe
         {
             .buffer = result->TransformBuffer,
             .offset = 0,
-            .range = sizeof(RhiDepthMapPass::SampleTransform),
+            .range = sizeof(RhiDepthMapTransform),
         };
         const VkWriteDescriptorSet writes[]
         {
@@ -905,7 +917,7 @@ namespace libe
                 .dstBinding = kDepthMapBindings[1].binding,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
-                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
                 .pImageInfo = nullptr,
                 .pBufferInfo = &transformInfo,
                 .pTexelBufferView = nullptr,
@@ -917,16 +929,22 @@ namespace libe
 
     void VulkanFrameTarget::RecordDepthMap(const RhiDepthMapPass& depthMap)
     {
-        if (!depthMap.Enabled)
+        if (!depthMap.IsEnabled())
         {
             return;
         }
 
         void* mapped = nullptr;
-        const auto sizeBytes = sizeof(depthMap.SampleTransform);
+        const auto stride = DepthMap->TransformStride;
+        const auto sizeBytes = depthMap.SampleTransforms.size() * stride;
         Check(vkMapMemory(Device->Device, DepthMap->TransformMemory, 0, sizeBytes, 0, &mapped),
             "Map depth map transform memory");
-        std::memcpy(mapped, depthMap.SampleTransform.data(), sizeBytes);
+        auto* destination = static_cast<std::byte*>(mapped);
+        for (const auto& transform : depthMap.SampleTransforms)
+        {
+            std::memcpy(destination, transform.data(), sizeof(transform));
+            destination += stride;
+        }
         vkUnmapMemory(Device->Device, DepthMap->TransformMemory);
 
         const VkClearValue clear
@@ -964,11 +982,12 @@ namespace libe
 
     void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap)
     {
-        if (depthMap.Enabled)
+        if (depthMap.IsEnabled())
         {
-            if (!DepthMap)
+            const auto transformCount = depthMap.SampleTransforms.size();
+            if (!DepthMap || DepthMap->TransformCapacity < transformCount)
             {
-                CreateDepthMap();
+                CreateDepthMap(transformCount);
             }
             constexpr auto size = RhiDepthMapPass::kResolution;
             PrepareDraws(depthMap.Commands, DepthMap->Format, DepthMap->Pass, VkExtent2D(size, size));
@@ -1080,8 +1099,9 @@ namespace libe
             }
             if (draw.Pipeline->m_samplesDepthMap)
             {
+                const uint32_t offset = draw.DepthMapTransformIndex * DepthMap->TransformStride;
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    0, 1, &DepthMap->Set, 0, nullptr);
+                    0, 1, &DepthMap->Set, 1, &offset);
             }
             vkCmdSetViewport(Commands, 0, 1, &viewport);
             vkCmdSetScissor(Commands, 0, 1, &scissor);
@@ -1144,10 +1164,9 @@ namespace libe
                 }
             }
 
-            state.PrepareFrame(commands, depthMap);
-
-            // Reusing this bootstrap's single command buffer requires completion of its last submission.
+            // Wait before reusing the command buffer or growing the depth-map transform storage.
             Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
+            state.PrepareFrame(commands, depthMap);
             uint32_t index = 0;
             const auto acquired = vkAcquireNextImageKHR(device, state.Swapchain, std::numeric_limits<uint64_t>::max(),
                 state.Acquired, VK_NULL_HANDLE, &index);

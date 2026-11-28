@@ -438,8 +438,8 @@ namespace libe
             };
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, DepthMapSrv->GetGPUDescriptorHandleForHeapStart());
-            Commands->SetGraphicsRoot32BitConstants(2, static_cast<UINT>(depthMap.SampleTransform.size()),
-                depthMap.SampleTransform.data(), 0);
+            const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
+            Commands->SetGraphicsRoot32BitConstants(2, static_cast<UINT>(transform.size()), transform.data(), 0);
         }
         Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
     }
@@ -452,7 +452,7 @@ namespace libe
             Resize(width, height);
         }
 
-        if (depthMap.Enabled && !DepthMap)
+        if (depthMap.IsEnabled() && !DepthMap)
         {
             CreateDepthMap();
         }
@@ -460,7 +460,7 @@ namespace libe
         const bool offscreen = IsOffscreen();
         Check(Allocator->Reset(), "Reset command allocator");
         Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
-        if (depthMap.Enabled)
+        if (depthMap.IsEnabled())
         {
             D3D12_RESOURCE_BARRIER depthBarrier
             {

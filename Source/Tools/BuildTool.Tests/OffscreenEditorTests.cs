@@ -134,6 +134,10 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.True((await Read("no-camera")).HasCameraWorkspace(hasCameraActor: false), "The empty scene did not show the no-camera view.");
 
         Assert.True(before.TryGetSplitters(out var initial));
+        var reordered = await Read("tab-reordered");
+        var viewportLeft = initial.Left + EditorSmokeTest.WindowCapture.SplitterWidth;
+        Assert.True(reordered.HasActiveTabAt(viewportLeft + 120) && !reordered.HasActiveTabAt(viewportLeft + 8),
+            "The dragged tab did not become active in its new position.");
         Assert.True((await Read("left-splitter")).TryGetSplitters(out var left));
         Assert.InRange(left.Left - initial.Left, 63, 65);
         Assert.True((await Read("right-splitter")).TryGetSplitters(out var right));
@@ -141,7 +145,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.InRange(left.Right - right.Right, 51, 53);
         var small = await ReadCapture(directory, "small", 640, 480, cancellationToken);
         Assert.True(small.TryGetSplitters(out var compact));
-        Assert.True(small.Width - compact.Right - 8 >= 216, "The Properties pane shrank below its minimum width.");
+        Assert.True(small.Width - compact.Right - EditorSmokeTest.WindowCapture.SplitterWidth >= 216,
+            "The Properties pane shrank below its minimum width.");
     }
 
     private static async Task<EditorSmokeTest.WindowCapture> ReadCapture(string directory, string name,

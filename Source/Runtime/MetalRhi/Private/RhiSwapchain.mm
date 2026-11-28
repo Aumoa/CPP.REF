@@ -39,7 +39,7 @@ namespace libe
                 throw std::runtime_error("Metal commandBuffer allocation failed.");
             }
 
-            if (depthMap.Enabled)
+            if (depthMap.IsEnabled())
             {
                 if (depthMapTexture == nil)
                 {
@@ -108,7 +108,8 @@ namespace libe
                     [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
                     if (draw.Pipeline->m_samplesDepthMap)
                     {
-                        [encoder setVertexBytes:depthMap.SampleTransform.data() length:sizeof(depthMap.SampleTransform) atIndex:2];
+                        const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
+                        [encoder setVertexBytes:transform.data() length:sizeof(transform) atIndex:2];
                         [encoder setFragmentTexture:depthMapTexture atIndex:0];
                     }
                     else if (draw.Texture)

@@ -18,11 +18,16 @@ namespace libe
         m_recording = true;
     }
 
-    void RhiFrame::SetDepthMapTransform(const std::array<float, 16>& transform)
+    uint32_t RhiFrame::AddDepthMapTransform(const RhiDepthMapTransform& transform)
     {
-        check(m_recording && !m_depthMap.Enabled);
-        m_depthMap.SampleTransform = transform;
-        m_depthMap.Enabled = true;
+        check(m_recording);
+        const auto index = m_depthMap.SampleTransforms.size();
+        if (index == std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("Too many depth map transforms in this frame.");
+        }
+        m_depthMap.SampleTransforms.push_back(transform);
+        return static_cast<uint32_t>(index);
     }
 
     void RhiFrame::Draw(const RhiDrawCommand& draw)
@@ -43,9 +48,10 @@ namespace libe
             throw std::logic_error("Draw texture must belong to the same device.");
         }
         const bool depthOnly = draw.Pipeline->m_depthOnly;
-        if ((depthOnly || draw.Pipeline->m_samplesDepthMap) && !m_depthMap.Enabled)
+        if ((depthOnly && !m_depthMap.IsEnabled()) ||
+            (draw.Pipeline->m_samplesDepthMap && draw.DepthMapTransformIndex >= m_depthMap.SampleTransforms.size()))
         {
-            throw std::logic_error("Draw requires a depth map pass.");
+            throw std::logic_error("Draw requires a registered depth map transform.");
         }
         const auto width = depthOnly ? RhiDepthMapPass::kResolution : m_width;
         const auto height = depthOnly ? RhiDepthMapPass::kResolution : m_height;
@@ -83,7 +89,7 @@ namespace libe
     {
         m_commands.clear();
         m_depthMap.Commands.clear();
-        m_depthMap.Enabled = false;
+        m_depthMap.SampleTransforms.clear();
         m_recording = false;
     }
 }

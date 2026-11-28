@@ -5,6 +5,7 @@
 #include "ManagedHost.h"
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
+#include "Splitter.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -27,7 +28,7 @@ namespace
     constexpr uint32_t kWidth = 1281;
     constexpr uint32_t kHeight = 720;
     constexpr float kDeltaTime = 1.0f / 60.0f;
-    constexpr int32_t kHandleWidth = 8;
+    constexpr int32_t kHandleWidth = Splitter::kHandleSize;
     constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
     constexpr int32_t kViewLeft = kLeftHandle + kHandleWidth;
     constexpr int32_t kRightHandle = kViewLeft + static_cast<int32_t>((kWidth - kViewLeft - kHandleWidth) * 0.65f);
@@ -367,6 +368,30 @@ namespace
                 : "Lifting the Box did not widen the penumbra in Scene View.");
         }
 
+        // Dock Scene View next to Game View so both cameras sample one depth map in the same frame.
+        const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
+        const auto docked = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, dock);
+        constexpr auto kDockMiddle = (kViewLeft + kRightHandle) / 2;
+        const auto countPlanePixels = [&](int32_t left, int32_t right)
+        {
+            int pixels = 0;
+            for (int32_t y = kMiddleY + 30; y < kMiddleY + 100; ++y)
+            {
+                for (int32_t x = left; x < right; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    pixels += docked[offset] > docked[offset + 1] + 30 &&
+                        docked[offset + 1] > docked[offset + 2] + 20 ? 1 : 0;
+                }
+            }
+            return pixels;
+        };
+        Require(countPlanePixels(kViewLeft + 10, kDockMiddle - 10) > 300 &&
+            countPlanePixels(kDockMiddle + 10, kRightHandle - 10) > 300,
+            "Side-by-side scene and game cameras did not both render the shadow receiver.");
+        const auto redock = Drag(MouseButton::Left, kViewLeft + 15, 14, kRightHandle - kViewLeft - 35, 0);
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, redock);
+
         scene.DestroyActor(receiver);
         camera.GetTransform() = originalCamera;
         box.GetTransform() = originalBox;
@@ -382,8 +407,62 @@ namespace
         const auto name = camera.GetName();
         Require(name != String(u"Main Camera"), "The actor rename was not committed.");
 
-        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         const auto checkboxX = kRightHandle + kHandleWidth + 20;
+        constexpr int32_t kFovRowY = 248;
+        const auto optics = camera.GetComponent<CameraComponent>();
+        const auto originalFov = optics->GetCamera().VerticalFovRadians;
+        const std::array<PlatformEvent, 2> previewFov
+        {
+            Button(MouseButton::Left, true, checkboxX, kFovRowY),
+            MouseMoveEvent
+            {
+                .X = checkboxX + 20,
+                .Y = kFovRowY,
+            },
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, previewFov);
+        const auto preview = optics->GetCamera().VerticalFovRadians;
+        Require(std::abs((preview - originalFov) - std::numbers::pi_v<float> / 36.0f) < 0.00001f,
+            "The camera FOV did not use the custom angle drag sensitivity.");
+
+        const std::array<PlatformEvent, 2> cancelFov
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, cancelFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
+            "Cancelling the FOV edit did not restore the original value.");
+
+        // Add a second Camera through Properties, then remove that exact instance.
+        std::vector<PlatformEvent> addCamera;
+        AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
+        AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, addCamera);
+        Require(camera.GetComponentCount() == 2, "Add Component did not attach a second camera.");
+        SharedPtr<Component> added;
+        camera.ForEachComponent([&](Component& component)
+        {
+            if (&component != optics.Get())
+            {
+                added = component.AsRef().AsPtr();
+            }
+        });
+        Require(dynamic_pointer_cast<CameraComponent>(added) != nullptr, "The component chooser attached the wrong type.");
+
+        std::vector<PlatformEvent> removeCamera;
+        const auto sectionMenuX = static_cast<int32_t>(kWidth) - 20;
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX, 332);
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX - 20, 347);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, removeCamera);
+        Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
+            "Remove Component did not invalidate only the selected duplicate.");
+
+        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
         Capture(engine, "actor-inactive", cancelAndDeactivate);
         Require(camera.GetName() == name && !camera.IsActive(), "Cancel or camera deactivation failed.");
@@ -447,10 +526,12 @@ namespace
 
     void VerifySplitters(Engine& engine)
     {
-        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + 4, kMiddleY, 64, 0));
+        Capture(engine, "tab-reordered", Drag(MouseButton::Left, kViewLeft + 20, 14, 210, 0));
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kViewLeft + 120, 14, -112, 0));
+        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + kHandleWidth / 2, kMiddleY, 64, 0));
         // The nested splitter keeps its ratio as its parent shrinks.
         constexpr auto movedRight = kRightHandle + 22;
-        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + 4, kMiddleY, -52, 0));
+        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + kHandleWidth / 2, kMiddleY, -52, 0));
         Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 

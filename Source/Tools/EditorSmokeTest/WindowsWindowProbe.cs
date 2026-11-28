@@ -7,8 +7,9 @@ internal sealed class WindowsWindowProbe : WindowProbe
 {
     private nint window;
 
-    public override bool Find(int processId)
+    public override bool Find(int processId, string? title = null)
     {
+        window = 0;
         EnumWindows((candidate, _) =>
         {
             GetWindowThreadProcessId(candidate, out var owner);
@@ -17,13 +18,19 @@ internal sealed class WindowsWindowProbe : WindowProbe
                 return true;
             }
 
+            if (title is not null && ReadTitle(candidate) != title)
+            {
+                return true;
+            }
             window = candidate;
             return false;
         }, 0);
         return window != 0;
     }
 
-    public override string GetTitle()
+    public override string GetTitle() => ReadTitle(window);
+
+    private static string ReadTitle(nint window)
     {
         var title = new StringBuilder(GetWindowTextLength(window) + 1);
         GetWindowText(window, title, title.Capacity);
@@ -35,6 +42,16 @@ internal sealed class WindowsWindowProbe : WindowProbe
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(nint window, StringBuilder text, int capacity);
+
+    public override (int X, int Y) GetScreenOrigin()
+    {
+        var point = new Point();
+        if (!ClientToScreen(window, ref point))
+        {
+            throw new InvalidOperationException("ClientToScreen failed.");
+        }
+        return (point.X, point.Y);
+    }
 
     public override (int Width, int Height) GetSize()
     {
@@ -121,10 +138,16 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void Click(int x, int y)
+    public override void Click(int x, int y, bool rightButton = false)
     {
-        PostPointer(0x0201, x, y, 1);
-        PostPointer(0x0202, x, y, 0);
+        PostPointer(rightButton ? 0x0204u : 0x0201u, x, y, rightButton ? 2u : 1u);
+        PostPointer(rightButton ? 0x0205u : 0x0202u, x, y, 0);
+    }
+
+    public override void CloseTab(int x, int y)
+    {
+        PostPointer(0x0207, x, y, 0x0010);
+        PostPointer(0x0208, x, y, 0);
     }
 
     public override void TypeText(string text)
@@ -138,7 +161,7 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void CommitTextEdit() => TapKey(0x0d);
+    public override void FinishTextEdit(bool cancel) => TapKey(cancel ? 0x1bu : 0x0du);
 
     public void CommitImeText(string text)
     {
@@ -163,6 +186,46 @@ internal sealed class WindowsWindowProbe : WindowProbe
         if (!PostMessageW(window, message, value, flags))
         {
             throw new InvalidOperationException("Posting editor keyboard event failed.");
+        }
+    }
+
+    public override void BeginPointerDrag(int x, int y, int deltaX, int deltaY = 0)
+    {
+        PositionCursor(x, y);
+        PostPointer(0x0201, x, y, 1);
+        MovePointerDrag(x + deltaX, y + deltaY);
+    }
+
+    public override void MovePointerDrag(int x, int y)
+    {
+        PositionCursor(x, y);
+        PostPointer(0x0200, x, y, 1);
+    }
+
+    private void PositionCursor(int x, int y)
+    {
+        // Win32 capture can generate a move at the real cursor position.
+        var point = new Point
+        {
+            X = x,
+            Y = y,
+        };
+        if (ClientToScreen(window, ref point) && MonitorFromPoint(point, 0) != 0)
+        {
+            SetCursorPos(point.X, point.Y);
+        }
+    }
+
+    public override void EndPointerDrag(int x, int y)
+    {
+        PostPointer(0x0202, x, y, 0);
+    }
+
+    public void LosePointerCapture()
+    {
+        if (!PostMessageW(window, 0x0215, 0, 0))
+        {
+            throw new InvalidOperationException("Posting WM_CAPTURECHANGED failed.");
         }
     }
 
@@ -214,6 +277,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
     private static extern bool ShowWindow(nint window, int command);
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(nint window, ref Point point);
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromPoint(Point point, uint flags);
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     private static extern nint GetDC(nint window);
     [DllImport("user32.dll")]

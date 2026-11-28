@@ -2,6 +2,7 @@
 
 #include "Matrix.h"
 #include "Renderer.h"
+#include "RhiViewport.h"
 #include "StaticMeshAsset.h"
 #include "Transform.h"
 #include "WeakPtr.h"
@@ -13,12 +14,17 @@ namespace libe
     class RhiPipeline;
     class RhiDevice;
     class RhiFrame;
-    struct RhiViewport;
 
     struct DirectionalLight
     {
         Vector3f TowardLight;
         Vector3f Radiance;
+    };
+
+    struct StaticMeshView
+    {
+        RhiViewport Viewport;
+        Matrix4x4f WorldToClip;
     };
 
     struct StaticMeshInstance
@@ -31,8 +37,8 @@ namespace libe
     {
     public:
         void RemoveExpiredMeshes();
-        void Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
-            std::span<const StaticMeshInstance> instances, const Matrix4x4f& worldToClip,
+        void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+            std::span<const StaticMeshInstance> instances,
             const DirectionalLight& light);
         virtual void Shutdown() noexcept override;
 
