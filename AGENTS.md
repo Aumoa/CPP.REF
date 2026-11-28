@@ -65,6 +65,13 @@ When source files are added, removed, renamed, or moved, or another change affec
 
 - Use `libe::String` from `"String_.h"` as the default owning immutable engine string. Its storage is UTF-16 `char16_t` code units, with ordinal comparisons and explicit lengths; preserve embedded nulls and unpaired surrogates. Borrowed views and platform/encoding boundaries require explicit lifetime and conversion handling. Do not replace established APIs mechanically; see `Docs/String.md`.
 
+## Automated Test Selection
+
+- Add a permanent automated test only when it protects an identifiable behavior or contract and the expected regression-detection benefit clearly outweighs the recurring build, execution, and maintenance cost. Prioritize failures that are easy to introduce and hard to notice during routine use. Serious consequences can also justify coverage for a less likely regression.
+- Start with existing coverage. Prefer strengthening an existing test with a representative case when it can expose the same failure. For example, exercise PropertyDrawer registration, selection, and edit/cancel through representative drawers. A new drawer using the same contract needs a dedicated test only if it introduces a distinct failure mode worth catching.
+- Choose the smallest reliable verification for the risk. Use a Debug `check` for an internal invariant exercised by normal use and focused manual verification for straightforward, readily visible behavior. When permanent coverage is valuable, prefer a focused test and reuse its existing build, fixture, or offscreen harness where practical. Use a real window when the contract requires native input or presentation.
+- Apply the same standard when expanding a suite. Consolidate or remove overlapping cases when they catch the same failure. Keep coverage for distinct, costly regressions in areas such as lifetime, ABI boundaries, and error recovery.
+
 ## Tool Tests
 
 - Write C# tool tests in C# using xUnit and the Visual Studio test adapter. Use `ProjectReference` to the tool under test; do not add Python test runners for .NET tools.
