@@ -92,7 +92,7 @@ renderer/backend sources, and EditorEngine's window configuration. Only the fixt
 main is replaced by a native UI-thread driver; production modules have no test hooks.
 The driver captures actual window pixels, converts the embedded screenshot profile to
 sRGB for comparisons, and exports unscaled client RGB bytes to the same C# WindowCapture
-validator used on Windows/Linux. It opens a game and checks the empty Outliner, black viewport, dock tabs, splitter drags,
+validator used on Windows/Linux. It opens a game and checks the default camera in the Outliner, Game and Scene View sky, mouse look, splitter drags,
 resize, minimize/restore, native close and exit 0.
 It runs with Metal API Validation and checks stdout/stderr. A second unchanged build must perform no native work.
 Screen-capture authorization is required; capture failures fail the opted-in test.

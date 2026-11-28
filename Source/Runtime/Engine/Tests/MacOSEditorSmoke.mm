@@ -42,7 +42,7 @@ namespace
         const NSPoint point = [view convertPoint:[view convertPointFromBacking:NSMakePoint(x, y)] toView:nil];
         NSEvent* event = [NSEvent mouseEventWithType:type location:point modifierFlags:0
             timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
-            eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0.0 : 1.0];
+            eventNumber:1 clickCount:1 pressure:1.0];
 
         // Drive the content view's real responders without changing the desktop pointer.
         switch (type)
@@ -55,6 +55,15 @@ namespace
             break;
         case NSEventTypeLeftMouseUp:
             [view mouseUp:event];
+            break;
+        case NSEventTypeRightMouseDown:
+            [view rightMouseDown:event];
+            break;
+        case NSEventTypeRightMouseDragged:
+            [view rightMouseDragged:event];
+            break;
+        case NSEventTypeRightMouseUp:
+            [view rightMouseUp:event];
             break;
         default:
             break;
@@ -166,7 +175,7 @@ int main(int argc, char** argv)
             try
             {
                 Require(std::chrono::steady_clock::now() - validationStart < std::chrono::seconds(15),
-                    "Timed out waiting for editor window/FPS readiness.");
+                    "Timed out waiting for editor window readiness.");
                 Require(window != nil, "Production editor did not open its window.");
                 switch (stage)
                 {
@@ -231,10 +240,26 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, 24, 46);
+                    Click(window, handles[0] + 8 + 115, 14);
                     break;
                 case 7:
-                    if (!Validate(window, directory, @"empty-outliner-clicked.png", handles))
+                    if (!Validate(window, directory, @"scene-view.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    {
+                        const auto extent = [window.contentView convertSizeToBacking:window.contentView.bounds.size];
+                        const auto x = (handles[0] + handles[1]) / 2;
+                        const auto y = extent.height / 2;
+                        SendMouse(window, NSEventTypeRightMouseDown, x, y);
+                        SendMouse(window, NSEventTypeRightMouseDragged, x, y - 100);
+                        SendMouse(window, NSEventTypeRightMouseUp, x, y - 100);
+                    }
+                    break;
+                case 8:
+                    if (!Validate(window, directory, @"scene-view-look.png", handles))
                     {
                         break;
                     }
@@ -266,11 +291,11 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 8)
+        if (result != 0 || stage != 9)
         {
             return 1;
         }
-        std::puts("MACOS_EDITOR_PASS: production launch, dock tabs, splitters, empty viewport and Outliner, resize, suspend/restore, close.");
+        std::puts("MACOS_EDITOR_PASS: production launch, Game and Scene views, mouse look, splitters, resize, suspend/restore, close.");
         return 0;
     }
 }

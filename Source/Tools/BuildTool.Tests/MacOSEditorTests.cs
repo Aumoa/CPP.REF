@@ -61,14 +61,15 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(7, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(8, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
+        var sceneBrightness = 0;
         foreach (var name in new[]
         {
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
-            "empty-outliner-clicked",
+            "scene-view", "scene-view-look",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -80,7 +81,17 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             {
                 Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
             }
-            Assert.True(frame.HasEmptyWorkspace(), $"Editor workspace pixels did not match in {name} ({width}x{height}).");
+            var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal);
+            Assert.True(frame.HasCameraWorkspace(hasGameCamera: true, sceneView),
+                $"Editor workspace pixels did not match in {name} ({width}x{height}).");
+            if (name == "scene-view")
+            {
+                sceneBrightness = frame.GetViewportBrightness(0.5, 0.35);
+            }
+            if (name == "scene-view-look")
+            {
+                Assert.True(Math.Abs(frame.GetViewportBrightness(0.5, 0.35) - sceneBrightness) > 45);
+            }
             Assert.True(frame.TryGetSplitters(out var splitters));
             handles.Add(name, splitters);
         }

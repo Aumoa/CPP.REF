@@ -95,7 +95,7 @@ internal static class Program
                 captures = Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             }
 
-            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null)
+            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null, bool sceneView = false)
             {
                 timeout.Restart();
                 while (true)
@@ -106,7 +106,7 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasEmptyWorkspace() &&
+                    if (capture.HasCameraWorkspace(project is not null, sceneView) &&
                         (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
@@ -125,8 +125,15 @@ internal static class Program
 
             var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
             initialFrame.TryGetSplitters(out var initial);
-            probe.Click(24, 46);
-            await CaptureFrame("empty-outliner-clicked");
+            probe.Click(initial.Left + 8 + 115, 14);
+            var scene = await CaptureFrame("scene-view", sceneView: true);
+            var brightness = scene.GetViewportBrightness(0.5, 0.35);
+            probe.Look((initial.Left + initial.Right) / 2, scene.Height / 2, -100);
+            await CaptureFrame("scene-view-look", frame =>
+                Math.Abs(frame.GetViewportBrightness(0.5, 0.35) - brightness) > 45, sceneView: true);
+            probe.Click(initial.Left + 12, 14);
+            await CaptureFrame("game-view", frame =>
+                frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
@@ -228,7 +235,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} dock tabs, empty viewport and Outliner, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} camera workspace, Game/Scene tabs, Scene mouse look, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -258,6 +265,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
     public abstract void Click(int x, int y);
+    public abstract void Look(int x, int y, int deltaY);
     public void DragPointer(int x, int y, int deltaX)
     {
         BeginPointerDrag(x, y, deltaX);

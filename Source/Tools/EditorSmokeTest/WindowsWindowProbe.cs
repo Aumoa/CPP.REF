@@ -127,6 +127,13 @@ internal sealed class WindowsWindowProbe : WindowProbe
         PostPointer(0x0202, x, y, 0);
     }
 
+    public override void Look(int x, int y, int deltaY)
+    {
+        PostPointer(0x0204, x, y, 2);
+        PostPointer(0x0200, x, y + deltaY, 2);
+        PostPointer(0x0205, x, y + deltaY, 0);
+    }
+
     public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         PostPointer(0x0201, x, y, 1);

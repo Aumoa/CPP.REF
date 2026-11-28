@@ -87,7 +87,7 @@ CameraComponent owns Camera optics. GetCamera exposes mutable/const settings;
 CreateRenderView(viewport) derives pose from the live owner's Transform, ignoring Scale.
 There is no duplicate pose/local offset or global active camera. Detached/logically removed
 cameras reject view creation. RenderView owns its values and survives camera destruction.
-Callers can retain a selected CameraComponent through WeakPtr. The editor starts with an empty scene.
+Callers can retain a selected CameraComponent through WeakPtr. The editor adds one camera to a new game scene.
 
 ## Validation
 

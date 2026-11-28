@@ -10,6 +10,7 @@
 #include "WeakPtr.h"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 
 namespace libe
@@ -112,30 +113,30 @@ namespace libe
             }
         }
 
-        bool HitsDockTab(Widget& widget, float x, float y) noexcept
+        EditorDockWindow* FindDockTabBar(Widget& widget, float x, float y) noexcept
         {
             if (!widget.GetBounds().Contains(x, y))
             {
-                return false;
+                return nullptr;
             }
 
-            if (const auto* dock = dynamic_cast<const EditorDockWindow*>(&widget); dock && dock->HitsTabBar(x, y))
+            if (auto* dock = dynamic_cast<EditorDockWindow*>(&widget); dock && dock->HitsTabBar(x, y))
             {
-                return true;
+                return dock;
             }
 
             if (auto* panel = dynamic_cast<Panel*>(&widget))
             {
                 for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
                 {
-                    if (HitsDockTab(*panel->GetChild(index), x, y))
+                    if (auto* dock = FindDockTabBar(*panel->GetChild(index), x, y))
                     {
-                        return true;
+                        return dock;
                     }
                 }
             }
 
-            return false;
+            return nullptr;
         }
 
         void PrepareTree(Widget& widget, const std::shared_ptr<FontFace>& font)
@@ -186,9 +187,12 @@ namespace libe
         {
         public:
             WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
+                const SharedRef<EditorRegion>& viewport, const SharedRef<EditorDockWindow>& viewportDock,
                 const SharedRef<EditorRegion>& properties, const ActorInspector& inspector, bool openNewScene)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
+                , m_viewport(viewport)
+                , m_viewportDock(viewportDock)
                 , m_properties(properties)
                 , m_inspector(inspector)
                 , m_openNewScene(openNewScene)
@@ -210,6 +214,7 @@ namespace libe
                 const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kEditorFont)));
                 PrepareTree(*m_root, font);
                 m_root->Measure();
+                m_noCameraLabel = MakeShared<TextBlock>(String(u"No camera"), font, 16.0f, kTextColor);
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
 
                 if (!m_openNewScene)
@@ -217,8 +222,14 @@ namespace libe
                     return;
                 }
 
+                const auto scene = engine.GetScene();
+                m_gameScene = scene;
+                const auto actor = scene->CreateActor();
+                actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
+                m_gameCamera = actor->AddComponent<CameraComponent>();
+
                 const auto outlinerRegion = m_outlinerRegion.Lock();
-                engine.GetScene()->ForEachActor([&](Actor& actor)
+                scene->ForEachActor([&](Actor& actor)
                 {
                     const auto row = m_actors.size();
                     outlinerRegion->SetRow(row, String::Format(u"{} {}", actor.GetComponent<CameraComponent>()
@@ -247,12 +258,31 @@ namespace libe
             {
                 InputCapture capture
                 {
-                    .Keyboard = m_propertiesEditor.GetEditedField().has_value(),
-                    .Mouse = m_editorClick || !m_captured.IsExpired(),
+                    .Keyboard = m_isLooking || m_propertiesEditor.GetEditedField().has_value(),
+                    .Mouse = m_isLooking || m_editorClick || !m_captured.IsExpired(),
                 };
                 for (const auto& event : events)
                 {
-                    if (const auto* button = std::get_if<MouseButtonEvent>(&event); button && button->Button == MouseButton::Left)
+                    const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    if (button && button->Button == MouseButton::Right)
+                    {
+                        const auto viewport = m_viewport.Lock();
+                        const bool wasLooking = m_isLooking;
+                        if (!button->IsDown)
+                        {
+                            m_isLooking = false;
+                        }
+                        else if (IsSceneView() && viewport && m_captured.IsExpired() &&
+                            viewport->GetBounds().Contains(static_cast<float>(button->X), static_cast<float>(button->Y)))
+                        {
+                            m_propertiesEditor.FinishEdit(false);
+                            m_lookPoint = MouseMoveEvent{button->X, button->Y};
+                            m_isLooking = true;
+                        }
+                        capture.Keyboard |= wasLooking || m_isLooking;
+                        capture.Mouse |= wasLooking || m_isLooking;
+                    }
+                    else if (button && button->Button == MouseButton::Left && !m_isLooking)
                     {
                         m_pointer = MouseMoveEvent{button->X, button->Y};
                         if (!button->IsDown)
@@ -275,7 +305,7 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (HitsDockTab(*m_root, x, y) || ClickRegion(button->X, button->Y))
+                            else if (ClickTab(x, y) || ClickRegion(button->X, button->Y))
                             {
                                 m_editorClick = true;
                                 capture.Mouse = true;
@@ -286,7 +316,11 @@ namespace libe
                     else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                     {
                         m_pointer = *move;
-                        if (auto splitter = m_captured.Lock())
+                        if (m_isLooking)
+                        {
+                            RotateSceneCamera(*move);
+                        }
+                        else if (auto splitter = m_captured.Lock())
                         {
                             m_paintDirty |= splitter->DragTo(static_cast<float>(move->X), static_cast<float>(move->Y));
                         }
@@ -300,11 +334,19 @@ namespace libe
                         FinishDrag(true);
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
+                        m_isLooking = false;
                         m_pointer.reset();
                     }
                     else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown)
                     {
-                        if (m_propertiesEditor.GetEditedField())
+                        if (m_isLooking)
+                        {
+                            if (key->KeyCode == Key::Escape)
+                            {
+                                m_isLooking = false;
+                            }
+                        }
+                        else if (m_propertiesEditor.GetEditedField())
                         {
                             m_propertiesEditor.HandleKey(key->KeyCode);
                         }
@@ -333,6 +375,43 @@ namespace libe
                 return m_cursor;
             }
 
+            virtual std::optional<RenderView> UpdateView(const InputState& input, float deltaTime) override
+            {
+                const auto viewportRegion = m_viewport.Lock();
+                if (!viewportRegion)
+                {
+                    return std::nullopt;
+                }
+
+                const auto viewport = ToPixels(viewportRegion->GetBounds());
+                if (viewport.IsEmpty())
+                {
+                    return std::nullopt;
+                }
+                if (IsSceneView())
+                {
+                    if (!input.IsMouseDown(MouseButton::Right))
+                    {
+                        m_isLooking = false;
+                    }
+                    if (m_isLooking)
+                    {
+                        MoveSceneCamera(input.GetKeyboard(), deltaTime);
+                    }
+                    return m_sceneCamera.CreateRenderView(m_scenePose, viewport);
+                }
+
+                const auto camera = FindGameCamera();
+                const bool hasCamera = static_cast<bool>(camera);
+                m_paintDirty |= m_hasGameCamera != hasCamera;
+                m_hasGameCamera = hasCamera;
+                if (!hasCamera)
+                {
+                    return std::nullopt;
+                }
+                return camera->CreateRenderView(viewport);
+            }
+
             virtual std::span<const SlateColorRect> Paint() override
             {
                 RefreshProperties();
@@ -343,6 +422,14 @@ namespace libe
                     {
                         const auto captured = m_captured.Lock();
                         PaintTree(*m_root, captured.Get());
+                        if (!IsSceneView() && !m_hasGameCamera)
+                        {
+                            if (const auto viewport = m_viewport.Lock())
+                            {
+                                const auto bounds = ToPixels(viewport->GetBounds());
+                                PaintLabel(m_draws, *m_noCameraLabel, bounds, bounds.Y + kInset);
+                            }
+                        }
                     }
 
                     m_paintDirty = false;
@@ -352,6 +439,82 @@ namespace libe
             }
 
         private:
+            bool IsSceneView() const noexcept
+            {
+                const auto dock = m_viewportDock.Lock();
+                return dock && dock->IsSecondTabSelected();
+            }
+
+            bool ClickTab(float x, float y)
+            {
+                auto* dock = FindDockTabBar(*m_root, x, y);
+                if (dock == nullptr)
+                {
+                    return false;
+                }
+
+                if (dock->SelectTab(x, y))
+                {
+                    m_isLooking = false;
+                    m_paintDirty = true;
+                }
+                return true;
+            }
+
+            SharedPtr<const CameraComponent> FindGameCamera()
+            {
+                if (const auto scene = m_gameScene.Lock())
+                {
+                    SharedPtr<const CameraComponent> camera = m_gameCamera.Lock();
+                    if (camera && camera->IsAttached() && camera->GetOwner()->GetScene() == scene.Get())
+                    {
+                        return camera;
+                    }
+
+                    camera.Reset();
+                    std::as_const(*scene).ForEachActor([&](const Actor& actor)
+                    {
+                        if (!camera)
+                        {
+                            camera = actor.GetComponent<CameraComponent>();
+                        }
+                    });
+                    m_gameCamera = camera;
+                    return camera;
+                }
+                return {};
+            }
+
+            void RotateSceneCamera(const MouseMoveEvent& pointer)
+            {
+                constexpr float kRadiansPerPixel = 0.003f;
+                constexpr float kPitchLimit = std::numbers::pi_v<float> / 2.0f - 0.01f;
+                m_yaw = std::remainder(m_yaw - kRadiansPerPixel * (pointer.X - m_lookPoint.X),
+                    2.0f * std::numbers::pi_v<float>);
+                m_pitch = std::clamp(m_pitch - kRadiansPerPixel * (pointer.Y - m_lookPoint.Y),
+                    -kPitchLimit, kPitchLimit);
+                m_lookPoint = pointer;
+                m_scenePose.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), m_yaw) *
+                    Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), m_pitch);
+            }
+
+            void MoveSceneCamera(const KeyboardState& keyboard, float deltaTime)
+            {
+                const auto axis = [&](Key positive, Key negative)
+                {
+                    return static_cast<float>(keyboard.IsDown(positive)) - static_cast<float>(keyboard.IsDown(negative));
+                };
+                const auto horizontal = m_scenePose.Rotation.RotateVector(Vector3f(axis(Key::D, Key::A),
+                    0.0f, axis(Key::S, Key::W)));
+                const auto motion = horizontal + Vector3f(0.0f, axis(Key::Space, Key::LeftControl), 0.0f);
+                const auto distance = motion.Length();
+                if (distance > 0.0f)
+                {
+                    constexpr float kUnitsPerSecond = 5.0f;
+                    m_scenePose.Position += motion * (std::min(deltaTime, 0.1f) * kUnitsPerSecond / std::max(distance, 1.0f));
+                }
+            }
+
             MouseCursor ResolveMouseCursor()
             {
                 if (auto splitter = m_captured.Lock())
@@ -502,12 +665,28 @@ namespace libe
 
             SharedPtr<Widget> m_root;
             WeakPtr<EditorRegion> m_outlinerRegion;
+            WeakPtr<EditorRegion> m_viewport;
+            WeakPtr<EditorDockWindow> m_viewportDock;
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             std::optional<std::size_t> m_selected;
             ActorInspector m_inspector;
             bool m_openNewScene;
+            WeakPtr<Scene> m_gameScene;
+            WeakPtr<const CameraComponent> m_gameCamera;
+            SharedPtr<TextBlock> m_noCameraLabel;
+            Camera m_sceneCamera;
+            Transformf m_scenePose
+            {
+                .Position = Vector3f(0.0f, 3.0f, 6.0f),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.20f),
+            };
+            MouseMoveEvent m_lookPoint;
+            float m_yaw = 0.0f;
+            float m_pitch = -0.20f;
+            bool m_hasGameCamera = false;
+            bool m_isLooking = false;
             PropertyDrawerRegistry m_drawers;
             PropertiesEditor m_propertiesEditor;
             std::vector<SlateColorRect> m_draws;
@@ -532,13 +711,14 @@ namespace libe
         switch (tab)
         {
         case static_cast<int>(EditorRegion::Kind::Outliner):
-            m_title = String(u"Outliner");
+            m_titles[0] = String(u"Outliner");
             break;
         case static_cast<int>(EditorRegion::Kind::Viewport):
-            m_title = String(u"Viewport");
+            m_titles[0] = String(u"Game View");
+            m_titles[1] = String(u"Scene View");
             break;
         case static_cast<int>(EditorRegion::Kind::Properties):
-            m_title = String(u"Properties");
+            m_titles[0] = String(u"Properties");
             break;
         default:
             throw std::invalid_argument("Invalid editor dock tab.");
@@ -547,12 +727,25 @@ namespace libe
 
     void EditorDockWindow::Prepare(const std::shared_ptr<FontFace>& font)
     {
-        m_label = MakeShared<TextBlock>(m_title, font, 16.0f, kTextColor);
+        for (std::size_t index = 0; index < m_titles.size(); ++index)
+        {
+            if (!m_titles[index].IsEmpty())
+            {
+                m_labels[index] = MakeShared<TextBlock>(m_titles[index], font, 16.0f, kTextColor);
+            }
+        }
     }
 
     SlateSize EditorDockWindow::MeasureContent() noexcept
     {
-        const auto titleWidth = m_label ? m_label->Measure().Width + 2 * kInset : 0;
+        float titleWidth = 0.0f;
+        for (const auto& label : m_labels)
+        {
+            if (label)
+            {
+                titleWidth += label->Measure().Width + 2 * kInset;
+            }
+        }
         auto* child = GetChildCount() != 0 ? GetChild(0) : nullptr;
         const auto content = child ? child->Measure() : SlateSize();
         return SlateSize
@@ -569,11 +762,18 @@ namespace libe
         {
             bounds.X, bounds.Y, bounds.Width, headerHeight,
         };
-        const auto titleWidth = m_label ? m_label->GetDesiredSize().Width + 2 * kInset : 0;
-        m_tabButton = SlateRect
+        float x = bounds.X;
+        for (std::size_t index = 0; index < m_labels.size(); ++index)
         {
-            bounds.X, bounds.Y, std::min(bounds.Width, titleWidth), headerHeight,
-        };
+            const auto& label = m_labels[index];
+            const auto width = label ? std::min(bounds.X + bounds.Width - x,
+                label->GetDesiredSize().Width + 2 * kInset) : 0.0f;
+            m_tabButtons[index] = SlateRect
+            {
+                x, bounds.Y, width, headerHeight,
+            };
+            x += width;
+        }
         if (GetChildCount() != 0)
         {
             GetChild(0)->Arrange(SlateRect
@@ -588,21 +788,47 @@ namespace libe
         return m_tabBar.Contains(x, y);
     }
 
+    bool EditorDockWindow::SelectTab(float x, float y) noexcept
+    {
+        for (std::size_t index = 0; index < m_tabButtons.size(); ++index)
+        {
+            if (m_tabButtons[index].Contains(x, y) && index != m_activeTab)
+            {
+                m_activeTab = index;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool EditorDockWindow::IsSecondTabSelected() const noexcept
+    {
+        return m_activeTab == 1;
+    }
+
     void EditorDockWindow::Paint(std::vector<SlateColorRect>& draws) const
     {
         Fill(draws, ToPixels(m_tabBar), kTabBarColor);
-        const auto button = ToPixels(m_tabButton);
-        Fill(draws, button, kTabColor);
-        if (button.Height != 0)
+        for (std::size_t index = 0; index < m_labels.size(); ++index)
         {
-            Fill(draws, RhiViewport
+            const auto button = ToPixels(m_tabButtons[index]);
+            if (!m_labels[index] || button.IsEmpty())
             {
-                button.X, button.Y + button.Height - 1, button.Width, 1,
-            }, kActiveHandleColor);
-        }
-        if (m_label && button.Width > kInset && button.Height > 5)
-        {
-            PaintLabel(draws, *m_label, button, button.Y + 5);
+                continue;
+            }
+
+            if (index == m_activeTab)
+            {
+                Fill(draws, button, kTabColor);
+                Fill(draws, RhiViewport
+                {
+                    button.X, button.Y + button.Height - 1, button.Width, 1,
+                }, kActiveHandleColor);
+            }
+            if (button.Width > kInset && button.Height > 5)
+            {
+                PaintLabel(draws, *m_labels[index], button, button.Y + 5);
+            }
         }
     }
 
@@ -761,7 +987,8 @@ namespace libe
             return ancestor != nullptr && region.GetKind() == kind;
         };
 
-        if (root->GetParent() != nullptr || s_pendingWorkspace ||
+        auto* viewportDock = dynamic_cast<EditorDockWindow*>(viewport->GetParent());
+        if (root->GetParent() != nullptr || s_pendingWorkspace || viewportDock == nullptr ||
             !containsRegion(*outliner, EditorRegion::Kind::Outliner) ||
             !containsRegion(*viewport, EditorRegion::Kind::Viewport) ||
             !containsRegion(*properties, EditorRegion::Kind::Properties))
@@ -769,7 +996,8 @@ namespace libe
             throw std::logic_error("The editor requires one detached layout containing its outliner, viewport and properties.");
         }
 
-        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, properties, m_inspector, openNewScene);
+        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, viewport, viewportDock->AsRef(),
+            properties, m_inspector, openNewScene);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

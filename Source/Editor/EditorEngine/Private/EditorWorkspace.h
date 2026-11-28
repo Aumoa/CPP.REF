@@ -11,7 +11,7 @@ namespace libe
     class Engine;
     class PropertiesEditor;
 
-    // A docked pane with one selected tab and a separately arranged content rectangle.
+    // A docked pane with a shared content rectangle and up to two tabs.
     LIBECLASS()
     class EditorDockWindow final : public Panel
     {
@@ -24,6 +24,8 @@ namespace libe
         void Configure(int tab);
         void Prepare(const std::shared_ptr<FontFace>& font);
         bool HitsTabBar(float x, float y) const noexcept;
+        bool SelectTab(float x, float y) noexcept;
+        bool IsSecondTabSelected() const noexcept;
         void Paint(std::vector<SlateColorRect>& draws) const;
 
     protected:
@@ -31,10 +33,11 @@ namespace libe
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
 
     private:
-        String m_title;
-        SharedPtr<TextBlock> m_label;
+        std::array<String, 2> m_titles;
+        std::array<SharedPtr<TextBlock>, 2> m_labels;
         SlateRect m_tabBar;
-        SlateRect m_tabButton;
+        std::array<SlateRect, 2> m_tabButtons;
+        std::size_t m_activeTab = 0;
     };
 
     LIBECLASS()

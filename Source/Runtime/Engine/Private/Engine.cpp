@@ -19,6 +19,7 @@ namespace libe
             }
 
             m_renderContext.Initialize(m_application.GetWindowSurface());
+            m_skyRenderer.Initialize(m_renderContext.GetDevice());
             m_slateRenderer.Initialize(m_renderContext.GetDevice());
             m_frameTimer.Reset();
             m_waitForEvents = false;
@@ -95,6 +96,10 @@ namespace libe
 
         if (m_overlay)
         {
+            if (const auto view = m_overlay->UpdateView(m_inputState, deltaTime))
+            {
+                m_skyRenderer.Record(target, view->GetViewport(), view->GetViewMatrix(), view->GetProjectionMatrix());
+            }
             m_slateRenderer.Record(&target, surface.Width, surface.Height, m_overlay->Paint());
         }
 
@@ -142,6 +147,7 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_slateRenderer.Shutdown();
+        m_skyRenderer.Shutdown();
         m_renderContext.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();

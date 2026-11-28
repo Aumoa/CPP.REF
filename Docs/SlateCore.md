@@ -20,7 +20,9 @@ C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the co
 
 ### Editor workspace
 
-`EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Each window has one selected tab button (Outliner, Viewport or Properties) in a strip above the content. The native editor retains the tree and paints the tabs, content and handles. Tabs are fixed to their panes. Multiple pages, tab movement and floating windows remain future work. Opening a game connects a new, empty in-memory Scene to the workspace. Its Outliner starts empty and its Viewport shows the black frame clear.
+`EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Outliner and Properties surround a central pane with Game View and Scene View tabs. The native editor retains the tree and paints the tabs, content and handles. Opening a game creates a new, unsaved scene with one Actor carrying a CameraComponent. Game View opens first and uses that camera. If no scene camera is available, Game View shows a black background and the “No camera” label.
+
+Scene View uses an editor-owned camera pose outside the Scene and Outliner. Hold the right mouse button within the view to look around and move with WASD. Space and Left Control ascend and descend along world Y. Release the button, press Escape or leave window focus to stop navigating. Both views render a directional procedural sky. Translation becomes visible when the renderer has world geometry to draw.
 
 Clicking an Actor in the Outliner highlights its row. The C# startup attaches `ActorProperties.Transform` to the inspector. For each selection the native descriptor creates a typed value handle that uses a weak reference to the Actor, reads a copy of its Transform and applies writes through `Actor::SetTransform`.
 

@@ -6,6 +6,7 @@
 #include "PlatformApplication.h"
 #include "Scene.h"
 #include "RenderContext.h"
+#include "SkyRenderer.h"
 #include "SlateRhiRenderer.h"
 #include <functional>
 #include <memory>
@@ -32,6 +33,7 @@ namespace libe
     private:
         PlatformApplication m_application;
         RenderContext m_renderContext;
+        SkyRenderer m_skyRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();

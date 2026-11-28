@@ -54,7 +54,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             Math.Abs(Width - handles.Right - handleWidth - propertiesWidth) <= 1;
     }
 
-    public bool HasEmptyWorkspace()
+    public bool HasCameraWorkspace(bool hasGameCamera, bool sceneView = false)
     {
         const int viewportTop = 30;
         if (Width < 320 || Height < 200 || !TryGetSplitters(out var splitters))
@@ -77,9 +77,10 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             (0, splitters.Left), (left, right), (right + 8, Width),
         })
         {
-            var selectedTab = (5 * Width + pane.Item1 + 4) * 3;
             var strip = (5 * Width + pane.Item2 - 4) * 3;
-            var accent = ((viewportTop - 1) * Width + pane.Item1 + 4) * 3;
+            var selectedX = pane.Item1 + (pane.Item1 == left && sceneView ? 115 : 4);
+            var selectedTab = (5 * Width + selectedX) * 3;
+            var accent = ((viewportTop - 1) * Width + selectedX) * 3;
             var ink = false;
             for (var y = 5; y < viewportTop - 1 && !ink; ++y)
             {
@@ -102,20 +103,53 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             return false;
         }
 
-        // Leave the compositor's rounded window corners outside the sampled area.
-        const int edgeInset = 12;
-        for (var y = viewportTop; y < Height - edgeInset; ++y)
+        var actorInk = false;
+        for (var y = 38; y < 60; ++y)
         {
-            var viewport = Pixels.AsSpan((y * Width + left) * 3, viewportWidth * 3);
-            var outliner = Pixels.AsSpan((y * Width + edgeInset) * 3, (splitters.Left - edgeInset) * 3);
-            if (viewport.IndexOfAnyExceptInRange((byte)0, (byte)8) >= 0 ||
-                outliner.IndexOfAnyExceptInRange((byte)32, (byte)58) >= 0)
+            for (var x = 12; x < 64; ++x)
             {
-                return false;
+                actorInk |= Pixels[(y * Width + x) * 3] > 128;
             }
         }
 
-        return true;
+        if (actorInk != hasGameCamera)
+        {
+            return false;
+        }
+
+        if (sceneView || hasGameCamera)
+        {
+            return GetViewportBrightness(0.5, 0.18) > 280 && GetViewportBrightness(0.5, 0.82) > 160;
+        }
+
+        var message = false;
+        for (var y = viewportTop; y < Height; ++y)
+        {
+            for (var x = left; x < right; ++x)
+            {
+                var offset = (y * Width + x) * 3;
+                if (Pixels[offset] <= 8 && Pixels[offset + 1] <= 8 && Pixels[offset + 2] <= 8)
+                {
+                    continue;
+                }
+                if (y > viewportTop + 40 || x > left + 110)
+                {
+                    return false;
+                }
+                message |= Pixels[offset] > 128;
+            }
+        }
+        return message;
+    }
+
+    public int GetViewportBrightness(double x, double y)
+    {
+        TryGetSplitters(out var handles);
+        var left = handles.Left + 8;
+        const int viewportTop = 30;
+        var offset = ((viewportTop + (int)(y * (Height - viewportTop))) * Width + left +
+            (int)(x * (handles.Right - left))) * 3;
+        return Pixels[offset] + Pixels[offset + 1] + Pixels[offset + 2];
     }
 
     public void Save(string path)

@@ -12,6 +12,14 @@ public sealed class RenderCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Numerics", "libe.Rhi"],
+        Shaders = context.Platform == "MacOS" ?
+        [
+            new("../../../Assets/Shaders/Sky.metal", "", "metal-library", "SkyLibrary"),
+        ] :
+        [
+            new("../../../Assets/Shaders/Sky.hlsl", "VertexMain", "vs_6_0", "SkyVertex"),
+            new("../../../Assets/Shaders/Sky.hlsl", "PixelMain", "ps_6_0", "SkyPixel"),
+        ],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.D3d12Rhi", "libe.Image"],

@@ -370,13 +370,24 @@ namespace
 - (void)sendButton:(NSEvent*)event down:(bool)down
 {
     libe::MouseButton button = libe::MouseButton::Count;
-    switch ([event buttonNumber])
+    switch ([event type])
     {
-    case 0: button = libe::MouseButton::Left; break;
-    case 1: button = libe::MouseButton::Right; break;
-    case 2: button = libe::MouseButton::Middle; break;
-    case 3: button = libe::MouseButton::X1; break;
-    case 4: button = libe::MouseButton::X2; break;
+    case NSEventTypeLeftMouseDown:
+    case NSEventTypeLeftMouseUp:
+        button = libe::MouseButton::Left;
+        break;
+    case NSEventTypeRightMouseDown:
+    case NSEventTypeRightMouseUp:
+        button = libe::MouseButton::Right;
+        break;
+    default:
+        switch ([event buttonNumber])
+        {
+        case 2: button = libe::MouseButton::Middle; break;
+        case 3: button = libe::MouseButton::X1; break;
+        case 4: button = libe::MouseButton::X2; break;
+        }
+        break;
     }
     if (button != libe::MouseButton::Count)
     {
