@@ -8,6 +8,7 @@
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
 #include "DeferredRayLightingPixel.h"
+#include "DeferredRayVisibilityPixel.h"
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
 #include "StaticMeshDepthVertex.h"
@@ -287,6 +288,27 @@ namespace libe
         }
 
         auto& lighting = useRayQueries ? m_rayLighting : m_lighting;
+        if (useRayQueries && !m_rayVisibility)
+        {
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .Vertices = std::span<const RhiVertex>(),
+#if PLATFORM_MACOS
+                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
+                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
+#else
+                .VertexShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayVisibilityPixel)),
+#endif
+                .SamplesGBuffer = true,
+                .SamplesRayScene = true,
+                .WritesRayVisibility = true,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = "RayVisibilityPixel",
+            });
+            m_rayVisibility = std::move(pipeline);
+        }
         if (!lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
@@ -303,7 +325,7 @@ namespace libe
 #endif
                 .SamplesDepthMap = !useRayQueries,
                 .SamplesGBuffer = true,
-                .SamplesRayScene = useRayQueries,
+                .SamplesRayVisibility = useRayQueries,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
             });
@@ -343,11 +365,26 @@ namespace libe
                 : projection.PenumbraTexelsPerDepth[0];
             constants[23] = projection.PenumbraTexelsPerDepth[1];
 
+            if (useRayQueries)
+            {
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_rayVisibility,
+                    .Constants = constants,
+                    .ConstantCount = 24,
+                    .VertexCount = 3,
+                    .Viewport = view.Viewport,
+                });
+                constants[24] = static_cast<float>(view.Viewport.X);
+                constants[25] = static_cast<float>(view.Viewport.Y);
+                constants[26] = static_cast<float>(view.Viewport.Width);
+                constants[27] = static_cast<float>(view.Viewport.Height);
+            }
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,
                 .Constants = constants,
-                .ConstantCount = 24,
+                .ConstantCount = useRayQueries ? 28u : 24u,
                 .VertexCount = 3,
                 .Viewport = view.Viewport,
                 .DepthMapTransformIndex = transformIndex,
@@ -383,5 +420,6 @@ namespace libe
         m_meshes.clear();
         m_lighting.reset();
         m_rayLighting.reset();
+        m_rayVisibility.reset();
     }
 }

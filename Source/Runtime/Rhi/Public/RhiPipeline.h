@@ -35,6 +35,8 @@ namespace libe
         bool WritesGBuffer = false;
         bool SamplesGBuffer = false;
         bool SamplesRayScene = false;
+        bool WritesRayVisibility = false;
+        bool SamplesRayVisibility = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };
@@ -68,5 +70,7 @@ namespace libe
         bool m_writesGBuffer = false;
         bool m_samplesGBuffer = false;
         bool m_samplesRayScene = false;
+        bool m_writesRayVisibility = false;
+        bool m_samplesRayVisibility = false;
     };
 }

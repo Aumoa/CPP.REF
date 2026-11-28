@@ -55,6 +55,7 @@ namespace libe
     {
         RhiDepthMapPass DepthMap;
         std::vector<RhiDrawCommand> Geometry;
+        std::vector<RhiDrawCommand> RayVisibility;
         std::vector<RhiRayInstance> RayInstances;
     };
 

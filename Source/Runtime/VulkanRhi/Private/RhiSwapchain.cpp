@@ -86,7 +86,7 @@ namespace libe
         };
         std::unique_ptr<DepthMapState> DepthMap;
 
-        struct GBufferState
+        struct SampledColorState
         {
             VkDevice Device;
             VkImage Image = VK_NULL_HANDLE;
@@ -101,7 +101,7 @@ namespace libe
             VkDescriptorPool Pool = VK_NULL_HANDLE;
             VkDescriptorSet Set = VK_NULL_HANDLE;
 
-            ~GBufferState() noexcept
+            ~SampledColorState() noexcept
             {
                 vkDestroyDescriptorPool(Device, Pool, nullptr);
                 vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
@@ -115,7 +115,8 @@ namespace libe
                 vkFreeMemory(Device, Memory, nullptr);
             }
         };
-        std::unique_ptr<GBufferState> GBuffer;
+        std::unique_ptr<SampledColorState> GBuffer;
+        std::unique_ptr<SampledColorState> RayVisibility;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -400,6 +401,7 @@ namespace libe
 
         VkRenderPass CreateColorPass(VkFormat format, VkFormat depthFormat, bool sampleable)
         {
+            const bool hasDepth = depthFormat != VK_FORMAT_UNDEFINED;
             const VkAttachmentDescription attachments[]
             {
                 {
@@ -442,7 +444,7 @@ namespace libe
                 .colorAttachmentCount = 1,
                 .pColorAttachments = &reference,
                 .pResolveAttachments = nullptr,
-                .pDepthStencilAttachment = &depth,
+                .pDepthStencilAttachment = hasDepth ? &depth : nullptr,
                 .preserveAttachmentCount = 0,
                 .pPreserveAttachments = nullptr,
             };
@@ -461,7 +463,7 @@ namespace libe
                 .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
                 .pNext = nullptr,
                 .flags = 0,
-                .attachmentCount = 2,
+                .attachmentCount = hasDepth ? 2u : 1u,
                 .pAttachments = attachments,
                 .subpassCount = 1,
                 .pSubpasses = &subpass,
@@ -537,6 +539,7 @@ namespace libe
         void DestroySwapchain() noexcept
         {
             GBuffer.reset();
+            RayVisibility.reset();
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -755,8 +758,8 @@ namespace libe
         void Initialize();
         void CreateDepthMap(std::size_t transformCount);
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
-        void CreateGBuffer();
-        void RecordGeometry(std::span<const RhiDrawCommand> geometry);
+        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth);
+        void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
         void PublishRayScene();
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
@@ -1263,14 +1266,18 @@ namespace libe
         RayCache = std::move(ActiveRays);
     }
 
-    void VulkanFrameTarget::CreateGBuffer()
+    std::unique_ptr<VulkanFrameTarget::SampledColorState> VulkanFrameTarget::CreateSampledColor(
+        VkFormat format, bool hasDepth)
     {
         const auto device = Device->Device;
-        auto result = std::make_unique<GBufferState>(device);
-        CreateImageAttachment(kGBufferFormat, Extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        auto result = std::make_unique<SampledColorState>(device);
+        CreateImageAttachment(format, Extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, result->Image, result->Memory, result->View);
-        CreateDepthAttachment(DepthFormat, Extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
-        result->Pass = CreateColorPass(kGBufferFormat, DepthFormat, true);
+        if (hasDepth)
+        {
+            CreateDepthAttachment(DepthFormat, Extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
+        }
+        result->Pass = CreateColorPass(format, hasDepth ? DepthFormat : VK_FORMAT_UNDEFINED, true);
         const VkImageView views[]
         {
             result->View, result->DepthView,
@@ -1281,13 +1288,13 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .renderPass = result->Pass,
-            .attachmentCount = 2,
+            .attachmentCount = hasDepth ? 2u : 1u,
             .pAttachments = views,
             .width = Extent.width,
             .height = Extent.height,
             .layers = 1,
         };
-        Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create G-buffer framebuffer");
+        Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create sampled color framebuffer");
 
         const VkDescriptorSetLayoutCreateInfo layout
         {
@@ -1297,7 +1304,7 @@ namespace libe
             .bindingCount = 1,
             .pBindings = &kGBufferBinding,
         };
-        Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create G-buffer set layout");
+        Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create sampled color set layout");
         const VkDescriptorPoolSize capacity
         {
             VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
@@ -1311,7 +1318,7 @@ namespace libe
             .poolSizeCount = 1,
             .pPoolSizes = &capacity,
         };
-        Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create G-buffer descriptor pool");
+        Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create sampled color descriptor pool");
         const VkDescriptorSetAllocateInfo allocation
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
@@ -1320,7 +1327,7 @@ namespace libe
             .descriptorSetCount = 1,
             .pSetLayouts = &result->Layout,
         };
-        Check(vkAllocateDescriptorSets(device, &allocation, &result->Set), "Allocate G-buffer descriptor set");
+        Check(vkAllocateDescriptorSets(device, &allocation, &result->Set), "Allocate sampled color descriptor set");
         const VkDescriptorImageInfo image
         {
             .sampler = VK_NULL_HANDLE,
@@ -1341,12 +1348,12 @@ namespace libe
             .pTexelBufferView = nullptr,
         };
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-        GBuffer = std::move(result);
+        return result;
     }
 
-    void VulkanFrameTarget::RecordGeometry(std::span<const RhiDrawCommand> geometry)
+    void VulkanFrameTarget::RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target)
     {
-        if (geometry.empty())
+        if (draws.empty())
         {
             return;
         }
@@ -1373,8 +1380,8 @@ namespace libe
         {
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = GBuffer->Pass,
-            .framebuffer = GBuffer->Framebuffer,
+            .renderPass = target->Pass,
+            .framebuffer = target->Framebuffer,
             .renderArea =
             {
                 .offset =
@@ -1382,11 +1389,11 @@ namespace libe
                 },
                 .extent = Extent,
             },
-            .clearValueCount = 2,
+            .clearValueCount = target->DepthView ? 2u : 1u,
             .pClearValues = clears,
         };
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
-        EncodeDraws(geometry);
+        EncodeDraws(draws);
         vkCmdEndRenderPass(Commands);
     }
 
@@ -1411,9 +1418,17 @@ namespace libe
         {
             if (!GBuffer)
             {
-                CreateGBuffer();
+                GBuffer = CreateSampledColor(kGBufferFormat, true);
             }
             PrepareDraws(scene.Geometry, kGBufferFormat, GBuffer->Pass, Extent);
+        }
+        if (!scene.RayVisibility.empty())
+        {
+            if (!RayVisibility)
+            {
+                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false);
+            }
+            PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
     }
@@ -1531,6 +1546,11 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     1, 1, &GBuffer->Set, 0, nullptr);
             }
+            if (draw.Pipeline->m_samplesRayVisibility)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &RayVisibility->Set, 0, nullptr);
+            }
             if (draw.Pipeline->m_samplesRayScene)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
@@ -1640,7 +1660,8 @@ namespace libe
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             state.RecordDepthMap(scene.DepthMap);
-            state.RecordGeometry(scene.Geometry);
+            state.RecordSampledColor(scene.Geometry, state.GBuffer.get());
+            state.RecordSampledColor(scene.RayVisibility, state.RayVisibility.get());
             state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -1810,7 +1831,8 @@ namespace libe
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             RecordDepthMap(scene.DepthMap);
-            RecordGeometry(scene.Geometry);
+            RecordSampledColor(scene.Geometry, GBuffer.get());
+            RecordSampledColor(scene.RayVisibility, RayVisibility.get());
             Record(0, clearColor, commands);
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

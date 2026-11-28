@@ -63,6 +63,10 @@ namespace libe
         {
             throw std::logic_error("Ray queries require recorded scene instances.");
         }
+        if (draw.Pipeline->m_samplesRayVisibility && m_scenePasses.RayVisibility.empty())
+        {
+            throw std::logic_error("Lighting requires a recorded ray visibility pass.");
+        }
         const auto width = depthOnly ? RhiDepthMapPass::kResolution : m_width;
         const auto height = depthOnly ? RhiDepthMapPass::kResolution : m_height;
         const auto count = draw.Pipeline->m_vertexCount;
@@ -82,7 +86,8 @@ namespace libe
             }
         }
         auto& commands = depthOnly ? m_scenePasses.DepthMap.Commands :
-            (draw.Pipeline->m_writesGBuffer ? m_scenePasses.Geometry : m_commands);
+            (draw.Pipeline->m_writesGBuffer ? m_scenePasses.Geometry :
+                (draw.Pipeline->m_writesRayVisibility ? m_scenePasses.RayVisibility : m_commands));
         commands.push_back(draw);
     }
 
@@ -113,6 +118,7 @@ namespace libe
         m_scenePasses.DepthMap.Commands.clear();
         m_scenePasses.DepthMap.SampleTransforms.clear();
         m_scenePasses.Geometry.clear();
+        m_scenePasses.RayVisibility.clear();
         m_scenePasses.RayInstances.clear();
         m_recording = false;
     }

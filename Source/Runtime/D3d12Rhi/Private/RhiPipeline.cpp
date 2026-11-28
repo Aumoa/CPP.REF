@@ -33,6 +33,8 @@ namespace libe
             desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
             (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
+            (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
+            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
@@ -58,8 +60,8 @@ namespace libe
         const D3D12_DESCRIPTOR_RANGE range
         {
             .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            .NumDescriptors = desc.SamplesGBuffer && desc.SamplesDepthMap ? 2u : 1u,
-            .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesDepthMap ? 1u : 0u,
+            .NumDescriptors = ((desc.SamplesDepthMap && desc.SamplesGBuffer) || desc.SamplesRayVisibility) ? 2u : 1u,
+            .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesDepthMap && !desc.SamplesRayVisibility ? 1u : 0u,
         };
         const D3D12_ROOT_PARAMETER extra = desc.SamplesRayScene ? D3D12_ROOT_PARAMETER
         {
@@ -186,7 +188,8 @@ namespace libe
             .RTVFormats =
             {
                 desc.DepthOnly ? DXGI_FORMAT_UNKNOWN :
-                    (desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB),
+                    (desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+                        (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)),
             },
             .DSVFormat = desc.DepthTest ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN,
             .SampleDesc =
@@ -253,6 +256,8 @@ namespace libe
         m_writesGBuffer = desc.WritesGBuffer;
         m_samplesGBuffer = desc.SamplesGBuffer;
         m_samplesRayScene = desc.SamplesRayScene;
+        m_writesRayVisibility = desc.WritesRayVisibility;
+        m_samplesRayVisibility = desc.SamplesRayVisibility;
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);

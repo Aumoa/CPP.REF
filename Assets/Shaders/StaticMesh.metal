@@ -122,11 +122,12 @@ bool RayIsVisible(raytracing::instance_acceleration_structure scene, float3 orig
     return query.intersect(ray, scene, 0xff).type == raytracing::intersection_type::none;
 }
 
-fragment float4 RayLightingPixel(LightingVertexOutput input [[stage_in]], constant PassConstants& pass [[buffer(1)]],
+fragment float2 RayVisibilityPixel(LightingVertexOutput input [[stage_in]], constant PassConstants& pass [[buffer(1)]],
     raytracing::instance_acceleration_structure scene [[buffer(2)]],
     texture2d<float, access::read> geometry [[texture(1)]])
 {
-    const float4 surface = geometry.read(uint2(input.Position.xy));
+    const uint2 pixel = uint2(input.Position.xy);
+    const float4 surface = geometry.read(pixel);
     if (surface.w < 0.0)
     {
         discard_fragment();
@@ -139,34 +140,76 @@ fragment float4 RayLightingPixel(LightingVertexOutput input [[stage_in]], consta
     const float4 world = TransformPosition(clip, pass.Rows);
     const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
 
-    float ambient = 0.25;
+    float ambient = 1.0;
     if (dot(normal, normal) > 0.0)
     {
+        const float2 rotation = RaySampleRotation(pixel, 0xda3e39cbu);
         const float3 tangent = RayTangent(normal);
         const float3 bitangent = cross(normal, tangent);
         uint visible = 0;
         for (uint i = 0; i < kAmbientRayCount; ++i)
         {
             const float3 sample = kAmbientHemisphere[i];
-            const float3 direction = sample.x * tangent + sample.y * bitangent + sample.z * normal;
+            const float2 xy = RotateRaySample(sample.xy, rotation);
+            const float3 direction = xy.x * tangent + xy.y * bitangent + sample.z * normal;
             visible += RayIsVisible(scene, origin, direction, kAmbientRayRadius) ? 1u : 0u;
         }
-        ambient *= AmbientVisibility(visible);
+        ambient = AmbientVisibility(visible);
     }
 
     float visibility = 1.0;
     if (diffuse > 0.0 && any(pass.InverseScaleOrRadiance.xyz > 0.0))
     {
+        const float2 rotation = RaySampleRotation(pixel, 0xc13fa9a9u);
         const float3 tangent = RayTangent(light) * pass.RotationOrLight.w;
         const float3 bitangent = cross(light, tangent);
         uint visible = 0;
         for (uint i = 0; i < kShadowRayCount; ++i)
         {
-            const float2 sample = kShadowRayDisk[i];
+            const float2 sample = RotateRaySample(kShadowRayDisk[i], rotation);
             const float3 direction = normalize(light + sample.x * tangent + sample.y * bitangent);
             visible += RayIsVisible(scene, origin, direction, 1e20) ? 1u : 0u;
         }
         visibility = float(visible) / float(kShadowRayCount);
     }
-    return float4(UnpackAlbedo(surface.z) * (ambient + diffuse * visibility * pass.InverseScaleOrRadiance.xyz), 1.0);
+    return float2(visibility, ambient);
+}
+
+using VisibilityTexture = texture2d<float, access::read>;
+using GeometryTexture = texture2d<float, access::read>;
+float2 ReadVisibility(VisibilityTexture texture, int2 pixel)
+{
+    return texture.read(uint2(pixel)).xy;
+}
+float4 ReadGeometry(GeometryTexture texture, int2 pixel)
+{
+    return texture.read(uint2(pixel));
+}
+
+#include "RayVisibilityFilter.inc"
+
+struct RayLightingConstants
+{
+    PassConstants Pass;
+    float4 Viewport;
+};
+
+fragment float4 RayLightingPixel(LightingVertexOutput input [[stage_in]], constant RayLightingConstants& constants [[buffer(1)]],
+    VisibilityTexture rays [[texture(0)]], GeometryTexture geometry [[texture(1)]])
+{
+    constant PassConstants& pass = constants.Pass;
+    const int2 pixel = int2(input.Position.xy);
+    const float4 surface = ReadGeometry(geometry, pixel);
+    if (surface.w < 0.0)
+    {
+        discard_fragment();
+    }
+
+    const float3 normal = UnpackNormal(surface.xy);
+    const float4 world = TransformPosition(float4(input.ClipXY, surface.w, 1.0), pass.Rows);
+    const float2 visibility = FilterRayVisibility(rays, geometry, pixel, constants.Viewport, surface.w, normal,
+        world, pass.Rows[0], pass.Rows[1], pass.Rows[2]);
+    const float diffuse = saturate(dot(normal, pass.RotationOrLight.xyz));
+    return float4(UnpackAlbedo(surface.z) * (0.25 * visibility.y +
+        diffuse * visibility.x * pass.InverseScaleOrRadiance.xyz), 1.0);
 }

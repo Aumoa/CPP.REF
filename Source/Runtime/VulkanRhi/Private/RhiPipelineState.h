@@ -26,6 +26,7 @@ namespace libe
         0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
     };
     inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+    inline constexpr VkFormat kRayVisibilityFormat = VK_FORMAT_R16G16_SFLOAT;
 
     struct RhiPipeline::State
     {

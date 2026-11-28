@@ -1,4 +1,4 @@
-// Fixed disk samples provide a stable penumbra without a temporal history.
+// A per-pixel rotation of these samples breaks up overlapping silhouettes.
 LIBE_RAY_CONSTANT uint kShadowRayCount = 16;
 LIBE_RAY_CONSTANT float2 kShadowRayDisk[kShadowRayCount] =
 {
@@ -35,4 +35,21 @@ float AmbientVisibility(uint visible)
 {
     const float occluded = 1.0 - float(visible) / float(kAmbientRayCount);
     return 1.0 - kAmbientOcclusionStrength * occluded;
+}
+
+float2 RaySampleRotation(uint2 pixel, uint salt)
+{
+    uint hash = pixel.x * 0x9e3779b9u ^ pixel.y * 0x85ebca6bu ^ salt;
+    hash ^= hash >> 16u;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15u;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16u;
+    const float angle = float(hash & 0xffffu) * (6.28318530718 / 65536.0);
+    return float2(cos(angle), sin(angle));
+}
+
+float2 RotateRaySample(float2 value, float2 rotation)
+{
+    return float2(rotation.x * value.x - rotation.y * value.y, rotation.y * value.x + rotation.x * value.y);
 }

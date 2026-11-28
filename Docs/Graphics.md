@@ -14,7 +14,7 @@ The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame t
 
 ### Directional shadows
 
-Deferred Lighting selects ray shadows when `RhiDeviceInfo::SupportsRayQuery` is set and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 fixed disk samples toward a directional light with a 3-degree angular radius.
+The renderer selects ray shadows when `RhiDeviceInfo::SupportsRayQuery` is set and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
 
 The fallback uses percentage-closer soft shadows (PCSS). RenderCore fits one 2048 × 2048 depth map to the scene from the light's direction. Each deferred lighting draw projects receivers into the light's clip space and searches the map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and the same light angular radius, then filters using 16 depth comparisons. Both radii are capped at 16 texels. A Plane mesh can receive shadows. The editor grid remains a background overlay.
 
@@ -24,9 +24,11 @@ Docking Game View and Scene View side by side shares the acceleration structure 
 
 ### Ray-traced ambient occlusion
 
-The ray lighting shader reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight fixed cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
+The ray visibility pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
-Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light. Both views use the same sampling and geometry. The samples are fixed in the surface's tangent frame, with no temporal accumulation or denoising.
+Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light.
+
+Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
 ## Image decoding and texture upload
 

@@ -62,6 +62,8 @@ namespace libe
         if (desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
             (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
+                (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
+                (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
                 (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                     desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
                 (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
@@ -87,7 +89,7 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            pipeline.depthAttachmentPixelFormat = desc.WritesRayVisibility ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
             if (!desc.DepthOnly)
             {
@@ -96,7 +98,8 @@ namespace libe
                     ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
                 pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
                 auto* color = pipeline.colorAttachments[0];
-                color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float : MTLPixelFormatBGRA8Unorm_sRGB;
+                color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
+                    (desc.WritesRayVisibility ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB);
                 color.blendingEnabled = desc.AlphaBlend;
                 color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
                 color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
@@ -158,6 +161,8 @@ namespace libe
             m_writesGBuffer = desc.WritesGBuffer;
             m_samplesGBuffer = desc.SamplesGBuffer;
             m_samplesRayScene = desc.SamplesRayScene;
+            m_writesRayVisibility = desc.WritesRayVisibility;
+            m_samplesRayVisibility = desc.SamplesRayVisibility;
             m_deviceIdentity = device.m_state.get();
             m_state = std::move(state);
         }
