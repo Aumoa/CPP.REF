@@ -37,6 +37,9 @@ public static class EditorStartup
         root.AddStretchChild(body, 1);
 
         using var workspace = new EditorWorkspace();
+        var inspector = new ActorInspectorConfiguration(workspace);
+        inspector.AddProperty(ActorProperties.Transform);
+        inspector.OverrideDrawer(ActorProperties.Transform, ActorSelectionKind.Camera);
         workspace.Install(root, scene, viewport, properties);
     }
 

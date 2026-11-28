@@ -20,14 +20,15 @@ namespace libe
         void AddHeading(String label);
         void AddNumber(String label, std::function<float()> read, std::function<void(float)> write,
             std::function<Restore()> captureRestore = {});
+        void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
         void BeginEdit(std::size_t row);
         void FinishEdit(bool cancel);
         void HandleKey(Key key);
         void HandleText(char32_t codePoint);
+        std::size_t GetRowCount() const noexcept;
         std::optional<std::size_t> GetEditedRow() const noexcept;
-        bool IsDirty() const noexcept;
-        void Refresh(EditorRegion& region);
+        bool Refresh(EditorRegion& region);
 
     private:
         struct Row
@@ -52,6 +53,7 @@ namespace libe
         void ApplyNumber();
 
         std::vector<Row> m_rows;
+        std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         bool m_dirty = true;
     };

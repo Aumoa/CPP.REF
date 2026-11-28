@@ -40,7 +40,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasActorProperties(int? editingY = null)
+    public bool HasActorProperties(int? editingY = null, bool cameraSelected = false)
     {
         if (Height <= 280 || !TryGetSplitters(out var handles) || Width - handles.Right < 30)
         {
@@ -55,13 +55,15 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         }
 
         // Scene selection and numeric field backgrounds, away from their glyphs.
-        return Highlighted(4, 82) &&
+        return Highlighted(4, cameraSelected ? 104 : 82) &&
             Highlighted(handles.Right + 12, 104) == (editingY == 104) &&
+            Highlighted(handles.Right + 12, 192) == (editingY == 192) &&
             Highlighted(handles.Right + 12, 236) == (editingY == 236) &&
             Highlighted(handles.Right + 12, 280) == (editingY == 280);
     }
 
-    public bool HasExpectedFrame(double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8)
+    public bool HasExpectedFrame(double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8,
+        double cameraX = 0.2)
     {
         const int tabBarTop = 36;
         const int viewportTop = 66;
@@ -168,7 +170,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             y *= 0.8;
             var worldX = x * Math.Cos(angle) - y * Math.Sin(angle) + triangleX;
             var worldY = x * Math.Sin(angle) + y * Math.Cos(angle) + 0.05;
-            return (0.5 + (worldX - 0.2) / (2 * aspect), 0.5 - (worldY - 0.1) / 2);
+            return (0.5 + (worldX - cameraX) / (2 * aspect), 0.5 - (worldY - 0.1) / 2);
         }
 
         var top = Project(0, 0.65);

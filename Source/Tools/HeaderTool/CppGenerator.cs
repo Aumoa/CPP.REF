@@ -86,7 +86,7 @@ public static partial class MetadataGenerator
                     .Append(type.Name).Append("\"), ::libe::String(u\"").Append(type.QualifiedName)
                     .Append("\"), &::libe::reflection::").Append(assemblyFunction)
                     .Append(type.BaseTypeSpelling is null ? ", nullptr" : ", &" + type.BaseTypeSpelling + "::StaticType")
-                    .Append(", &::libe::CreateObjectInstance<::").Append(type.QualifiedName).Append('>')
+                    .Append(", ::libe::GetObjectInstanceFactory<::").Append(type.QualifiedName).Append(">()")
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")

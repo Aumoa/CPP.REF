@@ -2,11 +2,12 @@
 #include "CameraComponent.h"
 #include "Engine.h"
 #include "PropertiesEditor.h"
+#include "PropertyDrawer.h"
 #include "Splitter.h"
+#include "Type.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <numbers>
 
 namespace libe
 {
@@ -16,10 +17,6 @@ namespace libe
         constexpr uint32_t kTabBarHeight = 30;
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
-        constexpr std::array<char16_t, 3> kAxes
-        {
-            u'X', u'Y', u'Z',
-        };
         constexpr std::array<float, 4> kTextColor
         {
             0.78f, 0.82f, 0.88f, 1,
@@ -108,40 +105,6 @@ namespace libe
             }
         }
 
-        // Local Euler angles in X, Y, Z order (qZ * qY * qX). At gimbal lock, keep Z at zero.
-        Vector3f GetRotationDegrees(const Quaternionf& rotation) noexcept
-        {
-            const double x = rotation.Imaginary[0];
-            const double y = rotation.Imaginary[1];
-            const double z = rotation.Imaginary[2];
-            const double w = rotation.W;
-            const auto norm = x * x + y * y + z * z + w * w;
-            const auto cosineY = std::hypot(norm - 2 * (y * y + z * z), 2 * (x * y + w * z));
-            const auto angleY = std::atan2(2 * (w * y - x * z), cosineY);
-            constexpr double kToDegrees = 180 / std::numbers::pi;
-            if (cosineY <= 1e-6 * norm)
-            {
-                return Vector3f(static_cast<float>(std::remainder(2 * std::atan2(x, w) * kToDegrees, 360.0)),
-                    static_cast<float>(angleY * kToDegrees), 0);
-            }
-
-            const auto angleX = std::atan2(2 * (w * x + y * z), norm - 2 * (x * x + y * y));
-            const auto angleZ = std::atan2(2 * (w * z + x * y), norm - 2 * (y * y + z * z));
-            return Vector3f(static_cast<float>(angleX * kToDegrees), static_cast<float>(angleY * kToDegrees),
-                static_cast<float>(angleZ * kToDegrees));
-        }
-
-        Quaternionf MakeRotation(const Vector3f& degrees) noexcept
-        {
-            constexpr double kToHalfRadians = std::numbers::pi / 360;
-            const auto x = std::remainder(static_cast<double>(degrees[0]), 360.0) * kToHalfRadians;
-            const auto y = std::remainder(static_cast<double>(degrees[1]), 360.0) * kToHalfRadians;
-            const auto z = std::remainder(static_cast<double>(degrees[2]), 360.0) * kToHalfRadians;
-            return Quaternionf(0, 0, static_cast<float>(std::sin(z)), static_cast<float>(std::cos(z))) *
-                Quaternionf(0, static_cast<float>(std::sin(y)), 0, static_cast<float>(std::cos(y))) *
-                Quaternionf(static_cast<float>(std::sin(x)), 0, 0, static_cast<float>(std::cos(x)));
-        }
-
         bool HitsDockTab(Widget& widget, float x, float y) noexcept
         {
             if (!widget.GetBounds().Contains(x, y))
@@ -216,11 +179,13 @@ namespace libe
         {
         public:
             WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
-                const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties)
+                const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties,
+                const ActorInspector& inspector)
                 : m_root(root)
                 , m_sceneRegion(scene)
                 , m_viewport(viewport)
                 , m_properties(properties)
+                , m_inspector(inspector)
             {
             }
 
@@ -231,6 +196,7 @@ namespace libe
 
             void Prepare(Engine& engine)
             {
+                m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
                 PrepareTree(*m_root, engine);
                 m_root->Measure();
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
@@ -358,22 +324,9 @@ namespace libe
             }
 
         private:
-            struct RotationFields
-            {
-                Quaternionf Rotation;
-                Vector3f Degrees;
-            };
-
-            SharedPtr<Actor> GetSelectedActor() const noexcept
-            {
-                return m_selected ? m_actors[*m_selected].Lock() : SharedPtr<Actor>();
-            }
-
             void SelectActor(std::optional<std::size_t> row)
             {
                 m_selected = row;
-                m_displayedTransform.reset();
-                m_rotationFields.reset();
                 m_propertiesEditor.Clear();
                 if (auto properties = m_properties.Lock())
                 {
@@ -386,82 +339,11 @@ namespace libe
                     return;
                 }
 
-                AddVectorFields(String(u"Position"), &Transformf::Position);
-                m_propertiesEditor.AddHeading(String(u"Rotation (degrees)"));
-                for (std::size_t axis = 0; axis < kAxes.size(); ++axis)
+                const auto& target = m_actors[*row];
+                if (auto actor = target.Lock())
                 {
-                    m_propertiesEditor.AddNumber(String(kAxes[axis]),
-                        [this, axis]
-                        {
-                            return ReadRotation().Degrees[axis];
-                        },
-                        [this, axis](float value)
-                        {
-                            auto angles = ReadRotation().Degrees;
-                            angles[axis] = value;
-                            WriteRotation(RotationFields
-                            {
-                                .Rotation = MakeRotation(angles),
-                                .Degrees = angles,
-                            });
-                        },
-                        [this]() -> PropertiesEditor::Restore
-                        {
-                            const auto original = ReadRotation();
-                            return [this, original]
-                            {
-                                WriteRotation(original);
-                            };
-                        });
-                }
-                AddVectorFields(String(u"Scale"), &Transformf::Scale);
-            }
-
-            void AddVectorFields(String label, Vector3f Transformf::* member)
-            {
-                m_propertiesEditor.AddHeading(std::move(label));
-                for (std::size_t axis = 0; axis < kAxes.size(); ++axis)
-                {
-                    m_propertiesEditor.AddNumber(String(kAxes[axis]),
-                        [this, member, axis]
-                        {
-                            if (auto actor = GetSelectedActor())
-                            {
-                                return (actor->GetTransform().*member)[axis];
-                            }
-                            return 0.0f;
-                        },
-                        [this, member, axis](float value)
-                        {
-                            if (auto actor = GetSelectedActor())
-                            {
-                                (actor->GetTransform().*member)[axis] = value;
-                            }
-                        });
-                }
-            }
-
-            RotationFields ReadRotation() noexcept
-            {
-                const auto actor = GetSelectedActor();
-                const auto rotation = actor ? actor->GetTransform().Rotation : Quaternionf::Identity();
-                if (!m_rotationFields || m_rotationFields->Rotation != rotation)
-                {
-                    m_rotationFields = RotationFields
-                    {
-                        .Rotation = rotation,
-                        .Degrees = GetRotationDegrees(rotation),
-                    };
-                }
-                return *m_rotationFields;
-            }
-
-            void WriteRotation(const RotationFields& rotation) noexcept
-            {
-                if (auto actor = GetSelectedActor())
-                {
-                    actor->GetTransform().Rotation = rotation.Rotation;
-                    m_rotationFields = rotation;
+                    const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
+                    m_inspector.Build(m_propertiesEditor, m_drawers, target, isCamera);
                 }
             }
 
@@ -469,7 +351,7 @@ namespace libe
             {
                 if (const auto scene = m_sceneRegion.Lock(); scene && scene->GetBounds().Contains(x, y))
                 {
-                    auto row = scene->GetRowAt(x, y);
+                    auto row = scene->GetRowAt(x, y, m_actors.size());
                     if (row && m_actors[*row].IsExpired())
                     {
                         row.reset();
@@ -484,7 +366,7 @@ namespace libe
 
                 if (const auto properties = m_properties.Lock(); properties && properties->GetBounds().Contains(x, y))
                 {
-                    if (const auto row = properties->GetRowAt(x, y))
+                    if (const auto row = properties->GetRowAt(x, y, m_propertiesEditor.GetRowCount()))
                     {
                         m_propertiesEditor.BeginEdit(*row);
                     }
@@ -496,36 +378,15 @@ namespace libe
 
             void RefreshProperties()
             {
-                const auto actor = GetSelectedActor();
-                if (!actor && m_selected)
+                if (m_selected && m_actors[*m_selected].IsExpired())
                 {
                     SelectActor(std::nullopt);
                 }
 
-                const auto properties = m_properties.Lock();
-                if (!properties)
+                if (auto properties = m_properties.Lock())
                 {
-                    return;
+                    m_paintDirty |= m_propertiesEditor.Refresh(*properties);
                 }
-
-                if (actor)
-                {
-                    const auto transform = actor->GetTransform();
-                    if (!m_propertiesEditor.IsDirty() && m_displayedTransform &&
-                        transform.Position == m_displayedTransform->Position &&
-                        transform.Rotation == m_displayedTransform->Rotation && transform.Scale == m_displayedTransform->Scale)
-                    {
-                        return;
-                    }
-                    m_displayedTransform = transform;
-                }
-                else if (!m_propertiesEditor.IsDirty())
-                {
-                    return;
-                }
-
-                m_propertiesEditor.Refresh(*properties);
-                m_paintDirty = true;
             }
 
             void FinishDrag(bool cancel) noexcept
@@ -587,9 +448,9 @@ namespace libe
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             std::optional<std::size_t> m_selected;
+            ActorInspector m_inspector;
+            PropertyDrawerRegistry m_drawers;
             PropertiesEditor m_propertiesEditor;
-            std::optional<RotationFields> m_rotationFields;
-            std::optional<Transformf> m_displayedTransform;
             std::vector<SlateColorRect> m_draws;
             bool m_editorClick = false;
             bool m_paintDirty = true;
@@ -735,7 +596,7 @@ namespace libe
         m_rows.clear();
     }
 
-    std::optional<std::size_t> EditorRegion::GetRowAt(float x, float y) const noexcept
+    std::optional<std::size_t> EditorRegion::GetRowAt(float x, float y, std::size_t rowCount) const noexcept
     {
         const auto bounds = ToPixels(GetBounds());
         const auto rowTop = bounds.Y + kFirstRowTop;
@@ -745,7 +606,7 @@ namespace libe
         }
 
         const auto row = static_cast<std::size_t>(y - rowTop) / kRowHeight;
-        return row < m_rows.size() ? std::optional(row) : std::nullopt;
+        return row < rowCount ? std::optional(row) : std::nullopt;
     }
 
     void EditorRegion::Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted) const
@@ -788,6 +649,17 @@ namespace libe
         }
     }
 
+    void EditorWorkspace::AddActorProperty(int property)
+    {
+        m_inspector.AddProperty(property);
+    }
+
+    void EditorWorkspace::SetActorPropertyDrawer(int property, int selectionKind,
+        const SharedRef<InspectorDrawerLayout>& layout)
+    {
+        m_inspector.SetDrawer(property, selectionKind, layout->GetFields());
+    }
+
     void EditorWorkspace::Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
         const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties)
     {
@@ -810,7 +682,7 @@ namespace libe
             throw std::logic_error("The editor requires one detached layout containing its scene, viewport and properties.");
         }
 
-        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, scene, viewport, properties);
+        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, scene, viewport, properties, m_inspector);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

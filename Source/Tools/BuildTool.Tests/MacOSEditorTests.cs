@@ -56,7 +56,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         }).RunAsync(timeout.Token);
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
-        Assert.Equal(11, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(13, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
@@ -65,6 +65,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
             "actor-selected", "actor-position-preview", "actor-position-canceled",
             "actor-rotation-preview", "actor-scale-preview",
+            "camera-managed-drawer-preview", "camera-managed-drawer-canceled",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -77,14 +78,17 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
                 "actor-position-preview" => 104,
                 "actor-rotation-preview" => 236,
                 "actor-scale-preview" => 280,
+                "camera-managed-drawer-preview" => 192,
                 _ => null,
             };
+            var cameraSelected = name.StartsWith("camera-", StringComparison.Ordinal);
             Assert.True(frame.HasExpectedFrame(triangleX: editingY == 104 ? 0.5 : 0.1,
-                    rotationDegrees: editingY is 236 or 280 ? 25 : 0, scaleX: editingY == 280 ? 0.45 : 0.8),
+                    rotationDegrees: editingY is 236 or 280 ? 25 : 0, scaleX: editingY == 280 ? 0.45 : 0.8,
+                    cameraX: editingY == 192 ? -0.2 : 0.2),
                 $"Editor layout, scene and FPS pixels did not match in {name} ({width}x{height}).");
-            if (name.StartsWith("actor-", StringComparison.Ordinal))
+            if (name.StartsWith("actor-", StringComparison.Ordinal) || cameraSelected)
             {
-                Assert.True(frame.HasActorProperties(editingY), $"Actor properties did not match in {name}.");
+                Assert.True(frame.HasActorProperties(editingY, cameraSelected), $"Actor properties did not match in {name}.");
             }
             Assert.True(frame.TryGetSplitters(out var splitters));
             handles.Add(name, splitters);

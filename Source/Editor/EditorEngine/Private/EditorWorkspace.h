@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActorInspector.h"
 #include "Panel.h"
 #include "TextBlock.h"
 #include <optional>
@@ -55,7 +56,7 @@ namespace libe
         void Prepare(const Engine& engine);
         void SetRow(std::size_t index, String text);
         void ClearRows() noexcept;
-        std::optional<std::size_t> GetRowAt(float x, float y) const noexcept;
+        std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
         void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted) const;
 
     protected:
@@ -76,8 +77,15 @@ namespace libe
 
     public:
         LIBEFUNCTION()
+        void AddActorProperty(int property);
+        LIBEFUNCTION()
+        void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
+        LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
             const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties);
+
+    private:
+        ActorInspector m_inspector;
     };
 
     void ConfigureEditorWorkspace(Engine& engine);

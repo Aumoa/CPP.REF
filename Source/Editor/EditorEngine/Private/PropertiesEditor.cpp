@@ -32,10 +32,16 @@ namespace libe
         m_dirty = true;
     }
 
+    void PropertiesEditor::Observe(std::function<bool()> updateSnapshot)
+    {
+        m_observers.push_back(std::move(updateSnapshot));
+    }
+
     void PropertiesEditor::Clear() noexcept
     {
         m_edit.reset();
         m_rows.clear();
+        m_observers.clear();
         m_dirty = true;
     }
 
@@ -114,18 +120,28 @@ namespace libe
         ApplyNumber();
     }
 
+    std::size_t PropertiesEditor::GetRowCount() const noexcept
+    {
+        return m_rows.size();
+    }
+
     std::optional<std::size_t> PropertiesEditor::GetEditedRow() const noexcept
     {
         return m_edit ? std::optional(m_edit->RowIndex) : std::nullopt;
     }
 
-    bool PropertiesEditor::IsDirty() const noexcept
+    bool PropertiesEditor::Refresh(EditorRegion& region)
     {
-        return m_dirty;
-    }
+        bool changed = m_dirty;
+        for (const auto& updateSnapshot : m_observers)
+        {
+            changed |= updateSnapshot();
+        }
+        if (!changed)
+        {
+            return false;
+        }
 
-    void PropertiesEditor::Refresh(EditorRegion& region)
-    {
         for (std::size_t index = 0; index < m_rows.size(); ++index)
         {
             const auto& field = m_rows[index];
@@ -145,6 +161,7 @@ namespace libe
         }
 
         m_dirty = false;
+        return true;
     }
 
     void PropertiesEditor::ApplyNumber()

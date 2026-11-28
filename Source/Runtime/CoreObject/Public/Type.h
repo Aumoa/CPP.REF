@@ -53,6 +53,10 @@ namespace libe
         }
 
         bool IsAssignableFrom(const Type& candidate) const noexcept;
+        bool CanCreateInstance() const noexcept
+        {
+            return m_createInstance != nullptr;
+        }
         SharedRef<Object> CreateInstance() const;
 
     private:

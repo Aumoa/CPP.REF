@@ -268,9 +268,30 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, 24, 82);
+                    Click(window, 24, 104);
+                    Click(window, handles[1] + 24, 192);
+                    [(id<NSTextInputClient>)window.contentView insertText:@"-0.2"
+                        replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
                 case 7:
+                    if (!Validate(window, directory, @"camera-managed-drawer-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    CancelPositionEdit(window);
+                    break;
+                case 8:
+                    if (!Validate(window, directory, @"camera-managed-drawer-canceled.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, 24, 82);
+                    break;
+                case 9:
                     if (!Validate(window, directory, @"actor-selected.png", handles))
                     {
                         break;
@@ -281,7 +302,7 @@ int main(int argc, char** argv)
                     [(id<NSTextInputClient>)window.contentView insertText:@"0.5"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
-                case 8:
+                case 10:
                     if (!Validate(window, directory, @"actor-position-preview.png", handles))
                     {
                         break;
@@ -290,7 +311,7 @@ int main(int argc, char** argv)
                     ++stage;
                     CancelPositionEdit(window);
                     break;
-                case 9:
+                case 11:
                     if (!Validate(window, directory, @"actor-position-canceled.png", handles))
                     {
                         break;
@@ -301,7 +322,7 @@ int main(int argc, char** argv)
                     [(id<NSTextInputClient>)window.contentView insertText:@"25"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
-                case 10:
+                case 12:
                     if (!Validate(window, directory, @"actor-rotation-preview.png", handles))
                     {
                         break;
@@ -312,7 +333,7 @@ int main(int argc, char** argv)
                     [(id<NSTextInputClient>)window.contentView insertText:@"0.45"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
-                case 11:
+                case 13:
                     if (!Validate(window, directory, @"actor-scale-preview.png", handles))
                     {
                         break;
@@ -345,7 +366,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 12)
+        if (result != 0 || stage != 14)
         {
             return 1;
         }

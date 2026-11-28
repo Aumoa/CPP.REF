@@ -189,6 +189,19 @@ namespace libe
     }
 
     template<class T>
+    constexpr auto GetObjectInstanceFactory() noexcept -> SharedRef<Object> (*)()
+    {
+        if constexpr (std::derived_from<T, Object> && std::is_default_constructible_v<T>)
+        {
+            return &CreateObjectInstance<T>;
+        }
+        else
+        {
+            return nullptr;
+        }
+    }
+
+    template<class T>
     template<class Other> requires std::convertible_to<T*, Other*>
     SharedPtr<T>::operator SharedRef<Other>() const
     {

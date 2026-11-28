@@ -66,7 +66,7 @@ internal static class Program
             var captures = args.Length == 2 ? Path.GetFullPath(args[1])
                 : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
-                double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8)
+                double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8, double cameraX = 0.2)
             {
                 timeout.Restart();
                 while (true)
@@ -77,7 +77,8 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasExpectedFrame(triangleX, rotationDegrees, scaleX) && (check is null || check(capture)))
+                    if (capture.HasExpectedFrame(triangleX, rotationDegrees, scaleX, cameraX) &&
+                        (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
                         return capture;
@@ -129,6 +130,16 @@ internal static class Program
             probe.TypeNumber("0.8");
             probe.FinishPropertyEdit(cancel: false);
             await CaptureFrame("actor-scale-restored", frame => frame.HasActorProperties());
+
+            probe.Click(24, 104);
+            // The managed drawer puts Rotation first, so Position X is now on row five.
+            probe.Click(initial.Right + 24, 192);
+            probe.TypeNumber("-0.2");
+            await CaptureFrame("camera-managed-drawer-preview",
+                frame => frame.HasActorProperties(editingY: 192, cameraSelected: true), cameraX: -0.2);
+            probe.FinishPropertyEdit(cancel: true);
+            await CaptureFrame("camera-managed-drawer-canceled",
+                frame => frame.HasActorProperties(cameraSelected: true));
 
             probe.DragSplitter(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
