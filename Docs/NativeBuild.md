@@ -16,7 +16,7 @@ Rules -> immutable evaluated project
 # From the owning project root; Linux commands run inside Linux/WSL.
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project . --target EditorEngine --configuration Debug
 # For a published tool:
-BuildTool build --project /path/to/libe.project.json --target EditorEngine --platform Linux --compiler clang --jobs 8
+BuildTool build --project /path/to/libeEngine.libeproj --target EditorEngine --platform Linux --compiler clang --jobs 8
 BuildTool build --project . --target EditorEngine --module libe.Core
 BuildTool rebuild --project . --target EditorEngine --configuration Release
 BuildTool clean --project . --target EditorEngine --configuration Debug

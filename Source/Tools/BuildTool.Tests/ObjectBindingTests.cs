@@ -900,7 +900,7 @@ public sealed class ObjectBindingTests
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         fixture.WriteDefinitions();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, architecture);
         var configuration = project.Configurations.Single(value => value.Name == name);
         Assert.Contains("test.Values", ManagedProjectModel.Create(project, configuration)
             .Single(pair => pair.Module.Id == "test.Base").References);
@@ -971,7 +971,7 @@ public sealed class ObjectBindingTests
         File.WriteAllText(Path.Combine(entryDirectory, "Private", "Bindings.h"), "#pragma once\n");
         File.Delete(Path.Combine(entryDirectory, "Scripts", "Probe.cs"));
         File.Delete(Path.Combine(entryDirectory, "Scripts", "Derived.cs"));
-        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
+        project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, architecture);
         configuration = project.Configurations.Single(value => value.Name == name);
         generated = await NativeCompilation.GenerateReflectionAsync(project, name, configuration.Modules.Values.ToArray(), CancellationToken.None);
         Assert.False(File.Exists(factoryPath));

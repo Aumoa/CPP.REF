@@ -52,12 +52,12 @@ public sealed class VisualStudioCodeTests
         var buildTask = tasks.Single(task => task!["label"]!.GetValue<string>() == launch["preLaunchTask"]!.GetValue<string>())!;
         Assert.Equal("process", buildTask["type"]!.GetValue<string>());
         var arguments = buildTask["args"]!.AsArray().Select(value => value!.GetValue<string>()).ToArray();
-        Assert.Contains(Path.Combine(fixture.Root, "libe.project.json"), arguments);
+        Assert.Contains(fixture.ManifestPath, arguments);
         Assert.Contains(configuration.ToString(), arguments);
         Assert.DoesNotContain("--module", arguments);
         Assert.Equal(platform == "Windows" ? "cppvsdbg" : "lldb", launch["type"]!.GetValue<string>());
 
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, architecture);
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, architecture);
         var result = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, default, TextWriter.Null);
         Assert.Equal(3, result.Compiled);
         Assert.True(File.Exists(launch["program"]!.GetValue<string>()));

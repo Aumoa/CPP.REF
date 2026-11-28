@@ -197,7 +197,7 @@ public sealed class GenerationTests
             filteredItems.OrderBy(item => item).ToArray());
         Assert.Contains(projectItems, item => item.Path.EndsWith("Entry.Module.cs"));
         Assert.Contains(projectItems, item => item.Path.EndsWith("Test.Target.json"));
-        Assert.DoesNotContain(projectItems, item => item.Path.EndsWith("libe.project.json"));
+        Assert.DoesNotContain(projectItems, item => item.Path.EndsWith("TestEngine.libeproj"));
         var definitions = Items(filters, "None").ToArray();
         Assert.Equal(2, definitions.Length);
         Assert.All(definitions, item => Assert.Null(item.Element(Ns + "Filter")));
@@ -301,8 +301,8 @@ public sealed class GenerationTests
         Assert.EndsWith("Shared.Module.cs", Assert.Single(DefinitionPaths(fixture.Project("Shared"))));
         var solution = File.ReadAllText(fixture.SolutionPath);
         Assert.Single(XDocument.Parse(solution).Descendants("File"));
-        Assert.Equal("libe.project.json", (string?)XDocument.Parse(solution).Descendants("File").Single().Attribute("Path"));
-        Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
+        Assert.Equal("TestEngine.libeproj", (string?)XDocument.Parse(solution).Descendants("File").Single().Attribute("Path"));
+        Assert.Contains("TestEngine.libeproj", OwnerSection(solution, "Engine"));
         Assert.DoesNotContain("test.Editor.vcxproj", solution);
 
         (await fixture.GenerateAsync("Editor")).AssertSuccess();
@@ -344,7 +344,7 @@ public sealed class GenerationTests
         (await fixture.GenerateAsync()).AssertSuccess();
 
         var solution = File.ReadAllText(fixture.SolutionPath);
-        Assert.Contains("libe.project.json", OwnerSection(solution, "Game"));
+        Assert.Contains("TestEngine.libeproj", OwnerSection(solution, "Game"));
         Assert.DoesNotContain("Name=\"/Engine/\"", solution);
     }
 
@@ -366,9 +366,14 @@ public sealed class GenerationTests
         Task<CommandResult> Generate(string project) => Run("generate", "--project", project,
             "--target", "Sample", "--platform", "Windows", "--architecture", "x64");
 
-        (await Generate(directory)).AssertFailure("No project manifest");
         (await Run("init", "--project", directory, "--name", "Sample")).AssertSuccess();
         (await Run("init", "--project", directory, "--name", "Sample")).AssertFailure("existing empty directory");
+
+        var legacy = Path.Combine(directory, "libe.project.json");
+        File.Move(manifest, legacy);
+        (await Generate(directory)).AssertFailure("No project manifest");
+        (await Generate(legacy)).AssertFailure("Expected a project directory or *.libeproj");
+        File.Move(legacy, manifest);
         (await Generate(directory)).AssertSuccess();
 
         var solution = File.ReadAllText(Path.Combine(directory, "Sample.slnx"));
@@ -403,7 +408,8 @@ public sealed class GenerationTests
 
         using var log = new StringWriter();
         var exitCode = await Program.RunAsync(
-            ["generate", "--project", game.Root, "--engine", engine.Root, "--target", "Test", "--platform", "Windows", "--architecture", "x64"],
+            ["generate", "--project", game.Root, "--engine", startFromGame ? engineManifest : engine.Root,
+                "--target", "Test", "--platform", "Windows", "--architecture", "x64"],
             log, log, default);
         Assert.True(exitCode == 0, log.ToString());
 
@@ -566,7 +572,7 @@ public sealed class GenerationTests
         Write("Targets/obj/Invalid.Target.json", "invalid JSON");
         Write("Source/Nested/Nested.libeproj", "{}");
         Write("Source/Nested/Invalid.Module.cs", "invalid C#");
-        Write("Source/Tools/Nested/libe.project.json", "{}");
+        Write("Source/Tools/Nested/Nested.libeproj", "{}");
         Write("Source/Tools/Nested/Hidden.csproj", "<Project />");
         (await fixture.GenerateAsync()).AssertSuccess();
 
@@ -574,8 +580,8 @@ public sealed class GenerationTests
         Assert.Contains("Source/Tools/Extra/Extra.csproj", solution);
         Assert.Contains("Source/Tools/Extra.Tests/Extra.Tests.csproj", solution);
         Assert.DoesNotContain("Hidden", solution);
-        Assert.Contains("libe.project.json", OwnerSection(solution, "Engine"));
-        Assert.DoesNotContain("libe.project.json", string.Join(';', DefinitionPaths(fixture.Project("Entry"))));
+        Assert.Contains("TestEngine.libeproj", OwnerSection(solution, "Engine"));
+        Assert.DoesNotContain("TestEngine.libeproj", string.Join(';', DefinitionPaths(fixture.Project("Entry"))));
     }
 
     [Fact]

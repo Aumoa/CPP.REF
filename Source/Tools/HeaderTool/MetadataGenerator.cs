@@ -154,8 +154,7 @@ public static partial class MetadataGenerator
         ValidateModule(module);
         ValidateProjectPaths(projectRoot, moduleDirectory);
 
-        if (!File.Exists(Path.Combine(projectRoot, "libe.project.json")) &&
-            !Directory.EnumerateFiles(projectRoot).Any(path => path.EndsWith(".libeproj", StringComparison.OrdinalIgnoreCase)))
+        if (!Directory.EnumerateFiles(projectRoot).Any(path => Path.GetExtension(path).Equals(".libeproj", StringComparison.OrdinalIgnoreCase)))
         {
             throw new InvalidOperationException($"No project manifest found in project root '{projectRoot}'.");
         }

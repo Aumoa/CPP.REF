@@ -150,7 +150,7 @@ public sealed class CMakeImportTests
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, "x64");
         var configuration = project.Configurations[0];
         var entry = configuration.Modules["test.Entry"];
         var dependency = configuration.Modules["ThirdParty.Sample"];

@@ -16,7 +16,7 @@ internal static class GameProjectInitializer
         var moduleDirectory = Path.Combine(root, "Source", "Game");
         var privateDirectory = Path.Combine(moduleDirectory, "Private");
         var targetDirectory = Path.Combine(root, "Targets");
-        var manifestPath = Path.Combine(root, name + Manifest.GameExtension);
+        var manifestPath = Path.Combine(root, name + Manifest.Extension);
 
         Directory.CreateDirectory(privateDirectory);
         Directory.CreateDirectory(targetDirectory);

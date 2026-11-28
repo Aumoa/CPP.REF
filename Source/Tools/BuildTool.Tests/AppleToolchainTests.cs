@@ -38,7 +38,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalSwapchainSmoke.mm"),
             Path.Combine(destination, "Main.mm"));
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
@@ -71,7 +71,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalDeviceSmoke.cpp"),
             destination, overwrite: true);
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
         var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
@@ -100,7 +100,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MacOSPlatform", "Tests", "MacOSPlatformSmoke.mm"),
             Path.Combine(destination, "Main.mm"));
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, timeout.Token);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", "Debug", "test.Entry", "test.Entry");
@@ -120,7 +120,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
             File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Apple.mm"), "int value;\n");
         }
         (await fixture.GenerateAsync("Test", "--platform", "Windows", "--architecture", "x64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "Windows", "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "Windows", "x64");
         if (OperatingSystem.IsWindows())
         {
             var exception = await Assert.ThrowsAsync<NotSupportedException>(() =>
@@ -155,7 +155,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
             }
             """);
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         var first = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, CancellationToken.None);
         Assert.Equal(1, first.Compiled);
         Assert.Equal(1, first.Linked);
@@ -197,7 +197,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
             }
             """);
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, CancellationToken.None);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", "Debug", "test.Entry", "test.Entry");
         await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);

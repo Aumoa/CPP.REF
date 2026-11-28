@@ -73,19 +73,28 @@ internal static class Program
                 throw new InvalidOperationException("The window has no visible client area.");
             }
 
-            var root = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(args[0]))!);
-            while (root.Parent is not null && !File.Exists(Path.Combine(root.FullName, "libe.project.json")))
+            string captures;
+            if (args.Length >= 2)
             {
-                root = root.Parent;
+                captures = Path.GetFullPath(args[1]);
+            }
+            else
+            {
+                var root = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(args[0]))!);
+                while (root is not null && !Directory.EnumerateFiles(root.FullName)
+                    .Any(path => Path.GetExtension(path).Equals(".libeproj", StringComparison.OrdinalIgnoreCase)))
+                {
+                    root = root.Parent;
+                }
+
+                if (root is null)
+                {
+                    throw new InvalidOperationException("Specify a capture directory when the editor is outside a libe project.");
+                }
+
+                captures = Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             }
 
-            if (args.Length == 1 && !File.Exists(Path.Combine(root.FullName, "libe.project.json")))
-            {
-                throw new InvalidOperationException("Specify a capture directory when the editor is outside a libe project.");
-            }
-
-            var captures = args.Length >= 2 ? Path.GetFullPath(args[1])
-                : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
                 double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8, double cameraX = 0.2)
             {

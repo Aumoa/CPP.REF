@@ -5,31 +5,28 @@ namespace BuildTool.ProjectModel;
 
 internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Owner)
 {
-    public const string LegacyFileName = "libe.project.json";
-    public const string GameExtension = ".libeproj";
+    public const string Extension = ".libeproj";
 
-    private static IEnumerable<string> GameFiles(string directory) => Directory.EnumerateFiles(directory)
-        .Where(path => path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase));
+    private static bool IsManifestPath(string path) => Path.GetExtension(path).Equals(Extension, StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsProjectRoot(string directory) =>
-        File.Exists(Path.Combine(directory, LegacyFileName)) || GameFiles(directory).Any();
+    private static IEnumerable<string> ManifestFiles(string directory) => Directory.EnumerateFiles(directory).Where(IsManifestPath);
+
+    public static bool IsProjectRoot(string directory) => ManifestFiles(directory).Any();
 
     public static string ResolvePath(string input)
     {
         var path = Path.GetFullPath(input);
         if (!Directory.Exists(path))
         {
-            if (Path.GetFileName(path) == LegacyFileName ||
-                path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase))
+            if (IsManifestPath(path))
             {
                 return path;
             }
 
-            throw new InvalidOperationException($"Expected a project directory, *{GameExtension}, or {LegacyFileName}: {path}");
+            throw new InvalidOperationException($"Expected a project directory or *{Extension}: {path}");
         }
 
-        var legacy = Path.Combine(path, LegacyFileName);
-        var manifests = GameFiles(path).Append(legacy).Where(File.Exists).Order(StringComparer.Ordinal).ToArray();
+        var manifests = ManifestFiles(path).Order(StringComparer.Ordinal).ToArray();
         return manifests.Length switch
         {
             1 => manifests[0],
@@ -47,11 +44,6 @@ internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Own
         }
 
         ValidateName(manifest.Name);
-        if (path.EndsWith(GameExtension, StringComparison.OrdinalIgnoreCase) && manifest.Owner != ProjectOwner.Game)
-        {
-            throw new InvalidOperationException($"'{path}' must have owner 'Game'.");
-        }
-
         return manifest;
     }
 

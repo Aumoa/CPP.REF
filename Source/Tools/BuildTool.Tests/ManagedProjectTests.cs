@@ -29,7 +29,7 @@ public sealed class ManagedProjectTests
     private static async Task<EvaluatedProject> LoadAsync(GenerationFixture fixture)
     {
         (await fixture.GenerateAsync()).AssertSuccess();
-        return await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        return await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", Platform, Architecture);
     }
 
     private static string WriteSource(GenerationFixture fixture, string module, string name, string content)
@@ -578,7 +578,7 @@ public sealed class ManagedProjectTests
         Assert.Equal(timestamp, File.GetLastWriteTimeUtc(generated));
         File.WriteAllText(header, "#pragma once\n");
         File.Delete(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Scripts", "Player.cs"));
-        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", Platform, Architecture);
         configuration = project.Configurations.Single(item => item.Name == name);
         Assert.Single(await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None));
         Assert.False(File.Exists(generated));
@@ -640,7 +640,7 @@ public sealed class ManagedProjectTests
 
         // A changed header only rewrites its own generated class file.
         File.WriteAllText(first, File.ReadAllText(first).Replace("class First", "class Renamed"));
-        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", Platform, Architecture);
         configuration = project.Configurations.Single(item => item.Name == BuildConfiguration.Debug);
         await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
         Assert.Contains("class Renamed", File.ReadAllText(firstOutput));
@@ -649,7 +649,7 @@ public sealed class ManagedProjectTests
         var renamed = Path.Combine(Path.GetDirectoryName(first)!, "Renamed.h");
         File.Move(first, renamed);
         File.Delete(second);
-        project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", Platform, Architecture);
+        project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", Platform, Architecture);
         configuration = project.Configurations.Single(item => item.Name == BuildConfiguration.Debug);
         var actions = await ManagedBuilder.PlanAsync(project, configuration, configuration.Modules.Values, CancellationToken.None);
         Assert.False(File.Exists(firstOutput));

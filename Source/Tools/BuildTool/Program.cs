@@ -33,8 +33,8 @@ internal static class Program
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
             output.WriteLine("BuildTool init --project <empty directory> [--name <game name>]");
-            output.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|*.libeproj|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
-            output.WriteLine("External game options: --engine <engine directory|libe.project.json>");
+            output.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
+            output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
             output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
             return args.Length == 0 ? 1 : 0;

@@ -41,7 +41,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         Assert.True(begin >= 0 && end > begin);
         await File.WriteAllTextAsync(launchRule, rule[..begin] + "        SourceDirectories = [\"Private\"],\n" + rule[end..]);
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 4, timeout.Token);
         var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 4, timeout.Token);
@@ -113,7 +113,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
     private static string FindRepository()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "libe.project.json")))
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "libeEngine.libeproj")))
         {
             directory = directory.Parent;
         }

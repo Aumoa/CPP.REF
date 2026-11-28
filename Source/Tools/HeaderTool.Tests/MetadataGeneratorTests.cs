@@ -130,7 +130,7 @@ public sealed class MetadataGeneratorTests
     public async Task WritesStableModuleMetadataBeneathArtifacts()
     {
         using var fixture = new Fixture();
-        fixture.Write("libe.project.json", "{}");
+        fixture.Write("TestEngine.libeproj", "{}");
         fixture.Write("Source/Runtime/Engine/Public/Actor.h", """
             namespace libe
             {
@@ -158,7 +158,7 @@ public sealed class MetadataGeneratorTests
     {
         using var fixture = new Fixture();
         using var outsideFixture = new Fixture();
-        fixture.Write("libe.project.json", "{}");
+        fixture.Write("TestEngine.libeproj", "{}");
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             MetadataGenerator.GenerateAsync(fixture.Root, "libe.Engine", outsideFixture.Root));
 

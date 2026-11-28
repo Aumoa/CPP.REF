@@ -139,7 +139,7 @@ public sealed class NativeBuildTests
         using var ideLog = new FileStream(ideLogPath, FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite);
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
-        var manifest = Path.Combine(fixture.Root, "libe.project.json");
+        var manifest = fixture.ManifestPath;
         var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);
         async Task<BuildResult> Build(string operation = "build", string? module = null)
         {

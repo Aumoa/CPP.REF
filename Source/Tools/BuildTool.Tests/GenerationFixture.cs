@@ -40,6 +40,7 @@ internal sealed class GenerationFixture : IDisposable
     }
 
     public string SolutionPath => Path.Combine(Root, "TestEngine.slnx");
+    public string ManifestPath => Path.Combine(Root, "TestEngine.libeproj");
 
     public JsonObject Manifest
     {
@@ -171,9 +172,8 @@ internal sealed class GenerationFixture : IDisposable
             File.WriteAllText(path, definition.ToJsonString());
         }
 
-        var manifestPath = Path.Combine(Root, "libe.project.json");
-        File.WriteAllText(manifestPath, Manifest.ToJsonString());
-        return manifestPath;
+        File.WriteAllText(ManifestPath, Manifest.ToJsonString());
+        return ManifestPath;
     }
 
     public async Task<CommandResult> GenerateAsync(string target = "Test", params string[] arguments)

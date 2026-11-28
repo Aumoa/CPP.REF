@@ -49,7 +49,7 @@ Inspect the evaluated Linux build plan with the same module rules:
 
 Linux generation preserves the Windows solution. The existing `Core` static-library target is also available. Generated solutions, native projects, diagnostic plans, bindings, and build outputs are ignored by Git. Authored C# tool/test `.csproj` files remain tracked.
 
-BuildTool discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`. `libe.project.json` stores project identity and ownership, rather than file registration lists. Rules compile directly with Roslyn into isolated collectible contexts; source reading/parsing is asynchronous and bounded, and compilation supports cancellation. See [BuildTool definitions and generation](Docs/BuildTool.md).
+BuildTool discovers `Source/**/*.Module.cs`, `Targets/**/*.Target.json`, and `Source/Tools/**/*.csproj`. `libeEngine.libeproj` stores project identity and ownership, rather than file registration lists. Rules compile directly with Roslyn into isolated collectible contexts; source reading/parsing is asynchronous and bounded, and compilation supports cancellation. See [BuildTool definitions and generation](Docs/BuildTool.md).
 
 Build natively without generating IDE files (run the Linux command inside Linux/WSL):
 

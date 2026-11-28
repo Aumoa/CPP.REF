@@ -70,7 +70,7 @@ public sealed class MetalShaderBuildTests
             }
             """);
         (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         async Task Build(bool expectWork)
         {

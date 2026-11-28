@@ -13,7 +13,7 @@ public sealed class ThirdPartyTests
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.Core\"],");
         (await fixture.GenerateAsync()).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", "Windows", "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "Windows", "x64");
         var dependency = project.Configurations[0].Modules["ThirdParty.fmt"];
         Assert.True(dependency.IsThirdParty);
         Assert.Equal("11.2.0", dependency.Definition.ThirdPartyVersion);

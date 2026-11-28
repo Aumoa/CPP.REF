@@ -24,7 +24,7 @@ Windows defaults to Visual Studio; Linux/macOS scripts default to VS Code. Examp
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --ide vscode --configuration Debug
 ```
 
-`--project` accepts a directory, a game manifest (`*.libeproj`), or the engine manifest (`libe.project.json`). Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
+`--project` accepts a directory or a `*.libeproj` manifest for an engine or game. Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
 
 BuildTool and the generated standalone native and Script projects default to `Development`. Visual Studio uses the active solution configuration. MSBuild's solution entry point chooses `Debug` when it exists and no configuration is passed. Use `/p:Configuration=Development` to select it explicitly for a solution build. See [native build configurations](NativeBuild.md#commands-and-host-selection).
 
@@ -94,7 +94,7 @@ The engine's authored manifest contains only project-level metadata:
 }
 ```
 
-All fields are required; unknown properties and unsupported schema versions are rejected. `owner` is `Engine` or `Game`. Use `<Name>.libeproj` with `owner: "Game"` for new games. Existing games with `libe.project.json` still load. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
+All fields are required. BuildTool rejects unknown properties and unsupported schema versions. Use `<Name>.libeproj` and set `owner` to `Engine` or `Game`. For a version 3 `libe.project.json`, rename the file to `<Name>.libeproj` and update any explicit command paths. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
 
 Version 3 replaces version 2's `modules`, `targets`, and `tools` registration arrays with convention-based discovery. Remove those arrays when migrating; do not keep duplicate lists of definitions in the manifest.
 

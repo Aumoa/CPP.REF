@@ -71,7 +71,7 @@ public sealed class ShaderBuildTests
             """);
         var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
         (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(Path.Combine(fixture.Root, "libe.project.json"), "Test", platform, "x64");
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, "x64");
         async Task<string> Build(bool expectCompilation)
         {
             using var output = new StringWriter(CultureInfo.InvariantCulture);
