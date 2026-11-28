@@ -5,8 +5,10 @@
 
 namespace libe
 {
-    StaticMeshAsset::StaticMeshAsset(std::vector<StaticMeshVertex> vertices, std::vector<uint32_t> indices)
-        : m_vertices(std::move(vertices)), m_indices(std::move(indices))
+    StaticMeshAsset::StaticMeshAsset(std::vector<StaticMeshVertex> vertices, std::vector<uint32_t> indices, std::string guid)
+        : MeshAsset(std::move(guid))
+        , m_vertices(std::move(vertices))
+        , m_indices(std::move(indices))
     {
         if (m_vertices.empty() || m_indices.empty() || m_indices.size() % 3 != 0)
         {

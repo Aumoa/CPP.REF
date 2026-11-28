@@ -23,7 +23,7 @@ namespace libe
 
     public:
         // Indices describe a nonempty, counterclockwise triangle list.
-        StaticMeshAsset(std::vector<StaticMeshVertex> vertices, std::vector<uint32_t> indices);
+        StaticMeshAsset(std::vector<StaticMeshVertex> vertices, std::vector<uint32_t> indices, std::string guid = {});
 
         // These views borrow the immutable mesh data for the lifetime of this asset.
         std::span<const StaticMeshVertex> GetVertices() const noexcept;

@@ -83,10 +83,10 @@ BuildEditor.ps1 and the external EditorSmokeTest executable remain Windows/WSL t
 
 For editor rendering and workspace input, run the windowless regression on macOS
 as on Windows and Linux. For Cocoa event delivery and Metal presentation changes,
-run the focused native-window tests from a graphical session:
+select the relevant native-window test from a graphical session. For example, for Metal presentation:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter 'FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents|FullyQualifiedName~MetalSwapchainClearsResizesAndRestores'
+LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainClearsResizesAndRestores
 ```
 
 The Cocoa probe checks native key and text delivery, resize and close. The Metal
@@ -103,7 +103,7 @@ See [windowless editor regression](Graphics.md#windowless-editor-regression).
 
 Use `EditorSmokeTest` explicitly when validating native window integration on
 Windows or WSL. The tool locates the visible editor by process ID and exercises
-native tab drags, splitters, floating-window previews, redocking, resize,
+native tab drags, floating-window previews, redocking, resize,
 suspend and restore. If a game manifest is supplied, the tool copies it into
 an isolated test project, checks native text entry, and restarts the editor to
 verify that tab placement, splitter ratios and floating window geometry persist.

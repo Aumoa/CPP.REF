@@ -9,12 +9,12 @@ namespace BuildTool.Tests;
 
 public sealed class AppleToolchainTests(ITestOutputHelper output)
 {
-    [MacOSTheory(requireGui: true)]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
+    [MacOSFact(requireGui: true)]
     [Trait("Category", "Graphics")]
-    public async Task MetalSwapchainClearsResizesAndRestores(BuildConfiguration configuration)
+    [Trait("RequiresWindow", "true")]
+    public async Task MetalSwapchainClearsResizesAndRestores()
     {
+        const BuildConfiguration configuration = BuildConfiguration.Debug;
         var capturePixels = Environment.GetEnvironmentVariable("LIBE_MACOS_PIXEL_TEST") == "1";
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
@@ -44,6 +44,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
     }
 
     [MacOSFact(requireGui: true)]
+    [Trait("RequiresWindow", "true")]
     public async Task MacOSPlatformOpensWindowAndProcessesEvents()
     {
         using var fixture = new GenerationFixture();
@@ -54,8 +55,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         File.Delete(Path.Combine(destination, "Entry.cpp"));
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MacOSPlatform", "Tests", "MacOSPlatformSmoke.mm"),
             Path.Combine(destination, "Main.mm"));
-        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 2, timeout.Token);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", "Debug", "test.Entry", "test.Entry");

@@ -131,32 +131,32 @@ namespace
         }
 
         const auto splitterSize = splitter->Measure();
-        Require(splitterSize.Width == 508 && splitterSize.Height == 10);
+        Require(splitterSize.Width == 504 && splitterSize.Height == 10);
         splitter->Arrange(SlateRect
         {
-            20, 10, 1008, 100,
+            20, 10, 1004, 100,
         });
         Require(!splitter->BeginDrag(319, 20));
-        Require(splitter->BeginDrag(324, 20));
-        Require(splitter->DragTo(474, 20));
+        Require(splitter->BeginDrag(322, 20));
+        Require(splitter->DragTo(472, 20));
         Require(sidebar->GetBounds().Width == 450 && details->GetBounds().Width == 550);
         Require(splitter->DragTo(1000, 20));
         Require(sidebar->GetBounds().Width == 700 && details->GetBounds().Width == 300);
         splitter->CancelDrag();
         Require(sidebar->GetBounds().Width == 300 && !splitter->DragTo(1000, 20));
 
-        Require(splitter->BeginDrag(324, 20) && splitter->DragTo(474, 20));
+        Require(splitter->BeginDrag(322, 20) && splitter->DragTo(472, 20));
         splitter->EndDrag();
         splitter->Arrange(SlateRect
         {
-            20, 10, 2008, 100,
+            20, 10, 2004, 100,
         });
         Require(sidebar->GetBounds().Width == 900);
 
         splitter->SetHorizontal(false);
         splitter->Arrange(SlateRect
         {
-            20, 10, 100, 108,
+            20, 10, 100, 104,
         });
         const auto handle = splitter->GetHandleBounds();
         Require(sidebar->GetBounds().Height == 40 && details->GetBounds().Height == 60);

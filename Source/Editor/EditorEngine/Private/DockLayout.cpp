@@ -17,7 +17,8 @@ namespace libe
         constexpr unsigned kMaxFloatingWindows = 32;
         constexpr unsigned kMaxTabsPerGroup = 256;
         constexpr std::size_t kMaxIdUnits = 256;
-        constexpr std::string_view kVersion = "libe-dock-layout-1";
+        constexpr std::string_view kVersion = "libe-dock-layout-2";
+        constexpr std::string_view kLegacyVersion = "libe-dock-layout-1";
 
         [[noreturn]] void InvalidLayout()
         {
@@ -147,7 +148,8 @@ namespace libe
         input.imbue(std::locale::classic());
         std::string version;
         unsigned count = 0;
-        if (!(input >> version >> count) || version != kVersion || count > kMaxFloatingWindows)
+        if (!(input >> version >> count) || (version != kVersion && version != kLegacyVersion) ||
+            count > kMaxFloatingWindows)
         {
             InvalidLayout();
         }
@@ -156,6 +158,7 @@ namespace libe
         {
             .Main = ReadNode(input, 0),
             .Floating = {},
+            .IsLegacy = version == kLegacyVersion,
         };
         layout.Floating.reserve(count);
         for (unsigned index = 0; index < count; ++index)

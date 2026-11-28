@@ -30,6 +30,7 @@ namespace libe
     {
         DockLayoutNode Main;
         std::vector<FloatingDockLayout> Floating;
+        bool IsLegacy = false;
     };
 
     std::optional<DockLayout> ReadDockLayout(const std::filesystem::path& path);

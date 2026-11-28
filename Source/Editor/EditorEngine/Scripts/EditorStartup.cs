@@ -22,6 +22,16 @@ public static class EditorStartup
         using var outliner = new EditorTabGroup();
         using var viewport = new EditorTabGroup();
         using var properties = new EditorTabGroup();
+        using var projectBrowser = new EditorTabGroup();
+
+        using var outlinerAndProject = new Splitter
+        {
+            Horizontal = false,
+            Ratio = 0.6f,
+        };
+        outlinerAndProject.SetMinimumSizes(160, 130);
+        outlinerAndProject.AddChild(outliner);
+        outlinerAndProject.AddChild(projectBrowser);
 
         using var viewportAndProperties = new Splitter
         {
@@ -36,7 +46,7 @@ public static class EditorStartup
             Ratio = 0.26f,
         };
         body.SetMinimumSizes(140, 444);
-        body.AddChild(outliner);
+        body.AddChild(outlinerAndProject);
         body.AddChild(viewportAndProperties);
 
         using var workspace = new EditorWorkspace();
@@ -45,11 +55,12 @@ public static class EditorStartup
             var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
             var name = Path.GetFileNameWithoutExtension(layoutProject.ManifestPath);
             workspace.SetLayoutPath(Path.Combine(layoutProject.Root, "Artifacts", "Editor", $"{name}.{platform}.layout"));
+            workspace.SetProjectRoot(layoutProject.Root);
         }
 
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
-        workspace.Install(body, outliner, viewport, properties, CurrentProject is not null);
+        workspace.Install(body, outliner, viewport, properties, projectBrowser, CurrentProject is not null);
 
         ScriptExampleWindow.Register(outliner);
     }

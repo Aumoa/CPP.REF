@@ -124,12 +124,12 @@ internal sealed class GenerationFixture : IDisposable
 
     public void CopyEngineRuntime()
     {
-        var shaderSource = Path.Combine(repositoryRoot, "Assets", "Shaders");
-        var shaderDestination = Path.Combine(Root, "Assets", "Shaders");
-        Directory.CreateDirectory(shaderDestination);
-        foreach (var shader in Directory.EnumerateFiles(shaderSource))
+        var assets = Path.Combine(repositoryRoot, "Assets");
+        foreach (var file in Directory.EnumerateFiles(assets, "*", SearchOption.AllDirectories))
         {
-            File.Copy(shader, Path.Combine(shaderDestination, Path.GetFileName(shader)), overwrite: true);
+            var destinationPath = Path.Combine(Root, "Assets", Path.GetRelativePath(assets, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            File.Copy(file, destinationPath, overwrite: true);
         }
 
         var thirdParty = Path.Combine(repositoryRoot, "ThirdParty");
