@@ -1,14 +1,16 @@
 #include "AssetMetadata.h"
 
 #include <fstream>
+#include <new>
 #include <stdexcept>
+#include <utility>
+#include <yaml.h>
 
 namespace libe
 {
     namespace
     {
         constexpr auto kMaxMetadataBytes = 64 * 1024;
-        constexpr std::string_view kSettingsPrefix = "settings.";
 
         std::runtime_error MetadataError(const std::filesystem::path& path, std::string_view reason)
         {
@@ -17,16 +19,73 @@ namespace libe
                 "': " + std::string(reason));
         }
 
-        std::string_view Trim(std::string_view value) noexcept
+        class MetadataYamlReader
         {
-            constexpr std::string_view whitespace = " \t\r";
-            const auto first = value.find_first_not_of(whitespace);
-            if (first == std::string_view::npos)
+        public:
+            MetadataYamlReader(const std::filesystem::path& path, std::string_view contents)
+                : m_path(path)
             {
-                return {};
+                if (!yaml_parser_initialize(&m_parser))
+                {
+                    throw std::bad_alloc();
+                }
+                yaml_parser_set_encoding(&m_parser, YAML_UTF8_ENCODING);
+                yaml_parser_set_input_string(&m_parser,
+                    reinterpret_cast<const unsigned char*>(contents.data()), contents.size());
             }
-            return value.substr(first, value.find_last_not_of(whitespace) - first + 1);
-        }
+
+            MetadataYamlReader(const MetadataYamlReader&) = delete;
+            MetadataYamlReader& operator=(const MetadataYamlReader&) = delete;
+
+            ~MetadataYamlReader()
+            {
+                yaml_event_delete(&m_event);
+                yaml_parser_delete(&m_parser);
+            }
+
+            void Advance()
+            {
+                yaml_event_delete(&m_event);
+                if (!yaml_parser_parse(&m_parser, &m_event))
+                {
+                    throw MetadataError(m_path, "YAML line " + std::to_string(m_parser.problem_mark.line + 1) +
+                        ": " + (m_parser.problem ? m_parser.problem : "could not parse YAML."));
+                }
+                if ((m_event.type == YAML_SCALAR_EVENT && (m_event.data.scalar.tag || m_event.data.scalar.anchor)) ||
+                    (m_event.type == YAML_MAPPING_START_EVENT &&
+                        (m_event.data.mapping_start.tag || m_event.data.mapping_start.anchor)) ||
+                    m_event.type == YAML_ALIAS_EVENT)
+                {
+                    throw MetadataError(m_path, "YAML tags, anchors and aliases are unsupported in asset metadata.");
+                }
+            }
+
+            yaml_event_type_t GetType() const noexcept
+            {
+                return m_event.type;
+            }
+
+            void Require(yaml_event_type_t type, const char* reason) const
+            {
+                if (GetType() != type)
+                {
+                    throw MetadataError(m_path, reason);
+                }
+            }
+
+            std::string ReadScalar(const char* reason)
+            {
+                Require(YAML_SCALAR_EVENT, reason);
+                std::string value(reinterpret_cast<const char*>(m_event.data.scalar.value), m_event.data.scalar.length);
+                Advance();
+                return value;
+            }
+
+        private:
+            const std::filesystem::path& m_path;
+            yaml_parser_t m_parser{};
+            yaml_event_t m_event{};
+        };
 
         bool IsGuid(std::string_view guid) noexcept
         {
@@ -82,53 +141,63 @@ namespace libe
             throw MetadataError(path, "could not read a text metadata file.");
         }
 
+        MetadataYamlReader reader(path, contents);
+        reader.Advance(); // Stream start.
+        reader.Advance();
+        reader.Require(YAML_DOCUMENT_START_EVENT, "expected a YAML document.");
+        reader.Advance();
+        reader.Require(YAML_MAPPING_START_EVENT, "expected a metadata mapping.");
+        reader.Advance();
+
+        std::map<std::string, std::string, std::less<>> fields;
         AssetMetadata metadata;
-        std::string_view version;
-        std::string_view remaining = contents;
-        if (remaining.starts_with("\xef\xbb\xbf"))
+        bool hasSettings = false;
+        while (reader.GetType() != YAML_MAPPING_END_EVENT)
         {
-            remaining.remove_prefix(3);
-        }
-        while (!remaining.empty())
-        {
-            const auto end = remaining.find('\n');
-            const auto line = Trim(remaining.substr(0, end));
-            remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
-            if (line.empty() || line.starts_with('#'))
+            const auto key = reader.ReadScalar("expected a scalar metadata field name.");
+            if (key == "settings")
             {
-                continue;
+                if (hasSettings)
+                {
+                    throw MetadataError(path, "duplicate settings field.");
+                }
+                hasSettings = true;
+                reader.Require(YAML_MAPPING_START_EVENT, "expected a settings mapping.");
+                reader.Advance();
+                while (reader.GetType() != YAML_MAPPING_END_EVENT)
+                {
+                    auto name = reader.ReadScalar("expected a scalar setting name.");
+                    auto value = reader.ReadScalar("expected a scalar setting value.");
+                    if (name.empty() || !metadata.Settings.try_emplace(std::move(name), std::move(value)).second)
+                    {
+                        throw MetadataError(path, "empty or duplicate setting name.");
+                    }
+                }
+                reader.Advance();
             }
-
-            const auto separator = line.find('=');
-            if (separator == std::string_view::npos)
+            else
             {
-                throw MetadataError(path, "expected key = value.");
-            }
-            const auto key = Trim(line.substr(0, separator));
-            const auto value = Trim(line.substr(separator + 1));
-            if (key == "version" && version.empty() && !value.empty())
-            {
-                version = value;
-            }
-            else if (key == "guid" && metadata.Guid.empty() && IsGuid(value))
-            {
-                metadata.Guid = value;
-            }
-            else if (key == "type" && metadata.Type.empty() && !value.empty())
-            {
-                metadata.Type = value;
-            }
-            else if (!key.starts_with(kSettingsPrefix) || key.size() == kSettingsPrefix.size() ||
-                !metadata.Settings.try_emplace(std::string(key.substr(kSettingsPrefix.size())), value).second)
-            {
-                throw MetadataError(path, "invalid or duplicate field '" + std::string(key) + "'.");
+                if (key != "version" && key != "guid" && key != "type")
+                {
+                    throw MetadataError(path, "unknown field '" + key + "'.");
+                }
+                if (!fields.try_emplace(key, reader.ReadScalar("expected a scalar metadata value.")).second)
+                {
+                    throw MetadataError(path, "duplicate field '" + key + "'.");
+                }
             }
         }
+        reader.Advance();
+        reader.Require(YAML_DOCUMENT_END_EVENT, "expected the end of the metadata document.");
+        reader.Advance();
+        reader.Require(YAML_STREAM_END_EVENT, "expected a single metadata document.");
 
-        if (version != "1" || metadata.Guid.empty() || metadata.Type.empty())
+        if (fields["version"] != "1" || !IsGuid(fields["guid"]) || fields["type"].empty())
         {
             throw MetadataError(path, "expected version 1, a GUID and an asset type.");
         }
+        metadata.Guid = std::move(fields["guid"]);
+        metadata.Type = std::move(fields["type"]);
         return metadata;
     }
 }

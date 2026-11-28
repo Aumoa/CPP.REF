@@ -13,5 +13,6 @@ public sealed class Assets : ModuleRules
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
         PublicDependencies = ["libe.CoreObject", "libe.Numerics"],
+        PrivateDependencies = ["ThirdParty.LibYaml"],
     };
 }

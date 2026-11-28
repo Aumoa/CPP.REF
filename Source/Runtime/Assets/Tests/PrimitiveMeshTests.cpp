@@ -45,13 +45,13 @@ namespace
         constexpr auto guid = "107e9150-4994-4f4c-a49c-de9344abfd99";
         {
             std::ofstream metadata(metadataPath, std::ios::binary);
-            metadata << "# Test settings\r\nversion = 1\r\nguid = " << guid <<
-                "\r\ntype = StaticMesh\r\nsettings.source = Preview=Mesh\r\n";
+            metadata << "# Test settings\r\nversion: 1\r\nguid: " << guid <<
+                "\r\ntype: StaticMesh\r\nsettings:\r\n  source: \"Preview: #Mesh\" # Retained value\r\n";
         }
         SaveStaticMesh(path, mesh);
         SaveStaticMesh(path, mesh);
         const auto metadata = LoadAssetMetadata(path);
-        Require(metadata.Guid == guid && metadata.Settings.at("source") == "Preview=Mesh",
+        Require(metadata.Guid == guid && metadata.Settings.at("source") == "Preview: #Mesh",
             "Replacing the mesh changed its metadata.");
         const auto loaded = LoadStaticMesh(path);
         Require(std::ranges::equal(mesh.GetIndices(), loaded->GetIndices()), "Mesh indices changed on disk.");
@@ -95,6 +95,20 @@ namespace
         }
         Require(refused, "The mesh loader accepted a corrupt index.");
         SaveStaticMesh(path, mesh);
+        {
+            std::ofstream metadataFile(metadataPath, std::ios::binary | std::ios::app);
+            metadataFile << "---\nversion: 1\n";
+        }
+        refused = false;
+        try
+        {
+            LoadStaticMesh(path);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        Require(refused, "The mesh loader accepted multiple metadata documents.");
         std::filesystem::remove(metadataPath);
         refused = false;
         try

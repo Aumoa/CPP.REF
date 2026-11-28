@@ -16,7 +16,7 @@ def write_mesh(directory, name, vertices, indices):
     metadata = directory / (name + ".libeasset.meta")
     try:
         with metadata.open("x", encoding="utf-8", newline="\n") as output:
-            output.write(f"version = 1\nguid = {PRIMITIVE_GUIDS[name]}\ntype = StaticMesh\n")
+            output.write(f"version: 1\nguid: {PRIMITIVE_GUIDS[name]}\ntype: StaticMesh\n")
     except FileExistsError:
         # Rebuilding the geometry keeps the authored metadata.
         pass
