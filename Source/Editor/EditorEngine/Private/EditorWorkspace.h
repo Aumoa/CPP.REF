@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActorInspector.h"
+#include "EditorProjectPath.h"
 #include "Panel.h"
 #include "TextBlock.h"
 #include <optional>
@@ -51,6 +52,7 @@ namespace libe
             Outliner,
             Viewport,
             Properties,
+            Project,
         };
 
         LIBEFUNCTION()
@@ -81,7 +83,8 @@ namespace libe
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties, bool openNewScene);
+            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties,
+            const SharedRef<EditorRegion>& project, const EditorProjectPath& projectRoot);
 
     private:
         ActorInspector m_inspector;

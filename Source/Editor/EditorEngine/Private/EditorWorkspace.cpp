@@ -3,6 +3,7 @@
 #include "ScenePicking.h"
 #include "CameraComponent.h"
 #include "PlatformProcess.h"
+#include "ProjectBrowser.h"
 #include "StaticMeshFile.h"
 #include "StaticMeshComponent.h"
 #include "TranslationGizmo.h"
@@ -28,6 +29,7 @@ namespace libe
         constexpr uint32_t kTabBarHeight = 30;
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
+        constexpr std::size_t kProjectHeaderRows = 3;
         constexpr uint32_t kMenuWidth = 160;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
@@ -314,14 +316,16 @@ namespace libe
         public:
             WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
                 const SharedRef<EditorRegion>& viewport, const SharedRef<EditorDockWindow>& viewportDock,
-                const SharedRef<EditorRegion>& properties, const ActorInspector& inspector, bool openNewScene)
+                const SharedRef<EditorRegion>& properties, const SharedRef<EditorRegion>& project,
+                const ActorInspector& inspector, const std::filesystem::path& projectRoot)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_viewport(viewport)
                 , m_viewportDock(viewportDock)
                 , m_properties(properties)
+                , m_projectRegion(project)
+                , m_projectBrowser(projectRoot)
                 , m_inspector(inspector)
-                , m_openNewScene(openNewScene)
             {
             }
 
@@ -342,8 +346,9 @@ namespace libe
                 m_root->Measure();
                 m_noCameraLabel = MakeShared<TextBlock>(String(u"No camera"), font, 16.0f, kTextColor);
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
+                m_projectBrowser.Refresh();
 
-                if (!m_openNewScene)
+                if (m_projectBrowser.GetRoot().empty())
                 {
                     return;
                 }
@@ -454,7 +459,7 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (ClickTab(x, y) || ClickRegion(button->X, button->Y) ||
+                            else if (ClickTab(x, y) || ClickProjectBrowser(x, y) || ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
                                 m_editorClick = true;
@@ -477,6 +482,16 @@ namespace libe
                         else if (m_propertiesEditor.IsDragging())
                         {
                             m_propertiesEditor.DragTo(move->X);
+                        }
+                    }
+                    else if (const auto* wheel = std::get_if<MouseWheelEvent>(&event);
+                        wheel && m_pointer && !m_isLooking && m_captured.IsExpired())
+                    {
+                        if (const auto region = m_projectRegion.Lock(); region &&
+                            region->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                        {
+                            ScrollProjectBrowser(wheel->Vertical, region->GetBounds());
+                            capture.Mouse = true;
                         }
                     }
                     else if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
@@ -883,6 +898,137 @@ namespace libe
                 return true;
             }
 
+            static std::size_t GetProjectCapacity(const SlateRect& bounds) noexcept
+            {
+                const auto rows = static_cast<std::size_t>(std::max(0.0f, bounds.Height - kFirstRowTop)) / kRowHeight;
+                return rows > kProjectHeaderRows ? rows - kProjectHeaderRows : 0;
+            }
+
+            void ScrollProjectBrowser(float delta, const SlateRect& bounds)
+            {
+                const auto count = m_projectBrowser.GetEntries().size();
+                const auto capacity = GetProjectCapacity(bounds);
+                if (delta == 0.0f || capacity == 0 || count <= capacity)
+                {
+                    return;
+                }
+
+                const auto distance = static_cast<std::size_t>(std::clamp(std::ceil(std::abs(delta) * 3.0f), 1.0f, 32.0f));
+                if (delta > 0.0f)
+                {
+                    m_projectScroll -= std::min(distance, m_projectScroll);
+                }
+                else
+                {
+                    m_projectScroll = std::min(m_projectScroll + distance, count - capacity);
+                }
+                m_projectRowsDirty = true;
+                m_paintDirty = true;
+            }
+
+            bool ClickProjectBrowser(float x, float y)
+            {
+                const auto region = m_projectRegion.Lock();
+                if (!region || !region->GetBounds().Contains(x, y))
+                {
+                    return false;
+                }
+                const auto& entries = m_projectBrowser.GetEntries();
+                const auto capacity = GetProjectCapacity(region->GetBounds());
+                const auto row = region->GetRowAt(x, y, kProjectHeaderRows + capacity);
+                if (!row || m_projectBrowser.GetRoot().empty())
+                {
+                    return true;
+                }
+
+                if (*row == 1 && m_projectBrowser.GetDirectory() != m_projectBrowser.GetRoot())
+                {
+                    m_projectBrowser.OpenParent();
+                    m_projectScroll = 0;
+                    m_projectRowsDirty = true;
+                }
+                else if (*row == 2)
+                {
+                    m_projectBrowser.Refresh();
+                    m_projectRowsDirty = true;
+                }
+                else if (*row >= kProjectHeaderRows && *row - kProjectHeaderRows + m_projectScroll < entries.size())
+                {
+                    const auto& entry = entries[*row - kProjectHeaderRows + m_projectScroll];
+                    const auto directory = m_projectBrowser.GetDirectory();
+                    m_projectRowsDirty |= entry.IsDirectory;
+                    m_projectBrowser.Activate(entry);
+                    if (directory != m_projectBrowser.GetDirectory())
+                    {
+                        m_projectScroll = 0;
+                    }
+                }
+
+                m_paintDirty = true;
+                return true;
+            }
+
+            void PaintProjectBrowser(EditorRegion& region)
+            {
+                const auto capacity = GetProjectCapacity(region.GetBounds());
+                const auto& entries = m_projectBrowser.GetEntries();
+                if (m_projectRowsDirty || capacity != m_projectCapacity)
+                {
+                    m_projectCapacity = capacity;
+                    m_projectRowsDirty = false;
+                    region.ClearRows();
+                    const auto& root = m_projectBrowser.GetRoot();
+                    if (root.empty())
+                    {
+                        region.SetRow(0, String(u"Open a game project to browse assets"));
+                    }
+                    else
+                    {
+                        const auto& directory = m_projectBrowser.GetDirectory();
+                        const bool atRoot = directory == root;
+                        const auto breadcrumb = directory.lexically_relative(root.parent_path()).generic_u16string();
+                        region.SetRow(0, String(breadcrumb));
+                        region.SetRow(1, String(atRoot ? u"" : u"< Up one folder"));
+                        region.SetRow(2, String(u"Refresh"));
+                        m_projectScroll = std::min(m_projectScroll, entries.size() - std::min(entries.size(), capacity));
+                        if (m_projectBrowser.HasReadError())
+                        {
+                            region.SetRow(kProjectHeaderRows, String(u"Unable to read folder"));
+                        }
+                        else if (entries.empty())
+                        {
+                            region.SetRow(kProjectHeaderRows, String(u"Folder is empty"));
+                        }
+                        else
+                        {
+                            for (std::size_t row = 0; row < capacity && m_projectScroll + row < entries.size(); ++row)
+                            {
+                                const auto& entry = entries[m_projectScroll + row];
+                                auto name = entry.Path.filename().u16string();
+                                if (entry.IsDirectory)
+                                {
+                                    name = u"[Folder] " + name;
+                                }
+                                region.SetRow(kProjectHeaderRows + row, String(name));
+                            }
+                        }
+                    }
+                }
+
+                std::optional<std::size_t> highlight;
+                if (const auto& selected = m_projectBrowser.GetSelectedFile(); !selected.empty())
+                {
+                    const auto first = entries.begin() + static_cast<std::ptrdiff_t>(m_projectScroll);
+                    const auto last = first + static_cast<std::ptrdiff_t>(std::min(capacity, entries.size() - m_projectScroll));
+                    const auto row = std::ranges::find(first, last, selected, &ProjectBrowser::Entry::Path);
+                    if (row != last)
+                    {
+                        highlight = kProjectHeaderRows + static_cast<std::size_t>(row - first);
+                    }
+                }
+                region.Paint(m_draws, highlight, nullptr);
+            }
+
             SharedPtr<const CameraComponent> FindGameCamera()
             {
                 if (const auto scene = m_gameScene.Lock())
@@ -1128,6 +1274,14 @@ namespace libe
             {
                 if (const auto* region = dynamic_cast<const EditorRegion*>(&widget))
                 {
+                    if (region->GetKind() == EditorRegion::Kind::Project)
+                    {
+                        if (const auto project = m_projectRegion.Lock())
+                        {
+                            PaintProjectBrowser(*project);
+                        }
+                        return;
+                    }
                     std::optional<std::size_t> highlighted;
                     if (region->GetKind() == EditorRegion::Kind::Outliner)
                     {
@@ -1159,13 +1313,17 @@ namespace libe
             WeakPtr<EditorRegion> m_viewport;
             WeakPtr<EditorDockWindow> m_viewportDock;
             WeakPtr<EditorRegion> m_properties;
+            WeakPtr<EditorRegion> m_projectRegion;
+            ProjectBrowser m_projectBrowser;
+            std::size_t m_projectScroll = 0;
+            std::size_t m_projectCapacity = 0;
+            bool m_projectRowsDirty = true;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             EditorSelection m_selection;
             TranslationGizmo m_gizmo;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
-            bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
             WeakPtr<const CameraComponent> m_gameCamera;
             SharedPtr<TextBlock> m_noCameraLabel;
@@ -1215,6 +1373,9 @@ namespace libe
             break;
         case static_cast<int>(EditorRegion::Kind::Properties):
             m_titles[0] = String(u"Properties");
+            break;
+        case static_cast<int>(EditorRegion::Kind::Project):
+            m_titles[0] = String(u"Project");
             break;
         default:
             throw std::invalid_argument("Invalid editor dock tab.");
@@ -1330,7 +1491,7 @@ namespace libe
 
     void EditorRegion::Configure(int kind)
     {
-        if (kind < static_cast<int>(Kind::Outliner) || kind > static_cast<int>(Kind::Properties))
+        if (kind < static_cast<int>(Kind::Outliner) || kind > static_cast<int>(Kind::Project))
         {
             throw std::invalid_argument("Invalid editor region kind.");
         }
@@ -1479,7 +1640,8 @@ namespace libe
     }
 
     void EditorWorkspace::Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-        const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties, bool openNewScene)
+        const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties,
+        const SharedRef<EditorRegion>& project, const EditorProjectPath& projectRoot)
     {
         const auto containsRegion = [&](const EditorRegion& region, EditorRegion::Kind kind)
         {
@@ -1496,13 +1658,14 @@ namespace libe
         if (root->GetParent() != nullptr || s_pendingWorkspace || viewportDock == nullptr ||
             !containsRegion(*outliner, EditorRegion::Kind::Outliner) ||
             !containsRegion(*viewport, EditorRegion::Kind::Viewport) ||
-            !containsRegion(*properties, EditorRegion::Kind::Properties))
+            !containsRegion(*properties, EditorRegion::Kind::Properties) ||
+            !containsRegion(*project, EditorRegion::Kind::Project))
         {
             throw std::logic_error("The editor requires one detached layout containing its outliner, viewport and properties.");
         }
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, viewport, viewportDock->AsRef(),
-            properties, m_inspector, openNewScene);
+            properties, project, m_inspector, std::filesystem::path(projectRoot));
     }
 
     void ConfigureEditorWorkspace(Engine& engine)
