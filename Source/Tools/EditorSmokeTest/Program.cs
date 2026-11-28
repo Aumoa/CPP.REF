@@ -171,24 +171,6 @@ internal static class Program
                     !frame.IsOutlinerRowSelected(1) && !frame.HasActorInspector(isActive: true), sceneView: true);
             }
 
-            probe.SetStrafeRight(viewX, viewY, down: true);
-            try
-            {
-                await Task.Delay(200);
-            }
-            finally
-            {
-                probe.SetStrafeRight(viewX, viewY, down: false);
-            }
-            await CaptureFrame("scene-view-strafed", frame =>
-                frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 20, sceneView: true);
-            probe.Look(viewX, viewY, -100);
-            await CaptureFrame("scene-view-look", frame =>
-                Enumerable.Range(1, 5).Count(column =>
-                {
-                    var x = column / 6.0;
-                    return Math.Abs(frame.GetViewportBrightness(x, 0.18) - scene.GetViewportBrightness(x, 0.18)) > 22;
-                }) >= 2, sceneView: true);
             probe.Click(initial.Left + 12, 14);
             await CaptureFrame("game-view", frame =>
                 frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
@@ -224,17 +206,24 @@ internal static class Program
                 probe.Click(24, 70, rightButton: true);
                 await CaptureFrame("outliner-menu", frame => frame.HasOutlinerMenuAt(24, 70));
                 probe.Click(44, 172);
-                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshBox());
+                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshSurface());
 
-                for (var item = 0; item < 3; ++item)
+                var primitiveNames = new[] { "box", "sphere", "plane" };
+                for (var item = 0; item < primitiveNames.Length; ++item)
                 {
+                    var name = primitiveNames[item];
                     probe.Click(24, 120, rightButton: true);
                     probe.Click(44, 134 + item * 22);
-                    await CaptureFrame($"primitive-{item}-added", frame =>
-                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
+                    await CaptureFrame($"primitive-{name}-game", frame =>
+                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true) && frame.HasStaticMeshSurface());
+                    probe.Click(initial.Left + 8 + 115, 14);
+                    await CaptureFrame($"primitive-{name}-scene", frame =>
+                        frame.HasOutlinerActorAt(1) && frame.HasStaticMeshSurface(), sceneView: true);
+                    probe.Click(initial.Left + 12, 14);
                     probe.Click(24, 70, rightButton: true);
                     probe.Click(44, 172);
-                    await CaptureFrame($"primitive-{item}-deleted", frame => !frame.HasOutlinerActorAt(1));
+                    await CaptureFrame($"primitive-{name}-deleted", frame =>
+                        !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshSurface());
                 }
 
                 probe.Click(24, 120, rightButton: true);
@@ -244,6 +233,28 @@ internal static class Program
                 probe.Click(44, 148);
                 await CaptureFrame("camera-fallback", frame => frame.HasOutlinerActorAt(0) && !frame.HasOutlinerActorAt(1));
             }
+
+            probe.Click(initial.Left + 8 + 115, 14);
+            await CaptureFrame("scene-view-before-navigation", frame => frame.TryGetGroundOrigin(out _), sceneView: true);
+            probe.SetStrafeRight(viewX, viewY, down: true);
+            try
+            {
+                await Task.Delay(200);
+            }
+            finally
+            {
+                probe.SetStrafeRight(viewX, viewY, down: false);
+            }
+            await CaptureFrame("scene-view-strafed", frame =>
+                frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 20, sceneView: true);
+            probe.Look(viewX, viewY, -100);
+            await CaptureFrame("scene-view-look", frame =>
+                Enumerable.Range(1, 5).Count(column =>
+                {
+                    var x = column / 6.0;
+                    return Math.Abs(frame.GetViewportBrightness(x, 0.18) - scene.GetViewportBrightness(x, 0.18)) > 22;
+                }) >= 2, sceneView: true);
+            probe.Click(initial.Left + 12, 14);
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>

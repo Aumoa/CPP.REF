@@ -1,9 +1,13 @@
-#include "PrimitiveMeshes.h"
+#include "StaticMeshFile.h"
 #include "Type.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <fstream>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace
 {
@@ -31,14 +35,65 @@ namespace
                 "Primitive mesh contains a degenerate or reversed triangle.");
         }
     }
+
+    void CheckFileRoundTrip(const libe::StaticMeshAsset& mesh)
+    {
+        using namespace libe;
+        const auto path = std::filesystem::current_path() / "Artifacts" / "mesh-round-trip.libeasset";
+        SaveStaticMesh(path, mesh);
+        SaveStaticMesh(path, mesh);
+        const auto loaded = LoadStaticMesh(path);
+        Require(std::ranges::equal(mesh.GetIndices(), loaded->GetIndices()), "Mesh indices changed on disk.");
+        Require(std::ranges::equal(mesh.GetVertices(), loaded->GetVertices(), [](const auto& a, const auto& b)
+        {
+            return a.Position == b.Position && a.Normal == b.Normal && a.Uv == b.Uv;
+        }), "Mesh vertices changed on disk.");
+
+        const auto vertices = mesh.GetVertices();
+        const auto indices = mesh.GetIndices();
+        std::vector<StaticMeshVertex> invalidVertices(vertices.begin(), vertices.end());
+        invalidVertices.front().Position[0] = std::numeric_limits<float>::infinity();
+        const auto invalidMesh = MakeShared<StaticMeshAsset>(std::move(invalidVertices),
+            std::vector<uint32_t>(indices.begin(), indices.end()));
+        bool refused = false;
+        try
+        {
+            SaveStaticMesh(path, *invalidMesh);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        Require(refused && std::ranges::equal(indices, LoadStaticMesh(path)->GetIndices()),
+            "A failed save removed or replaced the previous mesh.");
+
+        // Keep the header and counts valid while putting an out-of-range index in the payload.
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(-4, std::ios::end);
+        file.write("\xff\xff\xff\xff", 4);
+        file.close();
+        Require(static_cast<bool>(file), "Could not corrupt the mesh fixture.");
+        refused = false;
+        try
+        {
+            LoadStaticMesh(path);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        Require(refused, "The mesh loader accepted a corrupt index.");
+        std::filesystem::remove(path);
+    }
 }
 
 int RunPrimitiveMeshTests()
 {
     using namespace libe;
-    const auto box = primitives::CreateBox();
-    const auto sphere = primitives::CreateSphere();
-    const auto plane = primitives::CreatePlane();
+    const std::filesystem::path directory = "Assets/Meshes/Primitives";
+    const auto box = LoadStaticMesh(directory / "Box.libeasset");
+    const auto sphere = LoadStaticMesh(directory / "Sphere.libeasset");
+    const auto plane = LoadStaticMesh(directory / "Plane.libeasset");
 
     Require(box->GetType() == StaticMeshAsset::StaticType() &&
         StaticMeshAsset::StaticType()->GetBaseType() == MeshAsset::StaticType() &&
@@ -76,5 +131,6 @@ int RunPrimitiveMeshTests()
     CheckTriangles(*box);
     CheckTriangles(*sphere);
     CheckTriangles(*plane);
+    CheckFileRoundTrip(*sphere);
     return 0;
 }

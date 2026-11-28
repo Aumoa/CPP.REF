@@ -2,7 +2,8 @@
 #include "EditorSelection.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
-#include "PrimitiveMeshes.h"
+#include "PlatformProcess.h"
+#include "StaticMeshFile.h"
 #include "StaticMeshComponent.h"
 #include "TranslationGizmo.h"
 #include "Engine.h"
@@ -41,19 +42,19 @@ namespace libe
         {
             const char16_t* Name;
             const char16_t* Label;
-            SharedRef<StaticMeshAsset> (*CreateMesh)();
+            const char* MeshFile;
             float Height = 0.0f;
         };
         constexpr ActorCreation kActorCreations[]
         {
             {
-                u"Box", u"Create Box", primitives::CreateBox, 0.5f,
+                u"Box", u"Create Box", "Box.libeasset", 0.5f,
             },
             {
-                u"Sphere", u"Create Sphere", primitives::CreateSphere, 0.5f,
+                u"Sphere", u"Create Sphere", "Sphere.libeasset", 0.5f,
             },
             {
-                u"Plane", u"Create Plane", primitives::CreatePlane,
+                u"Plane", u"Create Plane", "Plane.libeasset",
             },
             {
                 u"Camera", u"Create Camera", nullptr,
@@ -354,12 +355,15 @@ namespace libe
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
                 m_gameCamera = actor->AddComponent<CameraComponent>();
 
-                const auto box = scene->CreateActor();
-                box->SetName(String(u"Box"));
-                auto& boxTransform = box->GetTransform();
-                boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
-                boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
-                box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
+                if (const auto mesh = GetPrimitiveMesh(0))
+                {
+                    const auto box = scene->CreateActor();
+                    box->SetName(String(u"Box"));
+                    auto& boxTransform = box->GetTransform();
+                    boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
+                    boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
+                    box->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                }
 
                 for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
@@ -770,6 +774,24 @@ namespace libe
                 return std::holds_alternative<TextInputEvent>(event);
             }
 
+            SharedPtr<StaticMeshAsset> GetPrimitiveMesh(std::size_t row)
+            {
+                auto& mesh = m_primitiveMeshes[row];
+                if (!mesh)
+                {
+                    try
+                    {
+                        const auto directory = PlatformProcess::GetExecutablePath().parent_path() / "Assets/Meshes/Primitives";
+                        mesh = LoadStaticMesh(directory / kActorCreations[row].MeshFile);
+                    }
+                    catch (const std::runtime_error& error)
+                    {
+                        PlatformProcess::WriteError(error.what());
+                    }
+                }
+                return mesh;
+            }
+
             void RunMenuAction(std::size_t row)
             {
                 const auto scene = m_gameScene.Lock();
@@ -790,10 +812,15 @@ namespace libe
                 const auto& item = kActorCreations[row];
                 const auto actor = MakeShared<Actor>();
                 actor->SetName(String(item.Name));
-                if (item.CreateMesh)
+                if (item.MeshFile)
                 {
+                    const auto mesh = GetPrimitiveMesh(row);
+                    if (!mesh)
+                    {
+                        return;
+                    }
                     actor->GetTransform().Position[1] = item.Height;
-                    actor->AddComponent<StaticMeshComponent>()->SetMesh(item.CreateMesh());
+                    actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
                 }
                 else
                 {
@@ -1155,6 +1182,7 @@ namespace libe
             float m_pitch = -0.20f;
             bool m_hasGameCamera = false;
             bool m_isLooking = false;
+            std::array<SharedPtr<StaticMeshAsset>, kDeleteMenuRow - 1> m_primitiveMeshes;
             PropertyDrawerRegistry m_drawers;
             PropertiesEditor m_propertiesEditor;
             std::vector<SlateColorRect> m_draws;

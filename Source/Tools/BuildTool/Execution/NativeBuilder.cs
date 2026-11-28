@@ -169,9 +169,48 @@ internal static class NativeBuilder
         }
 
         var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken);
-        var deployment = entry is null ? null : await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken);
+        var deployments = new List<FileDeployment>();
+        if (entry is not null)
+        {
+            if (await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken) is { } host)
+            {
+                deployments.Add(host);
+            }
+
+            var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
+            foreach (var module in modules)
+            {
+                foreach (var asset in module.Definition.RuntimeAssets)
+                {
+                    if (Path.IsPathRooted(asset))
+                    {
+                        throw new InvalidOperationException($"{module.Id}: expected a relative runtime asset path: {asset}");
+                    }
+                    var source = Manifest.InputPath(module.ProjectRoot,
+                        Path.GetRelativePath(module.ProjectRoot, Path.GetFullPath(asset, module.Directory)));
+                    var relative = Path.GetRelativePath(module.ProjectRoot, source);
+                    if (!relative.StartsWith("Assets" + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                        !File.Exists(source))
+                    {
+                        throw new InvalidOperationException($"{module.Id}: expected an existing runtime file under Assets/: {source}");
+                    }
+                    if (!destinations.Add(relative))
+                    {
+                        throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
+                    }
+
+                    var destination = Path.Combine(executableDirectory, relative);
+                    var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
+                    if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
+                    {
+                        deployments.Add(assetDeployment);
+                    }
+                }
+            }
+        }
         var total = shaders.Length + pendingCompilation.Length + archives.Count +
-            (link is null ? 0 : 1) + managed.Length + (deployment is null ? 0 : 1);
+            (link is null ? 0 : 1) + managed.Length + deployments.Count;
         var progress = new BuildProgress(total, output);
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
         var shadersCompiled = 0;
@@ -195,7 +234,7 @@ internal static class NativeBuilder
         try
         {
             var actions = new List<NativeBuildAction>();
-            if (deployment is not null)
+            foreach (var deployment in deployments)
             {
                 actions.Add(new(deployment.Output, [deployment.Source], async token =>
                 {

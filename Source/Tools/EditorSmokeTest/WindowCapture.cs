@@ -256,6 +256,32 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
     public bool HasStaticMeshBox() => TryGetStaticMeshPixel(out _);
 
+    public bool HasStaticMeshSurface()
+    {
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        var matches = 0;
+        for (var y = 38; y < Height; y += 4)
+        {
+            for (var x = handles.Left + 8; x < handles.Right; x += 4)
+            {
+                var offset = (y * Width + x) * 3;
+                var red = Pixels[offset];
+                var green = Pixels[offset + 1];
+                var blue = Pixels[offset + 2];
+                if (red is >= 140 and <= 225 && red - green > 58 && green - blue > 32 &&
+                    blue is >= 32 and <= 85 && ++matches >= 12)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public bool TryGetTranslationHandle(int axis, out (int X, int Y) handle)
     {
         handle = default;
