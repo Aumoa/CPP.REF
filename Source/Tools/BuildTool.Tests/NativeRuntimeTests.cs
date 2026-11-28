@@ -207,7 +207,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
                             .AssemblyName = "test.Entry",
                         };
                         return libe::RunManagedApplication(desc, *LibeGetObjectBindingApi(),
-                            +[](void*) noexcept -> int32_t
+                            +[](void*, const char*) noexcept -> int32_t
                             {
                                 return 0;
                             }, nullptr);

@@ -13,10 +13,19 @@ public static unsafe class ScriptApplication
         private set;
     } = Array.Empty<string>();
 
-    public static int Run(nint objectApi, delegate* unmanaged[Cdecl]<nint, int> nativeRun,
+    /// <summary>Optional window title consumed when managed startup returns to the native engine.</summary>
+    public static string? WindowTitle
+    {
+        get;
+        set;
+    }
+
+    public static int Run(nint objectApi, delegate* unmanaged[Cdecl]<nint, nint, int> nativeRun,
         nint context, byte* error, int errorCapacity, nint* arguments, int argumentCount, Action startup)
     {
         var previousArguments = Arguments;
+        var previousWindowTitle = WindowTitle;
+        nint title = 0;
         try
         {
             using var runtime = NativeObjectRuntime.Initialize(objectApi);
@@ -26,8 +35,10 @@ public static unsafe class ScriptApplication
                 values[index] = Marshal.PtrToStringUTF8(arguments[index])!;
             }
             Arguments = Array.AsReadOnly(values);
+            WindowTitle = null;
             startup();
-            return nativeRun(context);
+            title = Marshal.StringToCoTaskMemUTF8(WindowTitle);
+            return nativeRun(context, title);
         }
         catch (Exception exception)
         {
@@ -35,6 +46,8 @@ public static unsafe class ScriptApplication
         }
         finally
         {
+            Marshal.FreeCoTaskMem(title);
+            WindowTitle = previousWindowTitle;
             Arguments = previousArguments;
         }
     }

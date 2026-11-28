@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace EditorSmokeTest;
 
@@ -53,6 +54,19 @@ internal static class Program
                 await Task.Delay(50);
             }
 
+            var expectedTitle = "libeEngine Editor";
+            if (project is not null)
+            {
+                using var definition = JsonDocument.Parse(File.ReadAllText(project));
+                expectedTitle = definition.RootElement.GetProperty("name").GetString() + " - Editor";
+            }
+
+            var title = probe.GetTitle();
+            if (title != expectedTitle)
+            {
+                throw new InvalidOperationException($"Expected window title '{expectedTitle}', got '{title}'.");
+            }
+
             var original = probe.GetSize();
             if (original.Width <= 0 || original.Height <= 0)
             {
@@ -103,14 +117,14 @@ internal static class Program
 
             var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
             initialFrame.TryGetSplitters(out var initial);
-            probe.Click(24, 82);
+            probe.Click(24, 46);
             var actorFrame = await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
             void ClickField(WindowCapture frame, int row, int column)
             {
                 var (x, y) = frame.GetPropertyFieldPoint(row, column);
                 probe.Click(x, y);
             }
-            probe.Click(24, 50);
+            probe.Click(24, 14);
             ClickField(actorFrame, 0, 0);
             probe.TypeNumber("0.5");
             await CaptureFrame("actor-position-preview", frame => frame.HasActorProperties(editing: (0, 0)), triangleX: 0.5);
@@ -143,7 +157,7 @@ internal static class Program
             probe.FinishPropertyEdit(cancel: false);
             await CaptureFrame("actor-scale-restored", frame => frame.HasActorProperties());
 
-            probe.Click(24, 104);
+            probe.Click(24, 68);
             // The managed drawer puts Rotation first, so Position X is on the second row.
             ClickField(actorFrame, 1, 0);
             probe.TypeNumber("-0.2");
@@ -298,6 +312,7 @@ internal static class Program
 internal abstract class WindowProbe : IDisposable
 {
     public abstract bool Find(int processId);
+    public abstract string GetTitle();
     public abstract (int Width, int Height) GetSize();
     public abstract void Resize(int width = 960, int height = 600);
     public abstract WindowCapture Capture();

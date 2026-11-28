@@ -81,7 +81,7 @@ namespace
         return
         {
             paneLeft + 10 + labelWidth + std::round(column * (fieldWidth + 4)) + componentLabelWidth,
-            76.0 + (stacked ? 22 + row * 48 : row * 26),
+            40.0 + (stacked ? 22 + row * 48 : row * 26),
         };
     }
 
@@ -172,7 +172,7 @@ namespace
         // A cold Debug initialization can leave the initial FPS placeholder visible at the
         // first timer callback. Poll for numeric ink rather than treating that frame as final.
         uint32_t numericRows = 0;
-        for (uint32_t y = 66; y < 122; ++y)
+        for (uint32_t y = 30; y < 86; ++y)
         {
             for (uint32_t x = handles[1] - 29; x < handles[1] - 16; ++x)
             {
@@ -203,9 +203,9 @@ int main(int argc, char** argv)
 {
     @autoreleasepool
     {
-        if (argc != 2)
+        if (argc != 4)
         {
-            std::fputs("Expected an editor capture directory.\n", stderr);
+            std::fputs("Expected an editor capture directory and --project <manifest>.\n", stderr);
             return 1;
         }
         NSString* directory = [NSString stringWithUTF8String:argv[1]];
@@ -233,6 +233,7 @@ int main(int argc, char** argv)
                 switch (stage)
                 {
                 case 0:
+                    Require([window.title isEqualToString:@"Chess - Editor"], "Unexpected editor window title.");
                     if (!Validate(window, directory, @"initial.png", handles))
                     {
                         break;
@@ -292,7 +293,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, 24, 104);
+                    Click(window, 24, 68);
                     ClickPropertyField(window, handles[1], 1, 0);
                     [(id<NSTextInputClient>)window.contentView insertText:@"-0.1"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
@@ -313,7 +314,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, 24, 82);
+                    Click(window, 24, 46);
                     break;
                 case 9:
                     if (!Validate(window, directory, @"actor-selected.png", handles))
@@ -382,7 +383,7 @@ int main(int argc, char** argv)
                 [window performClose:nil];
             }
         }];
-        const int result = libe::LaunchApplication();
+        const int result = libe::LaunchApplication(std::span<const char* const>(argv + 2, 2));
         [timer invalidate];
         if (failure)
         {

@@ -29,7 +29,7 @@ internal static class ManagedBindingGenerator
                         {
                             typeof(global::System.Runtime.CompilerServices.CallConvCdecl),
                         })]
-                        public static int Run(nint objects, delegate* unmanaged[Cdecl]<nint, int> run,
+                        public static int Run(nint objects, delegate* unmanaged[Cdecl]<nint, nint, int> run,
                             nint context, byte* error, int errorCapacity, nint* arguments, int argumentCount)
                         {
                             try

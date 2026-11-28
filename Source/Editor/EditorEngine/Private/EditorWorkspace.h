@@ -45,14 +45,13 @@ namespace libe
     public:
         enum class Kind
         {
-            Toolbar,
             Outliner,
             Viewport,
             Properties,
         };
 
         LIBEFUNCTION()
-        void Configure(int kind, float desiredHeight);
+        void Configure(int kind);
         Kind GetKind() const noexcept;
         void Prepare(const Engine& engine);
         void SetRow(std::size_t index, String text);
@@ -61,14 +60,9 @@ namespace libe
         void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
             const PropertiesEditor* properties) const;
 
-    protected:
-        virtual SlateSize MeasureContent() noexcept override;
-
     private:
         Kind m_kind = Kind::Viewport;
-        float m_desiredHeight = 0;
         std::shared_ptr<FontFace> m_font;
-        SharedPtr<TextBlock> m_label;
         std::vector<SharedPtr<TextBlock>> m_rows;
     };
 

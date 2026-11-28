@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace EditorSmokeTest;
 
@@ -21,6 +22,19 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }, 0);
         return window != 0;
     }
+
+    public override string GetTitle()
+    {
+        var title = new StringBuilder(GetWindowTextLength(window) + 1);
+        GetWindowText(window, title, title.Capacity);
+        return title.ToString();
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLength(nint window);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(nint window, StringBuilder text, int capacity);
 
     public override (int Width, int Height) GetSize()
     {

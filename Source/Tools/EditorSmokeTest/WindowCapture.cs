@@ -63,7 +63,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         var fieldWidth = (width - labelWidth - 8) / 3.0;
         var componentLabelWidth = label ? 0 : (int)Math.Min(11, fieldWidth * 0.4);
         return (paneLeft + 10 + labelWidth + (int)Math.Round(column * (fieldWidth + 4)) + componentLabelWidth,
-            76 + (stacked ? 22 + row * 48 : row * 26));
+            40 + (stacked ? 22 + row * 48 : row * 26));
     }
 
     public bool HasActorProperties((int Row, int Column)? editing = null, bool cameraSelected = false)
@@ -76,7 +76,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         }
 
         if (Height <= 200 || !TryGetSplitters(out _) || Width - GetPropertiesLeft() < 80 ||
-            !Highlighted(4, cameraSelected ? 104 : 82))
+            !Highlighted(4, cameraSelected ? 68 : 46))
         {
             return false;
         }
@@ -123,8 +123,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
     public bool HasExpectedFrame(double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8,
         double cameraX = 0.2)
     {
-        const int tabBarTop = 36;
-        const int viewportTop = 66;
+        const int viewportTop = 30;
         if (Width < 320 || Height < 200 || !TryGetSplitters(out var splitters))
         {
             return false;
@@ -148,11 +147,11 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             (0, splitters.Left), (left, right), (right + 8, Width),
         })
         {
-            var selectedTab = ((tabBarTop + 5) * Width + pane.Item1 + 4) * 3;
-            var strip = ((tabBarTop + 5) * Width + pane.Item2 - 4) * 3;
+            var selectedTab = (5 * Width + pane.Item1 + 4) * 3;
+            var strip = (5 * Width + pane.Item2 - 4) * 3;
             var accent = ((viewportTop - 1) * Width + pane.Item1 + 4) * 3;
             var ink = false;
-            for (var y = tabBarTop + 5; y < viewportTop - 1 && !ink; ++y)
+            for (var y = 5; y < viewportTop - 1 && !ink; ++y)
             {
                 for (var x = pane.Item1 + 12; x < Math.Min(pane.Item1 + 82, pane.Item2); ++x)
                 {
@@ -166,11 +165,9 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        var toolbar = (8 * Width + Width / 2) * 3;
         var scene = ((Height - 20) * Width + 12) * 3;
         var properties = ((Height - 20) * Width + Width - 12) * 3;
-        if (Pixels[toolbar] is < 55 or > 80 ||
-            Pixels[scene] is < 32 or > 58 || Pixels[properties] is < 32 or > 58)
+        if (Pixels[scene] is < 32 or > 58 || Pixels[properties] is < 32 or > 58)
         {
             return false;
         }

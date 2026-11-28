@@ -604,16 +604,14 @@ namespace libe
         }
     }
 
-    void EditorRegion::Configure(int kind, float desiredHeight)
+    void EditorRegion::Configure(int kind)
     {
-        if (kind < static_cast<int>(Kind::Toolbar) || kind > static_cast<int>(Kind::Properties) ||
-            !std::isfinite(desiredHeight) || desiredHeight < 0)
+        if (kind < static_cast<int>(Kind::Outliner) || kind > static_cast<int>(Kind::Properties))
         {
-            throw std::invalid_argument("Invalid editor region kind or height.");
+            throw std::invalid_argument("Invalid editor region kind.");
         }
 
         m_kind = static_cast<Kind>(kind);
-        m_desiredHeight = desiredHeight;
     }
 
     EditorRegion::Kind EditorRegion::GetKind() const noexcept
@@ -621,21 +619,9 @@ namespace libe
         return m_kind;
     }
 
-    SlateSize EditorRegion::MeasureContent() noexcept
-    {
-        return SlateSize
-        {
-            .Height = m_desiredHeight,
-        };
-    }
-
     void EditorRegion::Prepare(const Engine& engine)
     {
         m_font = engine.GetUiFont();
-        if (m_kind == Kind::Toolbar)
-        {
-            m_label = MakeShared<TextBlock>(String(u"libeEngine  /  Editor"), m_font, 16.0f, kTextColor);
-        }
     }
 
     void EditorRegion::SetRow(std::size_t index, String text)
@@ -678,20 +664,15 @@ namespace libe
         }
 
         const auto bounds = ToPixels(GetBounds());
-        const float level = m_kind == Kind::Toolbar ? 0.057f : 0.027f;
+        constexpr float kLevel = 0.027f;
         Fill(draws, bounds, std::array<float, 4>
         {
-            level, level, level * 1.18f, 1,
+            kLevel, kLevel, kLevel * 1.18f, 1,
         });
 
         if (bounds.Width <= kInset || bounds.Height <= kInset)
         {
             return;
-        }
-
-        if (m_label)
-        {
-            PaintLabel(draws, *m_label, bounds, bounds.Y + kInset);
         }
 
         const auto bottom = bounds.Y + bounds.Height;

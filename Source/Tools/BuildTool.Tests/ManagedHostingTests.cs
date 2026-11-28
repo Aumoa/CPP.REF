@@ -202,7 +202,7 @@ public sealed class ManagedHostingTests
 
         extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
-        int32_t Run(void*) noexcept
+        int32_t Run(void*, const char*) noexcept
         {
             return demo::Created == 1 && demo::Destroyed == 0 && demo::Calls == 1 ? 0 : 2;
         }

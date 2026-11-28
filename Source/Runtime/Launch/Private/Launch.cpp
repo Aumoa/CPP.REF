@@ -19,12 +19,16 @@ namespace libe
             std::exception_ptr Failure;
         };
 
-        int32_t RunNative(void* context) noexcept
+        int32_t RunNative(void* context, const char* windowTitle) noexcept
         {
             auto& application = *static_cast<Application*>(context);
             try
             {
-                const auto desc = GetApplicationDesc();
+                auto desc = GetApplicationDesc();
+                if (windowTitle != nullptr)
+                {
+                    desc.Window.Title = windowTitle;
+                }
                 application.Instance.Initialize(desc.Window);
                 if (desc.Configure != nullptr)
                 {
@@ -68,7 +72,7 @@ namespace libe
             }
             else
             {
-                result = RunNative(&application);
+                result = RunNative(&application, nullptr);
             }
 
             // The managed binding session has drained before Engine destroys native resources.

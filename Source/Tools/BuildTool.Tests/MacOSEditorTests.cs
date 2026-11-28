@@ -50,7 +50,11 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(),
             "libe.EditorEngine", "libe.EditorEngine");
         var captures = Path.Combine(AppContext.BaseDirectory, "MacOSEditorCaptures", configuration.ToString());
-        var result = await new NativeCommand(binary, [captures], Path.GetTempPath(), new Dictionary<string, string>
+        var gameManifest = Path.Combine(fixture.Root, "Chess.libeproj");
+        await File.WriteAllTextAsync(gameManifest, """
+            { "schemaVersion": 3, "name": "Chess", "owner": "Game" }
+            """, timeout.Token);
+        var result = await new NativeCommand(binary, [captures, "--project", gameManifest], Path.GetTempPath(), new Dictionary<string, string>
         {
             ["MTL_DEBUG_LAYER"] = "1",
         }).RunAsync(timeout.Token);

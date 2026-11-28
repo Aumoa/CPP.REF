@@ -20,7 +20,7 @@ C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the co
 
 ### Editor workspace
 
-`EditorStartup.cs` builds a toolbar and a pair of nested Splitters containing three dock windows. Each window has one selected tab button (Outliner, Viewport or Properties) in a strip above the content. The native editor retains the tree and paints the tabs, content and handles. Tabs are fixed to their panes. Multiple pages, tab movement and floating windows remain future work. The Viewport tab's content rectangle sets the camera projection aspect and RHI viewport/scissor, with FPS anchored to its upper-right corner.
+`EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Each window has one selected tab button (Outliner, Viewport or Properties) in a strip above the content. The native editor retains the tree and paints the tabs, content and handles. Tabs are fixed to their panes. Multiple pages, tab movement and floating windows remain future work. The Viewport tab's content rectangle sets the camera projection aspect and RHI viewport/scissor, with FPS anchored to its upper-right corner.
 
 Clicking an Actor in the Outliner highlights its row. The C# startup attaches `ActorProperties.Transform` to the inspector. For each selection the native descriptor creates a typed value handle that uses a weak reference to the Actor, reads a copy of its Transform and applies writes through `Actor::SetTransform`.
 

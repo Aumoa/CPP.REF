@@ -15,10 +15,10 @@ public static class EditorStartup
         CurrentProject = OpenProject(ScriptApplication.Arguments);
         if (CurrentProject is { } project)
         {
+            ScriptApplication.WindowTitle = $"{project.Name} - Editor";
             Console.WriteLine($"Opened game project '{project.Name}' ({project.ManifestPath}).");
         }
 
-        using var toolbar = CreateRegion(Region.Toolbar, 36);
         using var outliner = CreateRegion(Region.Outliner);
         using var viewport = CreateRegion(Region.Viewport);
         using var properties = CreateRegion(Region.Properties);
@@ -46,15 +46,11 @@ public static class EditorStartup
         body.AddChild(outlinerWindow);
         body.AddChild(viewportAndProperties);
 
-        using var root = new VerticalBox();
-        root.AddChild(toolbar);
-        root.AddStretchChild(body, 1);
-
         using var workspace = new EditorWorkspace();
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
         inspector.OverrideDrawer(ActorProperties.Transform, ActorSelectionKind.Camera);
-        workspace.Install(root, outliner, viewport, properties);
+        workspace.Install(body, outliner, viewport, properties);
     }
 
     private static EditorProject? OpenProject(IReadOnlyList<string> arguments)
@@ -92,10 +88,10 @@ public static class EditorStartup
         return new EditorProject(name, manifestPath);
     }
 
-    private static EditorRegion CreateRegion(Region kind, float height = 0)
+    private static EditorRegion CreateRegion(Region kind)
     {
         var region = new EditorRegion();
-        region.Configure((int)kind, height);
+        region.Configure((int)kind);
         return region;
     }
 
@@ -110,7 +106,6 @@ public static class EditorStartup
     // Matches the native region and tab roles.
     private enum Region
     {
-        Toolbar,
         Outliner,
         Viewport,
         Properties,

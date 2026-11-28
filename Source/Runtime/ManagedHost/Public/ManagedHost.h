@@ -12,7 +12,8 @@ namespace libe
 
     // Generated from the selected Target definition, including the native-only case.
     ManagedApplicationDesc GetManagedApplicationDesc() noexcept;
-    using NativeApplicationRun = int32_t (*)(void*) noexcept;
+    // The optional UTF-8 window title is borrowed through the call.
+    using NativeApplicationRun = int32_t (*)(void*, const char*) noexcept;
 
     // Initializes the desktop runtime, enters C#, then calls run on the same owner thread.
     // The managed session is closed before returning; CLR code stays loaded for process lifetime.

@@ -67,6 +67,25 @@ internal sealed class LinuxWindowProbe : WindowProbe
         return false;
     }
 
+    public override string GetTitle()
+    {
+        var utf8 = XInternAtom(display, "UTF8_STRING", false);
+        XGetWindowProperty(display, window, XInternAtom(display, "_NET_WM_NAME", false), 0, 4096,
+            false, utf8, out var type, out var format, out var items, out _, out var value);
+        try
+        {
+            return type == utf8 && format == 8 && value != 0
+                ? Marshal.PtrToStringUTF8(value, checked((int)items))! : string.Empty;
+        }
+        finally
+        {
+            if (value != 0)
+            {
+                XFree(value);
+            }
+        }
+    }
+
     public override (int Width, int Height) GetSize()
     {
         if (XGetWindowAttributes(display, window, out var attributes) == 0)
