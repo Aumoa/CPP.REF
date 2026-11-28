@@ -204,14 +204,15 @@ namespace libe
             if (const auto overlayView = m_overlay->UpdateView(m_inputState, deltaTime))
             {
                 const auto& view = overlayView->View;
-                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix());
+                const auto light = FindDirectionalLight(*m_scene);
+                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
+                    light.TowardLight, light.Radiance);
                 if (overlayView->ShowsGroundGrid)
                 {
                     m_groundGridRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
                         view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
                 }
 
-                const auto light = FindDirectionalLight(*m_scene);
                 m_scene->ForEachActor([&](const Actor& actor)
                 {
                     if (!actor.IsActive())

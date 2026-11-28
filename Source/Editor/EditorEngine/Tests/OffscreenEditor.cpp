@@ -9,6 +9,7 @@
 #include <exception>
 #include <fstream>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -256,8 +257,36 @@ namespace
                 ? "Directional Light rotation did not change the lit Box faces in Game View."
                 : "Directional Light rotation did not change the lit Box faces in Scene View.");
 
-            light.GetTransform().Rotation = initialRotation;
+            const auto skyOffset = (100 * kWidth + kViewX) * 4;
+            Require(initial[skyOffset + 2] > ambient[skyOffset + 2] + 20,
+                "Disabling the Directional Light did not dim the default sky.");
+
             light.SetActive(true);
+            for (const auto yaw : {0.28f, -0.28f})
+            {
+                // Turn local +Z toward either side of the cameras, above the horizon.
+                light.GetTransform().Rotation =
+                    Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> + yaw) *
+                    Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.24f);
+                const auto sky = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                int leftPixels = 0;
+                int rightPixels = 0;
+                for (int32_t y = 60; y < kMiddleY; ++y)
+                {
+                    for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                    {
+                        const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                        if (sky[offset] >= 250)
+                        {
+                            auto& count = x < kViewX ? leftPixels : rightPixels;
+                            ++count;
+                        }
+                    }
+                }
+                Require(yaw > 0.0f ? leftPixels > 30 && rightPixels == 0 : rightPixels > 30 && leftPixels == 0,
+                    "The default sky sun did not follow the Directional Light rotation.");
+            }
+            light.GetTransform().Rotation = initialRotation;
         }
         (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
     }
