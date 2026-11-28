@@ -288,9 +288,22 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, (handles[0] + handles[1]) / 2, 65);
+                    {
+                        const auto height = [window.contentView convertSizeToBacking:window.contentView.bounds.size].height - 30;
+                        DragSplitter(window, (handles[0] + handles[1] + 8) / 2 + 0.135 * height + 38,
+                            30 + 0.67 * height, 28);
+                    }
                     break;
                 case 9:
+                    if (!Validate(window, directory, @"gizmo-committed.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, (handles[0] + handles[1]) / 2, 65);
+                    break;
+                case 10:
                     if (!Validate(window, directory, @"scene-view-cleared.png", handles))
                     {
                         break;
@@ -308,7 +321,7 @@ int main(int argc, char** argv)
                         }];
                     }
                     break;
-                case 10:
+                case 11:
                     if (!Validate(window, directory, @"scene-view-strafed.png", handles))
                     {
                         break;
@@ -324,7 +337,7 @@ int main(int argc, char** argv)
                         SendMouse(window, NSEventTypeRightMouseUp, x, y - 100);
                     }
                     break;
-                case 11:
+                case 12:
                     if (!Validate(window, directory, @"scene-view-look.png", handles))
                     {
                         break;
@@ -334,7 +347,7 @@ int main(int argc, char** argv)
                     Click(window, handles[0] + 12, 14);
                     Click(window, 36, 46);
                     break;
-                case 12:
+                case 13:
                     if (!Validate(window, directory, @"actor-inspector.png", handles))
                     {
                         break;
@@ -343,7 +356,7 @@ int main(int argc, char** argv)
                     ++stage;
                     Click(window, handles[1] + 8 + 20, 53);
                     break;
-                case 13:
+                case 14:
                     if (!Validate(window, directory, @"actor-inactive.png", handles))
                     {
                         break;
@@ -353,7 +366,7 @@ int main(int argc, char** argv)
                     Click(window, handles[1] + 8 + 20, 53);
                     RightClick(window, 24, 70);
                     break;
-                case 14:
+                case 15:
                     if (!Validate(window, directory, @"outliner-menu.png", handles))
                     {
                         break;
@@ -362,7 +375,7 @@ int main(int argc, char** argv)
                     ++stage;
                     Click(window, 44, 172);
                     break;
-                case 15:
+                case 16:
                     if (!Validate(window, directory, @"box-deleted.png", handles))
                     {
                         break;
@@ -372,7 +385,7 @@ int main(int argc, char** argv)
                     RightClick(window, 24, 120);
                     Click(window, 44, 134);
                     break;
-                case 16:
+                case 17:
                     if (!Validate(window, directory, @"box-added.png", handles))
                     {
                         break;
@@ -405,7 +418,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 17)
+        if (result != 0 || stage != 18)
         {
             return 1;
         }

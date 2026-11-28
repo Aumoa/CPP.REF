@@ -61,17 +61,18 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(16, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(17, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
         var sceneBrightness = 0;
         var originX = 0;
+        EditorSmokeTest.WindowCapture? picked = null;
         foreach (var name in new[]
         {
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
             "scene-view", "scene-view-strafed", "scene-view-look",
-            "scene-view-picked", "scene-view-cleared",
+            "scene-view-picked", "gizmo-committed", "scene-view-cleared",
             "actor-inspector", "actor-inactive",
             "outliner-menu", "box-deleted", "box-added",
         })
@@ -85,7 +86,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             {
                 Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
             }
-            var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal);
+            var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal) || name == "gizmo-committed";
             var isActive = name != "actor-inactive";
             Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView, hasActiveCamera: isActive),
                 $"Editor workspace pixels did not match in {name} ({width}x{height}).");
@@ -118,6 +119,14 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             {
                 Assert.True(frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true),
                     "Clicking the Box did not select it in the Outliner and Properties.");
+                Assert.True(Enumerable.Range(0, 3).All(axis => frame.TryGetTranslationHandle(axis, out _)),
+                    "The three translation handles were not visible.");
+                picked = frame;
+            }
+            if (name == "gizmo-committed")
+            {
+                Assert.True(frame.IsOutlinerRowSelected(1) && !frame.HasSamePositionText(picked!),
+                    "The gizmo drag did not update the selected Actor's displayed position.");
             }
             if (name == "scene-view-cleared")
             {

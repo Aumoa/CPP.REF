@@ -4,6 +4,7 @@
 #include "CameraComponent.h"
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
+#include "TranslationGizmo.h"
 #include "Engine.h"
 #include "FontFace.h"
 #include "RhiViewport.h"
@@ -378,6 +379,8 @@ namespace libe
                 if (m_root.Get() != nullptr && m_root->GetBounds() != bounds)
                 {
                     FinishDrag(true);
+                    m_gizmo.FinishDrag(true);
+                    m_gizmo.Hide();
                     CloseMenu();
                     m_root->Arrange(bounds);
                     m_paintDirty = true;
@@ -394,7 +397,7 @@ namespace libe
                 };
                 for (const auto& event : events)
                 {
-                    if (HandleMenuInput(event, capture))
+                    if (HandleGizmoInput(event, capture) || HandleMenuInput(event, capture))
                     {
                         continue;
                     }
@@ -475,6 +478,7 @@ namespace libe
                     else if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
                     {
                         FinishDrag(true);
+                        m_gizmo.FinishDrag(true);
                         CloseMenu();
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
@@ -524,12 +528,14 @@ namespace libe
                 const auto viewportRegion = m_viewport.Lock();
                 if (!viewportRegion)
                 {
+                    m_paintDirty |= m_gizmo.Hide();
                     return std::nullopt;
                 }
 
                 const auto viewport = ToPixels(viewportRegion->GetBounds());
                 if (viewport.IsEmpty())
                 {
+                    m_paintDirty |= m_gizmo.Hide();
                     return std::nullopt;
                 }
                 if (IsSceneView())
@@ -542,13 +548,25 @@ namespace libe
                     {
                         MoveSceneCamera(input.GetKeyboard(), deltaTime);
                     }
+                    const auto view = m_sceneCamera.CreateRenderView(m_scenePose, viewport);
+                    if (const auto actor = m_selection.GetActor())
+                    {
+                        const auto pointer = m_pointer && !m_isLooking && !m_menu
+                            ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
+                        m_paintDirty |= m_gizmo.Update(view, actor->GetTransform().Position, pointer);
+                    }
+                    else
+                    {
+                        m_paintDirty |= m_gizmo.Hide();
+                    }
                     return OverlayView
                     {
-                        .View = m_sceneCamera.CreateRenderView(m_scenePose, viewport),
+                        .View = view,
                         .ShowsGroundGrid = true,
                     };
                 }
 
+                m_paintDirty |= m_gizmo.Hide();
                 const auto camera = FindGameCamera();
                 const bool hasCamera = static_cast<bool>(camera);
                 m_paintDirty |= m_hasGameCamera != hasCamera;
@@ -581,6 +599,7 @@ namespace libe
                                 PaintLabel(m_draws, *m_noCameraLabel, bounds, bounds.Y + kInset);
                             }
                         }
+                        m_gizmo.Paint(m_draws);
                         PaintMenu();
                     }
 
@@ -591,6 +610,45 @@ namespace libe
             }
 
         private:
+            bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept
+            {
+                if (!m_gizmo.IsDragging())
+                {
+                    return false;
+                }
+
+                capture.Mouse = true;
+                capture.Keyboard = true;
+                if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                {
+                    m_pointer = *move;
+                    m_gizmo.DragTo(Vector2f(move->X, move->Y));
+                    return true;
+                }
+                if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+                {
+                    if (button->Button == MouseButton::Left && !button->IsDown)
+                    {
+                        m_pointer = MouseMoveEvent
+                        {
+                            button->X, button->Y,
+                        };
+                        m_gizmo.FinishDrag(false);
+                        m_editorClick = false;
+                    }
+                    return true;
+                }
+                if (const auto* key = std::get_if<KeyEvent>(&event))
+                {
+                    if (key->IsDown && key->KeyCode == Key::Escape)
+                    {
+                        m_gizmo.FinishDrag(true);
+                    }
+                    return true;
+                }
+                return std::holds_alternative<TextInputEvent>(event) || std::holds_alternative<MouseWheelEvent>(event);
+            }
+
             void RebuildOutliner(Scene& scene)
             {
                 const auto outliner = m_outlinerRegion.Lock();
@@ -916,6 +974,8 @@ namespace libe
                 }
 
                 m_selection.SetActor(actor);
+                m_gizmo.FinishDrag(true);
+                m_gizmo.Hide();
                 m_selectedName.reset();
                 m_cursorDirty = true;
                 m_paintDirty = true;
@@ -954,6 +1014,11 @@ namespace libe
 
                 if (const auto scene = m_gameScene.Lock())
                 {
+                    if (const auto selected = m_selection.GetActor(); selected && m_gizmo.BeginDrag(selected, Vector2f(x, y)))
+                    {
+                        return true;
+                    }
+
                     const auto view = m_sceneCamera.CreateRenderView(m_scenePose, viewport);
                     const auto actor = PickSceneActor(*scene, view, x, y);
                     if (actor && !FindOutlinerRow(actor))
@@ -1070,6 +1135,7 @@ namespace libe
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             EditorSelection m_selection;
+            TranslationGizmo m_gizmo;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
             bool m_openNewScene;

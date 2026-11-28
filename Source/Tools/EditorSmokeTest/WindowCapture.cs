@@ -256,6 +256,64 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
     public bool HasStaticMeshBox() => TryGetStaticMeshPixel(out _);
 
+    public bool TryGetTranslationHandle(int axis, out (int X, int Y) handle)
+    {
+        handle = default;
+        if (!TryGetSplitters(out var splitters))
+        {
+            return false;
+        }
+
+        var (red, green, blue) = axis switch
+        {
+            0 => (255, 66, 77),
+            1 => (97, 249, 105),
+            _ => (75, 160, 255),
+        };
+        var best = int.MinValue;
+        for (var y = 30; y < Height; ++y)
+        {
+            for (var x = splitters.Left + 8; x < splitters.Right; ++x)
+            {
+                var pixel = (y * Width + x) * 3;
+                if (Math.Abs(Pixels[pixel] - red) > 3 || Math.Abs(Pixels[pixel + 1] - green) > 3 ||
+                    Math.Abs(Pixels[pixel + 2] - blue) > 3)
+                {
+                    continue;
+                }
+
+                var distance = axis == 0 ? x : axis == 1 ? -y : y;
+                if (distance > best)
+                {
+                    best = distance;
+                    handle = (x, y);
+                }
+            }
+        }
+        return best != int.MinValue;
+    }
+
+    public bool HasSamePositionText(WindowCapture other)
+    {
+        if (Width != other.Width || Height != other.Height || !TryGetSplitters(out var splitters))
+        {
+            return false;
+        }
+
+        var start = splitters.Right + 16;
+        var length = (Width - start - 8) * 3;
+        // Include both the inline and narrow-panel positions of the Position fields.
+        for (var y = 104; y < 150; ++y)
+        {
+            var offset = (y * Width + start) * 3;
+            if (!Pixels.AsSpan(offset, length).SequenceEqual(other.Pixels.AsSpan(offset, length)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public bool TryGetStaticMeshPixel(out (int X, int Y) point)
     {
         point = default;

@@ -141,8 +141,31 @@ internal static class Program
                 }
 
                 probe.Click(box.X, box.Y);
-                await CaptureFrame("scene-view-picked", frame =>
+                var selected = await CaptureFrame("scene-view-picked", frame =>
                     frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true), sceneView: true);
+                foreach (var (axis, deltaX, deltaY) in new[] { (0, 42, 0), (1, 0, -37), (2, 10, 31) })
+                {
+                    if (!selected.TryGetTranslationHandle(axis, out var handle))
+                    {
+                        throw new InvalidOperationException($"Translation handle {axis} was not visible.");
+                    }
+
+                    probe.BeginPointerDrag(handle.X, handle.Y, deltaX, deltaY);
+                    var preview = await CaptureFrame($"gizmo-axis-{axis}-drag", frame =>
+                        frame.IsOutlinerRowSelected(1) && !frame.HasSamePositionText(selected), sceneView: true);
+                    if (axis == 2)
+                    {
+                        probe.EndPointerDrag(handle.X + deltaX, handle.Y + deltaY);
+                        await CaptureFrame("gizmo-committed", frame => frame.HasSamePositionText(preview), sceneView: true);
+                    }
+                    else
+                    {
+                        probe.FinishTextEdit(cancel: true);
+                        await CaptureFrame($"gizmo-axis-{axis}-cancelled", frame =>
+                            frame.HasSamePositionText(selected), sceneView: true);
+                        probe.EndPointerDrag(handle.X + deltaX, handle.Y + deltaY);
+                    }
+                }
                 probe.Click(viewX, 65);
                 await CaptureFrame("scene-view-cleared", frame =>
                     !frame.IsOutlinerRowSelected(1) && !frame.HasActorInspector(isActive: true), sceneView: true);
@@ -362,7 +385,7 @@ internal abstract class WindowProbe : IDisposable
         EndPointerDrag(x + deltaX, y);
     }
 
-    public abstract void BeginPointerDrag(int x, int y, int deltaX);
+    public abstract void BeginPointerDrag(int x, int y, int deltaX, int deltaY = 0);
     public abstract void EndPointerDrag(int x, int y);
     public abstract void Close();
     public virtual void Dispose()

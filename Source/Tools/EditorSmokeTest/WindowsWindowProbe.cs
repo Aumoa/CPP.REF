@@ -183,10 +183,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void BeginPointerDrag(int x, int y, int deltaX)
+    public override void BeginPointerDrag(int x, int y, int deltaX, int deltaY = 0)
     {
         PostPointer(0x0201, x, y, 1);
-        PostPointer(0x0200, x + deltaX, y, 1);
+        PostPointer(0x0200, x + deltaX, y + deltaY, 1);
     }
 
     public override void EndPointerDrag(int x, int y)
