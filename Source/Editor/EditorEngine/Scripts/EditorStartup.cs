@@ -7,33 +7,37 @@ public static class EditorStartup
         using var toolbar = CreateRegion(Region.Toolbar, 36);
         using var scene = CreateRegion(Region.Scene);
         using var viewport = CreateRegion(Region.Viewport);
-        using var details = CreateRegion(Region.Details);
+        using var properties = CreateRegion(Region.Properties);
 
         using var viewportLayer = new Overlay();
         viewportLayer.AddChild(viewport);
 
-        using var viewportAndDetails = new Splitter
+        using var sceneWindow = CreateDockWindow(Region.Scene, scene);
+        using var viewportWindow = CreateDockWindow(Region.Viewport, viewportLayer);
+        using var propertiesWindow = CreateDockWindow(Region.Properties, properties);
+
+        using var viewportAndProperties = new Splitter
         {
             Ratio = 0.75f,
         };
-        viewportAndDetails.SetMinimumSizes(220, 150);
-        viewportAndDetails.AddChild(viewportLayer);
-        viewportAndDetails.AddChild(details);
+        viewportAndProperties.SetMinimumSizes(220, 150);
+        viewportAndProperties.AddChild(viewportWindow);
+        viewportAndProperties.AddChild(propertiesWindow);
 
         using var body = new Splitter
         {
             Ratio = 0.20f,
         };
         body.SetMinimumSizes(140, 378);
-        body.AddChild(scene);
-        body.AddChild(viewportAndDetails);
+        body.AddChild(sceneWindow);
+        body.AddChild(viewportAndProperties);
 
         using var root = new VerticalBox();
         root.AddChild(toolbar);
         root.AddStretchChild(body, 1);
 
         using var workspace = new EditorWorkspace();
-        workspace.Install(root, viewport);
+        workspace.Install(root, scene, viewport, properties);
     }
 
     private static EditorRegion CreateRegion(Region kind, float height = 0)
@@ -43,12 +47,20 @@ public static class EditorStartup
         return region;
     }
 
-    // Matches EditorRegion's native region kinds.
+    private static EditorDockWindow CreateDockWindow(Region tab, Widget content)
+    {
+        var window = new EditorDockWindow();
+        window.Configure((int)tab);
+        window.AddChild(content);
+        return window;
+    }
+
+    // Matches the native region and tab roles.
     private enum Region
     {
         Toolbar,
         Scene,
         Viewport,
-        Details,
+        Properties,
     }
 }

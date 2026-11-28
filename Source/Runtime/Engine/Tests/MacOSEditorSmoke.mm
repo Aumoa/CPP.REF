@@ -36,21 +36,60 @@ namespace
         return image;
     }
 
-    void DragSplitter(NSWindow* window, double x, double y, double delta)
+    void SendMouse(NSWindow* window, NSEventType type, double x, double y)
     {
         NSView* view = window.contentView;
-        const auto mouseEvent = [&](NSEventType type, double backingX)
-        {
-            const NSPoint point = [view convertPoint:[view convertPointFromBacking:NSMakePoint(backingX, y)] toView:nil];
-            return [NSEvent mouseEventWithType:type location:point modifierFlags:0
-                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
-                eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0.0 : 1.0];
-        };
+        const NSPoint point = [view convertPoint:[view convertPointFromBacking:NSMakePoint(x, y)] toView:nil];
+        NSEvent* event = [NSEvent mouseEventWithType:type location:point modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+            eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0.0 : 1.0];
 
         // Drive the content view's real responders without changing the desktop pointer.
-        [view mouseDown:mouseEvent(NSEventTypeLeftMouseDown, x)];
-        [view mouseDragged:mouseEvent(NSEventTypeLeftMouseDragged, x + delta)];
-        [view mouseUp:mouseEvent(NSEventTypeLeftMouseUp, x + delta)];
+        switch (type)
+        {
+        case NSEventTypeLeftMouseDown:
+            [view mouseDown:event];
+            break;
+        case NSEventTypeLeftMouseDragged:
+            [view mouseDragged:event];
+            break;
+        case NSEventTypeLeftMouseUp:
+            [view mouseUp:event];
+            break;
+        default:
+            break;
+        }
+    }
+
+    void Click(NSWindow* window, double x, double y)
+    {
+        SendMouse(window, NSEventTypeLeftMouseDown, x, y);
+        SendMouse(window, NSEventTypeLeftMouseUp, x, y);
+    }
+
+    void DragSplitter(NSWindow* window, double x, double y, double delta)
+    {
+        SendMouse(window, NSEventTypeLeftMouseDown, x, y);
+        SendMouse(window, NSEventTypeLeftMouseDragged, x + delta, y);
+        SendMouse(window, NSEventTypeLeftMouseUp, x + delta, y);
+    }
+
+    void CancelPositionEdit(NSWindow* window)
+    {
+        for (const auto type : std::array{NSEventTypeKeyDown, NSEventTypeKeyUp})
+        {
+            NSEvent* event = [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53];
+            if (type == NSEventTypeKeyDown)
+            {
+                [window.contentView keyDown:event];
+            }
+            else
+            {
+                [window.contentView keyUp:event];
+            }
+        }
     }
 
     bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles)
@@ -69,8 +108,12 @@ namespace
             static_cast<uint32_t>(width), static_cast<uint32_t>(height),
         };
         const NSInteger top = std::lround(title * image.pixelsHigh / window.frame.size.height);
-        Require(image.pixelsWide == size[0] && image.pixelsHigh - top == size[1],
-            "Screenshot does not match the drawable's backing pixel dimensions.");
+        // The compositor can still be presenting the previous extent after a resize or restore.
+        if (image.pixelsWide != size[0] || image.pixelsHigh - top != size[1])
+        {
+            return false;
+        }
+
         const NSInteger offset = (image.bitmapFormat & NSBitmapFormatAlphaFirst) != 0 ? 1 : 0;
         std::vector<uint8_t> rgb(static_cast<size_t>(size[0]) * size[1] * 3);
         for (uint32_t y = 0; y < size[1]; ++y)
@@ -105,7 +148,7 @@ namespace
         // A cold Debug initialization can leave the initial FPS placeholder visible at the
         // first timer callback. Poll for numeric ink rather than treating that frame as final.
         uint32_t numericRows = 0;
-        for (uint32_t y = 36; y < 92; ++y)
+        for (uint32_t y = 66; y < 122; ++y)
         {
             for (uint32_t x = handles[1] - 29; x < handles[1] - 16; ++x)
             {
@@ -225,6 +268,57 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
+                    Click(window, 24, 82);
+                    break;
+                case 7:
+                    if (!Validate(window, directory, @"actor-selected.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, handles[1] + 24, 104);
+                    [(id<NSTextInputClient>)window.contentView insertText:@"0.5"
+                        replacementRange:NSMakeRange(NSNotFound, 0)];
+                    break;
+                case 8:
+                    if (!Validate(window, directory, @"actor-position-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    CancelPositionEdit(window);
+                    break;
+                case 9:
+                    if (!Validate(window, directory, @"actor-position-canceled.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, handles[1] + 24, 236);
+                    [(id<NSTextInputClient>)window.contentView insertText:@"25"
+                        replacementRange:NSMakeRange(NSNotFound, 0)];
+                    break;
+                case 10:
+                    if (!Validate(window, directory, @"actor-rotation-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, handles[1] + 24, 280);
+                    [(id<NSTextInputClient>)window.contentView insertText:@"0.45"
+                        replacementRange:NSMakeRange(NSNotFound, 0)];
+                    break;
+                case 11:
+                    if (!Validate(window, directory, @"actor-scale-preview.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [timer invalidate];
                     [window performClose:nil];
                     break;
@@ -251,11 +345,11 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 7)
+        if (result != 0 || stage != 12)
         {
             return 1;
         }
-        std::puts("MACOS_EDITOR_PASS: production launch, layout, both splitter drags, scene triangle, FPS, resize, suspend/restore, close.");
+        std::puts("MACOS_EDITOR_PASS: production launch, dock tabs, splitters, Actor transform edits, scene triangle, FPS, resize, suspend/restore, close.");
         return 0;
     }
 }

@@ -40,9 +40,31 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasExpectedFrame()
+    public bool HasActorProperties(int? editingY = null)
     {
-        const int toolbarHeight = 36;
+        if (Height <= 280 || !TryGetSplitters(out var handles) || Width - handles.Right < 30)
+        {
+            return false;
+        }
+
+        bool Highlighted(int x, int y)
+        {
+            var pixel = (y * Width + x) * 3;
+            return Pixels[pixel] is >= 48 and <= 73 && Pixels[pixel + 1] is >= 88 and <= 113 &&
+                Pixels[pixel + 2] is >= 121 and <= 148;
+        }
+
+        // Scene selection and numeric field backgrounds, away from their glyphs.
+        return Highlighted(4, 82) &&
+            Highlighted(handles.Right + 12, 104) == (editingY == 104) &&
+            Highlighted(handles.Right + 12, 236) == (editingY == 236) &&
+            Highlighted(handles.Right + 12, 280) == (editingY == 280);
+    }
+
+    public bool HasExpectedFrame(double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8)
+    {
+        const int tabBarTop = 36;
+        const int viewportTop = 66;
         if (Width < 320 || Height < 200 || !TryGetSplitters(out var splitters))
         {
             return false;
@@ -51,21 +73,44 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         var left = splitters.Left + 8;
         var right = splitters.Right;
         var viewportWidth = right - left;
-        var viewportHeight = Height - toolbarHeight;
+        var viewportHeight = Height - viewportTop;
         if (viewportWidth < 120 || splitters.Left < 60 || Width - right < 60)
         {
             return false;
         }
 
         int ViewportPixel(double x, double y) =>
-            ((toolbarHeight + (int)(viewportHeight * y)) * Width + left + (int)(viewportWidth * x)) * 3;
+            ((viewportTop + (int)(viewportHeight * y)) * Width + left + (int)(viewportWidth * x)) * 3;
 
-        // Toolbar and both side panels are visibly filled. The viewport keeps its black clear.
+        // Each dock pane has a caption in its selected tab with a darker strip beside it.
+        foreach (var pane in new[]
+        {
+            (0, splitters.Left), (left, right), (right + 8, Width),
+        })
+        {
+            var selectedTab = ((tabBarTop + 5) * Width + pane.Item1 + 4) * 3;
+            var strip = ((tabBarTop + 5) * Width + pane.Item2 - 4) * 3;
+            var accent = ((viewportTop - 1) * Width + pane.Item1 + 4) * 3;
+            var ink = false;
+            for (var y = tabBarTop + 5; y < viewportTop - 1 && !ink; ++y)
+            {
+                for (var x = pane.Item1 + 12; x < Math.Min(pane.Item1 + 82, pane.Item2); ++x)
+                {
+                    ink |= Pixels[(y * Width + x) * 3] > 128;
+                }
+            }
+
+            if (!ink || Pixels[selectedTab] < Pixels[strip] + 24 || Pixels[accent + 2] < 170)
+            {
+                return false;
+            }
+        }
+
         var toolbar = (8 * Width + Width / 2) * 3;
         var scene = ((Height - 20) * Width + 12) * 3;
-        var details = ((Height - 20) * Width + Width - 12) * 3;
+        var properties = ((Height - 20) * Width + Width - 12) * 3;
         if (Pixels[toolbar] is < 55 or > 80 ||
-            Pixels[scene] is < 32 or > 58 || Pixels[details] is < 32 or > 58)
+            Pixels[scene] is < 32 or > 58 || Pixels[properties] is < 32 or > 58)
         {
             return false;
         }
@@ -86,7 +131,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         var numericRows = 0;
         var rightmost = 0;
         var topmost = Height;
-        for (var y = toolbarHeight; y < toolbarHeight + 56; ++y)
+        for (var y = viewportTop; y < viewportTop + 56; ++y)
         {
             var hasNumericInk = false;
             for (var x = Math.Max(left, right - 180); x < right; ++x)
@@ -107,8 +152,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         }
         // At 16px, numeric ink is taller than the initial "--" placeholder. Check only the suffix
         // so the preceding S cannot satisfy readiness. Also verify the right/top margin.
-        if (whitePixels < 60 || numericRows < 7 || topmost < toolbarHeight + 16 ||
-            topmost > toolbarHeight + 30 || rightmost < right - 28 || rightmost > right - 12)
+        if (whitePixels < 60 || numericRows < 7 || topmost < viewportTop + 16 ||
+            topmost > viewportTop + 30 || rightmost < right - 28 || rightmost > right - 12)
         {
             return false;
         }
@@ -116,9 +161,19 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         // Camera at (0.2,0.1,1), vertical FOV 90 degrees, looking down -Z.
         // Independent analytic projection checks model * view * projection and resize aspect.
         var aspect = (double)viewportWidth / viewportHeight;
-        var topX = 0.5 - 0.05 / aspect;
-        var rightX = 0.5 + 0.21 / aspect;
-        var leftX = 0.5 - 0.31 / aspect;
+        var angle = rotationDegrees * Math.PI / 180;
+        (double X, double Y) Project(double x, double y)
+        {
+            x *= scaleX;
+            y *= 0.8;
+            var worldX = x * Math.Cos(angle) - y * Math.Sin(angle) + triangleX;
+            var worldY = x * Math.Sin(angle) + y * Math.Cos(angle) + 0.05;
+            return (0.5 + (worldX - 0.2) / (2 * aspect), 0.5 - (worldY - 0.1) / 2);
+        }
+
+        var top = Project(0, 0.65);
+        var bottomRight = Project(0.65, -0.65);
+        var bottomLeft = Project(-0.65, -0.65);
         for (var dominant = 0; dominant < 3; ++dominant)
         {
             var weights = new[]
@@ -126,8 +181,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 0.1, 0.1, 0.1,
             };
             weights[dominant] = 0.8;
-            var x = topX * weights[0] + rightX * weights[1] + leftX * weights[2];
-            var y = 0.265 * weights[0] + 0.785 * weights[1] + 0.785 * weights[2];
+            var x = top.X * weights[0] + bottomRight.X * weights[1] + bottomLeft.X * weights[2];
+            var y = top.Y * weights[0] + bottomRight.Y * weights[1] + bottomLeft.Y * weights[2];
             var index = ViewportPixel(x, y);
             for (var channel = 0; channel < 3; ++channel)
             {
@@ -138,7 +193,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
 
-        var center = ViewportPixel((topX + rightX + leftX) / 3, (0.265 + 0.785 + 0.785) / 3);
+        var center = ViewportPixel((top.X + bottomRight.X + bottomLeft.X) / 3,
+            (top.Y + bottomRight.Y + bottomLeft.Y) / 3);
         return Enumerable.Range(0, 3).All(channel => Math.Abs(Pixels[center + channel] - ToSrgb(1.0 / 3)) <= 20);
     }
 

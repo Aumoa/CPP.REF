@@ -148,49 +148,79 @@ internal sealed class LinuxWindowProbe : WindowProbe
 
     public override void SetMovementKey(bool down)
     {
+        SendKey('d', down);
+        XSync(display, false);
+    }
+
+    public override void Click(int x, int y)
+    {
+        SendPointer(4, 1 << 2, x, y, 1, 0);
+        SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
+        XSync(display, false);
+    }
+
+    public override void TypeNumber(string text)
+    {
+        foreach (var character in text)
+        {
+            SendKey(character, true);
+            SendKey(character, false);
+        }
+
+        XSync(display, false);
+    }
+
+    public override void FinishPropertyEdit(bool cancel)
+    {
+        var keysym = cancel ? 0xff1bu : 0xff0du;
+        SendKey(keysym, true);
+        SendKey(keysym, false);
+        XSync(display, false);
+    }
+
+    private void SendKey(nuint keysym, bool down)
+    {
         var message = new KeyEvent
         {
             Type = down ? 2 : 3,
             Display = display,
             Window = window,
             Root = XDefaultRootWindow(display),
-            KeyCode = XKeysymToKeycode(display, (nuint)'d'),
+            KeyCode = XKeysymToKeycode(display, keysym),
             SameScreen = 1,
         };
         if (message.KeyCode == 0 || XSendKeyEvent(display, window, false, down ? 1 : 2, ref message) == 0)
         {
-            throw new InvalidOperationException("Sending movement key failed.");
+            throw new InvalidOperationException("Sending editor key failed.");
         }
-
-        XSync(display, false);
     }
 
     public override void DragSplitter(int x, int y, int deltaX)
     {
-        void Send(int type, int mask, int position, uint button, uint state)
-        {
-            var message = new PointerEvent
-            {
-                Type = type,
-                Display = display,
-                Window = window,
-                Root = XDefaultRootWindow(display),
-                X = position,
-                Y = y,
-                State = state,
-                Detail = button,
-                SameScreen = 1,
-            };
-            if (XSendPointerEvent(display, window, false, mask, ref message) == 0)
-            {
-                throw new InvalidOperationException("Sending splitter drag failed.");
-            }
-        }
-
-        Send(4, 1 << 2, x, 1, 0);
-        Send(6, 1 << 6, x + deltaX, 0, 1 << 8);
-        Send(5, 1 << 3, x + deltaX, 1, 1 << 8);
+        SendPointer(4, 1 << 2, x, y, 1, 0);
+        SendPointer(6, 1 << 6, x + deltaX, y, 0, 1 << 8);
+        SendPointer(5, 1 << 3, x + deltaX, y, 1, 1 << 8);
         XSync(display, false);
+    }
+
+    private void SendPointer(int type, int mask, int x, int y, uint button, uint state)
+    {
+        var message = new PointerEvent
+        {
+            Type = type,
+            Display = display,
+            Window = window,
+            Root = XDefaultRootWindow(display),
+            X = x,
+            Y = y,
+            State = state,
+            Detail = button,
+            SameScreen = 1,
+        };
+        if (XSendPointerEvent(display, window, false, mask, ref message) == 0)
+        {
+            throw new InvalidOperationException("Sending editor pointer event failed.");
+        }
     }
 
     public override void Close()

@@ -65,7 +65,8 @@ internal static class Program
 
             var captures = args.Length == 2 ? Path.GetFullPath(args[1])
                 : Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
-            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null)
+            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
+                double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8)
             {
                 timeout.Restart();
                 while (true)
@@ -76,7 +77,7 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasExpectedFrame() && (check is null || check(capture)))
+                    if (capture.HasExpectedFrame(triangleX, rotationDegrees, scaleX) && (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
                         return capture;
@@ -94,6 +95,41 @@ internal static class Program
 
             var initialFrame = await CaptureFrame("initial");
             initialFrame.TryGetSplitters(out var initial);
+            probe.Click(24, 82);
+            await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
+            probe.Click(24, 50);
+            probe.Click(initial.Right + 24, 104);
+            probe.TypeNumber("0.5");
+            await CaptureFrame("actor-position-preview", frame => frame.HasActorProperties(editingY: 104), triangleX: 0.5);
+            probe.FinishPropertyEdit(cancel: true);
+            await CaptureFrame("actor-position-canceled", frame => frame.HasActorProperties());
+
+            probe.Click(initial.Right + 24, 104);
+            probe.TypeNumber("0.5");
+            probe.FinishPropertyEdit(cancel: false);
+            await CaptureFrame("actor-position-applied", frame => frame.HasActorProperties(), triangleX: 0.5);
+            probe.Click(initial.Right + 24, 104);
+            probe.TypeNumber("0.1");
+            probe.FinishPropertyEdit(cancel: false);
+            await CaptureFrame("actor-position-restored", frame => frame.HasActorProperties());
+
+            probe.Click(initial.Right + 24, 236);
+            probe.TypeNumber("25");
+            await CaptureFrame("actor-rotation-preview", frame => frame.HasActorProperties(editingY: 236),
+                rotationDegrees: 25);
+            probe.FinishPropertyEdit(cancel: true);
+            await CaptureFrame("actor-rotation-canceled", frame => frame.HasActorProperties());
+
+            probe.Click(initial.Right + 24, 280);
+            probe.TypeNumber("0.45");
+            await CaptureFrame("actor-scale-preview", frame => frame.HasActorProperties(editingY: 280), scaleX: 0.45);
+            probe.FinishPropertyEdit(cancel: false);
+            await CaptureFrame("actor-scale-applied", frame => frame.HasActorProperties(), scaleX: 0.45);
+            probe.Click(initial.Right + 24, 280);
+            probe.TypeNumber("0.8");
+            probe.FinishPropertyEdit(cancel: false);
+            await CaptureFrame("actor-scale-restored", frame => frame.HasActorProperties());
+
             probe.DragSplitter(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
                 frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
@@ -195,7 +231,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} editor layout, both splitter drags, viewport triangle and FPS, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} dock tabs, Actor selection and Transform edits, both splitter drags, viewport triangle and FPS, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -224,6 +260,9 @@ internal abstract class WindowProbe : IDisposable
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
     public abstract void SetMovementKey(bool down);
+    public abstract void Click(int x, int y);
+    public abstract void TypeNumber(string text);
+    public abstract void FinishPropertyEdit(bool cancel);
     public abstract void DragSplitter(int x, int y, int deltaX);
     public abstract void Close();
     public virtual void Dispose()

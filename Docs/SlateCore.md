@@ -20,9 +20,13 @@ C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the co
 
 ### Editor workspace
 
-`EditorStartup.cs` builds a toolbar and a pair of nested Splitters. The native editor retains the tree and paints its regions and handles. The scene pane lists the Actors present at startup. The details pane displays the empty-selection state. The center rectangle sets the camera projection aspect and RHI viewport/scissor, with FPS anchored to its upper-right corner.
+`EditorStartup.cs` builds a toolbar and a pair of nested Splitters containing three dock windows. Each window has one selected tab button (Scene, Viewport or Properties) in a strip above the content. The native editor retains the tree and paints the tabs, content and handles. Tabs are fixed to their panes. Multiple pages, tab movement and floating windows remain future work. The Viewport tab's content rectangle sets the camera projection aspect and RHI viewport/scissor, with FPS anchored to its upper-right corner.
 
-Pressing a handle captures the drag for that Splitter, even while the pointer is outside the handle. Motion updates its pane sizes. Release commits the ratio, and Escape, focus loss or window resize cancels the drag. Actor selection, property editing and docking are future work.
+Clicking an Actor in the startup scene list highlights its row. The editor keeps a weak reference to the selection. The native `PropertiesEditor` accepts manually declared headings and numeric fields. Each field supplies a reader, an optional writer, and an optional callback to capture an exact restore operation when editing begins. The editor handles numeric text input, focus, live writes and cancellation for those fields. Other field types, managed schema authoring and automatic reflection-based discovery remain future work.
+
+The Actor inspector uses this schema for Position, Rotation and Scale. Rotation displays local Euler angles in degrees, applied in X, Y, Z order and stored as a quaternion. Click any numeric row and type a replacement. Valid values update the viewport as you type. Enter or clicking away keeps the current value. Escape restores the pre-edit value, including the original quaternion for rotation.
+
+Pressing a handle captures the drag for that Splitter, even while the pointer is outside the handle. Motion updates its pane sizes. Release commits the ratio, and Escape, focus loss or window resize cancels the drag.
 
 ## Rendering
 

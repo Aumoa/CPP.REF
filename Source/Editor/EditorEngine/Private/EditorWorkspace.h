@@ -1,11 +1,39 @@
 #pragma once
 
+#include "Panel.h"
 #include "TextBlock.h"
+#include <optional>
 #include "EditorWorkspace.generated.h"
 
 namespace libe
 {
     class Engine;
+
+    // A docked pane with one selected tab and a separately arranged content rectangle.
+    LIBECLASS()
+    class EditorDockWindow final : public Panel
+    {
+        GENERATED_BODY()
+
+    public:
+        EditorDockWindow() noexcept;
+
+        LIBEFUNCTION()
+        void Configure(int tab);
+        void Prepare(const Engine& engine);
+        bool HitsTabBar(float x, float y) const noexcept;
+        void Paint(std::vector<SlateColorRect>& draws) const;
+
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+        virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
+
+    private:
+        String m_title;
+        SharedPtr<TextBlock> m_label;
+        SlateRect m_tabBar;
+        SlateRect m_tabButton;
+    };
 
     LIBECLASS()
     class EditorRegion final : public Widget
@@ -13,27 +41,32 @@ namespace libe
         GENERATED_BODY()
 
     public:
-        LIBEFUNCTION()
-        void Configure(int kind, float desiredHeight);
-        bool IsViewport() const noexcept;
-        void Prepare(const Engine& engine);
-        void Paint(std::vector<SlateColorRect>& draws) const;
-
-    protected:
-        virtual SlateSize MeasureContent() noexcept override;
-
-    private:
         enum class Kind
         {
             Toolbar,
             Scene,
             Viewport,
-            Details,
+            Properties,
         };
 
+        LIBEFUNCTION()
+        void Configure(int kind, float desiredHeight);
+        Kind GetKind() const noexcept;
+        void Prepare(const Engine& engine);
+        void SetRow(std::size_t index, String text);
+        void ClearRows() noexcept;
+        std::optional<std::size_t> GetRowAt(float x, float y) const noexcept;
+        void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted) const;
+
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+
+    private:
         Kind m_kind = Kind::Viewport;
         float m_desiredHeight = 0;
+        std::shared_ptr<FontFace> m_font;
         SharedPtr<TextBlock> m_label;
+        std::vector<SharedPtr<TextBlock>> m_rows;
     };
 
     LIBECLASS()
@@ -43,7 +76,8 @@ namespace libe
 
     public:
         LIBEFUNCTION()
-        void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& viewport);
+        void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
+            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties);
     };
 
     void ConfigureEditorWorkspace(Engine& engine);

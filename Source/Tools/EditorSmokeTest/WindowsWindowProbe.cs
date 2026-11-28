@@ -115,19 +115,45 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void DragSplitter(int x, int y, int deltaX)
+    public override void Click(int x, int y)
     {
-        void Post(uint message, int position, nuint buttons)
+        PostPointer(0x0201, x, y, 1);
+        PostPointer(0x0202, x, y, 0);
+    }
+
+    public override void TypeNumber(string text)
+    {
+        foreach (var character in text)
         {
-            if (!PostMessageW(window, message, buttons, (y << 16) | (position & 0xffff)))
+            if (!PostMessageW(window, 0x0102, character, 0))
             {
-                throw new InvalidOperationException("Posting splitter drag failed.");
+                throw new InvalidOperationException("Posting editor text failed.");
             }
         }
+    }
 
-        Post(0x0201, x, 1);
-        Post(0x0200, x + deltaX, 1);
-        Post(0x0202, x + deltaX, 0);
+    public override void FinishPropertyEdit(bool cancel)
+    {
+        var key = cancel ? 0x1Bu : 0x0Du;
+        if (!PostMessageW(window, 0x0100, key, 0) || !PostMessageW(window, 0x0101, key, 0))
+        {
+            throw new InvalidOperationException("Posting editor key failed.");
+        }
+    }
+
+    public override void DragSplitter(int x, int y, int deltaX)
+    {
+        PostPointer(0x0201, x, y, 1);
+        PostPointer(0x0200, x + deltaX, y, 1);
+        PostPointer(0x0202, x + deltaX, y, 0);
+    }
+
+    private void PostPointer(uint message, int x, int y, nuint buttons)
+    {
+        if (!PostMessageW(window, message, buttons, (y << 16) | (x & 0xffff)))
+        {
+            throw new InvalidOperationException("Posting editor pointer event failed.");
+        }
     }
 
     public override void Close()
