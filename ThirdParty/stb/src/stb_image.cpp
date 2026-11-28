@@ -2,5 +2,7 @@
 #define STBI_ONLY_PNG
 #define STBI_ONLY_TGA
 #define STBI_NO_STDIO
+#define STBI_MAX_DIMENSIONS 16384
+#define LIBE_STBI_MAX_PIXELS (32u * 1024u * 1024u)
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb_image.h>
