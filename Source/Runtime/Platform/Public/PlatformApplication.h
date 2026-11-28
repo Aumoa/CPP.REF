@@ -41,6 +41,8 @@ namespace libe
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
         void SetMouseCursor(MouseCursor cursor) noexcept;
+        // While a right-button drag is held, hide the cursor and report relative motion.
+        void SetMouseLook(bool enabled) noexcept;
         void SetTextInputArea(std::optional<TextInputArea> area) noexcept;
         WindowSurface GetWindowSurface() const;
         std::vector<PlatformEvent> TakeEvents();

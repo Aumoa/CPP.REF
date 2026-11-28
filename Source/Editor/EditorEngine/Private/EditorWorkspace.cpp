@@ -455,6 +455,7 @@ namespace libe
                     m_gizmo.FinishDrag(true);
                     m_gizmo.Hide();
                     CloseMenu();
+                    m_isLooking = false;
                     m_root->Arrange(bounds);
                     if (const auto outliner = m_outlinerRegion.Lock())
                     {
@@ -504,6 +505,7 @@ namespace libe
                         {
                             m_propertiesEditor.FinishEdit(false);
                             m_lookPoint = MouseMoveEvent{button->X, button->Y};
+                            m_pointer = m_lookPoint;
                             m_isLooking = true;
                         }
                         capture.Keyboard |= wasLooking || m_isLooking;
@@ -556,12 +558,18 @@ namespace libe
                             }
                         }
                     }
+                    else if (const auto* delta = std::get_if<MouseDeltaEvent>(&event); delta && m_isLooking)
+                    {
+                        RotateSceneCamera(delta->X, delta->Y);
+                    }
                     else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                     {
                         m_pointer = *move;
                         if (m_isLooking)
                         {
-                            RotateSceneCamera(*move);
+                            RotateSceneCamera(static_cast<float>(move->X - m_lookPoint.X),
+                                static_cast<float>(move->Y - m_lookPoint.Y));
+                            m_lookPoint = *move;
                         }
                         else if (auto splitter = m_captured.Lock())
                         {
@@ -657,6 +665,11 @@ namespace libe
             virtual MouseCursor GetMouseCursor() const noexcept override
             {
                 return m_cursor;
+            }
+
+            virtual bool WantsMouseLook() const noexcept override
+            {
+                return m_isLooking;
             }
 
             virtual std::optional<OverlayView> UpdateView(const InputState& input, float deltaTime) override
@@ -1065,15 +1078,14 @@ namespace libe
                 return {};
             }
 
-            void RotateSceneCamera(const MouseMoveEvent& pointer)
+            void RotateSceneCamera(float deltaX, float deltaY)
             {
                 constexpr float kRadiansPerPixel = 0.003f;
                 constexpr float kPitchLimit = std::numbers::pi_v<float> / 2.0f - 0.01f;
-                m_yaw = std::remainder(m_yaw - kRadiansPerPixel * (pointer.X - m_lookPoint.X),
+                m_yaw = std::remainder(m_yaw - kRadiansPerPixel * deltaX,
                     2.0f * std::numbers::pi_v<float>);
-                m_pitch = std::clamp(m_pitch - kRadiansPerPixel * (pointer.Y - m_lookPoint.Y),
+                m_pitch = std::clamp(m_pitch - kRadiansPerPixel * deltaY,
                     -kPitchLimit, kPitchLimit);
-                m_lookPoint = pointer;
                 m_scenePose.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), m_yaw) *
                     Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), m_pitch);
             }

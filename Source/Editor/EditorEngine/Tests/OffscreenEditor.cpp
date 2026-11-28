@@ -205,10 +205,9 @@ namespace
             },
             Button(MouseButton::Right, false, kViewX, kMiddleY),
             Button(MouseButton::Right, true, kViewX, kMiddleY),
-            MouseMoveEvent
+            MouseDeltaEvent
             {
-                .X = kViewX,
-                .Y = kMiddleY - 100,
+                .Y = -100.0f,
             },
         };
         Capture(engine, "scene-view-look", look);

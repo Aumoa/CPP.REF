@@ -182,6 +182,7 @@ namespace libe
         }
         if (windowed)
         {
+            m_application.SetMouseLook(width != 0 && height != 0 && m_overlay && m_overlay->WantsMouseLook());
             m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
         }
         if (m_inputHandler)
@@ -250,6 +251,7 @@ namespace libe
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
     {
+        m_application.SetMouseLook(false);
         m_application.SetMouseCursor(MouseCursor::Arrow);
         m_overlay = std::move(overlay);
     }
