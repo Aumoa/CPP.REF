@@ -25,6 +25,10 @@ namespace libe
         {
             0.045f, 0.13f, 0.24f, 1,
         };
+        constexpr std::array<float, 4> kFieldColor
+        {
+            0.052f, 0.057f, 0.070f, 1,
+        };
         constexpr std::array<float, 4> kTabBarColor
         {
             0.018f, 0.020f, 0.027f, 1,
@@ -97,9 +101,9 @@ namespace libe
         }
 
         void PaintLabel(std::vector<SlateColorRect>& draws, const TextBlock& text,
-            const RhiViewport& clip, uint32_t y)
+            const RhiViewport& clip, uint32_t y, uint32_t inset = kInset)
         {
-            for (const auto& glyph : text.Paint(static_cast<int32_t>(clip.X + kInset), static_cast<int32_t>(y)))
+            for (const auto& glyph : text.Paint(static_cast<int32_t>(clip.X + inset), static_cast<int32_t>(y)))
             {
                 AppendClipped(draws, glyph, clip);
             }
@@ -230,7 +234,7 @@ namespace libe
             {
                 InputCapture capture
                 {
-                    .Keyboard = m_propertiesEditor.GetEditedRow().has_value(),
+                    .Keyboard = m_propertiesEditor.GetEditedField().has_value(),
                     .Mouse = m_editorClick || !m_captured.IsExpired(),
                 };
                 for (const auto& event : events)
@@ -239,6 +243,10 @@ namespace libe
                     {
                         if (!button->IsDown)
                         {
+                            if (m_propertiesEditor.IsDragging())
+                            {
+                                m_propertiesEditor.FinishEdit(false);
+                            }
                             FinishDrag(false);
                             m_editorClick = false;
                         }
@@ -253,11 +261,11 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (HitsDockTab(*m_root, x, y) || ClickRegion(x, y))
+                            else if (HitsDockTab(*m_root, x, y) || ClickRegion(button->X, button->Y))
                             {
                                 m_editorClick = true;
                                 capture.Mouse = true;
-                                capture.Keyboard |= m_propertiesEditor.GetEditedRow().has_value();
+                                capture.Keyboard |= m_propertiesEditor.GetEditedField().has_value();
                             }
                         }
                     }
@@ -267,16 +275,20 @@ namespace libe
                         {
                             m_paintDirty |= splitter->DragTo(static_cast<float>(move->X), static_cast<float>(move->Y));
                         }
+                        else if (m_propertiesEditor.IsDragging())
+                        {
+                            m_propertiesEditor.DragTo(move->X);
+                        }
                     }
                     else if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
                     {
                         FinishDrag(true);
-                        m_propertiesEditor.FinishEdit(false);
+                        m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
                     }
                     else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown)
                     {
-                        if (m_propertiesEditor.GetEditedRow())
+                        if (m_propertiesEditor.GetEditedField())
                         {
                             m_propertiesEditor.HandleKey(key->KeyCode);
                         }
@@ -286,7 +298,7 @@ namespace libe
                             capture.Keyboard = true;
                         }
                     }
-                    else if (const auto* text = std::get_if<TextInputEvent>(&event); text && m_propertiesEditor.GetEditedRow())
+                    else if (const auto* text = std::get_if<TextInputEvent>(&event); text && m_propertiesEditor.GetEditedField())
                     {
                         m_propertiesEditor.HandleText(text->CodePoint);
                     }
@@ -347,8 +359,10 @@ namespace libe
                 }
             }
 
-            bool ClickRegion(float x, float y)
+            bool ClickRegion(int32_t mouseX, int32_t mouseY)
             {
+                const auto x = static_cast<float>(mouseX);
+                const auto y = static_cast<float>(mouseY);
                 if (const auto scene = m_sceneRegion.Lock(); scene && scene->GetBounds().Contains(x, y))
                 {
                     auto row = scene->GetRowAt(x, y, m_actors.size());
@@ -366,9 +380,9 @@ namespace libe
 
                 if (const auto properties = m_properties.Lock(); properties && properties->GetBounds().Contains(x, y))
                 {
-                    if (const auto row = properties->GetRowAt(x, y, m_propertiesEditor.GetRowCount()))
+                    if (const auto field = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y))
                     {
-                        m_propertiesEditor.BeginEdit(*row);
+                        m_propertiesEditor.BeginEdit(field->Index, field->IsLabel ? std::optional(mouseX) : std::nullopt);
                     }
                     return true;
                 }
@@ -416,12 +430,8 @@ namespace libe
                     {
                         highlighted = m_selected;
                     }
-                    else if (region->GetKind() == EditorRegion::Kind::Properties)
-                    {
-                        highlighted = m_propertiesEditor.GetEditedRow();
-                    }
-
-                    region->Paint(m_draws, highlighted);
+                    region->Paint(m_draws, highlighted,
+                        region->GetKind() == EditorRegion::Kind::Properties ? &m_propertiesEditor : nullptr);
                 }
                 else if (const auto* dock = dynamic_cast<const EditorDockWindow*>(&widget))
                 {
@@ -609,7 +619,8 @@ namespace libe
         return row < rowCount ? std::optional(row) : std::nullopt;
     }
 
-    void EditorRegion::Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted) const
+    void EditorRegion::Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
+        const PropertiesEditor* properties) const
     {
         if (m_kind == Kind::Viewport)
         {
@@ -634,6 +645,49 @@ namespace libe
         }
 
         const auto bottom = bounds.Y + bounds.Height;
+        if (properties != nullptr)
+        {
+            const auto edited = properties->GetEditedField();
+            const auto paintCell = [&](const SlateRect& rect, const TextBlock& text,
+                const std::array<float, 4>* color, uint32_t inset = 4)
+            {
+                auto clip = ToPixels(rect);
+                if (clip.Y >= bottom || clip.IsEmpty())
+                {
+                    return;
+                }
+                clip.Height = std::min(clip.Height, bottom - clip.Y);
+                if (color != nullptr)
+                {
+                    Fill(draws, clip, *color);
+                }
+                PaintLabel(draws, text, clip, clip.Y + 3, inset);
+            };
+
+            std::size_t textIndex = 0;
+            for (std::size_t row = 0; row < properties->GetRowCount(); ++row)
+            {
+                const auto layout = properties->GetRowLayout(GetBounds(), row);
+                if (layout.Label.Y >= static_cast<float>(bottom))
+                {
+                    break;
+                }
+                check(textIndex < m_rows.size());
+                paintCell(layout.Label, *m_rows[textIndex++], nullptr);
+                const auto count = properties->GetFieldCount(row);
+                for (std::size_t column = 0; column < count; ++column)
+                {
+                    const PropertiesEditor::FieldIndex index{row, column};
+                    const auto field = properties->GetFieldLayout(layout, index);
+                    const auto& color = edited == index ? kRowHighlight : kFieldColor;
+                    check(textIndex + 1 < m_rows.size());
+                    paintCell(field.Label, *m_rows[textIndex++], nullptr, 1);
+                    paintCell(field.Value, *m_rows[textIndex++], &color);
+                }
+            }
+            return;
+        }
+
         auto top = bounds.Y + kFirstRowTop;
         for (std::size_t index = 0; index < m_rows.size() && top < bottom; ++index, top += kRowHeight)
         {

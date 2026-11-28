@@ -9,6 +9,7 @@
 namespace libe
 {
     class Engine;
+    class PropertiesEditor;
 
     // A docked pane with one selected tab and a separately arranged content rectangle.
     LIBECLASS()
@@ -57,7 +58,8 @@ namespace libe
         void SetRow(std::size_t index, String text);
         void ClearRows() noexcept;
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
-        void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted) const;
+        void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
+            const PropertiesEditor* properties) const;
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;

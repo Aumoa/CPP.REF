@@ -64,29 +64,36 @@ namespace libe
         void AddVectorFields(PropertiesEditor& view, String label, const TypedPropertyHandle<Transformf>& property,
             Vector3f Transformf::* member)
         {
-            view.AddHeading(std::move(label));
+            std::vector<PropertiesEditor::NumberField> fields;
+            fields.reserve(kAxes.size());
             for (std::size_t axis = 0; axis < kAxes.size(); ++axis)
             {
-                view.AddNumber(String(kAxes[axis]),
-                    [property, member, axis]
+                fields.push_back(PropertiesEditor::NumberField
+                {
+                    .Label = String(kAxes[axis]),
+                    .Binding = PropertiesEditor::NumberBinding<float>
                     {
-                        const auto transform = property.Read();
-                        return transform ? ((*transform).*member)[axis] : 0.0f;
-                    },
-                    [property, member, axis](float value)
-                    {
-                        if (auto transform = property.Read())
+                        .Read = [property, member, axis]
                         {
-                            ((*transform).*member)[axis] = value;
-                            property.Write(*transform);
-                        }
-                    });
+                            const auto transform = property.Read();
+                            return transform ? ((*transform).*member)[axis] : 0.0f;
+                        },
+                        .Write = [property, member, axis](float value)
+                        {
+                            if (auto transform = property.Read())
+                            {
+                                ((*transform).*member)[axis] = value;
+                                property.Write(*transform);
+                            }
+                        },
+                    },
+                });
             }
+            view.AddRow(std::move(label), std::move(fields));
         }
 
         void AddRotationFields(PropertiesEditor& view, const TypedPropertyHandle<Transformf>& property)
         {
-            view.AddHeading(String(u"Rotation (degrees)"));
             // The rows share per-property Euler display state for as long as this view exists.
             const auto cached = std::make_shared<std::optional<RotationFields>>();
             const auto readRotation = [cached](const Quaternionf& rotation)
@@ -102,30 +109,38 @@ namespace libe
                 return **cached;
             };
 
+            std::vector<PropertiesEditor::NumberField> fields;
+            fields.reserve(kAxes.size());
             for (std::size_t axis = 0; axis < kAxes.size(); ++axis)
             {
-                view.AddNumber(String(kAxes[axis]),
-                    [property, readRotation, axis]
+                fields.push_back(PropertiesEditor::NumberField
+                {
+                    .Label = String(kAxes[axis]),
+                    .Binding = PropertiesEditor::NumberBinding<float>
                     {
-                        const auto transform = property.Read();
-                        return transform ? readRotation(transform->Rotation).Degrees[axis] : 0.0f;
-                    },
-                    [property, readRotation, cached, axis](float value)
-                    {
-                        if (auto transform = property.Read())
+                        .Read = [property, readRotation, axis]
                         {
-                            auto angles = readRotation(transform->Rotation).Degrees;
-                            angles[axis] = value;
-                            transform->Rotation = MakeRotation(angles);
-                            property.Write(*transform);
-                            *cached = RotationFields
+                            const auto transform = property.Read();
+                            return transform ? readRotation(transform->Rotation).Degrees[axis] : 0.0f;
+                        },
+                        .Write = [property, readRotation, cached, axis](float value)
+                        {
+                            if (auto transform = property.Read())
                             {
-                                .Rotation = transform->Rotation,
-                                .Degrees = angles,
-                            };
-                        }
+                                auto angles = readRotation(transform->Rotation).Degrees;
+                                angles[axis] = value;
+                                transform->Rotation = MakeRotation(angles);
+                                property.Write(*transform);
+                                *cached = RotationFields
+                                {
+                                    .Rotation = transform->Rotation,
+                                    .Degrees = angles,
+                                };
+                            }
+                        },
                     },
-                    [property, readRotation, cached]() -> PropertiesEditor::Restore
+                    .DragStep = 1,
+                    .CaptureRestore = [property, readRotation, cached]() -> PropertiesEditor::Restore
                     {
                         const auto transform = property.Read();
                         if (!transform)
@@ -143,8 +158,10 @@ namespace libe
                                 *cached = original;
                             }
                         };
-                    });
+                    },
+                });
             }
+            view.AddRow(String(u"Rotation"), std::move(fields));
         }
     }
 

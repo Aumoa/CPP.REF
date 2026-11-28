@@ -1,6 +1,7 @@
 #include "Launch.h"
 
 #import <Cocoa/Cocoa.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -65,6 +66,29 @@ namespace
     {
         SendMouse(window, NSEventTypeLeftMouseDown, x, y);
         SendMouse(window, NSEventTypeLeftMouseUp, x, y);
+    }
+
+    std::array<double, 2> GetPropertyFieldPoint(NSWindow* window, uint32_t rightSplitter,
+        int row, int column, bool label = false)
+    {
+        const auto extent = [window.contentView convertSizeToBacking:window.contentView.bounds.size];
+        const auto paneLeft = rightSplitter + 8;
+        const auto width = extent.width - paneLeft - 16;
+        const bool stacked = width < 193;
+        const auto labelWidth = stacked ? 0 : std::floor(std::min(width - 129, std::clamp(width * 0.34, 64.0, 144.0))) + 4;
+        const auto fieldWidth = (width - labelWidth - 8) / 3;
+        const auto componentLabelWidth = label ? 0 : std::floor(std::min(11.0, fieldWidth * 0.4));
+        return
+        {
+            paneLeft + 10 + labelWidth + std::round(column * (fieldWidth + 4)) + componentLabelWidth,
+            76.0 + (stacked ? 22 + row * 48 : row * 26),
+        };
+    }
+
+    void ClickPropertyField(NSWindow* window, uint32_t rightSplitter, int row, int column)
+    {
+        const auto [x, y] = GetPropertyFieldPoint(window, rightSplitter, row, column);
+        Click(window, x, y);
     }
 
     void DragSplitter(NSWindow* window, double x, double y, double delta)
@@ -269,7 +293,7 @@ int main(int argc, char** argv)
 
                     ++stage;
                     Click(window, 24, 104);
-                    Click(window, handles[1] + 24, 192);
+                    ClickPropertyField(window, handles[1], 1, 0);
                     [(id<NSTextInputClient>)window.contentView insertText:@"-0.2"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
@@ -298,9 +322,11 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[1] + 24, 104);
-                    [(id<NSTextInputClient>)window.contentView insertText:@"0.5"
-                        replacementRange:NSMakeRange(NSNotFound, 0)];
+                    {
+                        const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
+                        SendMouse(window, NSEventTypeLeftMouseDown, x, y);
+                        SendMouse(window, NSEventTypeLeftMouseDragged, x + 40, y);
+                    }
                     break;
                 case 10:
                     if (!Validate(window, directory, @"actor-position-preview.png", handles))
@@ -310,6 +336,10 @@ int main(int argc, char** argv)
 
                     ++stage;
                     CancelPositionEdit(window);
+                    {
+                        const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
+                        SendMouse(window, NSEventTypeLeftMouseUp, x + 40, y);
+                    }
                     break;
                 case 11:
                     if (!Validate(window, directory, @"actor-position-canceled.png", handles))
@@ -318,7 +348,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[1] + 24, 236);
+                    ClickPropertyField(window, handles[1], 1, 2);
                     [(id<NSTextInputClient>)window.contentView insertText:@"25"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
@@ -329,7 +359,7 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, handles[1] + 24, 280);
+                    ClickPropertyField(window, handles[1], 2, 0);
                     [(id<NSTextInputClient>)window.contentView insertText:@"0.45"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;

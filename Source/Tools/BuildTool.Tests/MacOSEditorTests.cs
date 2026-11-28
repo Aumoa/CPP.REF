@@ -73,22 +73,22 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             var height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
             Assert.Equal(8 + checked(width * height * 3), bytes.Length);
             var frame = new EditorSmokeTest.WindowCapture(width, height, bytes[8..]);
-            int? editingY = name switch
+            (int Row, int Column)? editing = name switch
             {
-                "actor-position-preview" => 104,
-                "actor-rotation-preview" => 236,
-                "actor-scale-preview" => 280,
-                "camera-managed-drawer-preview" => 192,
+                "actor-position-preview" => (0, 0),
+                "actor-rotation-preview" => (1, 2),
+                "actor-scale-preview" => (2, 0),
+                "camera-managed-drawer-preview" => (1, 0),
                 _ => null,
             };
             var cameraSelected = name.StartsWith("camera-", StringComparison.Ordinal);
-            Assert.True(frame.HasExpectedFrame(triangleX: editingY == 104 ? 0.5 : 0.1,
-                    rotationDegrees: editingY is 236 or 280 ? 25 : 0, scaleX: editingY == 280 ? 0.45 : 0.8,
-                    cameraX: editingY == 192 ? -0.2 : 0.2),
+            Assert.True(frame.HasExpectedFrame(triangleX: editing == (0, 0) ? 0.5 : 0.1,
+                    rotationDegrees: editing is (1, 2) or (2, 0) ? 25 : 0, scaleX: editing == (2, 0) ? 0.45 : 0.8,
+                    cameraX: editing == (1, 0) ? -0.2 : 0.2),
                 $"Editor layout, scene and FPS pixels did not match in {name} ({width}x{height}).");
             if (name.StartsWith("actor-", StringComparison.Ordinal) || cameraSelected)
             {
-                Assert.True(frame.HasActorProperties(editingY, cameraSelected), $"Actor properties did not match in {name}.");
+                Assert.True(frame.HasActorProperties(editing, cameraSelected), $"Actor properties did not match in {name}.");
             }
             Assert.True(frame.TryGetSplitters(out var splitters));
             handles.Add(name, splitters);

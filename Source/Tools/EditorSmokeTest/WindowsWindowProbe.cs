@@ -141,11 +141,15 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void DragSplitter(int x, int y, int deltaX)
+    public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         PostPointer(0x0201, x, y, 1);
         PostPointer(0x0200, x + deltaX, y, 1);
-        PostPointer(0x0202, x + deltaX, y, 0);
+    }
+
+    public override void EndPointerDrag(int x, int y)
+    {
+        PostPointer(0x0202, x, y, 0);
     }
 
     private void PostPointer(uint message, int x, int y, nuint buttons)

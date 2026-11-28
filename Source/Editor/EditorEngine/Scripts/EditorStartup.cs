@@ -20,7 +20,7 @@ public static class EditorStartup
         {
             Ratio = 0.75f,
         };
-        viewportAndProperties.SetMinimumSizes(220, 150);
+        viewportAndProperties.SetMinimumSizes(220, 184);
         viewportAndProperties.AddChild(viewportWindow);
         viewportAndProperties.AddChild(propertiesWindow);
 
@@ -28,7 +28,7 @@ public static class EditorStartup
         {
             Ratio = 0.20f,
         };
-        body.SetMinimumSizes(140, 378);
+        body.SetMinimumSizes(140, 412);
         body.AddChild(sceneWindow);
         body.AddChild(viewportAndProperties);
 

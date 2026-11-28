@@ -1,9 +1,12 @@
 #pragma once
 
 #include "String_.h"
+#include "SlateLayout.h"
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <variant>
 #include <vector>
 
 namespace libe
@@ -17,33 +20,87 @@ namespace libe
     public:
         using Restore = std::function<void()>;
 
+        template<class T>
+        struct NumberBinding
+        {
+            std::function<T()> Read;
+            std::function<void(T)> Write;
+        };
+
+        struct NumberField
+        {
+            String Label;
+            std::variant<NumberBinding<float>, NumberBinding<double>,
+                NumberBinding<int8_t>, NumberBinding<uint8_t>, NumberBinding<int16_t>, NumberBinding<uint16_t>,
+                NumberBinding<int32_t>, NumberBinding<uint32_t>, NumberBinding<int64_t>, NumberBinding<uint64_t>> Binding;
+            // Used by floating-point fields. Integer fields move one unit per pixel.
+            double DragStep = 0.01;
+            std::function<Restore()> CaptureRestore = {};
+        };
+
+        struct FieldIndex
+        {
+            std::size_t Row;
+            std::size_t Column;
+
+            bool operator==(const FieldIndex&) const noexcept = default;
+        };
+
+        struct RowLayout
+        {
+            SlateRect Label;
+            SlateRect Content;
+
+            SlateRect GetField(std::size_t column, std::size_t count) const noexcept;
+        };
+
+        struct FieldLayout
+        {
+            SlateRect Label;
+            SlateRect Value;
+        };
+
+        struct FieldHit
+        {
+            FieldIndex Index;
+            bool IsLabel;
+        };
+
         void AddHeading(String label);
-        void AddNumber(String label, std::function<float()> read, std::function<void(float)> write,
-            std::function<Restore()> captureRestore = {});
+        void AddRow(String label, std::vector<NumberField> fields);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
-        void BeginEdit(std::size_t row);
+        void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
+        bool IsDragging() const noexcept;
+        void DragTo(int32_t x);
         void FinishEdit(bool cancel);
         void HandleKey(Key key);
         void HandleText(char32_t codePoint);
         std::size_t GetRowCount() const noexcept;
-        std::optional<std::size_t> GetEditedRow() const noexcept;
+        std::size_t GetFieldCount(std::size_t row) const noexcept;
+        RowLayout GetRowLayout(const SlateRect& bounds, std::size_t row) const noexcept;
+        FieldLayout GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept;
+        std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
+        std::optional<FieldIndex> GetEditedField() const noexcept;
         bool Refresh(EditorRegion& region);
 
     private:
+        using Number = std::variant<float, double, int8_t, uint8_t, int16_t, uint16_t,
+            int32_t, uint32_t, int64_t, uint64_t>;
+
         struct Row
         {
             String Label;
-            std::function<float()> Read;
-            std::function<void(float)> Write;
-            std::function<Restore()> CaptureRestore;
+            std::vector<NumberField> Fields;
         };
 
         struct Edit
         {
-            std::size_t RowIndex;
-            float Original;
+            FieldIndex Index;
+            Number Original;
             Restore RestoreValue;
+            std::optional<int32_t> DragX;
+            int32_t LastX = 0;
             std::array<char, 32> Buffer = {};
             std::size_t Length = 0;
             bool HasTyped = false;
@@ -51,8 +108,10 @@ namespace libe
         };
 
         void ApplyNumber();
+        void WriteNumber(const Number& number);
 
         std::vector<Row> m_rows;
+        std::size_t m_maxFieldCount = 0;
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         bool m_dirty = true;

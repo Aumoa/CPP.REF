@@ -195,11 +195,16 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override void DragSplitter(int x, int y, int deltaX)
+    public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         SendPointer(4, 1 << 2, x, y, 1, 0);
         SendPointer(6, 1 << 6, x + deltaX, y, 0, 1 << 8);
-        SendPointer(5, 1 << 3, x + deltaX, y, 1, 1 << 8);
+        XSync(display, false);
+    }
+
+    public override void EndPointerDrag(int x, int y)
+    {
+        SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
         XSync(display, false);
     }
 

@@ -40,13 +40,20 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasActorProperties(int? editingY = null, bool cameraSelected = false)
+    public (int X, int Y) GetPropertyFieldPoint(int row, int column, bool label = false)
     {
-        if (Height <= 280 || !TryGetSplitters(out var handles) || Width - handles.Right < 30)
-        {
-            return false;
-        }
+        var paneLeft = GetPropertiesLeft();
+        var width = Width - paneLeft - 16;
+        var stacked = width < 193;
+        var labelWidth = stacked ? 0 : (int)Math.Min(width - 129, Math.Clamp(width * 0.34, 64, 144)) + 4;
+        var fieldWidth = (width - labelWidth - 8) / 3.0;
+        var componentLabelWidth = label ? 0 : (int)Math.Min(11, fieldWidth * 0.4);
+        return (paneLeft + 10 + labelWidth + (int)Math.Round(column * (fieldWidth + 4)) + componentLabelWidth,
+            76 + (stacked ? 22 + row * 48 : row * 26));
+    }
 
+    public bool HasActorProperties((int Row, int Column)? editing = null, bool cameraSelected = false)
+    {
         bool Highlighted(int x, int y)
         {
             var pixel = (y * Width + x) * 3;
@@ -54,12 +61,49 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 Pixels[pixel + 2] is >= 121 and <= 148;
         }
 
-        // Scene selection and numeric field backgrounds, away from their glyphs.
-        return Highlighted(4, cameraSelected ? 104 : 82) &&
-            Highlighted(handles.Right + 12, 104) == (editingY == 104) &&
-            Highlighted(handles.Right + 12, 192) == (editingY == 192) &&
-            Highlighted(handles.Right + 12, 236) == (editingY == 236) &&
-            Highlighted(handles.Right + 12, 280) == (editingY == 280);
+        if (Height <= 200 || !TryGetSplitters(out _) || Width - GetPropertiesLeft() < 80 ||
+            !Highlighted(4, cameraSelected ? 104 : 82))
+        {
+            return false;
+        }
+
+        for (var row = 0; row < 3; ++row)
+        {
+            for (var column = 0; column < 3; ++column)
+            {
+                var (labelX, labelY) = GetPropertyFieldPoint(row, column, label: true);
+                var labelPixel = (labelY * Width + labelX) * 3;
+                if (Pixels[labelPixel] is < 32 or > 58 || Pixels[labelPixel + 1] is < 32 or > 58)
+                {
+                    return false;
+                }
+
+                var (x, y) = GetPropertyFieldPoint(row, column);
+                if (editing == (row, column))
+                {
+                    if (!Highlighted(x, y))
+                    {
+                        return false;
+                    }
+                }
+                else
+                {
+                    var pixel = (y * Width + x) * 3;
+                    if (Pixels[pixel] is < 56 or > 77 || Pixels[pixel + 1] is < 58 or > 80)
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private int GetPropertiesLeft()
+    {
+        TryGetSplitters(out var handles);
+        return handles.Right + 8;
     }
 
     public bool HasExpectedFrame(double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8,

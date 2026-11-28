@@ -97,55 +97,60 @@ internal static class Program
             var initialFrame = await CaptureFrame("initial");
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(24, 82);
-            await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
+            var actorFrame = await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
+            void ClickField(WindowCapture frame, int row, int column)
+            {
+                var (x, y) = frame.GetPropertyFieldPoint(row, column);
+                probe.Click(x, y);
+            }
             probe.Click(24, 50);
-            probe.Click(initial.Right + 24, 104);
+            ClickField(actorFrame, 0, 0);
             probe.TypeNumber("0.5");
-            await CaptureFrame("actor-position-preview", frame => frame.HasActorProperties(editingY: 104), triangleX: 0.5);
+            await CaptureFrame("actor-position-preview", frame => frame.HasActorProperties(editing: (0, 0)), triangleX: 0.5);
             probe.FinishPropertyEdit(cancel: true);
             await CaptureFrame("actor-position-canceled", frame => frame.HasActorProperties());
 
-            probe.Click(initial.Right + 24, 104);
-            probe.TypeNumber("0.5");
-            probe.FinishPropertyEdit(cancel: false);
+            var positionLabel = actorFrame.GetPropertyFieldPoint(0, 0, label: true);
+            probe.DragPointer(positionLabel.X, positionLabel.Y, 40);
             await CaptureFrame("actor-position-applied", frame => frame.HasActorProperties(), triangleX: 0.5);
-            probe.Click(initial.Right + 24, 104);
+            ClickField(actorFrame, 0, 0);
             probe.TypeNumber("0.1");
             probe.FinishPropertyEdit(cancel: false);
             await CaptureFrame("actor-position-restored", frame => frame.HasActorProperties());
 
-            probe.Click(initial.Right + 24, 236);
-            probe.TypeNumber("25");
-            await CaptureFrame("actor-rotation-preview", frame => frame.HasActorProperties(editingY: 236),
+            var rotationLabel = actorFrame.GetPropertyFieldPoint(1, 2, label: true);
+            probe.BeginPointerDrag(rotationLabel.X, rotationLabel.Y, 25);
+            await CaptureFrame("actor-rotation-preview", frame => frame.HasActorProperties(editing: (1, 2)),
                 rotationDegrees: 25);
             probe.FinishPropertyEdit(cancel: true);
+            probe.EndPointerDrag(rotationLabel.X + 25, rotationLabel.Y);
             await CaptureFrame("actor-rotation-canceled", frame => frame.HasActorProperties());
 
-            probe.Click(initial.Right + 24, 280);
+            ClickField(actorFrame, 2, 0);
             probe.TypeNumber("0.45");
-            await CaptureFrame("actor-scale-preview", frame => frame.HasActorProperties(editingY: 280), scaleX: 0.45);
+            await CaptureFrame("actor-scale-preview", frame => frame.HasActorProperties(editing: (2, 0)), scaleX: 0.45);
             probe.FinishPropertyEdit(cancel: false);
             await CaptureFrame("actor-scale-applied", frame => frame.HasActorProperties(), scaleX: 0.45);
-            probe.Click(initial.Right + 24, 280);
+            ClickField(actorFrame, 2, 0);
             probe.TypeNumber("0.8");
             probe.FinishPropertyEdit(cancel: false);
             await CaptureFrame("actor-scale-restored", frame => frame.HasActorProperties());
 
             probe.Click(24, 104);
-            // The managed drawer puts Rotation first, so Position X is now on row five.
-            probe.Click(initial.Right + 24, 192);
+            // The managed drawer puts Rotation first, so Position X is on the second row.
+            ClickField(actorFrame, 1, 0);
             probe.TypeNumber("-0.2");
             await CaptureFrame("camera-managed-drawer-preview",
-                frame => frame.HasActorProperties(editingY: 192, cameraSelected: true), cameraX: -0.2);
+                frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: -0.2);
             probe.FinishPropertyEdit(cancel: true);
             await CaptureFrame("camera-managed-drawer-canceled",
                 frame => frame.HasActorProperties(cameraSelected: true));
 
-            probe.DragSplitter(initial.Left + 4, initialFrame.Height / 2, 64);
+            probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
                 frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
             leftFrame.TryGetSplitters(out var leftDragged);
-            probe.DragSplitter(leftDragged.Right + 4, leftFrame.Height / 2, -52);
+            probe.DragPointer(leftDragged.Right + 4, leftFrame.Height / 2, -52);
             await CaptureFrame("right-splitter-dragged", frame =>
                 frame.TryGetSplitters(out var handles) && handles.Left == leftDragged.Left &&
                 Math.Abs(handles.Right - leftDragged.Right + 52) <= 1);
@@ -167,7 +172,18 @@ internal static class Program
                     await Task.Delay(50);
                 }
 
-                await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
+                var resized = await CaptureFrame($"resized-{size.Item1}x{size.Item2}",
+                    frame => frame.HasActorProperties(cameraSelected: true));
+                if (size.Item1 == 640)
+                {
+                    ClickField(resized, 1, 0);
+                    probe.TypeNumber("-0.2");
+                    await CaptureFrame("camera-narrow-inspector-preview",
+                        frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: -0.2);
+                    probe.FinishPropertyEdit(cancel: true);
+                    await CaptureFrame("camera-narrow-inspector-canceled",
+                        frame => frame.HasActorProperties(cameraSelected: true));
+                }
             }
 
             probe.SetSuspended(true);
@@ -274,7 +290,14 @@ internal abstract class WindowProbe : IDisposable
     public abstract void Click(int x, int y);
     public abstract void TypeNumber(string text);
     public abstract void FinishPropertyEdit(bool cancel);
-    public abstract void DragSplitter(int x, int y, int deltaX);
+    public void DragPointer(int x, int y, int deltaX)
+    {
+        BeginPointerDrag(x, y, deltaX);
+        EndPointerDrag(x + deltaX, y);
+    }
+
+    public abstract void BeginPointerDrag(int x, int y, int deltaX);
+    public abstract void EndPointerDrag(int x, int y);
     public abstract void Close();
     public virtual void Dispose()
     {
