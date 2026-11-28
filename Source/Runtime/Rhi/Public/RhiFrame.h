@@ -42,6 +42,22 @@ namespace libe
         }
     };
 
+    struct RhiRayInstance
+    {
+        std::shared_ptr<RhiPipeline> Geometry;
+        // Three rows of a local-to-world matrix in native instance descriptor order.
+        std::array<float, 12> Transform;
+
+        bool operator==(const RhiRayInstance&) const = default;
+    };
+
+    struct RhiScenePasses
+    {
+        RhiDepthMapPass DepthMap;
+        std::vector<RhiDrawCommand> Geometry;
+        std::vector<RhiRayInstance> RayInstances;
+    };
+
     // Main-thread command recording shared by window and offscreen targets.
     // Recorded resource references are retained until submission or cancellation.
     class RhiFrame
@@ -49,6 +65,7 @@ namespace libe
     public:
         // Enables the depth map and registers a view's color-clip to depth-map-clip transform.
         uint32_t AddDepthMapTransform(const RhiDepthMapTransform& transform);
+        void AddRayInstance(const RhiRayInstance& instance);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
@@ -68,7 +85,7 @@ namespace libe
 
         const void* m_deviceIdentity = nullptr;
         std::vector<RhiDrawCommand> m_commands;
-        RhiDepthMapPass m_depthMap;
+        RhiScenePasses m_scenePasses;
         std::array<float, 4> m_clearColor{};
         uint32_t m_width = 0;
         uint32_t m_height = 0;

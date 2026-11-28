@@ -368,7 +368,7 @@ namespace
                 : "Lifting the Box did not widen the penumbra in Scene View.");
         }
 
-        // Dock Scene View next to Game View so both cameras sample one depth map in the same frame.
+        // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
         const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
         const auto docked = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, dock);
         constexpr auto kDockMiddle = (kViewLeft + kRightHandle) / 2;

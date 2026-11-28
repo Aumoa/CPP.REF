@@ -1,9 +1,13 @@
 #include "StaticMeshRenderer.h"
 #include "PlatformDefines.h"
 #include "RhiFrame.h"
+#include "RhiDevice.h"
 #if PLATFORM_MACOS
 #include "StaticMeshLibrary.h"
 #else
+#include "DeferredLightingVertex.h"
+#include "DeferredLightingPixel.h"
+#include "DeferredRayLightingPixel.h"
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
 #include "StaticMeshDepthVertex.h"
@@ -56,6 +60,14 @@ namespace libe
                 0.0f, 0.0f, 0.0f, 1.0f);
         }
 
+        bool HasInvertibleScale(const StaticMeshInstance& instance)
+        {
+            return std::ranges::all_of(instance.Transform.Scale.Values, [](float scale)
+            {
+                return scale != 0.0f;
+            });
+        }
+
         void ExtendLightBounds(const Matrix4x4f& localToLight, const Vector3f& localMin, const Vector3f& localMax,
             Vector3f& minimum, Vector3f& maximum)
         {
@@ -95,9 +107,7 @@ namespace libe
             };
         }
 
-        void RecordLitMesh(RhiFrame& target, const RhiViewport& viewport, const MeshDraw& draw,
-            const Matrix4x4f& worldToClip, const DirectionalLight& light, const Vector2f& penumbraTexelsPerDepth,
-            uint32_t depthMapTransformIndex)
+        void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw)
         {
             // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
             float scaleFactor = 1.0f;
@@ -112,28 +122,22 @@ namespace libe
             RhiDrawConstants constants
             {
             };
-            WriteMatrix(draw.LocalToWorld * worldToClip, std::span(constants).first<16>());
+            WriteMatrix(draw.LocalToWorld * view.WorldToClip, std::span(constants).first<16>());
             for (std::size_t axis = 0; axis < 3; ++axis)
             {
                 constants[16 + axis] = rotation.Imaginary[axis];
                 const auto scale = draw.Transform.Scale[axis];
                 constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
-                constants[24 + axis] = light.TowardLight[axis];
-                constants[28 + axis] = light.Radiance[axis];
             }
             constants[19] = rotation.W;
-            // The last lanes of InverseScale and TowardLight hold the horizontal and vertical spread.
-            constants[23] = penumbraTexelsPerDepth[0];
-            constants[27] = penumbraTexelsPerDepth[1];
 
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = static_cast<uint32_t>(constants.size()),
+                .ConstantCount = 24,
                 .VertexCount = draw.VertexCount,
-                .Viewport = viewport,
-                .DepthMapTransformIndex = depthMapTransformIndex,
+                .Viewport = view.Viewport,
             });
         }
     }
@@ -198,7 +202,7 @@ namespace libe
 #endif
             .DepthTest = true,
             .UsesVertexNormal = true,
-            .SamplesDepthMap = true,
+            .WritesGBuffer = true,
         });
         auto depthPipeline = std::make_shared<RhiPipeline>();
         depthPipeline->Initialize(device, RhiPipelineDesc
@@ -238,7 +242,10 @@ namespace libe
         {
             return channel > 0.0f;
         });
-        const auto worldToLight = castsShadows ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();
+        const bool useRayQueries = castsShadows && device.GetInfo().SupportsRayQuery &&
+            std::ranges::all_of(instances, HasInvertibleScale);
+        const bool useDepthMap = castsShadows && !useRayQueries;
+        const auto worldToLight = useDepthMap ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();
         Vector3f minimum(std::numeric_limits<float>::infinity());
         Vector3f maximum(-std::numeric_limits<float>::infinity());
         std::vector<MeshDraw> draws;
@@ -247,9 +254,27 @@ namespace libe
         {
             const auto& mesh = GetMesh(device, *instance.Mesh);
             const auto localToWorld = instance.Transform.GetMatrix();
-            if (castsShadows)
+            if (useDepthMap)
             {
                 ExtendLightBounds(localToWorld * worldToLight, mesh.BoundsMin, mesh.BoundsMax, minimum, maximum);
+            }
+            if (useRayQueries)
+            {
+                RhiRayInstance ray
+                {
+                    .Geometry = mesh.Pipeline,
+                    .Transform =
+                    {
+                    },
+                };
+                for (std::size_t row = 0; row < 3; ++row)
+                {
+                    for (std::size_t column = 0; column < 4; ++column)
+                    {
+                        ray.Transform[row * 4 + column] = localToWorld[column][row];
+                    }
+                }
+                target.AddRayInstance(ray);
             }
             draws.push_back(MeshDraw
             {
@@ -261,25 +286,75 @@ namespace libe
             });
         }
 
-        const auto projection = castsShadows ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
-        for (const auto& view : views)
+        auto& lighting = useRayQueries ? m_rayLighting : m_lighting;
+        if (!lighting)
         {
-            RhiDepthMapTransform clipToShadow
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
             {
-            };
-            if (castsShadows)
-            {
-                WriteMatrix(view.WorldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
-            }
-            const auto transformIndex = target.AddDepthMapTransform(clipToShadow);
-            for (const auto& draw : draws)
-            {
-                RecordLitMesh(target, view.Viewport, draw, view.WorldToClip, light, projection.PenumbraTexelsPerDepth,
-                    transformIndex);
-            }
+                .Vertices = std::span<const RhiVertex>(),
+#if PLATFORM_MACOS
+                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
+                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
+#else
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = useRayQueries ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
+                    : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
+#endif
+                .SamplesDepthMap = !useRayQueries,
+                .SamplesGBuffer = true,
+                .SamplesRayScene = useRayQueries,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
+            });
+            lighting = std::move(pipeline);
         }
 
-        if (castsShadows)
+        const auto projection = useDepthMap ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
+        for (const auto& view : views)
+        {
+            for (const auto& draw : draws)
+            {
+                RecordGeometry(target, view, draw);
+            }
+
+            RhiDrawConstants constants
+            {
+            };
+            uint32_t transformIndex = 0;
+            if (useRayQueries)
+            {
+                WriteMatrix(view.WorldToClip.Inverse(), std::span(constants).first<16>());
+            }
+            else
+            {
+                RhiDepthMapTransform clipToShadow
+                {
+                };
+                if (useDepthMap)
+                {
+                    WriteMatrix(view.WorldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
+                }
+                transformIndex = target.AddDepthMapTransform(clipToShadow);
+            }
+            std::copy_n(light.TowardLight.Values.begin(), 3, constants.begin() + 16);
+            std::copy_n(light.Radiance.Values.begin(), 3, constants.begin() + 20);
+            constants[19] = useRayQueries ? std::tan(kDirectionalLightAngularRadiusRadians)
+                : projection.PenumbraTexelsPerDepth[0];
+            constants[23] = projection.PenumbraTexelsPerDepth[1];
+
+            target.Draw(RhiDrawCommand
+            {
+                .Pipeline = lighting,
+                .Constants = constants,
+                .ConstantCount = 24,
+                .VertexCount = 3,
+                .Viewport = view.Viewport,
+                .DepthMapTransformIndex = transformIndex,
+            });
+        }
+
+        if (useDepthMap)
         {
             for (const auto& draw : draws)
             {
@@ -306,5 +381,7 @@ namespace libe
     void StaticMeshRenderer::Shutdown() noexcept
     {
         m_meshes.clear();
+        m_lighting.reset();
+        m_rayLighting.reset();
     }
 }

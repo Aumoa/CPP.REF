@@ -155,7 +155,7 @@ internal sealed record EvaluatedProject(
                     (platform == "MacOS"
                         ? shader.Profile != "metal-library" || shader.EntryPoint != ""
                         : !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
-                            shader.Profile is not ("vs_6_0" or "ps_6_0"))) ||
+                            shader.Profile is not ("vs_6_0" or "ps_6_0" or "ps_6_5"))) ||
                     definition.Shaders.Select(shader => shader.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != definition.Shaders.Length)
                 {
                     throw new InvalidOperationException($"{definition.Id}: invalid shader definitions.");

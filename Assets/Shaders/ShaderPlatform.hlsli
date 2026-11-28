@@ -7,6 +7,9 @@
 #if (LIBE_SHADER_D3D12 + LIBE_SHADER_VULKAN) != 1
 #error Exactly one shader backend must be selected.
 #endif
+#ifndef LIBE_SHADER_RAY_QUERY
+#define LIBE_SHADER_RAY_QUERY 0
+#endif
 
 #if LIBE_SHADER_VULKAN
 #define LIBE_PUSH_CONSTANT(Type, Name, Slot) [[vk::push_constant]] ConstantBuffer<Type> Name

@@ -13,14 +13,27 @@ namespace libe
             0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
         },
         {
-            2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr,
+            2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
         },
     };
+
+    inline constexpr VkDescriptorSetLayoutBinding kGBufferBinding
+    {
+        0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+    };
+    inline constexpr VkDescriptorSetLayoutBinding kRaySceneBinding
+    {
+        0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+    };
+    inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
 
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
         VkDescriptorSetLayout TextureLayout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout GBufferLayout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout RaySceneLayout = VK_NULL_HANDLE;
+        std::shared_ptr<VulkanRayAcceleration> RayGeometry;
         VkFormat Format = VK_FORMAT_UNDEFINED;
 
         ~State() noexcept
@@ -35,6 +48,8 @@ namespace libe
                 vkDestroyShaderModule(Device->Device, PixelShader, nullptr);
                 vkDestroyPipelineLayout(Device->Device, Layout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, TextureLayout, nullptr);
+                vkDestroyDescriptorSetLayout(Device->Device, GBufferLayout, nullptr);
+                vkDestroyDescriptorSetLayout(Device->Device, RaySceneLayout, nullptr);
             }
         }
 

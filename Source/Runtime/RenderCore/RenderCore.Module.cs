@@ -26,6 +26,9 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthVertex", "vs_6_0", "StaticMeshDepthVertex"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingPixel", "ps_6_0", "DeferredLightingPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_5", "DeferredRayLightingPixel"),
         ],
         PrivateDependencies = context.Platform switch
         {

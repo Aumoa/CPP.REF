@@ -31,7 +31,11 @@ namespace libe
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && desc.SamplesDepthMap) ||
+            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
+            (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
+                desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
+            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
+            (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->SupportsRayQuery)) ||
             desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
             desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
@@ -50,13 +54,16 @@ namespace libe
         pipeline.DepthOnly = desc.DepthOnly;
         if (pipeline.HasVertices)
         {
+            const bool rayInput = desc.WritesGBuffer && device.m_state->SupportsRayQuery;
             const VkBufferCreateInfo buffer
             {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                 .pNext = nullptr,
                 .flags = 0,
                 .size = desc.Vertices.size_bytes(),
-                .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | (rayInput
+                    ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u),
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,
@@ -83,10 +90,17 @@ namespace libe
                 throw std::runtime_error("No coherent host-visible vertex memory is available.");
             }
 
+            const VkMemoryAllocateFlagsInfo address
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                .pNext = nullptr,
+                .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+                .deviceMask = 0,
+            };
             const VkMemoryAllocateInfo allocation
             {
                 .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-                .pNext = nullptr,
+                .pNext = rayInput ? &address : nullptr,
                 .allocationSize = requirements.size,
                 .memoryTypeIndex = type,
             };
@@ -132,7 +146,7 @@ namespace libe
                 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
-        const VkDescriptorSetLayoutCreateInfo setInfo
+        VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
@@ -141,13 +155,30 @@ namespace libe
             .pBindings = desc.SamplesDepthMap ? kDepthMapBindings : bindings,
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
+        if (desc.SamplesGBuffer)
+        {
+            setInfo.bindingCount = 1;
+            setInfo.pBindings = &kGBufferBinding;
+            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.GBufferLayout),
+                "Create G-buffer layout");
+        }
+        if (desc.SamplesRayScene)
+        {
+            setInfo.pBindings = &kRaySceneBinding;
+            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.RaySceneLayout),
+                "Create ray scene layout");
+        }
+        const VkDescriptorSetLayout layouts[]
+        {
+            pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.RaySceneLayout,
+        };
         const VkPipelineLayoutCreateInfo layout
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = 1,
-            .pSetLayouts = &pipeline.TextureLayout,
+            .setLayoutCount = desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
+            .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,
         };
@@ -155,6 +186,9 @@ namespace libe
         m_samplesTexture = desc.SamplesTexture;
         m_depthOnly = desc.DepthOnly;
         m_samplesDepthMap = desc.SamplesDepthMap;
+        m_writesGBuffer = desc.WritesGBuffer;
+        m_samplesGBuffer = desc.SamplesGBuffer;
+        m_samplesRayScene = desc.SamplesRayScene;
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);

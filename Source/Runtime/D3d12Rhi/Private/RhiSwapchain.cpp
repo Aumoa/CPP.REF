@@ -5,6 +5,7 @@
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <d3d12sdklayers.h>
@@ -12,6 +13,7 @@
 #include <format>
 #include <stdexcept>
 #include <utility>
+#include <unordered_map>
 
 namespace libe
 {
@@ -29,6 +31,37 @@ namespace libe
         }
     }
 
+    namespace
+    {
+        ComPtr<ID3D12Resource> CreateRayBuffer(ID3D12Device* device, uint64_t size,
+            D3D12_HEAP_TYPE memory, D3D12_RESOURCE_STATES initialState)
+        {
+            const D3D12_HEAP_PROPERTIES heap
+            {
+                .Type = memory,
+            };
+            const D3D12_RESOURCE_DESC desc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                .Width = size,
+                .Height = 1,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                .Flags = memory == D3D12_HEAP_TYPE_DEFAULT
+                    ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
+            };
+            ComPtr<ID3D12Resource> buffer;
+            Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, initialState,
+                nullptr, IID_PPV_ARGS(&buffer)), "Create ray tracing buffer");
+            return buffer;
+        }
+    }
+
     class D3d12FrameTarget
     {
     public:
@@ -40,6 +73,15 @@ namespace libe
         ComPtr<ID3D12Resource> DepthMap;
         ComPtr<ID3D12DescriptorHeap> DepthMapDsv;
         ComPtr<ID3D12DescriptorHeap> DepthMapSrv;
+        ComPtr<ID3D12Resource> GBuffer;
+        ComPtr<ID3D12DescriptorHeap> GBufferRtv;
+        ComPtr<ID3D12DescriptorHeap> GBufferSrv;
+        struct RayScene
+        {
+            ComPtr<ID3D12Resource> Acceleration;
+            std::vector<RhiRayInstance> Instances;
+        };
+        std::shared_ptr<RayScene> RayCache;
         ComPtr<ID3D12Resource> OffscreenColor;
         ComPtr<ID3D12Resource> Readback;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT ReadbackLayout;
@@ -62,9 +104,18 @@ namespace libe
 
         void Initialize();
         void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
-            std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap);
+            std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
         void CreateDepthMap();
-        void EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap);
+        void CreateGBuffer();
+        void RecordGeometry(std::span<const RhiDrawCommand> geometry, const RhiDepthMapPass& depthMap);
+        void EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
+            D3D12_GPU_VIRTUAL_ADDRESS rayScene = 0);
+        ComPtr<ID3D12Resource> BuildAcceleration(ID3D12GraphicsCommandList4* list,
+            const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
+            std::vector<ComPtr<ID3D12Resource>>& temporary);
+        std::shared_ptr<RayScene> RecordRayScene(std::span<const RhiRayInstance> instances,
+            std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>>& pendingMeshes,
+            std::vector<ComPtr<ID3D12Resource>>& temporary);
         std::vector<uint8_t> ReadPixels();
 
         void WaitIdle()
@@ -238,6 +289,7 @@ namespace libe
         void Resize(uint32_t width, uint32_t height)
         {
             WaitIdle();
+            GBuffer.Reset();
             Width = 0;
             Height = 0;
             if (IsOffscreen())
@@ -393,7 +445,216 @@ namespace libe
         native->CreateShaderResourceView(DepthMap.Get(), &srv, DepthMapSrv->GetCPUDescriptorHandleForHeapStart());
     }
 
-    void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap)
+    void D3d12FrameTarget::CreateGBuffer()
+    {
+        auto* native = Device->Device.Get();
+        const D3D12_HEAP_PROPERTIES heap
+        {
+            .Type = D3D12_HEAP_TYPE_DEFAULT,
+        };
+        const D3D12_RESOURCE_DESC texture
+        {
+            .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            .Width = Width,
+            .Height = Height,
+            .DepthOrArraySize = 1,
+            .MipLevels = 1,
+            .Format = DXGI_FORMAT_R32G32B32A32_FLOAT,
+            .SampleDesc =
+            {
+                .Count = 1,
+            },
+            .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        };
+        const D3D12_DESCRIPTOR_HEAP_DESC rtv
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+            .NumDescriptors = 1,
+        };
+        const D3D12_DESCRIPTOR_HEAP_DESC srv
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            .NumDescriptors = 2,
+            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        };
+        Check(native->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(GBufferRtv.ReleaseAndGetAddressOf())),
+            "Create G-buffer RTV heap");
+        Check(native->CreateDescriptorHeap(&srv, IID_PPV_ARGS(GBufferSrv.ReleaseAndGetAddressOf())),
+            "Create G-buffer SRV heap");
+        Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&GBuffer)), "Create G-buffer");
+        native->CreateRenderTargetView(GBuffer.Get(), nullptr, GBufferRtv->GetCPUDescriptorHandleForHeapStart());
+        auto handle = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
+        const D3D12_SHADER_RESOURCE_VIEW_DESC shadow
+        {
+            .Format = DXGI_FORMAT_R32_FLOAT,
+            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .Texture2D =
+            {
+                .MipLevels = 1,
+            },
+        };
+        native->CreateShaderResourceView(DepthMap.Get(), &shadow, handle);
+        handle.ptr += native->GetDescriptorHandleIncrementSize(srv.Type);
+        native->CreateShaderResourceView(GBuffer.Get(), nullptr, handle);
+    }
+
+    void D3d12FrameTarget::RecordGeometry(std::span<const RhiDrawCommand> geometry, const RhiDepthMapPass& depthMap)
+    {
+        D3D12_RESOURCE_BARRIER barrier
+        {
+            .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+            .Transition =
+            {
+                .pResource = GBuffer.Get(),
+                .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                .StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
+            },
+        };
+        Commands->ResourceBarrier(1, &barrier);
+        const auto target = GBufferRtv->GetCPUDescriptorHandleForHeapStart();
+        const auto depth = DsvHeap->GetCPUDescriptorHandleForHeapStart();
+        constexpr float kEmptyPixel[]
+        {
+            0.0f, 0.0f, 0.0f, -1.0f,
+        };
+        Commands->ClearRenderTargetView(target, kEmptyPixel, 0, nullptr);
+        Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        Commands->OMSetRenderTargets(1, &target, FALSE, &depth);
+        for (const auto& draw : geometry)
+        {
+            EncodeDraw(draw, depthMap);
+        }
+        std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        Commands->ResourceBarrier(1, &barrier);
+    }
+
+    ComPtr<ID3D12Resource> D3d12FrameTarget::BuildAcceleration(ID3D12GraphicsCommandList4* list,
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
+        std::vector<ComPtr<ID3D12Resource>>& temporary)
+    {
+        auto* device = Device->RayDevice.Get();
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info
+        {
+        };
+        device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+        if (info.ResultDataMaxSizeInBytes == 0 || info.ScratchDataSizeInBytes == 0)
+        {
+            throw std::runtime_error("Invalid ray tracing acceleration structure build sizes.");
+        }
+
+        auto result = CreateRayBuffer(device, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        temporary.push_back(CreateRayBuffer(device, info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build
+        {
+            .DestAccelerationStructureData = result->GetGPUVirtualAddress(),
+            .Inputs = inputs,
+            .ScratchAccelerationStructureData = temporary.back()->GetGPUVirtualAddress(),
+        };
+        list->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
+        const D3D12_RESOURCE_BARRIER barrier
+        {
+            .Type = D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            .UAV =
+            {
+                .pResource = result.Get(),
+            },
+        };
+        list->ResourceBarrier(1, &barrier);
+        return result;
+    }
+
+    std::shared_ptr<D3d12FrameTarget::RayScene> D3d12FrameTarget::RecordRayScene(std::span<const RhiRayInstance> instances,
+        std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>>& pendingMeshes,
+        std::vector<ComPtr<ID3D12Resource>>& temporary)
+    {
+        if (instances.empty())
+        {
+            return nullptr;
+        }
+        if (RayCache && std::ranges::equal(RayCache->Instances, instances))
+        {
+            return RayCache;
+        }
+
+        ComPtr<ID3D12GraphicsCommandList4> list;
+        Check(Commands.As(&list), "Get DXR command list");
+        std::vector<D3D12_RAYTRACING_INSTANCE_DESC> nativeInstances(instances.size());
+        for (std::size_t index = 0; index < instances.size(); ++index)
+        {
+            auto& source = instances[index];
+            auto& mesh = *source.Geometry->m_state;
+            auto acceleration = mesh.RayGeometry;
+            if (!acceleration)
+            {
+                auto& pending = pendingMeshes[&mesh];
+                if (!pending)
+                {
+                    const D3D12_RAYTRACING_GEOMETRY_DESC geometry
+                    {
+                        .Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
+                        .Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE,
+                        .Triangles =
+                        {
+                            .VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT,
+                            .VertexCount = source.Geometry->m_vertexCount,
+                            .VertexBuffer =
+                            {
+                                .StartAddress = mesh.VertexView.BufferLocation,
+                                .StrideInBytes = mesh.VertexView.StrideInBytes,
+                            },
+                        },
+                    };
+                    const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input
+                    {
+                        .Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL,
+                        .Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE,
+                        .NumDescs = 1,
+                        .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
+                        .pGeometryDescs = &geometry,
+                    };
+                    pending = BuildAcceleration(list.Get(), input, temporary);
+                }
+                acceleration = pending;
+            }
+
+            auto& instance = nativeInstances[index];
+            std::memcpy(instance.Transform, source.Transform.data(), sizeof(instance.Transform));
+            instance.InstanceMask = 0xff;
+            instance.AccelerationStructure = acceleration->GetGPUVirtualAddress();
+        }
+
+        const auto size = nativeInstances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
+        auto upload = CreateRayBuffer(Device->RayDevice.Get(), size, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        const D3D12_RANGE noReads
+        {
+        };
+        void* mapped = nullptr;
+        Check(upload->Map(0, &noReads, &mapped), "Map ray instances");
+        std::memcpy(mapped, nativeInstances.data(), size);
+        upload->Unmap(0, nullptr);
+        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input
+        {
+            .Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL,
+            .Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE,
+            .NumDescs = static_cast<UINT>(instances.size()),
+            .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
+            .InstanceDescs = upload->GetGPUVirtualAddress(),
+        };
+        temporary.push_back(std::move(upload));
+        auto result = std::make_shared<RayScene>();
+        result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
+        result->Instances.assign(instances.begin(), instances.end());
+        return result;
+    }
+
+    void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
+        D3D12_GPU_VIRTUAL_ADDRESS rayScene)
     {
         const auto& pipeline = *draw.Pipeline->m_state;
         const D3D12_VIEWPORT viewport
@@ -430,23 +691,36 @@ namespace libe
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
         }
-        if (draw.Pipeline->m_samplesDepthMap)
+        if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_samplesDepthMap)
         {
             ID3D12DescriptorHeap* heaps[]
             {
-                DepthMapSrv.Get(),
+                draw.Pipeline->m_samplesGBuffer ? GBufferSrv.Get() : DepthMapSrv.Get(),
             };
             Commands->SetDescriptorHeaps(1, heaps);
-            Commands->SetGraphicsRootDescriptorTable(1, DepthMapSrv->GetGPUDescriptorHandleForHeapStart());
+            auto handle = heaps[0]->GetGPUDescriptorHandleForHeapStart();
+            if (draw.Pipeline->m_samplesGBuffer && !draw.Pipeline->m_samplesDepthMap)
+            {
+                handle.ptr += Device->Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            }
+            Commands->SetGraphicsRootDescriptorTable(1, handle);
+        }
+        if (draw.Pipeline->m_samplesDepthMap)
+        {
             const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
             Commands->SetGraphicsRoot32BitConstants(2, static_cast<UINT>(transform.size()), transform.data(), 0);
+        }
+        if (draw.Pipeline->m_samplesRayScene)
+        {
+            Commands->SetGraphicsRootShaderResourceView(2, rayScene);
         }
         Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
     }
 
     void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap)
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene)
     {
+        const auto& depthMap = scene.DepthMap;
         if (width != Width || height != Height)
         {
             Resize(width, height);
@@ -455,11 +729,21 @@ namespace libe
         if (depthMap.IsEnabled() && !DepthMap)
         {
             CreateDepthMap();
+            GBuffer.Reset();
+        }
+
+        if (!scene.Geometry.empty() && !GBuffer)
+        {
+            CreateGBuffer();
         }
 
         const bool offscreen = IsOffscreen();
         Check(Allocator->Reset(), "Reset command allocator");
         Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
+        std::vector<ComPtr<ID3D12Resource>> rayTemporary;
+        std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
+        auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
+        const auto rayAddress = rayScene ? rayScene->Acceleration->GetGPUVirtualAddress() : 0;
         if (depthMap.IsEnabled())
         {
             D3D12_RESOURCE_BARRIER depthBarrier
@@ -486,6 +770,11 @@ namespace libe
             Commands->ResourceBarrier(1, &depthBarrier);
         }
 
+        if (!scene.Geometry.empty())
+        {
+            RecordGeometry(scene.Geometry, depthMap);
+        }
+
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
         {
@@ -507,7 +796,7 @@ namespace libe
         for (const auto& draw : commands)
         {
             Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
-            EncodeDraw(draw, depthMap);
+            EncodeDraw(draw, depthMap, rayAddress);
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
@@ -545,6 +834,11 @@ namespace libe
 
         // Serialize this bootstrap's single allocator/list before reuse or resize.
         WaitIdle();
+        for (auto& [mesh, acceleration] : pendingMeshes)
+        {
+            mesh->RayGeometry = std::move(acceleration);
+        }
+        RayCache = std::move(rayScene);
         Check(result, "Present");
     }
 
@@ -598,9 +892,9 @@ namespace libe
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
-        const RhiDepthMapPass& depthMap)
+        const RhiScenePasses& scene)
     {
-        m_state->Submit(width, height, color, commands, depthMap);
+        m_state->Submit(width, height, color, commands, scene);
     }
 
     struct RhiOffscreenTarget::State final : D3d12FrameTarget
@@ -629,7 +923,7 @@ namespace libe
         EndRecording();
         try
         {
-            m_state->Submit(m_width, m_height, m_clearColor, m_commands, m_depthMap);
+            m_state->Submit(m_width, m_height, m_clearColor, m_commands, m_scenePasses);
             CancelFrame();
             return m_state->ReadPixels();
         }

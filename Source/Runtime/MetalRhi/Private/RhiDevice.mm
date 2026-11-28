@@ -49,6 +49,7 @@ namespace libe
                 .Api = GraphicsApi::Metal,
                 .AdapterName = adapterName,
                 .IsSoftwareAdapter = false,
+                .SupportsRayQuery = state->Device.supportsRaytracingFromRender != NO,
             };
             m_state = std::move(state);
         }
