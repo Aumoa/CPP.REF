@@ -78,6 +78,18 @@ namespace libe
         AddFields(RowKind::Section, std::move(title), {});
     }
 
+    std::size_t PropertiesEditor::AddComponentSection(String title)
+    {
+        const auto row = m_rows.size();
+        AddFields(RowKind::ComponentSection, std::move(title), {});
+        return row;
+    }
+
+    void PropertiesEditor::AddButton(String label)
+    {
+        AddFields(RowKind::Button, std::move(label), {});
+    }
+
     void PropertiesEditor::AddRow(String label, std::vector<NumberField> fields)
     {
         std::vector<Field> values;
@@ -108,9 +120,10 @@ namespace libe
 
     void PropertiesEditor::AddFields(RowKind kind, String label, std::vector<Field> fields)
     {
-        const auto top = m_contentHeight + (kind == RowKind::Section ? kSectionSpacing : 0.0f);
+        const bool section = kind == RowKind::Section || kind == RowKind::ComponentSection;
+        const auto top = m_contentHeight + (section || kind == RowKind::Button ? kSectionSpacing : 0.0f);
         const auto height = kind == RowKind::Inline ? kHeaderHeight :
-            (kind == RowKind::Section ? kSectionHeight : kFieldHeight);
+            (section ? kSectionHeight : kFieldHeight);
         const auto stackedOffset = m_stackedOffset;
         if (kind == RowKind::Fields && !fields.empty())
         {
@@ -570,11 +583,14 @@ namespace libe
         }
         if (GetFieldCount(row) == 0)
         {
+            const bool section = item.Kind == RowKind::Section || item.Kind == RowKind::ComponentSection;
+            const auto height = section ? kSectionHeight : kFieldHeight;
+            const auto menuWidth = item.Kind == RowKind::ComponentSection ? std::min(width, height) : 0.0f;
             return RowLayout
             {
                 .Kind = item.Kind,
-                .Label = {left, top, width, item.Kind == RowKind::Section ? kSectionHeight : kFieldHeight},
-                .Content = {},
+                .Label = {left, top, width - menuWidth, height},
+                .Content = {left + width - menuWidth, top, menuWidth, height},
             };
         }
         if (stacked)
@@ -694,6 +710,28 @@ namespace libe
             }
         }
         return {};
+    }
+
+    std::optional<std::size_t> PropertiesEditor::GetActionAt(const SlateRect& bounds, float x, float y) const noexcept
+    {
+        if (bounds.Contains(x, y))
+        {
+            for (std::size_t row = 0; row < m_rows.size(); ++row)
+            {
+                const auto kind = m_rows[row].Kind;
+                if (kind != RowKind::Button && kind != RowKind::ComponentSection)
+                {
+                    continue;
+                }
+                const auto layout = GetRowLayout(bounds, row);
+                const auto& button = kind == RowKind::Button ? layout.Label : layout.Content;
+                if (button.Y >= bounds.Y && button.Contains(x, y))
+                {
+                    return row;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     std::optional<PropertiesEditor::FieldIndex> PropertiesEditor::GetEditedField() const noexcept

@@ -55,6 +55,8 @@ namespace libe
             Fields,
             Inline,
             Section,
+            ComponentSection,
+            Button,
         };
 
         struct RowLayout
@@ -80,6 +82,8 @@ namespace libe
 
         void AddHeading(String label);
         void AddSection(String title);
+        std::size_t AddComponentSection(String title);
+        void AddButton(String label);
         void AddRow(String label, std::vector<NumberField> fields);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
         void AddReadOnlyText(String label, ValueBinding<String> text);
@@ -112,6 +116,7 @@ namespace libe
         FieldLayout GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept;
         std::optional<bool> GetCheckboxValue(FieldIndex index) const;
         std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
+        std::optional<std::size_t> GetActionAt(const SlateRect& bounds, float x, float y) const noexcept;
         std::optional<FieldIndex> GetEditedField() const noexcept;
         bool Refresh(EditorRegion& region);
 

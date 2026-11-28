@@ -15,7 +15,8 @@ namespace libe
         using ComponentEditor = void (*)(PropertiesEditor&, const PropertyDrawerRegistry&, const WeakPtr<Component>&);
 
         ComponentInspector();
-        void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor) const;
+        void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor);
+        SharedPtr<Component> GetComponentAt(std::size_t row) const noexcept;
 
     private:
         struct Entry
@@ -25,5 +26,6 @@ namespace libe
         };
 
         std::unordered_map<const Type*, Entry> m_editors;
+        std::unordered_map<std::size_t, WeakPtr<Component>> m_sections;
     };
 }

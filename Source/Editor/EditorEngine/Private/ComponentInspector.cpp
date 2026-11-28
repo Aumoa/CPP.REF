@@ -141,19 +141,28 @@ namespace libe
     {
     }
 
-    void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor) const
+    void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor)
     {
+        m_sections.clear();
         actor.ForEachComponent([&](Component& component)
         {
             const auto* type = component.GetType();
-            view.AddSection(type->GetName());
+            const auto row = view.AddComponentSection(type->GetName());
+            const WeakPtr<Component> target(component.AsRef());
+            m_sections.emplace(row, target);
             const auto entry = m_editors.find(type);
             if (entry != m_editors.end())
             {
                 const auto& editor = entry->second;
                 const auto build = editor.CustomEditor ? editor.CustomEditor : editor.DefaultEditor;
-                build(view, drawers, WeakPtr<Component>(component.AsRef()));
+                build(view, drawers, target);
             }
         }, Actor::ComponentOrder::Attachment);
+    }
+
+    SharedPtr<Component> ComponentInspector::GetComponentAt(std::size_t row) const noexcept
+    {
+        const auto entry = m_sections.find(row);
+        return entry == m_sections.end() ? nullptr : entry->second.Lock();
     }
 }

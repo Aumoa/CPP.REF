@@ -258,6 +258,30 @@ namespace
         Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
             "Cancelling the FOV edit did not restore the original value.");
 
+        // Add a second Camera through Properties, then remove that exact instance.
+        std::vector<PlatformEvent> addCamera;
+        AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
+        AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, addCamera);
+        Require(camera.GetComponentCount() == 2, "Add Component did not attach a second camera.");
+        SharedPtr<Component> added;
+        camera.ForEachComponent([&](Component& component)
+        {
+            if (&component != optics.Get())
+            {
+                added = component.AsRef().AsPtr();
+            }
+        });
+        Require(dynamic_pointer_cast<CameraComponent>(added) != nullptr, "The component chooser attached the wrong type.");
+
+        std::vector<PlatformEvent> removeCamera;
+        const auto sectionMenuX = static_cast<int32_t>(kWidth) - 20;
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX, 332);
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX - 20, 347);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, removeCamera);
+        Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
+            "Remove Component did not invalidate only the selected duplicate.");
+
         auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
         Capture(engine, "actor-inactive", cancelAndDeactivate);
