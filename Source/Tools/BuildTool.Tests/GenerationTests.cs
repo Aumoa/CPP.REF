@@ -214,15 +214,23 @@ public sealed class GenerationTests
     }
 
     [Fact]
-    public async Task TestFilesAreVisibleAndGeneratedFilesNeverBecomeProjectItems()
+    public async Task ExplicitPathsShowAuthoredInputsAndExcludeTestAndGeneratedSourcesFromBuilds()
     {
         using var fixture = new GenerationFixture();
-        fixture.Module("Entry", """
+        var rule = fixture.Module("Entry", """
             Shaders = [new("Shader.hlsl", "Main", "vs_6_0", "Vertex")],
             """);
-        var module = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
+        var text = File.ReadAllText(rule)
+            .Replace("PublicIncludePaths = [\"Public\"]", "PublicIncludePaths = [\"Api\"]")
+            .Replace("TestPaths = [\"Tests\"]", "TestPaths = [\"Checks\"]");
+        File.WriteAllText(rule, text);
+        var module = Path.GetDirectoryName(rule)!;
+        var api = Path.Combine(module, "Api");
+        Directory.CreateDirectory(api);
+        File.WriteAllText(Path.Combine(api, "Template.inc"), "// public include");
+        File.WriteAllText(Path.Combine(api, "Template.cpp"), "// public implementation include");
         File.WriteAllText(Path.Combine(module, "Shader.hlsl"), "// shader fixture");
-        var tests = Path.Combine(module, "Tests", "Nested");
+        var tests = Path.Combine(module, "Checks", "Nested");
         Directory.CreateDirectory(tests);
         File.WriteAllText(Path.Combine(tests, "Check.cpp"), "int main()\n{\n    return 0;\n}\n");
         File.WriteAllText(Path.Combine(tests, "Helper.h"), "#pragma once");
@@ -243,44 +251,23 @@ public sealed class GenerationTests
         Assert.Equal(beforeProject, File.ReadAllText(fixture.ProjectPath("Entry")));
         Assert.Equal(beforeFilters, File.ReadAllText(fixture.ProjectPath("Entry") + ".filters"));
         var project = fixture.Project("Entry");
-        var test = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith("Check.cpp"));
-        var exclusions = test.Elements(Ns + "ExcludedFromBuild").ToArray();
-        Assert.Equal(4, exclusions.Length);
-        Assert.All(exclusions, exclusion => Assert.Equal("true", exclusion.Value));
-        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Helper.h"));
-        Assert.DoesNotContain("Vertex.h", beforeProject);
-        Assert.DoesNotContain("Vertex.h", beforeFilters);
-        Assert.Contains(Items(fixture.Filters("Entry"), "ClCompile"), item =>
-            ((string)item.Attribute("Include")!).EndsWith("Check.cpp") && item.Element(Ns + "Filter")!.Value == @"Tests\Nested");
-    }
-
-    [Fact]
-    public async Task ExplicitPathsControlIdeItemsAndPublicFilesAreNotCompiled()
-    {
-        using var fixture = new GenerationFixture();
-        var rule = fixture.Module("Entry");
-        var text = File.ReadAllText(rule)
-            .Replace("PublicIncludePaths = [\"Public\"]", "PublicIncludePaths = [\"Api\"]")
-            .Replace("TestPaths = [\"Tests\"]", "TestPaths = [\"Checks\"]");
-        File.WriteAllText(rule, text);
-        var module = Path.Combine(fixture.Root, "Source", "Runtime", "Entry");
-        Directory.CreateDirectory(Path.Combine(module, "Api"));
-        Directory.CreateDirectory(Path.Combine(module, "Checks"));
-        File.WriteAllText(Path.Combine(module, "Api", "Template.inc"), "// public include");
-        File.WriteAllText(Path.Combine(module, "Api", "Template.cpp"), "// public implementation include");
-        File.WriteAllText(Path.Combine(module, "Checks", "Check.cpp"), "// test source");
-        (await fixture.GenerateAsync()).AssertSuccess();
-        var project = fixture.Project("Entry");
-        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Template.inc"));
         foreach (var name in new[]
         {
             "Template.cpp", "Check.cpp",
         })
         {
-            var item = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith(name));
-            Assert.Equal(4, item.Elements(Ns + "ExcludedFromBuild").Count());
+            var source = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith(name));
+            var exclusions = source.Elements(Ns + "ExcludedFromBuild").ToArray();
+            Assert.Equal(4, exclusions.Length);
+            Assert.All(exclusions, exclusion => Assert.Equal("true", exclusion.Value));
         }
         Assert.Contains("Api", CompileSetting(project, "AdditionalIncludeDirectories"));
+        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Template.inc"));
+        Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Helper.h"));
+        Assert.DoesNotContain("Vertex.h", beforeProject);
+        Assert.DoesNotContain("Vertex.h", beforeFilters);
+        Assert.Contains(Items(fixture.Filters("Entry"), "ClCompile"), item =>
+            ((string)item.Attribute("Include")!).EndsWith("Check.cpp") && item.Element(Ns + "Filter")!.Value == @"Checks\Nested");
     }
 
     [Fact]

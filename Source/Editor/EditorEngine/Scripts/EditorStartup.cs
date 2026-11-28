@@ -10,7 +10,7 @@ public static class EditorStartup
         private set;
     }
 
-    public static unsafe void Start()
+    public static void Start()
     {
         CurrentProject = OpenProject(ScriptApplication.Arguments);
         if (CurrentProject is { } project)
@@ -19,15 +19,10 @@ public static class EditorStartup
             Console.WriteLine($"Opened game project '{project.Name}' ({project.ManifestPath}).");
         }
 
-        using var outliner = CreateRegion(Region.Outliner);
-        using var viewport = CreateRegion(Region.Viewport);
-        using var properties = CreateRegion(Region.Properties);
-        using var projectBrowser = CreateRegion(Region.Project);
-
-        using var outlinerWindow = CreateDockWindow(Region.Outliner, outliner);
-        using var viewportWindow = CreateDockWindow(Region.Viewport, viewport);
-        using var propertiesWindow = CreateDockWindow(Region.Properties, properties);
-        using var projectWindow = CreateDockWindow(Region.Project, projectBrowser);
+        using var outliner = new EditorTabGroup();
+        using var viewport = new EditorTabGroup();
+        using var properties = new EditorTabGroup();
+        using var projectBrowser = new EditorTabGroup();
 
         using var outlinerAndProject = new Splitter
         {
@@ -35,16 +30,16 @@ public static class EditorStartup
             Ratio = 0.6f,
         };
         outlinerAndProject.SetMinimumSizes(160, 130);
-        outlinerAndProject.AddChild(outlinerWindow);
-        outlinerAndProject.AddChild(projectWindow);
+        outlinerAndProject.AddChild(outliner);
+        outlinerAndProject.AddChild(projectBrowser);
 
         using var viewportAndProperties = new Splitter
         {
             Ratio = 0.65f,
         };
         viewportAndProperties.SetMinimumSizes(220, 216);
-        viewportAndProperties.AddChild(viewportWindow);
-        viewportAndProperties.AddChild(propertiesWindow);
+        viewportAndProperties.AddChild(viewport);
+        viewportAndProperties.AddChild(properties);
 
         using var body = new Splitter
         {
@@ -55,12 +50,19 @@ public static class EditorStartup
         body.AddChild(viewportAndProperties);
 
         using var workspace = new EditorWorkspace();
+        if (CurrentProject is { } layoutProject)
+        {
+            var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+            var name = Path.GetFileNameWithoutExtension(layoutProject.ManifestPath);
+            workspace.SetLayoutPath(Path.Combine(layoutProject.Root, "Artifacts", "Editor", $"{name}.{platform}.layout"));
+            workspace.SetProjectRoot(layoutProject.Root);
+        }
+
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
-        fixed (char* projectRoot = CurrentProject?.Root)
-        {
-            workspace.Install(body, outliner, viewport, properties, projectBrowser, (nint)projectRoot);
-        }
+        workspace.Install(body, outliner, viewport, properties, projectBrowser, CurrentProject is not null);
+
+        ScriptExampleWindow.Register(outliner);
     }
 
     private static EditorProject? OpenProject(IReadOnlyList<string> arguments)
@@ -98,45 +100,8 @@ public static class EditorStartup
         return new EditorProject(name, manifestPath);
     }
 
-    private static EditorRegion CreateRegion(Region kind)
-    {
-        var region = new EditorRegion();
-        region.Configure((int)kind);
-        return region;
-    }
-
-    private static EditorDockWindow CreateDockWindow(Region tab, Widget content)
-    {
-        var window = new EditorDockWindow();
-        window.Configure((int)tab);
-        window.AddChild(content);
-        return window;
-    }
-
-    // Matches the native region and tab roles.
-    private enum Region
-    {
-        Outliner,
-        Viewport,
-        Properties,
-        Project,
-    }
-
     internal sealed record EditorProject(string Name, string ManifestPath)
     {
         public string Root => Path.GetDirectoryName(ManifestPath)!;
-    }
-}
-
-internal static class EditorProjectPathBinding
-{
-    public static nint ToBoundary(nint value)
-    {
-        return value;
-    }
-
-    public static nint FromBoundary(nint value)
-    {
-        throw new NotSupportedException("Editor project paths are input-only.");
     }
 }

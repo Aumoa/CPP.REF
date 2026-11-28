@@ -22,6 +22,8 @@ namespace libe
         SharedRef<Widget> AddChild(const SharedRef<Widget>& child);
         // Detaches without destroying, for reparenting. Use Object.Destroy for deletion.
         SharedPtr<Widget> RemoveChild(Widget& child) noexcept;
+        // Replaces a live child in its existing slot and returns it detached.
+        SharedPtr<Widget> ReplaceChild(Widget& child, const SharedRef<Widget>& replacement);
         LIBEFUNCTION()
         SharedPtr<Widget> DetachChild(const SharedRef<Widget>& child) noexcept;
         LIBEFUNCTION()
@@ -37,7 +39,7 @@ namespace libe
         virtual void OnChildrenChanged() noexcept;
 
     private:
-        void ValidateChild(const Widget* child) const;
+        void ValidateChild(const Widget* child, bool adding) const;
         virtual void DestroyChildren() noexcept final;
 
         struct Child

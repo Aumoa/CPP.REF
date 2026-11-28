@@ -1,14 +1,26 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. Call Draw only between BeginFrame and Present or CancelFrame. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. The swapchain rejects pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish. This is a window-target bootstrap, not a render graph or offscreen rendering API.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
 ## Static meshes
 
-`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and local-to-clip transforms to RenderCore. The editor creates a Box beside Main Camera when opening a new game scene. Both views draw the same Actor through their own camera. The renderer expands the asset's indices into the current RHI position/color layout on first use, shares the cached GPU data across instances, and releases it when the asset expires. The bootstrap uses a fixed color shaded from local normals.
+`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
 
-The swapchain has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+`DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The opaque mesh shader transforms normals by reciprocal scale and rotation, then evaluates Lambert diffuse lighting per pixel. The mesh retains a fixed ambient term even without an active light. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
+
+The color pass has its own depth attachment, cleared to 1.0 each frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+
+### Directional shadows
+
+Before the color pass, RenderCore renders active static meshes from the first active Directional Light into one 2048 × 2048 depth map. It fits an orthographic projection to the mesh bounds in light space, independently of the camera. Each frame target lazily allocates and reuses its sampleable depth attachment. The depth pass uses a position-only vertex shader and forward depth.
+
+The opaque pass uses percentage-closer soft shadows (PCSS). It projects receivers into the light's clip space and searches the existing map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and a fixed 3-degree light angular radius, then filters using 16 depth comparisons. Both the search and filter radii are capped at 16 texels. The receiver's local depth gradient adjusts comparisons across the kernel to reduce self-shadowing on slopes. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
+
+This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
+
+Each window or offscreen target records the map once per frame and binds a separate clip-to-shadow transform for each viewport. Docking Game View and Scene View side by side shares the map, and a floating native window renders with its own device and frame target.
 
 ## Image decoding and texture upload
 
@@ -30,15 +42,45 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path. The standalone device tests do not reference presentation APIs.
+Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path.
 
-On a Metal-capable macOS arm64 host, run the Debug/Release lifecycle tests with:
+Run the shared Debug lifecycle test on a desktop host with a compatible graphics driver:
 
 ```sh
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalDeviceSupportsLifecycle
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~HostDeviceSupportsInitializationShutdownAndReinitialization
 ```
 
-Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally initialize the device with a real Cocoa window surface. The test builds through BuildTool, verifies an unchanged second build has no compile/link actions, and exercises invalid surfaces, missing metadata before/after initialization, duplicate initialization, repeated shutdown/reinitialization and RAII destruction. It uses runtime checks in both configurations, not assertions removed by Release. macOS-only tests report Skipped on other hosts; GUI tests also report Skipped without their opt-in. These are device lifecycle checks, not rendered-pixel or GPU submission validation.
+The shared probe checks malformed surface rejection, metadata availability,
+duplicate initialization, repeated shutdown and reinitialization, headless
+swapchain rejection, and RAII cleanup. The Metal swapchain test covers
+initialization with a real Cocoa surface.
+
+### Windowless editor regression
+
+Run the same test from the engine root on Windows x64, Linux x64 (including WSL), or macOS arm64:
+
+```powershell
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~OffscreenEditorTests
+```
+
+The test starts the production managed editor layout, renders to an sRGB color
+texture with the window target's draw encoder and depth behavior, and uses a
+fixed timestep and synthetic PlatformEvent clicks. D3D12, Vulkan and Metal wait
+for GPU work and return tightly packed, top-down sRGB RGBA8 pixels. Vulkan copies
+an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
+converts channel order during readback. The test needs a usable graphics device
+or software driver, with no desktop session or screen-capture permissions.
+
+The shared probe verifies that a Box casts a visible shadow onto a separate
+Plane receiver, and that lifting it widens the shadow's transition in both views.
+It also checks the default dock layout, both splitter drags and the
+Properties minimum width at a smaller extent. It draws the Scene View grid,
+checks mesh picking and one translation-gizmo axis through preview, Escape and
+commit, simulates right-button camera movement and mouse look, and checks that Game View
+still uses its own camera. It also checks actor rename, cancel and activation,
+Box rendering, deletion and recreation, camera replacement
+and the no-camera screen. A single Debug fixture build covers the whole sequence.
+
 
 ### Metal presentation
 
@@ -54,13 +96,13 @@ LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.c
 
 The C# runner enables Metal API Validation and builds/runs Debug and Release native probes. They exercise clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
 
-Pixel verification is a separate test with explicit screen-capture prerequisites:
+Enable compositor pixel checks on the same test with screen-capture access:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainDisplaysExpectedPixels
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainClearsResizesAndRestores
 ```
 
-Without this opt-in the pixel test reports Skipped. When requested, it requires successful screencapture and matching red, blue and green center pixels after initial display, resize and restoration; capture failure fails the test. Captures live beneath `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalSwapchainCaptures/<Configuration>/`. On liberty-MacMini, command submission/lifecycle checks passed with Metal validation enabled, but window capture previously returned `could not create image from window`. Displayed pixels and screenshots remain unverified there; the pixel test is not enabled in that environment.
+The opt-in adds pixel assertions to the same native run. It requires successful screencapture and matching red, blue and green center pixels after initial display, resize and restoration; capture failure fails the test. Captures live beneath `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalSwapchainCaptures/<Configuration>/`. On liberty-MacMini, command submission/lifecycle checks passed with Metal validation enabled, but window capture previously returned `could not create image from window`. Displayed pixels and screenshots remain unverified there; the pixel test is not enabled in that environment.
 
 ### Metal pipelines and triangle validation
 
@@ -69,8 +111,9 @@ vertex buffer. It transactionally loads precompiled metallib spans and resolves 
 vertex/fragment functions, reusing the library when both spans refer to the same bytes.
 Empty shaders/entry points, wrong shader stages, repeated initialization and an
 uninitialized device fail explicitly. Resource state retains the native device. Shader
-inputs use float3 position/color at attributes 0/1 from vertex buffer 0 (24-byte stride),
-and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four float4 rows
+inputs use float3 position/color at attributes 0/1 and opt-in float3 normals at attribute 2
+from vertex buffer 0. Both stages can read up to 32 float constants at buffer 1.
+The diagnostic MSL uses four float4 rows
 to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
 No public RHI API or D3D12/Vulkan implementation changes are required.
 
@@ -113,8 +156,7 @@ The Debug/Release probe draws an RGB-interpolated triangle with scale/translatio
 nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
 It checks failed initialization/retry, wrong stages, duplicate creation,
 draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
-resize, minimize/restore, swapchain recreation, retained native-device lifetime, and no-op
-builds. Metal API Validation is enabled and diagnostics are treated as failures.
+resize, minimize/restore, swapchain recreation, and retained native-device lifetime. Metal API Validation is enabled and diagnostics are treated as failures.
 
 The textured overlay verifies a 2x2 linear RGBA8 upload followed by a bottom-right
 1x1 Update after Draw and before Present. Three unchanged texels and the new texel
@@ -123,10 +165,10 @@ are overwritten immediately after Initialize/Update, and updates also run after 
 device wrapper is shut down, validating synchronous input consumption and retained-device use.
 
 For independent screenshot sampling of background, alpha overlay, three RGB-weighted
-points and the interpolated center, opt in separately:
+points and the interpolated center, enable capture in the same probe:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDisplaysExpectedPixels
+LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
 ```
 
 This test requires screen-capture authorization and fails on capture errors. It writes
@@ -138,10 +180,8 @@ Debug/Release triangle and clear-frame pixel tests all passed (four tests), incl
 initial display, resize and minimize/restore with Metal API Validation enabled. These are
 actual captured window pixels, not an offscreen substitute. Local evidence copies are
 under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
-PNGs); `validation.log` records the run. The macOS editor is now integrated separately:
-MacOSEditorTests validates production LaunchApplication, Engine, editor window configuration,
-the scene camera/triangle and Slate color/image rendering in both configurations. See
-[macOS editor commands and validation scope](PlatformBootstrap.md#build-and-run-on-macos).
+PNGs); `validation.log` records the run. Current editor workspace coverage uses the
+[windowless editor regression](#windowless-editor-regression).
 
 Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
 before reading channel values. This matters for Display P3 screenshots: converting a
@@ -158,7 +198,7 @@ When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instan
 
 ## Triangle data and RHI contract
 
-SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with optional single-texture sampling and depth testing.
+SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, optional position/color/normal vertices and up to 32 float constants visible to both shader stages, with optional single-texture sampling and depth testing.
 
 ## Shader build
 
@@ -261,7 +301,7 @@ D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, on
 
 VulkanRhi creates an Xlib surface during device selection, then a swapchain using a supported presentation mode, command pool/buffer, acquire semaphore, submission fence, and one present-wait semaphore per swapchain image. It uses a Vulkan 1.1 render pass with a clear load operation, image views/framebuffers and vkCmdDraw when requested. Explicit transitions enter/leave COLOR_ATTACHMENT_OPTIMAL; the acquire wait and first transition both use COLOR_ATTACHMENT_OUTPUT. Framebuffers, views and the render pass are recreated together. Pipelines are prepared on demand against the current surface format and reused across compatible resize operations. Graphics and presentation use the same validated queue family. Per-image present semaphores are reused through reacquisition, not merely through the submission fence. Supported surface extent, format, image count, alpha mode and usage are queried. Resize, VK_ERROR_OUT_OF_DATE_KHR and VK_SUBOPTIMAL_KHR trigger recreation; zero extents defer it. Device-idle waits protect recreation/teardown. Surface/device loss is an explicit failure; recovery is future work.
 
-SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The current sky has fixed parameters and uses no texture. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
+SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The default sky uses the same directional light as the opaque mesh pass. The sun disc and glow follow the direction toward the light source, while color and intensity tint the sky contribution. As the sun approaches the horizon the sky shifts through a warm sunset. Lowering the sun further fades to a dark blue sky with world-space stars. With no light or zero intensity the dim sky gradient remains. This procedural backdrop uses no texture and leaves mesh ambient lighting unchanged. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
 
 Visible rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bootstrap single-allocator GPU fence can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
 
@@ -275,11 +315,19 @@ Metal sets displaySyncEnabled=NO, using the existing presentDrawable call withou
 
 GPU resource synchronization is retained. Vulkan waits for its single command buffer's prior submission fence before reuse, uses image-acquire/present semaphores, and waits for device idle during recreation, pipeline replacement or resource teardown. Metal waitUntilCompleted preserves the synchronous texture-update and resource-lifetime contract, and reports command-buffer errors. Drawable acquisition can also block when the available pool is exhausted. These are resource/queue back-pressure, not fixed-duration CPU sleeps or a VSync policy. Removing them safely requires a separate frames-in-flight/resource-lifetime design; simply deleting them could race texture writes or reuse in-flight resources.
 
-Validation used no performance measurements: Windows Debug regression and WSL Linux Debug visible-window checks passed for black clear, triangle, numeric FPS, resize, suspend/restore, camera movement and close. Linux also passed with Khronos validation plus synchronization validation enabled. On macOS arm64, Debug/Release MacOSEditorTests and MetalSwapchainClearsResizesAndRestores passed (four cases) with Metal API Validation. Existing supported-mode fallback paths are selected by queried capabilities; FIFO-only and MAILBOX-only surfaces were not forced for testing. Generated editing projects were refreshed by the normal editor scripts. WSL establishes the software Vulkan path, not every Linux driver/compositor, and display configuration can still constrain presentation.
+Validation used no performance measurements: Windows Debug regression and WSL Linux Debug visible-window checks passed for black clear, triangle, numeric FPS, resize, suspend/restore, camera movement and close. Linux also passed with Khronos validation plus synchronization validation enabled. On macOS arm64, the former Debug/Release editor window suite and MetalSwapchainClearsResizesAndRestores passed (four cases) with Metal API Validation. Existing supported-mode fallback paths are selected by queried capabilities; FIFO-only and MAILBOX-only surfaces were not forced for testing. Generated editing projects were refreshed by the normal editor scripts. WSL establishes the software Vulkan path, not every Linux driver/compositor, and display configuration can still constrain presentation.
 
 ## Validation and current limits
 
-Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest runs the real editor and reads displayed client-area pixels. Windows captures the composited desktop with the test window temporarily topmost; Linux reads the mapped X11 drawable. The probe checks the dock tabs, both splitter drags, Game View camera or no-camera output, and Scene View with a ground reference, right-button strafe, and mouse look. It validates three resizes, suspend/restore, suspended CPU wait and native close. Captures go to `Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. The optional second argument overrides the capture directory. The optional third argument passes a game manifest and verifies the project opened. A visible desktop or WSLg session is required. Earlier rendering probes are documented below as historical results.
+`Scripts/BuildEditor.ps1 -Platform Windows|Linux -SmokeTest` opts into native window
+integration checks. The smoke observes one Win32/X11 mouse click via the presented
+tab accent, then verifies resize, suspend/restore, suspended CPU wait and native
+close. With a game manifest it also verifies native text editing and the project
+window title. On Windows the same run checks native IME result delivery. Windows captures the composited desktop and Linux reads the mapped
+X11 drawable. On pixel timeout it saves a failure PNG under
+`Artifacts/Tests/EditorSmokeTest/<Platform>/<Configuration>/`. The tool's optional
+second argument overrides this directory and its optional third argument supplies
+the game manifest. A visible desktop or WSLg session is required.
 
 C# ShaderBuildTests verify no-op builds, HLSL include content changes even with preserved timestamps, deleted generated headers, invalid output names and compiler failure/recovery. C# RhiTests verify platform graphs and compile/run a native host lifecycle probe, including rejection of swapchains on headless/uninitialized devices. The host graphics test has Category=Graphics and requires a compatible device/software driver. Use dotnet test with --filter Category=Graphics to run it alone, or --filter Category!=Graphics when explicitly validating only non-graphics tests. A skipped category is not a graphics pass.
 

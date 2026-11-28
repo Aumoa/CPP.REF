@@ -58,6 +58,7 @@ public sealed class RhiTests(ITestOutputHelper output)
         fixture.Module("Entry", $"PrivateDependencies = [\"libe.Rhi\", \"{backend}\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
         File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"), """
+            #include "PlatformDefines.h"
             #include "RhiDevice.h"
             #include "RhiSwapchain.h"
             #include <iostream>
@@ -92,6 +93,28 @@ public sealed class RhiTests(ITestOutputHelper output)
                     libe::RhiDevice device;
                     Require(!device.IsInitialized());
                     RequireNoInfo(device);
+                    // Malformed native surfaces must fail without leaving a partly initialized device.
+                    const libe::WindowSystem systems[]
+                    {
+                        libe::WindowSystem::Win32, libe::WindowSystem::Xlib, libe::WindowSystem::Cocoa,
+                    };
+                    for (const auto system : systems)
+                    {
+                        bool rejected = false;
+                        try
+                        {
+                            device.Initialize(libe::WindowSurface
+                            {
+                                .System = system,
+                            });
+                        }
+                        catch (const std::invalid_argument&)
+                        {
+                            rejected = true;
+                        }
+                        Require(rejected && !device.IsInitialized());
+                    }
+
                     libe::RhiSwapchain swapchain;
                     swapchain.Shutdown();
                     bool rejectedSwapchain = false;
@@ -123,10 +146,10 @@ public sealed class RhiTests(ITestOutputHelper output)
                         }
 
                         Require(rejectedSwapchain); // A headless device has no presentation surface.
-            #if defined(_WIN32)
+            #if PLATFORM_WINDOWS
                         Require(info.Api == libe::GraphicsApi::Direct3D12);
-            #elif defined(__APPLE__)
-                        Require(info.Api == libe::GraphicsApi::Metal);
+            #elif PLATFORM_MACOS
+                        Require(info.Api == libe::GraphicsApi::Metal && !info.IsSoftwareAdapter);
             #else
                         Require(info.Api == libe::GraphicsApi::Vulkan);
             #endif

@@ -7,6 +7,8 @@ struct SkyConstants
     float4 Right;
     float4 Up;
     float4 Forward;
+    float4 TowardSun;
+    float4 SunRadiance;
 };
 
 LIBE_PUSH_CONSTANT(SkyConstants, Sky, 0);
@@ -30,5 +32,5 @@ VertexOutput VertexMain(uint vertexId : SV_VertexID)
 
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
-    return float4(GetSkyRadiance(input.Direction), 1.0);
+    return float4(GetSkyRadiance(input.Direction, Sky.TowardSun.xyz, Sky.SunRadiance.xyz), 1.0);
 }

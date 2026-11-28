@@ -12,7 +12,7 @@
 
 namespace libe
 {
-    class EditorRegion;
+    class PropertiesWindow;
     enum class Key;
 
     // Native editor schema. The owner binds callbacks and clears them when the target changes.
@@ -55,6 +55,8 @@ namespace libe
             Fields,
             Inline,
             Section,
+            ComponentSection,
+            Button,
         };
 
         struct RowLayout
@@ -80,16 +82,33 @@ namespace libe
 
         void AddHeading(String label);
         void AddSection(String title);
+        std::size_t AddComponentSection(String title);
+        void AddButton(String label);
         void AddRow(String label, std::vector<NumberField> fields);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
+        void AddReadOnlyText(String label, ValueBinding<String> text);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
+        bool Scroll(const SlateRect& bounds, float steps) noexcept;
         void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
         bool IsFieldDraggable(FieldIndex index) const;
         bool IsDragging() const noexcept;
         void DragTo(int32_t x);
         void FinishEdit(bool cancel);
-        void HandleKey(Key key);
+        void HandleKey(Key key, bool shift, bool shortcut);
+        bool BeginNameEdit();
+        void SetComposition(std::u16string_view text);
+        std::u16string_view GetTextEditBuffer() const noexcept;
+        void PlaceTextCaret(std::size_t offset) noexcept;
+
+        struct TextEditDecoration
+        {
+            std::u16string_view BeforeCaret;
+            std::u16string_view Composition;
+            bool IsSelected;
+        };
+        TextEditDecoration GetTextEditDecoration() const noexcept;
+        std::optional<FieldIndex> GetTextField() const noexcept;
         void HandleText(char32_t codePoint);
         std::size_t GetRowCount() const noexcept;
         std::size_t GetFieldCount(std::size_t row) const noexcept;
@@ -97,8 +116,9 @@ namespace libe
         FieldLayout GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept;
         std::optional<bool> GetCheckboxValue(FieldIndex index) const;
         std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
+        std::optional<std::size_t> GetActionAt(const SlateRect& bounds, float x, float y) const noexcept;
         std::optional<FieldIndex> GetEditedField() const noexcept;
-        bool Refresh(EditorRegion& region);
+        bool Refresh(PropertiesWindow& region);
 
     private:
         using Number = std::variant<float, double, int8_t, uint8_t, int16_t, uint16_t,
@@ -131,9 +151,13 @@ namespace libe
         {
             FieldIndex Index;
             std::u16string Buffer;
-            bool HasTyped = false;
+            std::size_t Caret = 0;
+            bool SelectAll = false;
         };
 
+        void MoveEdit(bool backwards);
+        bool IsStacked(float width) const noexcept;
+        float GetMaxScroll(const SlateRect& bounds) const noexcept;
         void AddFields(RowKind kind, String label, std::vector<Field> fields);
         const NumberField& GetNumberField(FieldIndex index) const;
         void ApplyNumber();
@@ -143,9 +167,11 @@ namespace libe
         std::size_t m_maxFieldCount = 0;
         float m_contentHeight = 0.0f;
         float m_stackedOffset = 0.0f;
+        float m_scrollOffset = 0.0f;
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         std::optional<TextEdit> m_textEdit;
+        std::u16string m_composition;
         bool m_dirty = true;
     };
 }

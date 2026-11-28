@@ -1,6 +1,6 @@
 #include "GroundGridRenderer.h"
 #include "PlatformDefines.h"
-#include "RhiSwapchain.h"
+#include "RhiFrame.h"
 #include "ViewRayConstants.h"
 #if PLATFORM_MACOS
 #include "GroundGridLibrary.h"
@@ -11,7 +11,7 @@
 
 namespace libe
 {
-    void GroundGridRenderer::Record(RhiDevice& device, RhiSwapchain& target, const RhiViewport& viewport,
+    void GroundGridRenderer::Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
         const Matrix4x4f& view, const Matrix4x4f& projection, const Vector3f& position)
     {
         check(projection[2][3] != 0.0f);

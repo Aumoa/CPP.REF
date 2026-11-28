@@ -1,9 +1,39 @@
 #include "Engine.h"
+#include "DirectionalLightComponent.h"
 #include "StaticMeshComponent.h"
 #include <array>
+#include <chrono>
+#include <stdexcept>
+#include <thread>
+#include <vector>
 
 namespace libe
 {
+    namespace
+    {
+        DirectionalLight FindDirectionalLight(const Scene& scene)
+        {
+            std::optional<DirectionalLight> light;
+            scene.ForEachActor([&](const Actor& actor)
+            {
+                if (light || !actor.IsActive())
+                {
+                    return;
+                }
+                if (const auto component = actor.GetComponent<DirectionalLightComponent>())
+                {
+                    // The light shines along local -Z. Shading uses the direction toward its source.
+                    light = DirectionalLight
+                    {
+                        .TowardLight = actor.GetTransform().Rotation.RotateVector(Vector3f(0.0f, 0.0f, 1.0f)),
+                        .Radiance = component->GetColor() * component->GetIntensity(),
+                    };
+                }
+            });
+            return light.value_or(DirectionalLight());
+        }
+    }
+
     Engine::~Engine() noexcept
     {
         Shutdown();
@@ -19,9 +49,7 @@ namespace libe
                 m_scene = MakeShared<Scene>();
             }
 
-            m_renderContext.Initialize(m_application.GetWindowSurface());
-            m_skyRenderer.Initialize(m_renderContext.GetDevice());
-            m_slateRenderer.Initialize(m_renderContext.GetDevice());
+            m_renderer.Initialize(m_application.GetWindowSurface());
             m_frameTimer.Reset();
             m_waitForEvents = false;
         }
@@ -32,38 +60,63 @@ namespace libe
         }
     }
 
+    void Engine::InitializeOffscreen()
+    {
+        try
+        {
+            if (!m_scene)
+            {
+                m_scene = MakeShared<Scene>();
+            }
+
+            m_renderer.InitializeOffscreen();
+        }
+        catch (...)
+        {
+            Shutdown();
+            throw;
+        }
+    }
+
+    std::vector<uint8_t> Engine::TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
+        std::span<const PlatformEvent> events)
+    {
+        if (!m_scene || !ApplyFrameInput(width, height, events, false))
+        {
+            throw std::logic_error("An offscreen frame requires a live scene.");
+        }
+
+        m_scene->Tick(deltaTime);
+        if (!m_scene)
+        {
+            throw std::logic_error("The scene was destroyed during the offscreen frame.");
+        }
+
+        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
+        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws);
+    }
+
     bool Engine::Tick()
     {
-        const bool waitForEvents = m_waitForEvents;
+        const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
-        if (!isOpen || !m_scene)
+        if (!isOpen)
+        {
+            if (m_overlay)
+            {
+                m_overlay->OnMainWindowClose();
+            }
+            return false;
+        }
+        if (!m_scene)
         {
             return false;
         }
 
         const auto surface = m_application.GetWindowSurface();
-        if (m_overlay)
-        {
-            m_overlay->Arrange(surface.Width, surface.Height);
-        }
-
-        m_inputState.BeginFrame();
-        m_inputState.Apply(events);
-        InputCapture capture = m_overlay ? m_overlay->HandleInput(events) : InputCapture();
-        if (m_overlay)
-        {
-            m_application.SetMouseCursor(m_overlay->GetMouseCursor());
-        }
-        if (m_inputHandler)
-        {
-            const auto applicationCapture = m_inputHandler(events, m_inputState);
-            capture.Keyboard |= applicationCapture.Keyboard;
-            capture.Mouse |= applicationCapture.Mouse;
-        }
-
-        m_routedInput = m_inputRouter.Route(m_inputState, capture);
-        if (!m_scene)
+        if (!ApplyFrameInput(surface.Width, surface.Height, events, true))
         {
             return false;
         }
@@ -80,13 +133,45 @@ namespace libe
             return false;
         }
 
-        m_waitForEvents = false;
-        if (surface.Width == 0 || surface.Height == 0)
+        const bool presentedAdditional = m_overlay && m_overlay->TickAdditionalWindows(deltaTime);
+        m_waitForEvents = surface.Width == 0 || surface.Height == 0;
+        if (m_waitForEvents)
         {
-            m_waitForEvents = true;
+            if (!presentedAdditional && m_overlay && m_overlay->HasAdditionalWindows())
+            {
+                // Linux windows can have independent X11 event sources.
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            }
             return true;
         }
 
+        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
+        m_renderer.Render(surface, *m_scene, views, draws);
+        return true;
+    }
+
+    void WindowRenderer::Initialize(const WindowSurface& surface)
+    {
+        m_renderContext.Initialize(surface);
+        InitializeRenderers();
+    }
+
+    void WindowRenderer::InitializeOffscreen()
+    {
+        m_renderContext.InitializeOffscreen();
+        InitializeRenderers();
+    }
+
+    void WindowRenderer::InitializeRenderers()
+    {
+        m_skyRenderer.Initialize(m_renderContext.GetDevice());
+        m_slateRenderer.Initialize(m_renderContext.GetDevice());
+    }
+
+    void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
+        std::span<const SlateColorRect> draws)
+    {
         const std::array<float, 4> color
         {
             0, 0, 0, 1,
@@ -94,46 +179,125 @@ namespace libe
 
         auto& target = m_renderContext.GetSwapchain();
         target.BeginFrame(surface.Width, surface.Height, color);
-        m_staticMeshRenderer.RemoveExpiredMeshes();
+        try
+        {
+            RecordFrame(target, surface.Width, surface.Height, scene, views, draws);
+            target.Present();
+        }
+        catch (...)
+        {
+            target.CancelFrame();
+            throw;
+        }
+    }
 
+    std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+    {
+        const std::array<float, 4> color
+        {
+            0, 0, 0, 1,
+        };
+
+        auto& target = m_renderContext.GetOffscreenTarget();
+        target.BeginFrame(width, height, color);
+        try
+        {
+            RecordFrame(target, width, height, scene, views, draws);
+            return target.ReadPixels();
+        }
+        catch (...)
+        {
+            target.CancelFrame();
+            throw;
+        }
+    }
+
+    bool Engine::ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed)
+    {
         if (m_overlay)
         {
-            if (const auto overlayView = m_overlay->UpdateView(m_inputState, deltaTime))
-            {
-                const auto& view = overlayView->View;
-                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix());
-                if (overlayView->ShowsGroundGrid)
-                {
-                    m_groundGridRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                        view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
-                }
-
-                m_scene->ForEachActor([&](const Actor& actor)
-                {
-                    if (!actor.IsActive())
-                    {
-                        return;
-                    }
-
-                    actor.ForEachComponent([&](const Component& component)
-                    {
-                        if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
-                        {
-                            if (const auto mesh = staticMesh->GetMesh())
-                            {
-                                m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                                    *mesh, view.GetLocalToClip(actor.GetTransform().GetMatrix()));
-                            }
-                        }
-                    });
-                });
-            }
-            m_slateRenderer.Record(&target, surface.Width, surface.Height, m_overlay->Paint());
+            m_overlay->Arrange(width, height);
         }
 
-        target.Present();
+        m_inputState.BeginFrame();
+        m_inputState.Apply(events);
+        InputCapture capture = m_overlay ? m_overlay->HandleInput(events) : InputCapture();
+        if (windowed && m_overlay)
+        {
+            m_application.SetMouseCursor(m_overlay->GetMouseCursor());
+        }
+        if (windowed)
+        {
+            m_application.SetMouseLook(width != 0 && height != 0 && m_overlay && m_overlay->WantsMouseLook());
+            m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
+        }
+        if (m_inputHandler)
+        {
+            const auto applicationCapture = m_inputHandler(events, m_inputState);
+            capture.Keyboard |= applicationCapture.Keyboard;
+            capture.Mouse |= applicationCapture.Mouse;
+        }
 
-        return true;
+        m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        return static_cast<bool>(m_scene);
+    }
+
+    void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+    {
+        m_staticMeshRenderer.RemoveExpiredMeshes();
+
+        if (!views.empty())
+        {
+            const auto light = FindDirectionalLight(scene);
+            auto& device = m_renderContext.GetDevice();
+            std::vector<StaticMeshView> meshViews;
+            meshViews.reserve(views.size());
+            for (const auto& overlayView : views)
+            {
+                const auto& view = overlayView.View;
+                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
+                    light.TowardLight, light.Radiance);
+                if (overlayView.ShowsGroundGrid)
+                {
+                    m_groundGridRenderer.Record(device, target, view.GetViewport(), view.GetViewMatrix(),
+                        view.GetProjectionMatrix(), view.GetPosition());
+                }
+                meshViews.push_back(StaticMeshView
+                {
+                    .Viewport = view.GetViewport(),
+                    .WorldToClip = view.GetViewProjectionMatrix(),
+                });
+            }
+
+            std::vector<StaticMeshInstance> instances;
+            scene.ForEachActor([&](const Actor& actor)
+            {
+                if (!actor.IsActive())
+                {
+                    return;
+                }
+
+                actor.ForEachComponent([&](const Component& component)
+                {
+                    if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
+                    {
+                        if (const auto mesh = staticMesh->GetMesh())
+                        {
+                            instances.push_back(StaticMeshInstance
+                            {
+                                .Mesh = mesh->AsRef(),
+                                .Transform = actor.GetTransform(),
+                            });
+                        }
+                    }
+                });
+            });
+            m_staticMeshRenderer.Record(device, target, meshViews, instances, light);
+        }
+
+        m_slateRenderer.Record(&target, width, height, draws);
     }
 
     SharedPtr<Scene> Engine::GetScene() noexcept
@@ -146,8 +310,14 @@ namespace libe
         return m_scene;
     }
 
+    const PlatformApplication& Engine::GetApplication() const noexcept
+    {
+        return m_application;
+    }
+
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
     {
+        m_application.SetMouseLook(false);
         m_application.SetMouseCursor(MouseCursor::Arrow);
         m_overlay = std::move(overlay);
     }
@@ -172,17 +342,23 @@ namespace libe
         m_overlay.reset();
         m_scene.Destroy();
         m_scene.Reset();
-        auto& target = m_renderContext.GetSwapchain();
-        target.CancelFrame();
-        m_staticMeshRenderer.Shutdown();
-        m_slateRenderer.Shutdown();
-        m_groundGridRenderer.Shutdown();
-        m_skyRenderer.Shutdown();
-        m_renderContext.Shutdown();
+        m_renderer.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();
         m_inputRouter = InputRouter();
         m_routedInput = RoutedInput();
         m_inputHandler = nullptr;
+    }
+
+    void WindowRenderer::Shutdown() noexcept
+    {
+        auto& target = m_renderContext.GetSwapchain();
+        target.CancelFrame();
+        m_renderContext.GetOffscreenTarget().CancelFrame();
+        m_staticMeshRenderer.Shutdown();
+        m_slateRenderer.Shutdown();
+        m_groundGridRenderer.Shutdown();
+        m_skyRenderer.Shutdown();
+        m_renderContext.Shutdown();
     }
 }

@@ -30,7 +30,7 @@ namespace libe
     SharedRef<Widget> Panel::AttachChild(const SharedRef<Widget>& child, float layoutWeight)
     {
         const auto lifetime = BorrowLifetime();
-        ValidateChild(child.Get());
+        ValidateChild(child.Get(), true);
 
         auto* result = child.Get();
         m_children.push_back(Child
@@ -42,7 +42,7 @@ namespace libe
         return child;
     }
 
-    void Panel::ValidateChild(const Widget* child) const
+    void Panel::ValidateChild(const Widget* child, bool adding) const
     {
         if (m_isClearing || m_isDestroying)
         {
@@ -54,7 +54,7 @@ namespace libe
             throw std::invalid_argument("Child must be live and detached.");
         }
 
-        if (m_children.size() == m_childLimit)
+        if (adding && m_children.size() == m_childLimit)
         {
             throw std::logic_error("Panel child limit reached.");
         }
@@ -91,6 +91,25 @@ namespace libe
         m_children.erase(found);
         OnChildrenChanged();
         return result;
+    }
+
+    SharedPtr<Widget> Panel::ReplaceChild(Widget& child, const SharedRef<Widget>& replacement)
+    {
+        const auto lifetime = BorrowLifetime();
+        ValidateChild(replacement.Get(), false);
+        const auto found = std::ranges::find(m_children, &child, &Child::Pointer);
+        if (found == m_children.end())
+        {
+            throw std::invalid_argument("The widget is not a child of this Panel.");
+        }
+
+        auto detached = std::move(found->Value);
+        child.m_parent = nullptr;
+        found->Value = replacement;
+        found->Pointer = replacement.Get();
+        found->Pointer->m_parent = this;
+        OnChildrenChanged();
+        return detached;
     }
 
     SharedPtr<Widget> Panel::DetachChild(const SharedRef<Widget>& child) noexcept

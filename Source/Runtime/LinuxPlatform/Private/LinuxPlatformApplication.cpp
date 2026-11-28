@@ -6,11 +6,16 @@
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
 #include <X11/Xutil.h>
+#include <algorithm>
 #include <string>
 #include <cerrno>
+#include <chrono>
+#include <cmath>
+#include <clocale>
 #include <poll.h>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <system_error>
 #include <unistd.h>
 
@@ -78,6 +83,7 @@ namespace libe
                 return Key::Enter;
             case XK_Escape:
                 return Key::Escape;
+            case XK_ISO_Left_Tab:
             case XK_Tab:
                 return Key::Tab;
             case XK_BackSpace:
@@ -169,9 +175,26 @@ namespace libe
     {
         Display* DisplayHandle = nullptr;
         Window WindowHandle = 0;
+        Window DragPreview = 0;
+        struct PlacementRequest
+        {
+            WindowPoint Target;
+            WindowPoint Requested;
+            std::chrono::steady_clock::time_point CheckAt;
+            unsigned Corrections = 0;
+        };
+        std::optional<WindowPoint> InitialPosition;
+        std::optional<PlacementRequest> Placement;
         MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
         Cursor HorizontalCursor = 0;
         Cursor VerticalCursor = 0;
+        Cursor HiddenCursor = 0;
+        Window MouseLookRoot = 0;
+        int RightButtonRootX = 0;
+        int RightButtonRootY = 0;
+        int MouseLookCenterX = 0;
+        int MouseLookCenterY = 0;
+        bool MouseLookMoved = false;
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
@@ -179,11 +202,59 @@ namespace libe
         KeyboardState Keyboard;
         XIM InputMethod = nullptr;
         XIC InputContext = nullptr;
+        std::optional<TextInputArea> InputArea;
+
+        void ApplyMouseCursor() noexcept
+        {
+            const auto cursor = MouseLookRoot != 0 ? HiddenCursor :
+                (DesiredMouseCursor == MouseCursor::ResizeHorizontal ? HorizontalCursor :
+                    DesiredMouseCursor == MouseCursor::ResizeVertical ? VerticalCursor : 0);
+            XDefineCursor(DisplayHandle, WindowHandle, cursor);
+            XFlush(DisplayHandle);
+        }
+
+        void StopMouseLook() noexcept
+        {
+            if (MouseLookRoot != 0)
+            {
+                XWarpPointer(DisplayHandle, 0, MouseLookRoot, 0, 0, 0, 0, RightButtonRootX, RightButtonRootY);
+                MouseLookRoot = 0;
+                MouseLookMoved = false;
+                if (WindowHandle != 0)
+                {
+                    XChangeActivePointerGrab(DisplayHandle, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                        0, CurrentTime);
+                    ApplyMouseCursor();
+                }
+            }
+        }
+
+        void RequestPosition(WindowPoint position)
+        {
+            const auto x = static_cast<int>(position.X);
+            const auto y = static_cast<int>(position.Y);
+            XMoveWindow(DisplayHandle, WindowHandle, x, y);
+
+            XEvent request{};
+            request.xclient.type = ClientMessage;
+            request.xclient.window = WindowHandle;
+            request.xclient.message_type = XInternAtom(DisplayHandle, "_NET_MOVERESIZE_WINDOW", False);
+            request.xclient.format = 32;
+            constexpr long kHasPosition = (1L << 8) | (1L << 9);
+            constexpr long kFromApplication = 1L << 12;
+            request.xclient.data.l[0] = StaticGravity | kHasPosition | kFromApplication;
+            request.xclient.data.l[1] = x;
+            request.xclient.data.l[2] = y;
+            XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
+                SubstructureNotifyMask | SubstructureRedirectMask, &request);
+            XFlush(DisplayHandle);
+        }
 
         ~State() noexcept
         {
             if (DisplayHandle != nullptr)
             {
+                StopMouseLook();
                 if (InputContext != nullptr)
                 {
                     XDestroyIC(InputContext);
@@ -229,8 +300,10 @@ namespace libe
         }
 
         const int screen = DefaultScreen(state->DisplayHandle);
+        const int x = desc.Position ? static_cast<int>(desc.Position->X) : 100;
+        const int y = desc.Position ? static_cast<int>(desc.Position->Y) : 100;
         state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, RootWindow(state->DisplayHandle, screen),
-            100, 100, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+            x, y, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
         if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
@@ -243,6 +316,7 @@ namespace libe
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
+        std::setlocale(LC_CTYPE, "");
         XSetLocaleModifiers("");
         state->InputMethod = XOpenIM(state->DisplayHandle, nullptr, nullptr, nullptr);
         if (state->InputMethod != nullptr)
@@ -254,8 +328,13 @@ namespace libe
 
         Bool detectableRepeat = False;
         XkbSetDetectableAutoRepeat(state->DisplayHandle, True, &detectableRepeat);
+        long inputMask = 0;
+        if (state->InputContext != nullptr)
+        {
+            XGetICValues(state->InputContext, XNFilterEvents, &inputMask, nullptr);
+        }
         XSelectInput(state->DisplayHandle, state->WindowHandle,
-            StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
+            inputMask | StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
             PointerMotionMask | ButtonPressMask | ButtonReleaseMask);
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
@@ -266,14 +345,130 @@ namespace libe
         const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
         XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
+        if (desc.Position)
+        {
+            XSizeHints hints{};
+            hints.flags = USPosition | PWinGravity;
+            hints.win_gravity = StaticGravity;
+            hints.x = x;
+            hints.y = y;
+            XSetWMNormalHints(state->DisplayHandle, state->WindowHandle, &hints);
+            state->InitialPosition = desc.Position;
+        }
         XMapWindow(state->DisplayHandle, state->WindowHandle);
         XFlush(state->DisplayHandle);
         m_state = std::move(state);
     }
 
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        XWindowAttributes attributes{};
+        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes) == 0)
+        {
+            return {};
+        }
+
+        return WindowGeometry
+        {
+            .Position = ToScreen(WindowPoint()),
+            .Width = static_cast<uint32_t>(attributes.width),
+            .Height = static_cast<uint32_t>(attributes.height),
+        };
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, m_state->WindowHandle, DefaultRootWindow(m_state->DisplayHandle),
+            static_cast<int>(client.X), static_cast<int>(client.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, DefaultRootWindow(m_state->DisplayHandle), m_state->WindowHandle,
+            static_cast<int>(screen.X), static_cast<int>(screen.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr int kWidth = 108;
+        constexpr int kHeight = 26;
+        constexpr int kOffset = 14;
+        constexpr char kTitle[] = "Move tab";
+        auto* display = m_state->DisplayHandle;
+        const auto screenIndex = DefaultScreen(display);
+        auto& preview = m_state->DragPreview;
+        if (preview == 0)
+        {
+            XSetWindowAttributes attributes
+            {
+            };
+            attributes.background_pixel = WhitePixel(display, screenIndex);
+            attributes.border_pixel = BlackPixel(display, screenIndex);
+            attributes.override_redirect = True;
+            preview = XCreateWindow(display, DefaultRootWindow(display), 0, 0, kWidth, kHeight, 1,
+                CopyFromParent, InputOutput, nullptr, CWBackPixel | CWBorderPixel | CWOverrideRedirect, &attributes);
+            if (preview == 0)
+            {
+                return;
+            }
+            const auto utf8 = XInternAtom(display, "UTF8_STRING", False);
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_NAME", False), utf8, 8, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(kTitle), sizeof(kTitle) - 1);
+            const auto pid = static_cast<unsigned long>(getpid());
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_PID", False), XA_CARDINAL, 32, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(&pid), 1);
+        }
+
+        const auto pointerX = static_cast<int>(screen.X);
+        const auto pointerY = static_cast<int>(screen.Y);
+        const auto x = pointerX + kOffset + kWidth > DisplayWidth(display, screenIndex)
+            ? pointerX - kOffset - kWidth : pointerX + kOffset;
+        const auto y = pointerY + kOffset + kHeight > DisplayHeight(display, screenIndex)
+            ? pointerY - kOffset - kHeight : pointerY + kOffset;
+        XMoveWindow(display, preview, x, y);
+        XMapRaised(display, preview);
+        XDrawString(display, preview, DefaultGC(display, screenIndex), 28, 17, kTitle, sizeof(kTitle) - 1);
+        XFlush(display);
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        if (m_state->DragPreview != 0)
+        {
+            XUnmapWindow(m_state->DisplayHandle, m_state->DragPreview);
+            XFlush(m_state->DisplayHandle);
+        }
+    }
+
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        if (!area && m_state->InputContext != nullptr)
+        {
+            // Leave the XIM active for ordinary text input but discard unfinished preedit.
+            if (auto* discarded = Xutf8ResetIC(m_state->InputContext))
+            {
+                XFree(discarded);
+            }
+        }
+        m_state->InputArea = area;
     }
 
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
@@ -284,13 +479,8 @@ namespace libe
         }
 
         auto* display = m_state->DisplayHandle;
-        const auto window = m_state->WindowHandle;
         m_state->DesiredMouseCursor = cursor;
-        if (cursor == MouseCursor::Arrow)
-        {
-            XUndefineCursor(display, window);
-        }
-        else
+        if (cursor != MouseCursor::Arrow)
         {
             const bool horizontal = cursor == MouseCursor::ResizeHorizontal;
             auto& shape = horizontal ? m_state->HorizontalCursor : m_state->VerticalCursor;
@@ -298,9 +488,51 @@ namespace libe
             {
                 shape = XCreateFontCursor(display, horizontal ? XC_sb_h_double_arrow : XC_sb_v_double_arrow);
             }
-            XDefineCursor(display, window, shape);
         }
-        XFlush(display);
+        m_state->ApplyMouseCursor();
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || m_state->WindowHandle == 0 || enabled == (m_state->MouseLookRoot != 0))
+        {
+            return;
+        }
+        auto& state = *m_state;
+        if (!enabled)
+        {
+            state.StopMouseLook();
+            return;
+        }
+
+        auto* display = state.DisplayHandle;
+        const auto window = state.WindowHandle;
+        Window root, child;
+        int rootX, rootY, x, y;
+        unsigned int buttons;
+        XWindowAttributes bounds;
+        if (!XGetWindowAttributes(display, window, &bounds) ||
+            !XQueryPointer(display, window, &root, &child, &rootX, &rootY, &x, &y, &buttons) ||
+            (buttons & Button3Mask) == 0)
+        {
+            return;
+        }
+
+        if (state.HiddenCursor == 0)
+        {
+            const char empty = 0;
+            const auto bitmap = XCreateBitmapFromData(display, window, &empty, 1, 1);
+            XColor color{};
+            state.HiddenCursor = XCreatePixmapCursor(display, bitmap, bitmap, &color, &color, 0, 0);
+            XFreePixmap(display, bitmap);
+        }
+        state.MouseLookRoot = root;
+        state.MouseLookCenterX = bounds.width / 2;
+        state.MouseLookCenterY = bounds.height / 2;
+        XWarpPointer(display, 0, window, 0, 0, 0, 0, state.MouseLookCenterX, state.MouseLookCenterY);
+        XChangeActivePointerGrab(display, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+            state.HiddenCursor, CurrentTime);
+        state.ApplyMouseCursor();
     }
 
     WindowSurface PlatformApplication::GetWindowSurface() const
@@ -334,6 +566,25 @@ namespace libe
             throw std::logic_error("No window exists.");
         }
 
+        auto& state = *m_state;
+        if (state.MouseLookMoved)
+        {
+            state.MouseLookMoved = false;
+            Window root, child;
+            int rootX, rootY, x, y;
+            unsigned int buttons;
+            if (XQueryPointer(state.DisplayHandle, state.WindowHandle, &root, &child, &rootX, &rootY, &x, &y, &buttons) &&
+                (x != state.MouseLookCenterX || y != state.MouseLookCenterY))
+            {
+                XWarpPointer(state.DisplayHandle, 0, state.WindowHandle, 0, 0, 0, 0,
+                    state.MouseLookCenterX, state.MouseLookCenterY);
+                XFlush(state.DisplayHandle);
+                state.Events.emplace_back(MouseDeltaEvent
+                {
+                    static_cast<float>(x - state.MouseLookCenterX), static_cast<float>(y - state.MouseLookCenterY),
+                });
+            }
+        }
         std::vector<PlatformEvent> result;
         result.swap(m_state->Events);
         return result;
@@ -350,9 +601,21 @@ namespace libe
         {
             XEvent event;
             XNextEvent(m_state->DisplayHandle, &event);
-            if (event.xany.window != m_state->WindowHandle)
+            if (XFilterEvent(&event, 0) || event.xany.window != m_state->WindowHandle)
             {
                 continue;
+            }
+
+            if (event.type == MapNotify && m_state->InitialPosition)
+            {
+                const auto position = std::exchange(m_state->InitialPosition, std::nullopt).value();
+                m_state->RequestPosition(position);
+                m_state->Placement = State::PlacementRequest
+                {
+                    .Target = position,
+                    .Requested = position,
+                    .CheckAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(100),
+                };
             }
 
             if (event.type == FocusIn || event.type == FocusOut)
@@ -364,6 +627,7 @@ namespace libe
                 });
                 if (!focused)
                 {
+                    m_state->StopMouseLook();
                     m_state->Keyboard.Clear();
                 }
 
@@ -393,18 +657,8 @@ namespace libe
                 }
 
                 const bool down = event.type == KeyPress;
-                const Key key = TranslateKey(XLookupKeysym(&event.xkey, 0));
-                if (key != Key::Count)
-                {
-                    const bool repeat = down && m_state->Keyboard.IsDown(key);
-                    m_state->Keyboard.SetDown(key, down);
-                    m_state->Events.emplace_back(KeyEvent
-                    {
-                        key, down, repeat,
-                    });
-                }
-
-                if (down && !XFilterEvent(&event, m_state->WindowHandle))
+                bool inputMethodHandledKey = false;
+                if (down)
                 {
                     if (m_state->InputContext != nullptr)
                     {
@@ -427,6 +681,7 @@ namespace libe
                         {
                             AppendUtf8(m_state->Events, buffer, length);
                         }
+                        inputMethodHandledKey = status == XLookupChars;
                     }
                     else
                     {
@@ -435,13 +690,35 @@ namespace libe
                         AppendUtf8(m_state->Events, buffer, length);
                     }
                 }
+
+                const Key key = TranslateKey(XLookupKeysym(&event.xkey, 0));
+                if (key != Key::Count && !inputMethodHandledKey)
+                {
+                    const bool repeat = down && m_state->Keyboard.IsDown(key);
+                    m_state->Keyboard.SetDown(key, down);
+                    m_state->Events.emplace_back(KeyEvent
+                    {
+                        .KeyCode = key,
+                        .IsDown = down,
+                        .IsRepeat = repeat,
+                        .HasShortcutModifier = (event.xkey.state & ControlMask) != 0 &&
+                            (event.xkey.state & Mod1Mask) == 0,
+                    });
+                }
             }
             else if (event.type == MotionNotify)
             {
-                m_state->Events.emplace_back(MouseMoveEvent
+                if (m_state->MouseLookRoot != 0)
                 {
-                    event.xmotion.x, event.xmotion.y,
-                });
+                    m_state->MouseLookMoved = true;
+                }
+                else
+                {
+                    m_state->Events.emplace_back(MouseMoveEvent
+                    {
+                        event.xmotion.x, event.xmotion.y,
+                    });
+                }
             }
             else if (event.type == ButtonPress || event.type == ButtonRelease)
             {
@@ -482,6 +759,11 @@ namespace libe
 
                     if (button != MouseButton::Count)
                     {
+                        if (button == MouseButton::Right && down)
+                        {
+                            m_state->RightButtonRootX = event.xbutton.x_root;
+                            m_state->RightButtonRootY = event.xbutton.y_root;
+                        }
                         m_state->Events.emplace_back(MouseButtonEvent
                         {
                             button, down, event.xbutton.x, event.xbutton.y,
@@ -510,7 +792,31 @@ namespace libe
                 }
 
                 m_state->WindowHandle = 0;
+                m_state->StopMouseLook();
                 m_state->IsClosing = true;
+            }
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (m_state->Placement && !m_state->IsClosing && now >= m_state->Placement->CheckAt)
+        {
+            auto& placement = *m_state->Placement;
+            const auto actual = ToScreen(WindowPoint());
+            const auto dx = placement.Target.X - actual.X;
+            const auto dy = placement.Target.Y - actual.Y;
+            const auto difference = std::max(std::abs(dx), std::abs(dy));
+            // Some XWayland managers apply their decoration offset even with StaticGravity.
+            if (difference > 1 && difference <= 64 && placement.Corrections < 2)
+            {
+                ++placement.Corrections;
+                placement.Requested.X += dx;
+                placement.Requested.Y += dy;
+                placement.CheckAt = now + std::chrono::milliseconds(100);
+                m_state->RequestPosition(placement.Requested);
+            }
+            else
+            {
+                m_state->Placement.reset();
             }
         }
 

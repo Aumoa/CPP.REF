@@ -2,23 +2,44 @@
 
 #include "Matrix.h"
 #include "Renderer.h"
+#include "RhiViewport.h"
 #include "StaticMeshAsset.h"
+#include "Transform.h"
 #include "WeakPtr.h"
+#include <span>
 #include <unordered_map>
 
 namespace libe
 {
     class RhiPipeline;
     class RhiDevice;
-    class RhiSwapchain;
-    struct RhiViewport;
+    class RhiFrame;
+
+    struct DirectionalLight
+    {
+        Vector3f TowardLight;
+        Vector3f Radiance;
+    };
+
+    struct StaticMeshView
+    {
+        RhiViewport Viewport;
+        Matrix4x4f WorldToClip;
+    };
+
+    struct StaticMeshInstance
+    {
+        SharedRef<const StaticMeshAsset> Mesh;
+        Transformf Transform;
+    };
 
     class StaticMeshRenderer final : public Renderer
     {
     public:
         void RemoveExpiredMeshes();
-        void Record(RhiDevice& device, RhiSwapchain& target, const RhiViewport& viewport,
-            const StaticMeshAsset& mesh, const Matrix4x4f& localToClip);
+        void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+            std::span<const StaticMeshInstance> instances,
+            const DirectionalLight& light);
         virtual void Shutdown() noexcept override;
 
     private:
@@ -26,8 +47,13 @@ namespace libe
         {
             WeakPtr<const StaticMeshAsset> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
+            std::shared_ptr<RhiPipeline> DepthPipeline;
+            Vector3f BoundsMin;
+            Vector3f BoundsMax;
             uint32_t VertexCount;
         };
+
+        const MeshEntry& GetMesh(RhiDevice& device, const StaticMeshAsset& mesh);
 
         std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
     };

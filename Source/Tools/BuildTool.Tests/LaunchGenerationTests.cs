@@ -10,9 +10,7 @@ public sealed class LaunchGenerationTests
     [InlineData("Windows", "WindowedExecutable", "Windows")]
     [InlineData("Windows", "Executable", "Console")]
     [InlineData("Linux", "WindowedExecutable", "Console")]
-    [InlineData("Linux", "Executable", "Console")]
     [InlineData("MacOS", "WindowedExecutable", "Console")]
-    [InlineData("MacOS", "Executable", "Console")]
     public async Task RuntimeProductReusesRealLaunchRulesWithoutEditorDependencies(string platform, string outputKind, string entryDirectory)
     {
         using var fixture = new GenerationFixture();

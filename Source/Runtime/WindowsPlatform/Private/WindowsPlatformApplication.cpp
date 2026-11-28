@@ -2,11 +2,13 @@
 
 #include <Windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #include <exception>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace libe
 {
@@ -129,12 +131,118 @@ namespace libe
     struct PlatformApplication::State
     {
         HWND WindowHandle = nullptr;
+        HWND DragPreview = nullptr;
+        WindowGeometry RestoredGeometry;
         HCURSOR ClientCursor = nullptr;
         MouseCursor CursorShape = MouseCursor::Arrow;
+        std::optional<POINT> MouseLookOrigin;
+        POINT RightButtonPosition{};
+        POINT MouseLookCenter{};
         bool IsClosing = false;
         std::vector<PlatformEvent> Events;
         std::exception_ptr EventError;
         char16_t HighSurrogate = 0;
+        std::optional<TextInputArea> InputArea;
+        bool IsComposing = false;
+
+        void PushTextUnit(char16_t value) noexcept
+        {
+            if (value >= 0xd800 && value <= 0xdbff)
+            {
+                HighSurrogate = value;
+            }
+            else if (value >= 0xdc00 && value <= 0xdfff)
+            {
+                if (HighSurrogate != 0)
+                {
+                    const char32_t codePoint = 0x10000 + ((HighSurrogate - 0xd800) << 10) + (value - 0xdc00);
+                    Push(TextInputEvent
+                    {
+                        codePoint,
+                    });
+                }
+
+                HighSurrogate = 0;
+            }
+            else
+            {
+                HighSurrogate = 0;
+                if (value >= 0x20 && value != 0x7f)
+                {
+                    Push(TextInputEvent
+                    {
+                        value,
+                    });
+                }
+            }
+        }
+
+        void PositionIme() const noexcept
+        {
+            if (!InputArea)
+            {
+                return;
+            }
+
+            if (const HIMC context = ImmGetContext(WindowHandle))
+            {
+                CANDIDATEFORM form
+                {
+                    .dwIndex = 0,
+                    .dwStyle = CFS_CANDIDATEPOS,
+                    .ptCurrentPos =
+                    {
+                        InputArea->X, InputArea->Y,
+                    },
+                };
+                ImmSetCandidateWindow(context, &form);
+                ImmReleaseContext(WindowHandle, context);
+            }
+        }
+
+        static std::u16string ReadImeString(HIMC context, DWORD index)
+        {
+            const auto bytes = ImmGetCompositionStringW(context, index, nullptr, 0);
+            if (bytes <= 0)
+            {
+                return {};
+            }
+
+            std::u16string result(static_cast<std::size_t>(bytes) / sizeof(char16_t), u'\0');
+            const auto read = ImmGetCompositionStringW(context, index, result.data(), bytes);
+            result.resize(read > 0 ? static_cast<std::size_t>(read) / sizeof(char16_t) : 0);
+            return result;
+        }
+
+        void UpdateIme(LPARAM flags) noexcept
+        {
+            if (const HIMC context = ImmGetContext(WindowHandle))
+            {
+                try
+                {
+                    if ((flags & GCS_RESULTSTR) != 0)
+                    {
+                        HighSurrogate = 0;
+                        for (const auto unit : ReadImeString(context, GCS_RESULTSTR))
+                        {
+                            PushTextUnit(unit);
+                        }
+                        HighSurrogate = 0;
+                    }
+
+                    auto preview = (flags & GCS_COMPSTR) != 0 ? ReadImeString(context, GCS_COMPSTR) : std::u16string();
+                    if ((flags & (GCS_COMPSTR | GCS_RESULTSTR)) != 0 || flags == 0)
+                    {
+                        Push(TextCompositionEvent{std::move(preview)});
+                    }
+                }
+                catch (...)
+                {
+                    EventError = std::current_exception();
+                }
+                ImmReleaseContext(WindowHandle, context);
+            }
+        }
         std::array<bool, static_cast<std::size_t>(MouseButton::Count)> MouseButtons =
         {
         };
@@ -144,7 +252,7 @@ namespace libe
         {
             try
             {
-                Events.emplace_back(event);
+                Events.emplace_back(std::move(event));
             }
             catch (...)
             {
@@ -152,8 +260,27 @@ namespace libe
             }
         }
 
+        void StopMouseLook() noexcept
+        {
+            if (MouseLookOrigin)
+            {
+                const auto origin = *MouseLookOrigin;
+                MouseLookOrigin.reset();
+                SetCursorPos(origin.x, origin.y);
+                if (WindowFromPoint(origin) == WindowHandle)
+                {
+                    ::SetCursor(ClientCursor ? ClientCursor : LoadCursorW(nullptr, IDC_ARROW));
+                }
+            }
+        }
+
         ~State() noexcept
         {
+            StopMouseLook();
+            if (DragPreview != nullptr)
+            {
+                ::DestroyWindow(DragPreview);
+            }
             if (WindowHandle != nullptr)
             {
                 ::DestroyWindow(WindowHandle);
@@ -171,6 +298,26 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_SETCURSOR && state->MouseLookOrigin)
+                {
+                    ::SetCursor(nullptr);
+                    return TRUE;
+                }
+                if (message == WM_WINDOWPOSCHANGED && !IsIconic(window))
+                {
+                    RECT outer{};
+                    RECT client{};
+                    if (GetWindowRect(window, &outer) && GetClientRect(window, &client) &&
+                        client.right > 0 && client.bottom > 0)
+                    {
+                        state->RestoredGeometry = WindowGeometry
+                        {
+                            .Position = WindowPoint{static_cast<double>(outer.left), static_cast<double>(outer.top)},
+                            .Width = static_cast<uint32_t>(client.right),
+                            .Height = static_cast<uint32_t>(client.bottom),
+                        };
+                    }
+                }
                 if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT && state->ClientCursor != nullptr)
                 {
                     ::SetCursor(state->ClientCursor);
@@ -185,6 +332,8 @@ namespace libe
                     });
                     if (message == WM_KILLFOCUS)
                     {
+                        state->StopMouseLook();
+                        state->IsComposing = false;
                         state->MouseButtons.fill(false);
                         if (GetCapture() == window)
                         {
@@ -192,57 +341,66 @@ namespace libe
                         }
                     }
                 }
+                else if (message == WM_IME_SETCONTEXT)
+                {
+                    // Slate draws the preedit. Leave native candidate and mode UI available.
+                    return DefWindowProcW(window, message, wParam, lParam & ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW));
+                }
+                else if (message == WM_IME_STARTCOMPOSITION)
+                {
+                    state->IsComposing = true;
+                    if (state->InputArea)
+                    {
+                        state->PositionIme();
+                        return 0;
+                    }
+                }
+                else if (message == WM_IME_COMPOSITION && state->InputArea)
+                {
+                    state->UpdateIme(lParam);
+                    return 0;
+                }
+                else if (message == WM_IME_ENDCOMPOSITION)
+                {
+                    state->IsComposing = false;
+                    if (state->InputArea)
+                    {
+                        state->Push(TextCompositionEvent{});
+                        return 0;
+                    }
+                }
                 else if (message == WM_KEYDOWN || message == WM_KEYUP ||
                     message == WM_SYSKEYDOWN || message == WM_SYSKEYUP)
                 {
                     const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
                     const Key key = TranslateKey(wParam, lParam);
-                    if (key != Key::Count)
+                    if (key != Key::Count && (!down || !state->IsComposing || !state->InputArea))
                     {
                         state->Push(KeyEvent
                         {
-                            key, down, down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                            .KeyCode = key,
+                            .IsDown = down,
+                            .IsRepeat = down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                            .HasShortcutModifier = (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                                (GetKeyState(VK_MENU) & 0x8000) == 0,
                         });
                     }
                 }
-                else if (message == WM_CHAR)
+                else if (message == WM_CHAR || message == WM_IME_CHAR)
                 {
-                    const auto value = static_cast<char16_t>(wParam);
-                    if (value >= 0xd800 && value <= 0xdbff)
-                    {
-                        state->HighSurrogate = value;
-                    }
-                    else if (value >= 0xdc00 && value <= 0xdfff)
-                    {
-                        if (state->HighSurrogate != 0)
-                        {
-                            const char32_t codePoint = 0x10000 + ((state->HighSurrogate - 0xd800) << 10) + (value - 0xdc00);
-                            state->Push(TextInputEvent
-                            {
-                                codePoint,
-                            });
-                        }
-
-                        state->HighSurrogate = 0;
-                    }
-                    else
-                    {
-                        state->HighSurrogate = 0;
-                        if (value >= 0x20 && value != 0x7f)
-                        {
-                            state->Push(TextInputEvent
-                            {
-                                value,
-                            });
-                        }
-                    }
+                    state->PushTextUnit(static_cast<char16_t>(wParam));
+                    // The Unicode window receives one UTF-16 unit per committed IME character.
+                    return 0;
                 }
                 else if (message == WM_MOUSEMOVE)
                 {
-                    state->Push(MouseMoveEvent
+                    if (!state->MouseLookOrigin)
                     {
-                        GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
-                    });
+                        state->Push(MouseMoveEvent
+                        {
+                            GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+                        });
+                    }
                 }
                 else if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ||
                     message == WM_RBUTTONDOWN || message == WM_RBUTTONUP ||
@@ -266,6 +424,11 @@ namespace libe
                     }
 
                     state->MouseButtons[static_cast<std::size_t>(button)] = down;
+                    if (button == MouseButton::Right && down)
+                    {
+                        state->RightButtonPosition = POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                        ClientToScreen(window, &state->RightButtonPosition);
+                    }
                     if (down)
                     {
                         SetCapture(window);
@@ -286,6 +449,7 @@ namespace libe
                 }
                 else if (message == WM_CAPTURECHANGED)
                 {
+                    state->StopMouseLook();
                     for (std::size_t index = 0; index < state->MouseButtons.size(); ++index)
                     {
                         if (state->MouseButtons[index])
@@ -293,7 +457,8 @@ namespace libe
                             state->MouseButtons[index] = false;
                             state->Push(MouseButtonEvent
                             {
-                                static_cast<MouseButton>(index), false,
+                                .Button = static_cast<MouseButton>(index),
+                                .IsCanceled = true,
                             });
                         }
                     }
@@ -389,8 +554,21 @@ namespace libe
         }
 
         auto state = std::make_unique<State>();
+        int x = CW_USEDEFAULT;
+        int y = CW_USEDEFAULT;
+        if (desc.Position)
+        {
+            const POINT point{static_cast<LONG>(desc.Position->X), static_cast<LONG>(desc.Position->Y)};
+            MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+            if (GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor))
+            {
+                const auto& work = monitor.rcWork;
+                x = std::clamp(point.x, work.left, std::max(work.left, work.right - (rectangle.right - rectangle.left)));
+                y = std::clamp(point.y, work.top, std::max(work.top, work.bottom - (rectangle.bottom - rectangle.top)));
+            }
+        }
         state->WindowHandle = CreateWindowExW(0, kWindowClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT, CW_USEDEFAULT, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
+            x, y, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
             nullptr, nullptr, instance, state.get());
         if (state->WindowHandle == nullptr)
         {
@@ -401,9 +579,84 @@ namespace libe
         m_state = std::move(state);
     }
 
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        return m_state->RestoredGeometry;
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        POINT point{static_cast<LONG>(client.X), static_cast<LONG>(client.Y)};
+        ::ClientToScreen(m_state->WindowHandle, &point);
+        return WindowPoint{static_cast<double>(point.x), static_cast<double>(point.y)};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        POINT point{static_cast<LONG>(screen.X), static_cast<LONG>(screen.Y)};
+        ::ScreenToClient(m_state->WindowHandle, &point);
+        return WindowPoint{static_cast<double>(point.x), static_cast<double>(point.y)};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr int kWidth = 108;
+        constexpr int kHeight = 26;
+        constexpr int kOffset = 14;
+        auto& preview = m_state->DragPreview;
+        if (preview == nullptr)
+        {
+            preview = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+                L"STATIC", L"Move tab", WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE,
+                0, 0, kWidth, kHeight, m_state->WindowHandle, nullptr, GetModuleHandleW(nullptr), nullptr);
+            if (preview == nullptr)
+            {
+                return;
+            }
+            SetLayeredWindowAttributes(preview, 0, 230, LWA_ALPHA);
+            SendMessageW(preview, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+        }
+
+        const POINT point{static_cast<LONG>(screen.X), static_cast<LONG>(screen.Y)};
+        MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+        const bool hasWorkArea = GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
+        const auto x = hasWorkArea && point.x + kOffset + kWidth > monitor.rcWork.right
+            ? point.x - kOffset - kWidth : point.x + kOffset;
+        const auto y = hasWorkArea && point.y + kOffset + kHeight > monitor.rcWork.bottom
+            ? point.y - kOffset - kHeight : point.y + kOffset;
+        SetWindowPos(preview, HWND_TOPMOST, x, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        if (m_state->DragPreview != nullptr)
+        {
+            ShowWindow(m_state->DragPreview, SW_HIDE);
+        }
+    }
+
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        m_state->InputArea = area;
+        if (!area && m_state->IsComposing)
+        {
+            if (const HIMC context = ImmGetContext(m_state->WindowHandle))
+            {
+                ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                ImmReleaseContext(m_state->WindowHandle, context);
+            }
+        }
+        m_state->PositionIme();
     }
 
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
@@ -428,7 +681,36 @@ namespace libe
             (GetCursorPos(&point) && WindowFromPoint(point) == window && ScreenToClient(window, &point) &&
                 GetClientRect(window, &client) && PtInRect(&client, point)))
         {
-            ::SetCursor(m_state->ClientCursor);
+            ::SetCursor(m_state->MouseLookOrigin ? nullptr : m_state->ClientCursor);
+        }
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || enabled == m_state->MouseLookOrigin.has_value())
+        {
+            return;
+        }
+        if (!enabled)
+        {
+            m_state->StopMouseLook();
+            return;
+        }
+
+        const auto window = m_state->WindowHandle;
+        RECT bounds{};
+        if (GetFocus() != window || GetCapture() != window ||
+            !m_state->MouseButtons[static_cast<std::size_t>(MouseButton::Right)] || !GetClientRect(window, &bounds))
+        {
+            return;
+        }
+
+        POINT center{bounds.right / 2, bounds.bottom / 2};
+        if (ClientToScreen(window, &center) && SetCursorPos(center.x, center.y))
+        {
+            m_state->MouseLookCenter = center;
+            m_state->MouseLookOrigin = m_state->RightButtonPosition;
+            ::SetCursor(nullptr);
         }
     }
 
@@ -460,6 +742,20 @@ namespace libe
         if (!m_state)
         {
             throw std::logic_error("No window exists.");
+        }
+
+        if (m_state->MouseLookOrigin)
+        {
+            POINT point{};
+            const auto center = m_state->MouseLookCenter;
+            if (GetCursorPos(&point) && (point.x != center.x || point.y != center.y))
+            {
+                SetCursorPos(center.x, center.y);
+                m_state->Push(MouseDeltaEvent
+                {
+                    static_cast<float>(point.x - center.x), static_cast<float>(point.y - center.y),
+                });
+            }
         }
 
         if (m_state->EventError)

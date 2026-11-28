@@ -6,8 +6,9 @@
 
 namespace libe
 {
-    ListView::ListView(std::shared_ptr<FontFace> font)
+    ListView::ListView(std::shared_ptr<FontFace> font, std::span<const std::shared_ptr<FontFace>> fallbackFonts)
         : m_font(std::move(font))
+        , m_fallbackFonts(fallbackFonts.begin(), fallbackFonts.end())
     {
     }
 
@@ -105,7 +106,7 @@ namespace libe
             {
                 0.78f, 0.82f, 0.88f, 1.0f,
             };
-            label = MakeShared<TextBlock>(text, m_font, 15.0f, kTextColor);
+            label = MakeShared<TextBlock>(text, m_font, 15.0f, kTextColor, m_fallbackFonts);
         }
         else
         {

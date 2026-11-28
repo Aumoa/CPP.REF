@@ -2,6 +2,7 @@
 
 #include "KeyboardState.h"
 #include <cstdint>
+#include <string>
 #include <variant>
 
 namespace libe
@@ -21,6 +22,7 @@ namespace libe
         Key KeyCode = Key::Count;
         bool IsDown = false;
         bool IsRepeat = false;
+        bool HasShortcutModifier = false;
     };
 
     // Unicode scalar value, not an IME composition update.
@@ -29,10 +31,23 @@ namespace libe
         char32_t CodePoint = 0;
     };
 
+    // Temporary composition preview. An empty string clears it; commits arrive as TextInputEvent.
+    struct TextCompositionEvent
+    {
+        std::u16string Text;
+    };
+
     struct MouseMoveEvent
     {
         int32_t X = 0;
         int32_t Y = 0;
+    };
+
+    // Relative movement in client backing pixels while the platform has locked the pointer.
+    struct MouseDeltaEvent
+    {
+        float X = 0.0f;
+        float Y = 0.0f;
     };
 
     struct MouseButtonEvent
@@ -41,6 +56,7 @@ namespace libe
         bool IsDown = false;
         int32_t X = 0;
         int32_t Y = 0;
+        bool IsCanceled = false;
     };
 
     struct MouseWheelEvent
@@ -64,6 +80,6 @@ namespace libe
     {
     };
 
-    using PlatformEvent = std::variant<KeyEvent, TextInputEvent, MouseMoveEvent, MouseButtonEvent,
-        MouseWheelEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent>;
+    using PlatformEvent = std::variant<KeyEvent, TextInputEvent, TextCompositionEvent, MouseMoveEvent, MouseButtonEvent,
+        MouseWheelEvent, MouseDeltaEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent>;
 }

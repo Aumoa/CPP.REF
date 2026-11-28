@@ -26,4 +26,6 @@ Scene serialization and filesystem watching are outside this scope. BuildTool st
 
 Use the folder tree to navigate across folders and the contents pane to browse the selected folder. Each pane scrolls independently. The path above the panes shows the current folder. Use **Up** to return to the parent folder, including when a narrow dock shows only the contents pane.
 
+The Project tab can move between dock groups or into a floating window. Its placement is saved with the project layout. A layout saved before the Project tab was introduced opens it below the Outliner on first restore.
+
 **Filter names** matches entries in the current folder. Press Escape to clear the filter and Enter to leave the field. Select an asset in the contents pane or drag a static mesh into Scene View to place it.

@@ -41,6 +41,9 @@ namespace libe
 
     private:
         friend class RhiSwapchain;
+        friend class D3d12FrameTarget;
+        friend struct VulkanFrameTarget;
+        friend class RhiOffscreenTarget;
         friend class RhiPipeline;
         friend class RhiTexture;
         struct State;

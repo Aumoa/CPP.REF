@@ -16,6 +16,25 @@ namespace libe
         }
     }
 
+    void RenderContext::InitializeOffscreen()
+    {
+        m_device.Initialize();
+        try
+        {
+            m_offscreenTarget.Initialize(m_device);
+        }
+        catch (...)
+        {
+            Shutdown();
+            throw;
+        }
+    }
+
+    RhiOffscreenTarget& RenderContext::GetOffscreenTarget() noexcept
+    {
+        return m_offscreenTarget;
+    }
+
     RhiDevice& RenderContext::GetDevice() noexcept
     {
         return m_device;
@@ -29,6 +48,7 @@ namespace libe
     void RenderContext::Shutdown() noexcept
     {
         m_swapchain.Shutdown();
+        m_offscreenTarget.Shutdown();
         m_device.Shutdown();
     }
 }

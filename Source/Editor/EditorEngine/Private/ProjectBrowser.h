@@ -30,13 +30,15 @@ namespace libe
         };
 
         explicit ProjectBrowser(const std::filesystem::path& projectRoot);
-        void Prepare(const std::shared_ptr<FontFace>& font);
+        void Prepare(const std::shared_ptr<FontFace>& font,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void Refresh();
         void Arrange(const SlateRect& bounds) noexcept;
         ClickResult Click(float x, float y);
         bool Scroll(float x, float y, float vertical) noexcept;
         bool HandleKey(Key key);
         bool HandleText(char32_t scalar);
+        bool SetComposition(std::u16string_view composition);
         bool Blur() noexcept;
 
         const std::filesystem::path& GetRoot() const noexcept;
@@ -84,6 +86,7 @@ namespace libe
         std::vector<std::size_t> m_visibleEntries;
         Layout m_layout;
         std::shared_ptr<FontFace> m_font;
+        std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
         SharedPtr<ListView> m_tree;
         SharedPtr<ListView> m_contents;
         SharedPtr<TextBox> m_filter;

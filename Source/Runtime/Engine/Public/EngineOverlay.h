@@ -4,7 +4,7 @@
 #include "PlatformApplication.h"
 #include "RenderView.h"
 #include "SlateDrawData.h"
-#include <optional>
+#include <span>
 
 namespace libe
 {
@@ -19,15 +19,34 @@ namespace libe
     {
     public:
         virtual ~EngineOverlay() = default;
+        virtual void OnMainWindowClose() noexcept
+        {
+        }
         virtual void Arrange(uint32_t width, uint32_t height) noexcept = 0;
         virtual InputCapture HandleInput(std::span<const PlatformEvent> events) = 0;
-        virtual std::optional<OverlayView> UpdateView(const InputState&, float)
+        virtual std::span<const OverlayView> UpdateViews(const InputState&, float)
         {
-            return std::nullopt;
+            return {};
+        }
+        virtual bool HasAdditionalWindows() const noexcept
+        {
+            return false;
+        }
+        virtual bool TickAdditionalWindows(float)
+        {
+            return false;
         }
         virtual MouseCursor GetMouseCursor() const noexcept
         {
             return MouseCursor::Arrow;
+        }
+        virtual bool WantsMouseLook() const noexcept
+        {
+            return false;
+        }
+        virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
+        {
+            return std::nullopt;
         }
         virtual std::span<const SlateColorRect> Paint() = 0;
     };

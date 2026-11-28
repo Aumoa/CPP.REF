@@ -30,19 +30,21 @@ namespace libe
     {
     }
 
-    void ProjectBrowser::Prepare(const std::shared_ptr<FontFace>& font)
+    void ProjectBrowser::Prepare(const std::shared_ptr<FontFace>& font,
+        std::span<const std::shared_ptr<FontFace>> fallbackFonts)
     {
         m_font = font;
-        m_tree = MakeShared<ListView>(font);
-        m_contents = MakeShared<ListView>(font);
-        m_filter = MakeShared<TextBox>(font, String(u"Filter names"), 256);
+        m_fallbackFonts.assign(fallbackFonts.begin(), fallbackFonts.end());
+        m_tree = MakeShared<ListView>(font, fallbackFonts);
+        m_contents = MakeShared<ListView>(font, fallbackFonts);
+        m_filter = MakeShared<TextBox>(font, String(u"Filter names"), 256, fallbackFonts);
         constexpr std::array<float, 4> kLabelColor
         {
             0.78f, 0.82f, 0.88f, 1.0f,
         };
         m_upLabel = MakeShared<TextBlock>(String(u"Up"), font, 15.0f, kLabelColor);
         m_refreshLabel = MakeShared<TextBlock>(String(u"Refresh"), font, 15.0f, kLabelColor);
-        m_pathLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor);
+        m_pathLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor, fallbackFonts);
         m_statusLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor);
         Refresh();
     }
@@ -359,12 +361,21 @@ namespace libe
 
     bool ProjectBrowser::Blur() noexcept
     {
+        if (m_filterFocused)
+        {
+            m_filter->ClearComposition();
+        }
         return std::exchange(m_filterFocused, false);
+    }
+
+    bool ProjectBrowser::SetComposition(std::u16string_view composition)
+    {
+        return m_filter->SetComposition(composition);
     }
 
     String ProjectBrowser::Display(String text) const
     {
-        return TextBlock::ReplaceUnsupportedGlyphs(text, *m_font);
+        return TextBlock::ReplaceUnsupportedGlyphs(text, *m_font, m_fallbackFonts);
     }
 
     const std::filesystem::path& ProjectBrowser::GetRoot() const noexcept

@@ -4,14 +4,16 @@
 
 namespace libe
 {
-    TextBox::TextBox(std::shared_ptr<FontFace> font, String placeholder, std::size_t maxUnits)
+    TextBox::TextBox(std::shared_ptr<FontFace> font, String placeholder, std::size_t maxUnits,
+        std::span<const std::shared_ptr<FontFace>> fallbackFonts)
         : m_font(std::move(font))
+        , m_fallbackFonts(fallbackFonts.begin(), fallbackFonts.end())
         , m_placeholder(std::move(placeholder))
         , m_maxUnits(maxUnits)
         , m_label(MakeShared<TextBlock>(m_placeholder, m_font, 15.0f, std::array
         {
             0.71f, 0.77f, 0.85f, 1.0f,
-        }))
+        }, m_fallbackFonts))
     {
     }
 
@@ -62,9 +64,25 @@ namespace libe
         return m_text;
     }
 
+    bool TextBox::SetComposition(std::u16string_view composition)
+    {
+        if (m_composition == composition)
+        {
+            return false;
+        }
+        m_composition = composition;
+        return true;
+    }
+
+    void TextBox::ClearComposition() noexcept
+    {
+        m_composition.clear();
+    }
+
     const TextBlock& TextBox::GetLabel()
     {
-        m_label->SetText(m_text.empty() ? m_placeholder : TextBlock::ReplaceUnsupportedGlyphs(String(m_text), *m_font));
+        m_label->SetText(m_text.empty() && m_composition.empty() ? m_placeholder :
+            TextBlock::ReplaceUnsupportedGlyphs(String(m_text + m_composition), *m_font, m_fallbackFonts));
         return *m_label;
     }
 }

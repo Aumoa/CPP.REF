@@ -1,0 +1,69 @@
+#pragma once
+
+#include "Camera.h"
+#include "EditorWindow.h"
+#include "EngineOverlay.h"
+#include "TranslationGizmo.h"
+#include "ViewportWindows.generated.h"
+
+namespace libe
+{
+    class Scene;
+    class CameraComponent;
+
+    LIBECLASS()
+    class SceneViewWindow final : public EditorWindow
+    {
+        GENERATED_BODY()
+
+    public:
+        bool BeginLook(const MouseButtonEvent& button) noexcept;
+        bool IsLooking() const noexcept;
+        void EndLook() noexcept;
+        void RotateCamera(const MouseMoveEvent& pointer);
+        void RotateCamera(float dx, float dy);
+        const Transformf& GetCameraPose() const noexcept;
+
+        bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept;
+        std::optional<SharedPtr<Actor>> Pick(Scene& scene, const SharedPtr<Actor>& selected, int32_t x, int32_t y);
+        std::optional<Vector3f> FindPlacement(Scene& scene, int32_t x, int32_t y) const;
+        void ResetGizmo() noexcept;
+        virtual void OnDeactivate() override;
+
+        std::optional<OverlayView> UpdateView(const InputState& input, float deltaTime,
+            const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool& paintDirty);
+        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+
+    private:
+        void MoveCamera(const KeyboardState& keyboard, float deltaTime);
+        Camera m_camera;
+        Transformf m_pose
+        {
+            .Position = Vector3f(0.0f, 3.0f, 6.0f),
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.20f),
+        };
+        TranslationGizmo m_gizmo;
+        MouseMoveEvent m_lookPoint;
+        float m_yaw = 0.0f;
+        float m_pitch = -0.20f;
+        bool m_isLooking = false;
+    };
+
+    LIBECLASS()
+    class GameViewWindow final : public EditorWindow
+    {
+        GENERATED_BODY()
+
+    public:
+        void Prepare(const std::shared_ptr<FontFace>& font);
+        void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
+        std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
+        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+
+    private:
+        SharedPtr<const CameraComponent> FindCamera(const SharedPtr<Scene>& scene);
+        WeakPtr<const CameraComponent> m_camera;
+        SharedPtr<TextBlock> m_noCameraLabel;
+        bool m_hasCamera = false;
+    };
+}

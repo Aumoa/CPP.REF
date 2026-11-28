@@ -19,7 +19,8 @@ namespace libe
             float TextInset = 6;
         };
 
-        explicit ListView(std::shared_ptr<FontFace> font);
+        explicit ListView(std::shared_ptr<FontFace> font,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
         void SetRows(std::vector<Row> rows);
         void SetSelectedRow(std::optional<std::size_t> row) noexcept;
         void ScrollToStart() noexcept;
@@ -42,6 +43,7 @@ namespace libe
         std::size_t GetLastScrollPosition() const noexcept;
         static constexpr float kRowHeight = 22;
         std::shared_ptr<FontFace> m_font;
+        std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
         std::vector<Row> m_rows;
         std::vector<SharedPtr<TextBlock>> m_labels;
         std::optional<std::size_t> m_selected;

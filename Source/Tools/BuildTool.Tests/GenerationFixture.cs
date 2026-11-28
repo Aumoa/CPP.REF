@@ -60,7 +60,7 @@ internal sealed class GenerationFixture : IDisposable
         ["Targets/Test.Target.json"] = Target("Test", "test.Entry"),
     };
 
-    public GenerationFixture()
+    public GenerationFixture(bool shortPath = false)
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Source", "Tools", "BuildTool", "BuildTool.csproj")))
@@ -71,7 +71,8 @@ internal sealed class GenerationFixture : IDisposable
         repositoryRoot = directory?.FullName
             ?? throw new InvalidOperationException("Cannot locate the repository from the test output directory.");
         testRoot = Path.Combine(repositoryRoot, "Artifacts", "Tests", "BuildTool");
-        Root = Path.Combine(testRoot, "project with spaces 한글 " + Guid.NewGuid().ToString("N"));
+        var prefix = shortPath ? "" : "project with spaces 한글 ";
+        Root = Path.Combine(testRoot, prefix + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Root);
     }
 
@@ -139,14 +140,23 @@ internal sealed class GenerationFixture : IDisposable
             File.Copy(file, path);
         }
 
-        var source = Path.Combine(repositoryRoot, "Source", "Runtime");
-        var destination = Path.Combine(Root, "Source", "Runtime");
+        CopyEngineSource("Runtime");
+    }
+
+    public string CopyEngineEditor(string module) => CopyEngineSource(Path.Combine("Editor", module));
+
+    private string CopyEngineSource(string relativePath)
+    {
+        var source = Path.Combine(repositoryRoot, "Source", relativePath);
+        var destination = Path.Combine(Root, "Source", relativePath);
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
             var path = Path.Combine(destination, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.Copy(file, path);
         }
+
+        return destination;
     }
 
     public string ProjectPath(string module, string target = "Test") =>

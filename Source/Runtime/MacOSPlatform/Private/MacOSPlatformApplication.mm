@@ -1,7 +1,9 @@
 #include "PlatformApplication.h"
 
 #import <Cocoa/Cocoa.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <stdexcept>
 #include <utility>
@@ -15,10 +17,21 @@ namespace
         id Delegate = nil;
         bool Closing = false;
         bool WaitingForEvent = false;
+        bool MouseLook = false;
         libe::MouseCursor Cursor = libe::MouseCursor::Arrow;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
+        std::optional<libe::TextInputArea> InputArea;
         std::exception_ptr Error;
+
+        void StopMouseLook() noexcept
+        {
+            if (std::exchange(MouseLook, false))
+            {
+                CGAssociateMouseAndMouseCursorPosition(true);
+                [NSCursor unhide];
+            }
+        }
 
         template<typename T>
         void Push(T&& event) noexcept
@@ -217,6 +230,7 @@ namespace
 - (void)windowDidResignKey:(NSNotification*)notification
 {
     (void)notification;
+    State->StopMouseLook();
     State->Keyboard.Clear();
     State->Push(libe::FocusEvent{false});
 }
@@ -227,6 +241,8 @@ namespace
 @public
     WindowState* State;
     NSMutableAttributedString* MarkedText;
+    NSRange MarkedSelection;
+    BOOL ReceivedCommand;
 }
 @end
 
@@ -252,12 +268,20 @@ namespace
 - (void)keyDown:(NSEvent*)event
 {
     const libe::Key key = TranslateKey(event);
-    if (key != libe::Key::Count)
+    const BOOL wasComposing = [self hasMarkedText];
+    ReceivedCommand = NO;
+    [self interpretKeyEvents:@[event]];
+    if (key != libe::Key::Count && (ReceivedCommand || (!wasComposing && ![self hasMarkedText])))
     {
         State->Keyboard.SetDown(key, true);
-        State->Push(libe::KeyEvent{key, true, static_cast<bool>([event isARepeat])});
+        State->Push(libe::KeyEvent
+        {
+            .KeyCode = key,
+            .IsDown = true,
+            .IsRepeat = static_cast<bool>([event isARepeat]),
+            .HasShortcutModifier = ([event modifierFlags] & NSEventModifierFlagCommand) != 0,
+        });
     }
-    [self interpretKeyEvents:@[event]];
 }
 - (void)keyUp:(NSEvent*)event
 {
@@ -288,11 +312,11 @@ namespace
     (void)range;
     NSString* string = [text isKindOfClass:[NSAttributedString class]] ? [text string] : text;
     AppendText(State, string);
-    [MarkedText setAttributedString:[[[NSAttributedString alloc] initWithString:@""] autorelease]];
+    [self unmarkText];
 }
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement
 {
-    (void)selection;
+    MarkedSelection = selection;
     (void)replacement;
     NSAttributedString* value = [text isKindOfClass:[NSAttributedString class]] ? text :
         [[[NSAttributedString alloc] initWithString:text] autorelease];
@@ -301,10 +325,29 @@ namespace
         MarkedText = [[NSMutableAttributedString alloc] init];
     }
     [MarkedText setAttributedString:value];
+    try
+    {
+        NSString* string = [value string];
+        std::u16string preview;
+        preview.reserve([string length]);
+        for (NSUInteger index = 0; index < [string length]; ++index)
+        {
+            preview.push_back([string characterAtIndex:index]);
+        }
+        State->Push(libe::TextCompositionEvent{std::move(preview)});
+    }
+    catch (...)
+    {
+        State->Error = std::current_exception();
+    }
 }
 - (void)unmarkText
 {
-    [MarkedText deleteCharactersInRange:NSMakeRange(0, [MarkedText length])];
+    if ([self hasMarkedText])
+    {
+        [MarkedText deleteCharactersInRange:NSMakeRange(0, [MarkedText length])];
+        State->Push(libe::TextCompositionEvent{});
+    }
 }
 - (BOOL)hasMarkedText
 {
@@ -316,7 +359,7 @@ namespace
 }
 - (NSRange)selectedRange
 {
-    return NSMakeRange(NSNotFound, 0);
+    return [self hasMarkedText] ? MarkedSelection : NSMakeRange(NSNotFound, 0);
 }
 - (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
 {
@@ -343,14 +386,26 @@ namespace
     {
         *actual = NSMakeRange(NSNotFound, 0);
     }
-    return [[self window] convertRectToScreen:[self convertRect:[self bounds] toView:nil]];
+    const auto area = State->InputArea.value_or(libe::TextInputArea{0, 0});
+    const auto rect = [self convertRectFromBacking:NSMakeRect(area.X, area.Y, 1, 1)];
+    return [[self window] convertRectToScreen:[self convertRect:rect toView:nil]];
 }
 - (void)doCommandBySelector:(SEL)selector
 {
     (void)selector;
+    ReceivedCommand = YES;
 }
 - (void)mouseMoved:(NSEvent*)event
 {
+    if (State->MouseLook)
+    {
+        const auto delta = [self convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
+        State->Push(libe::MouseDeltaEvent
+        {
+            static_cast<float>(delta.width), static_cast<float>(delta.height),
+        });
+        return;
+    }
     NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
     point = [self convertPointToBacking:point];
     State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x), static_cast<int32_t>(point.y)});
@@ -433,8 +488,14 @@ namespace libe
 {
     struct PlatformApplication::State : WindowState
     {
+        NSPanel* DragPreview = nil;
+
         ~State() noexcept
         {
+            StopMouseLook();
+            [DragPreview orderOut:nil];
+            [DragPreview close];
+            [DragPreview release];
             [Window setDelegate:nil];
             [Window orderOut:nil];
             [Window close];
@@ -500,7 +561,14 @@ namespace libe
             [state->Window setContentView:view];
             [state->Window setTitle:title];
             [state->Window setAcceptsMouseMovedEvents:YES];
-            [state->Window center];
+            if (desc.Position)
+            {
+                [state->Window setFrameTopLeftPoint:NSMakePoint(desc.Position->X, desc.Position->Y)];
+            }
+            else
+            {
+                [state->Window center];
+            }
             [state->Window makeKeyAndOrderFront:nil];
             [state->Window makeFirstResponder:view];
             [NSApp activateIgnoringOtherApps:YES];
@@ -509,9 +577,106 @@ namespace libe
         }
     }
 
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        const auto frame = [m_state->Window frame];
+        const auto content = [m_state->View bounds];
+        return WindowGeometry
+        {
+            .Position = WindowPoint{NSMinX(frame), NSMaxY(frame)},
+            .Width = static_cast<uint32_t>(std::round(content.size.width)),
+            .Height = static_cast<uint32_t>(std::round(content.size.height)),
+        };
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        const auto point = [m_state->View convertPointFromBacking:NSMakePoint(client.X, client.Y)];
+        const auto windowPoint = [m_state->View convertPoint:point toView:nil];
+        const auto screen = [m_state->Window convertPointToScreen:windowPoint];
+        return WindowPoint{screen.x, screen.y};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        const auto windowPoint = [m_state->Window convertPointFromScreen:NSMakePoint(screen.X, screen.Y)];
+        const auto point = [m_state->View convertPoint:windowPoint fromView:nil];
+        const auto client = [m_state->View convertPointToBacking:point];
+        return WindowPoint{client.x, client.y};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr CGFloat kWidth = 108;
+        constexpr CGFloat kHeight = 26;
+        constexpr CGFloat kOffset = 14;
+        @autoreleasepool
+        {
+            auto& preview = m_state->DragPreview;
+            if (preview == nil)
+            {
+                preview = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, kHeight)
+                    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                    backing:NSBackingStoreBuffered defer:NO];
+                [preview setReleasedWhenClosed:NO];
+                [preview setTitle:@"Move tab"];
+                [preview setLevel:NSFloatingWindowLevel];
+                [preview setIgnoresMouseEvents:YES];
+                [preview setBackgroundColor:[NSColor windowBackgroundColor]];
+                [preview setAlphaValue:0.9];
+                NSTextField* label = [NSTextField labelWithString:@"Move tab"];
+                [label setFrame:NSMakeRect(0, 4, kWidth, kHeight - 8)];
+                [label setAlignment:NSTextAlignmentCenter];
+                [[preview contentView] addSubview:label];
+            }
+
+            auto x = screen.X + kOffset;
+            auto y = screen.Y - kOffset - kHeight;
+            for (NSScreen* display in [NSScreen screens])
+            {
+                if (NSPointInRect(NSMakePoint(screen.X, screen.Y), display.frame))
+                {
+                    if (x + kWidth > NSMaxX(display.visibleFrame))
+                    {
+                        x = screen.X - kOffset - kWidth;
+                    }
+                    if (y < NSMinY(display.visibleFrame))
+                    {
+                        y = screen.Y + kOffset;
+                    }
+                    break;
+                }
+            }
+            [preview setFrameOrigin:NSMakePoint(x, y)];
+            [preview orderFront:nil];
+        }
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        [m_state->DragPreview orderOut:nil];
+    }
+
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        m_state->InputArea = area;
+        auto* view = (LibeWindowView*)m_state->View;
+        if (!area)
+        {
+            [[view inputContext] discardMarkedText];
+            [view unmarkText];
+        }
+        [[view inputContext] invalidateCharacterCoordinates];
     }
 
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
@@ -532,6 +697,25 @@ namespace libe
             {
                 [GetCocoaCursor(cursor) set];
             }
+        }
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || m_state->MouseLook == enabled)
+        {
+            return;
+        }
+        if (!enabled)
+        {
+            m_state->StopMouseLook();
+            return;
+        }
+        if ([m_state->Window isKeyWindow] && ([NSEvent pressedMouseButtons] & 2) != 0 &&
+            CGAssociateMouseAndMouseCursorPosition(false) == kCGErrorSuccess)
+        {
+            [NSCursor hide];
+            m_state->MouseLook = true;
         }
     }
 

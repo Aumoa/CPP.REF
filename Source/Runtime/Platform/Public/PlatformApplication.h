@@ -4,6 +4,7 @@
 #include "WindowDesc.h"
 #include "WindowSurface.h"
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace libe
@@ -13,6 +14,15 @@ namespace libe
         Arrow,
         ResizeHorizontal,
         ResizeVertical,
+    };
+
+    // Bottom-left of the active text field in client pixels.
+    struct TextInputArea
+    {
+        int32_t X;
+        int32_t Y;
+
+        bool operator==(const TextInputArea&) const noexcept = default;
     };
 
     // Main-thread-only single-window bootstrap. The selected backend supplies these symbols.
@@ -30,8 +40,22 @@ namespace libe
 
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
+        bool HasWindow() const noexcept
+        {
+            return static_cast<bool>(m_state);
+        }
+
         void SetMouseCursor(MouseCursor cursor) noexcept;
+        // While a right-button drag is held, hide the cursor and report relative motion.
+        void SetMouseLook(bool enabled) noexcept;
+        void SetTextInputArea(std::optional<TextInputArea> area) noexcept;
         WindowSurface GetWindowSurface() const;
+        WindowGeometry GetWindowGeometry() const noexcept;
+        WindowPoint ToScreen(WindowPoint client) const noexcept;
+        WindowPoint FromScreen(WindowPoint screen) const noexcept;
+        // Native, non-activating feedback for a pointer drag, with no render surface.
+        void ShowDragPreview(WindowPoint screen) const noexcept;
+        void HideDragPreview() const noexcept;
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();
         bool WaitForEvents();

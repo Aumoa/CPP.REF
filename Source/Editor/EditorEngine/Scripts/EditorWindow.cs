@@ -1,0 +1,89 @@
+using System.Runtime.InteropServices;
+
+namespace libe;
+
+/// <summary>A pinned UTF-16 argument for a synchronous editor binding call.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public readonly struct EditorText
+{
+    private readonly ulong m_address;
+    private readonly ulong m_length;
+
+    internal unsafe EditorText(char* data, int length)
+    {
+        m_address = (ulong)data;
+        m_length = (ulong)length;
+    }
+
+    public static EditorText ToBoundary(EditorText value) => value;
+
+    public static EditorText FromBoundary(EditorText value)
+    {
+        throw new NotSupportedException("Editor text is an input-only argument.");
+    }
+}
+
+public partial class EditorWindow
+{
+    public unsafe TextBlock CreateLabel(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        fixed (char* data = text)
+        {
+            return CreateLabel(new EditorText(data, text.Length));
+        }
+    }
+}
+
+public partial class EditorTabGroup
+{
+    public unsafe void RegisterWindow(string id, string title, EditorWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(title);
+        fixed (char* idData = id)
+        fixed (char* titleData = title)
+        {
+            RegisterWindow(new EditorText(idData, id.Length), new EditorText(titleData, title.Length), window);
+        }
+    }
+
+    public unsafe bool OpenWindow(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        fixed (char* data = id)
+        {
+            return OpenWindow(new EditorText(data, id.Length));
+        }
+    }
+
+    public unsafe bool CloseWindow(string id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        fixed (char* data = id)
+        {
+            return CloseWindow(new EditorText(data, id.Length));
+        }
+    }
+}
+
+public partial class EditorWorkspace
+{
+    public unsafe void SetProjectRoot(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        fixed (char* data = path)
+        {
+            SetProjectRoot(new EditorText(data, path.Length));
+        }
+    }
+
+    public unsafe void SetLayoutPath(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        fixed (char* data = path)
+        {
+            SetLayoutPath(new EditorText(data, path.Length));
+        }
+    }
+}

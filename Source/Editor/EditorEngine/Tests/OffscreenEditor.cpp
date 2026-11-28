@@ -1,0 +1,623 @@
+#include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
+#include "Engine.h"
+#include "Launch.h"
+#include "ManagedHost.h"
+#include "AssetRegistry.h"
+#include "PlatformProcess.h"
+#include "StaticMeshComponent.h"
+#include "Splitter.h"
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
+
+namespace
+{
+    using namespace libe;
+
+    // Exercise readback with a width that requires padded GPU rows on D3D12 and Metal.
+    constexpr uint32_t kWidth = 1281;
+    constexpr uint32_t kHeight = 720;
+    constexpr float kDeltaTime = 1.0f / 60.0f;
+    constexpr int32_t kHandleWidth = Splitter::kHandleSize;
+    constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
+    constexpr int32_t kViewLeft = kLeftHandle + kHandleWidth;
+    constexpr int32_t kRightHandle = kViewLeft + static_cast<int32_t>((kWidth - kViewLeft - kHandleWidth) * 0.65f);
+    constexpr int32_t kViewX = (kViewLeft + kRightHandle) / 2;
+    constexpr int32_t kMiddleY = kHeight / 2;
+
+    void Require(bool condition, const char* message)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(message);
+        }
+    }
+
+    void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
+        uint32_t width = kWidth, uint32_t height = kHeight, float deltaTime = kDeltaTime)
+    {
+        const auto pixels = engine.TickOffscreen(width, height, deltaTime, events);
+        Require(pixels.size() == width * height * 4, "Offscreen readback returned an unexpected pixel count.");
+
+        std::ofstream file(std::string(fileName) + ".rgba", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
+        file.close();
+        Require(file.good(), "Cannot write offscreen capture.");
+    }
+
+    template<class Predicate>
+    MouseMoveEvent FindViewportPixel(std::span<const uint8_t> pixels, Predicate matches)
+    {
+        for (int32_t y = 30; y < kMiddleY * 2; ++y)
+        {
+            for (int32_t x = kRightHandle - 1; x >= kViewLeft; --x)
+            {
+                const auto offset = (static_cast<size_t>(y) * kWidth + x) * 4;
+                if (matches(pixels[offset], pixels[offset + 1], pixels[offset + 2]))
+                {
+                    return MouseMoveEvent
+                    {
+                        .X = x,
+                        .Y = y,
+                    };
+                }
+            }
+        }
+        throw std::runtime_error("Expected mesh or gizmo pixels were not rendered.");
+    }
+
+    MouseButtonEvent Button(MouseButton button, bool down, int32_t x, int32_t y)
+    {
+        return MouseButtonEvent
+        {
+            .Button = button,
+            .IsDown = down,
+            .X = x,
+            .Y = y,
+        };
+    }
+
+    std::array<PlatformEvent, 2> Click(MouseButton button, int32_t x, int32_t y)
+    {
+        return
+        {
+            Button(button, true, x, y),
+            Button(button, false, x, y),
+        };
+    }
+
+    std::array<PlatformEvent, 3> Drag(MouseButton button, int32_t x, int32_t y, int32_t deltaX, int32_t deltaY)
+    {
+        return
+        {
+            Button(button, true, x, y),
+            MouseMoveEvent
+            {
+                .X = x + deltaX,
+                .Y = y + deltaY,
+            },
+            Button(button, false, x + deltaX, y + deltaY),
+        };
+    }
+
+    void AppendClick(std::vector<PlatformEvent>& events, MouseButton button, int32_t x, int32_t y)
+    {
+        const auto click = Click(button, x, y);
+        events.insert(events.end(), click.begin(), click.end());
+    }
+
+    std::vector<PlatformEvent> EditName(std::u32string_view text, Key finish)
+    {
+        std::vector<PlatformEvent> events;
+        AppendClick(events, MouseButton::Left, kWidth - 80, 48);
+        for (const auto character : text)
+        {
+            events.emplace_back(TextInputEvent
+            {
+                .CodePoint = character,
+            });
+        }
+        events.emplace_back(KeyEvent
+        {
+            .KeyCode = finish,
+            .IsDown = true,
+        });
+        events.emplace_back(KeyEvent
+        {
+            .KeyCode = finish,
+            .IsDown = false,
+        });
+        return events;
+    }
+
+    void VerifyPickingAndGizmo(Engine& engine, Actor& box)
+    {
+        const auto viewport = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        const auto mesh = FindViewportPixel(viewport, [](int red, int green, int blue)
+        {
+            return red >= 160 && red <= 225 && red - green > 65 && green - blue > 40 && blue >= 40 && blue <= 85;
+        });
+        const auto selected = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, mesh.X, mesh.Y));
+        const auto handle = FindViewportPixel(selected, [](int red, int green, int blue)
+        {
+            return red >= 252 && std::abs(green - 66) <= 3 && std::abs(blue - 77) <= 3;
+        });
+
+        const auto start = box.GetTransform().Position;
+        const auto drag = Drag(MouseButton::Left, handle.X, handle.Y, 32, 0);
+        Capture(engine, "gizmo-preview", std::span(drag).first(2));
+        const auto preview = box.GetTransform().Position;
+        Require(preview[0] != start[0] && preview[1] == start[1] && preview[2] == start[2],
+            "Scene picking or X-axis drag did not move the selected Box.");
+
+        const std::array<PlatformEvent, 3> cancel
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = false,
+            },
+            drag.back(),
+        };
+        Capture(engine, "gizmo-cancelled", cancel);
+        Require(box.GetTransform().Position == start, "Cancelling a gizmo drag did not restore the Box transform.");
+
+        Capture(engine, "gizmo-committed", drag);
+        Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
+        box.GetTransform().Position = start;
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
+    }
+
+    void VerifyViews(Engine& engine, Actor& box)
+    {
+        Capture(engine, "before");
+        Capture(engine, "scene-view", Click(MouseButton::Left, kViewLeft + 115, 14));
+        VerifyPickingAndGizmo(engine, box);
+        const std::array<PlatformEvent, 2> strafe
+        {
+            Button(MouseButton::Right, true, kViewX, kMiddleY),
+            KeyEvent
+            {
+                .KeyCode = Key::D,
+                .IsDown = true,
+            },
+        };
+        Capture(engine, "scene-view-strafed", strafe, kWidth, kHeight, 0.2f);
+
+        const std::array<PlatformEvent, 4> look
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::D,
+                .IsDown = false,
+            },
+            Button(MouseButton::Right, false, kViewX, kMiddleY),
+            Button(MouseButton::Right, true, kViewX, kMiddleY),
+            MouseDeltaEvent
+            {
+                .Y = -100.0f,
+            },
+        };
+        Capture(engine, "scene-view-look", look);
+        std::vector<PlatformEvent> gameView;
+        gameView.emplace_back(Button(MouseButton::Right, false, kViewX, kMiddleY - 100));
+        AppendClick(gameView, MouseButton::Left, kViewLeft + 4, 14);
+        Capture(engine, "game-view", gameView);
+    }
+
+    void VerifyLighting(Engine& engine, Actor& light)
+    {
+        const auto initialRotation = light.GetTransform().Rotation;
+        const auto rotated =
+            Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.8f) *
+            Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), 0.5f);
+
+        for (const auto tabOffset : {4, 115})
+        {
+            const auto initialPixels =
+                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+            const std::vector<uint8_t> initial(initialPixels.begin(), initialPixels.end());
+            light.GetTransform().Rotation = rotated;
+            const auto changedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const std::vector<uint8_t> changed(changedPixels.begin(), changedPixels.end());
+            light.SetActive(false);
+            const auto ambient = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+
+            // The unlit orange Box identifies stable mesh pixels independently of the grid and other overlays.
+            int brighter = 0;
+            int darker = 0;
+            for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    if (std::abs(ambient[offset] - 118) <= 2 && std::abs(ambient[offset + 1] - 66) <= 2 &&
+                        std::abs(ambient[offset + 2] - 31) <= 2)
+                    {
+                        const auto difference = changed[offset] - initial[offset];
+                        brighter += difference > 15 ? 1 : 0;
+                        darker += difference < -15 ? 1 : 0;
+                    }
+                }
+            }
+            Require(brighter > 30 && darker > 30, tabOffset == 4
+                ? "Directional Light rotation did not change the lit Box faces in Game View."
+                : "Directional Light rotation did not change the lit Box faces in Scene View.");
+
+            const auto skyOffset = (100 * kWidth + kViewX) * 4;
+            Require(initial[skyOffset + 2] > ambient[skyOffset + 2] + 20,
+                "Disabling the Directional Light did not dim the default sky.");
+            Require(changed[skyOffset + 2] + 35 < initial[skyOffset + 2],
+                "Lowering the sun below the horizon did not produce a night sky.");
+
+            light.SetActive(true);
+            for (const auto yaw : {0.28f, -0.28f})
+            {
+                // Turn local +Z toward either side of the cameras, above the horizon.
+                light.GetTransform().Rotation =
+                    Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> + yaw) *
+                    Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.24f);
+                const auto sky = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                int leftPixels = 0;
+                int rightPixels = 0;
+                for (int32_t y = 60; y < kMiddleY; ++y)
+                {
+                    for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                    {
+                        const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                        if (sky[offset] >= 250)
+                        {
+                            auto& count = x < kViewX ? leftPixels : rightPixels;
+                            ++count;
+                        }
+                    }
+                }
+                Require(yaw > 0.0f ? leftPixels > 30 && rightPixels == 0 : rightPixels > 30 && leftPixels == 0,
+                    "The default sky sun did not follow the Directional Light rotation.");
+            }
+            light.GetTransform().Rotation =
+                Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float>);
+            const auto dusk = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const auto horizonY = tabOffset == 4 ? kMiddleY : kMiddleY - 100;
+            const auto duskOffset = (static_cast<std::size_t>(horizonY) * kWidth + kViewX - 100) * 4;
+            Require(dusk[duskOffset] - dusk[duskOffset + 2] > 35,
+                "A light at the horizon did not produce a warm sunset.");
+            light.GetTransform().Rotation = initialRotation;
+        }
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
+    }
+
+    void VerifyShadows(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
+    {
+        const auto originalCamera = camera.GetTransform();
+        const auto originalBox = box.GetTransform();
+        const auto originalLight = light.GetTransform();
+        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.25f);
+        auto& boxPosition = box.GetTransform().Position;
+        boxPosition = Vector3f(0.0f, 0.5f, -1.5f);
+        light.GetTransform().Rotation =
+            Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), 1.15f) *
+            Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.65f);
+        const auto receiver = scene.CreateActor();
+        receiver->GetTransform().Position = Vector3f(0.0f, 0.0f, -1.5f);
+        receiver->GetTransform().Scale = Vector3f(12.0f, 1.0f, 12.0f);
+        AssetRegistry assets(
+        {
+            PlatformProcess::GetExecutablePath().parent_path() / "Assets",
+        });
+        Require(assets.Refresh().empty(), "Could not index the deployed engine assets.");
+        receiver->AddComponent<StaticMeshComponent>()->SetMesh(
+            assets.LoadStaticMesh("4eefa7e1-241d-4041-9933-1c2694855894"));
+
+        for (const auto tabOffset : {4, 115})
+        {
+            box.SetActive(false);
+            const auto litPixels =
+                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+            const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
+            box.SetActive(true);
+
+            const auto viewName = tabOffset == 4 ? "Game View" : "Scene View";
+            const auto measureShadow = [&](float boxHeight)
+            {
+                boxPosition[1] = boxHeight;
+                const auto shadedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                const std::vector<uint8_t> shaded(shadedPixels.begin(), shadedPixels.end());
+                receiver->SetActive(false);
+                const auto withoutReceiver = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+
+                constexpr int kAmbientRed = 118;
+                int occluded = 0;
+                int penumbra = 0;
+                for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+                {
+                    for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                    {
+                        const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                        if (lit[offset] <= 175 || withoutReceiver[offset] > withoutReceiver[offset + 2])
+                        {
+                            continue;
+                        }
+
+                        occluded += std::abs(shaded[offset] - kAmbientRed) <= 2 ? 1 : 0;
+                        penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
+                    }
+                }
+                receiver->SetActive(true);
+                Require(occluded > 60, "The Box did not cast a visible shadow onto the Plane.");
+
+                // Normalize the transition area by a length proportional to the projected shadow's perimeter.
+                return static_cast<float>(penumbra) / std::sqrt(static_cast<float>(occluded + penumbra));
+            };
+
+            const auto contactEdgeWidth = measureShadow(0.5f);
+            const auto liftedEdgeWidth = measureShadow(2.3f);
+            std::cout << viewName << " shadow penumbra metric: contact " << contactEdgeWidth
+                << ", lifted " << liftedEdgeWidth << '\n';
+            Require(liftedEdgeWidth > contactEdgeWidth * 1.5f + 0.25f, tabOffset == 4
+                ? "Lifting the Box did not widen the penumbra in Game View."
+                : "Lifting the Box did not widen the penumbra in Scene View.");
+        }
+
+        // Dock Scene View next to Game View so both cameras sample one depth map in the same frame.
+        const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
+        const auto docked = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, dock);
+        constexpr auto kDockMiddle = (kViewLeft + kRightHandle) / 2;
+        const auto countPlanePixels = [&](int32_t left, int32_t right)
+        {
+            int pixels = 0;
+            for (int32_t y = kMiddleY + 30; y < kMiddleY + 100; ++y)
+            {
+                for (int32_t x = left; x < right; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    pixels += docked[offset] > docked[offset + 1] + 30 &&
+                        docked[offset + 1] > docked[offset + 2] + 20 ? 1 : 0;
+                }
+            }
+            return pixels;
+        };
+        Require(countPlanePixels(kViewLeft + 10, kDockMiddle - 10) > 300 &&
+            countPlanePixels(kDockMiddle + 10, kRightHandle - 10) > 300,
+            "Side-by-side scene and game cameras did not both render the shadow receiver.");
+        const auto redock = Drag(MouseButton::Left, kViewLeft + 15, 14, kRightHandle - kViewLeft - 35, 0);
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, redock);
+
+        scene.DestroyActor(receiver);
+        camera.GetTransform() = originalCamera;
+        box.GetTransform() = originalBox;
+        light.GetTransform() = originalLight;
+    }
+
+    void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
+    {
+        auto rename = EditName(U"inspection camera", Key::Enter);
+        const auto select = Click(MouseButton::Left, 36, 46);
+        rename.insert(rename.begin(), select.begin(), select.end());
+        Capture(engine, "actor-renamed", rename);
+        const auto name = camera.GetName();
+        Require(name != String(u"Main Camera"), "The actor rename was not committed.");
+
+        const auto checkboxX = kRightHandle + kHandleWidth + 20;
+        constexpr int32_t kFovRowY = 248;
+        const auto optics = camera.GetComponent<CameraComponent>();
+        const auto originalFov = optics->GetCamera().VerticalFovRadians;
+        const std::array<PlatformEvent, 2> previewFov
+        {
+            Button(MouseButton::Left, true, checkboxX, kFovRowY),
+            MouseMoveEvent
+            {
+                .X = checkboxX + 20,
+                .Y = kFovRowY,
+            },
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, previewFov);
+        const auto preview = optics->GetCamera().VerticalFovRadians;
+        Require(std::abs((preview - originalFov) - std::numbers::pi_v<float> / 36.0f) < 0.00001f,
+            "The camera FOV did not use the custom angle drag sensitivity.");
+
+        const std::array<PlatformEvent, 2> cancelFov
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
+        };
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, cancelFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
+            "Cancelling the FOV edit did not restore the original value.");
+
+        // Add a second Camera through Properties, then remove that exact instance.
+        std::vector<PlatformEvent> addCamera;
+        AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
+        AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, addCamera);
+        Require(camera.GetComponentCount() == 2, "Add Component did not attach a second camera.");
+        SharedPtr<Component> added;
+        camera.ForEachComponent([&](Component& component)
+        {
+            if (&component != optics.Get())
+            {
+                added = component.AsRef().AsPtr();
+            }
+        });
+        Require(dynamic_pointer_cast<CameraComponent>(added) != nullptr, "The component chooser attached the wrong type.");
+
+        std::vector<PlatformEvent> removeCamera;
+        const auto sectionMenuX = static_cast<int32_t>(kWidth) - 20;
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX, 332);
+        AppendClick(removeCamera, MouseButton::Left, sectionMenuX - 20, 347);
+        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, removeCamera);
+        Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
+            "Remove Component did not invalidate only the selected duplicate.");
+
+        auto cancelAndDeactivate = EditName(U"x", Key::Escape);
+        AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
+        Capture(engine, "actor-inactive", cancelAndDeactivate);
+        Require(camera.GetName() == name && !camera.IsActive(), "Cancel or camera deactivation failed.");
+        Capture(engine, "actor-active", Click(MouseButton::Left, checkboxX, 53));
+        Require(camera.IsActive(), "The camera was not reactivated.");
+
+        std::vector<PlatformEvent> deactivateBox;
+        AppendClick(deactivateBox, MouseButton::Left, 36, 70);
+        AppendClick(deactivateBox, MouseButton::Left, checkboxX, 53);
+        Capture(engine, "box-inactive", deactivateBox);
+        Require(!box.IsActive(), "The Box was not deactivated.");
+        Capture(engine, "box-active", Click(MouseButton::Left, checkboxX, 53));
+        Require(box.IsActive(), "The Box was not reactivated.");
+    }
+
+    std::vector<PlatformEvent> MenuAction(int32_t openY, int32_t actionY)
+    {
+        std::vector<PlatformEvent> events;
+        AppendClick(events, MouseButton::Right, 24, openY);
+        AppendClick(events, MouseButton::Left, 44, actionY);
+        return events;
+    }
+
+    void VerifyOutliner(Engine& engine, const SharedPtr<Scene>& scene,
+        const SharedPtr<Actor>& camera, const SharedPtr<Actor>& box)
+    {
+        Capture(engine, "menu", Click(MouseButton::Right, 24, 70));
+        Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
+        Capture(engine, "after", Click(MouseButton::Left, 44, 194));
+        Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
+            "Delete Actor did not invalidate the Box and preserve the Main Camera.");
+
+        Capture(engine, "box-added", MenuAction(120, 134));
+        SharedPtr<Actor> replacementBox;
+        scene->ForEachActor([&](Actor& actor)
+        {
+            if (actor.GetName() == String(u"Box") && actor.GetComponent<StaticMeshComponent>())
+            {
+                replacementBox = actor.AsRef().AsPtr();
+            }
+        });
+        Require(replacementBox && scene->GetActorCount() == 2, "The menu did not create a Box with a mesh.");
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
+        Require(!replacementBox && scene->GetActorCount() == 1, "The scene still contains the replacement Box.");
+
+        Capture(engine, "camera-added", MenuAction(120, 200));
+        SharedPtr<Actor> replacement;
+        scene->ForEachActor([&](Actor& actor)
+        {
+            if (&actor != camera.Get() && actor.GetComponent<CameraComponent>())
+            {
+                replacement = actor.AsRef().AsPtr();
+            }
+        });
+        Require(replacement && scene->GetActorCount() == 2, "The menu did not create a camera.");
+        Capture(engine, "camera-fallback", MenuAction(46, 170));
+        Require(!camera && scene->ContainsActor(replacement) && scene->GetActorCount() == 1, "Camera replacement failed.");
+        Capture(engine, "no-camera", MenuAction(46, 170));
+        Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
+    }
+
+    void VerifySplitters(Engine& engine)
+    {
+        Capture(engine, "tab-reordered", Drag(MouseButton::Left, kViewLeft + 20, 14, 210, 0));
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kViewLeft + 120, 14, -112, 0));
+        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + kHandleWidth / 2, kMiddleY, 64, 0));
+        // The nested splitter keeps its ratio as its parent shrinks.
+        constexpr auto movedRight = kRightHandle + 22;
+        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + kHandleWidth / 2, kMiddleY, -52, 0));
+        Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
+    }
+
+    struct Probe
+    {
+        Engine Instance;
+        std::exception_ptr Failure;
+    };
+
+    int32_t RunProbe(void* context, const char*) noexcept
+    {
+        auto& probe = *static_cast<Probe*>(context);
+        try
+        {
+            auto& engine = probe.Instance;
+            engine.InitializeOffscreen();
+            GetApplicationDesc().Configure(engine);
+
+            const auto scene = engine.GetScene();
+            SharedPtr<Actor> box;
+            SharedPtr<Actor> camera;
+            SharedPtr<Actor> light;
+            scene->ForEachActor([&](Actor& actor)
+            {
+                if (actor.GetName() == String(u"Box"))
+                {
+                    box = actor.AsRef().AsPtr();
+                }
+                if (actor.GetName() == String(u"Main Camera"))
+                {
+                    camera = actor.AsRef().AsPtr();
+                }
+                if (actor.GetComponent<DirectionalLightComponent>())
+                {
+                    light = actor.AsRef().AsPtr();
+                }
+            });
+            Require(box && camera && light && scene->GetActorCount() == 3, "The editor did not create its default scene.");
+            VerifyShadows(engine, *scene, *camera, *box, *light);
+            VerifyLighting(engine, *light);
+            VerifyViews(engine, *box);
+            VerifyInspector(engine, *camera, *box);
+            (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(90, 214));
+            Require(!light, "Delete Actor did not remove the default Directional Light.");
+            VerifyOutliner(engine, scene, camera, box);
+            VerifySplitters(engine);
+
+            return 0;
+        }
+        catch (...)
+        {
+            probe.Failure = std::current_exception();
+            return 1;
+        }
+    }
+}
+
+int main()
+{
+    try
+    {
+        Probe probe;
+        const auto* objects = LibeGetObjectBindingApi();
+        Require(objects != nullptr, "Cannot initialize the editor binding API.");
+        const std::array arguments
+        {
+            "--project", "Game.libeproj",
+        };
+        const auto result = libe::RunManagedApplication(libe::GetManagedApplicationDesc(), *objects,
+            RunProbe, &probe, arguments);
+        if (probe.Failure)
+        {
+            std::rethrow_exception(probe.Failure);
+        }
+        return result;
+    }
+    catch (const std::exception& exception)
+    {
+        std::cerr << exception.what() << '\n';
+        return 1;
+    }
+}
