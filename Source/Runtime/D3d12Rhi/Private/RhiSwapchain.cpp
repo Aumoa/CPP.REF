@@ -37,6 +37,9 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> RtvHeap;
         ComPtr<ID3D12DescriptorHeap> DsvHeap;
         ComPtr<ID3D12Resource> Depth;
+        ComPtr<ID3D12Resource> DepthMap;
+        ComPtr<ID3D12DescriptorHeap> DepthMapDsv;
+        ComPtr<ID3D12DescriptorHeap> DepthMapSrv;
         ComPtr<ID3D12Resource> OffscreenColor;
         ComPtr<ID3D12Resource> Readback;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT ReadbackLayout;
@@ -59,7 +62,9 @@ namespace libe
 
         void Initialize();
         void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
-            std::span<const RhiDrawCommand> commands);
+            std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap);
+        void CreateDepthMap();
+        void EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap);
         std::vector<uint8_t> ReadPixels();
 
         void WaitIdle()
@@ -318,17 +323,169 @@ namespace libe
         RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
 
+    void D3d12FrameTarget::CreateDepthMap()
+    {
+        auto* native = Device->Device.Get();
+        const D3D12_HEAP_PROPERTIES heap
+        {
+            .Type = D3D12_HEAP_TYPE_DEFAULT,
+        };
+        const D3D12_RESOURCE_DESC resource
+        {
+            .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            .Width = RhiDepthMapPass::kResolution,
+            .Height = RhiDepthMapPass::kResolution,
+            .DepthOrArraySize = 1,
+            .MipLevels = 1,
+            .Format = DXGI_FORMAT_R32_TYPELESS,
+            .SampleDesc =
+            {
+                .Count = 1,
+            },
+            .Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+        };
+        const D3D12_CLEAR_VALUE clear
+        {
+            .Format = DXGI_FORMAT_D32_FLOAT,
+            .DepthStencil =
+            {
+                .Depth = 1.0f,
+            },
+        };
+        const D3D12_DESCRIPTOR_HEAP_DESC dsvHeap
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+            .NumDescriptors = 1,
+        };
+        const D3D12_DESCRIPTOR_HEAP_DESC srvHeap
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+            .NumDescriptors = 1,
+            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        };
+        Check(native->CreateDescriptorHeap(&dsvHeap, IID_PPV_ARGS(DepthMapDsv.ReleaseAndGetAddressOf())),
+            "Create depth map DSV heap");
+        Check(native->CreateDescriptorHeap(&srvHeap, IID_PPV_ARGS(DepthMapSrv.ReleaseAndGetAddressOf())),
+            "Create depth map SRV heap");
+        Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource,
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&DepthMap)), "Create depth map");
+
+        const D3D12_DEPTH_STENCIL_VIEW_DESC dsv
+        {
+            .Format = DXGI_FORMAT_D32_FLOAT,
+            .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D,
+            .Texture2D =
+            {
+                .MipSlice = 0,
+            },
+        };
+        const D3D12_SHADER_RESOURCE_VIEW_DESC srv
+        {
+            .Format = DXGI_FORMAT_R32_FLOAT,
+            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .Texture2D =
+            {
+                .MipLevels = 1,
+            },
+        };
+        native->CreateDepthStencilView(DepthMap.Get(), &dsv, DepthMapDsv->GetCPUDescriptorHandleForHeapStart());
+        native->CreateShaderResourceView(DepthMap.Get(), &srv, DepthMapSrv->GetCPUDescriptorHandleForHeapStart());
+    }
+
+    void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap)
+    {
+        const auto& pipeline = *draw.Pipeline->m_state;
+        const D3D12_VIEWPORT viewport
+        {
+            static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
+            static_cast<float>(draw.Viewport.Width), static_cast<float>(draw.Viewport.Height), 0.0f, 1.0f,
+        };
+        const D3D12_RECT scissor
+        {
+            static_cast<LONG>(draw.Viewport.X), static_cast<LONG>(draw.Viewport.Y),
+            static_cast<LONG>(draw.Viewport.X + draw.Viewport.Width),
+            static_cast<LONG>(draw.Viewport.Y + draw.Viewport.Height),
+        };
+        Commands->SetPipelineState(pipeline.Pipeline.Get());
+        Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
+        if (draw.ConstantCount != 0)
+        {
+            Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
+        }
+        Commands->RSSetViewports(1, &viewport);
+        Commands->RSSetScissorRects(1, &scissor);
+        Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if (pipeline.VertexBuffer)
+        {
+            Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
+        }
+        if (draw.Texture)
+        {
+            auto& texture = *draw.Texture->m_state;
+            ID3D12DescriptorHeap* heaps[]
+            {
+                texture.Heap.Get(),
+            };
+            Commands->SetDescriptorHeaps(1, heaps);
+            Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
+        }
+        if (draw.Pipeline->m_samplesDepthMap)
+        {
+            ID3D12DescriptorHeap* heaps[]
+            {
+                DepthMapSrv.Get(),
+            };
+            Commands->SetDescriptorHeaps(1, heaps);
+            Commands->SetGraphicsRootDescriptorTable(1, DepthMapSrv->GetGPUDescriptorHandleForHeapStart());
+            const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
+            Commands->SetGraphicsRoot32BitConstants(2, static_cast<UINT>(transform.size()), transform.data(), 0);
+        }
+        Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
+    }
+
     void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap)
     {
         if (width != Width || height != Height)
         {
             Resize(width, height);
         }
 
+        if (depthMap.IsEnabled() && !DepthMap)
+        {
+            CreateDepthMap();
+        }
+
         const bool offscreen = IsOffscreen();
         Check(Allocator->Reset(), "Reset command allocator");
         Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
+        if (depthMap.IsEnabled())
+        {
+            D3D12_RESOURCE_BARRIER depthBarrier
+            {
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                .Transition =
+                {
+                    .pResource = DepthMap.Get(),
+                    .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    .StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    .StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                },
+            };
+            Commands->ResourceBarrier(1, &depthBarrier);
+            const auto depthTarget = DepthMapDsv->GetCPUDescriptorHandleForHeapStart();
+            Commands->ClearDepthStencilView(depthTarget, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+            Commands->OMSetRenderTargets(0, nullptr, FALSE, &depthTarget);
+            for (const auto& draw : depthMap.Commands)
+            {
+                EncodeDraw(draw, depthMap);
+            }
+
+            std::swap(depthBarrier.Transition.StateBefore, depthBarrier.Transition.StateAfter);
+            Commands->ResourceBarrier(1, &depthBarrier);
+        }
+
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
         {
@@ -349,43 +506,8 @@ namespace libe
         Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         for (const auto& draw : commands)
         {
-            const auto& pipeline = *draw.Pipeline->m_state;
-            const D3D12_VIEWPORT viewport
-            {
-                static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
-                static_cast<float>(draw.Viewport.Width), static_cast<float>(draw.Viewport.Height), 0.0f, 1.0f,
-            };
-            const D3D12_RECT scissor
-            {
-                static_cast<LONG>(draw.Viewport.X), static_cast<LONG>(draw.Viewport.Y),
-                static_cast<LONG>(draw.Viewport.X + draw.Viewport.Width),
-                static_cast<LONG>(draw.Viewport.Y + draw.Viewport.Height),
-            };
-            Commands->SetPipelineState(pipeline.Pipeline.Get());
-            Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
-            if (draw.ConstantCount != 0)
-            {
-                Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
-            }
-            Commands->RSSetViewports(1, &viewport);
-            Commands->RSSetScissorRects(1, &scissor);
-            Commands->OMSetRenderTargets(1, &target, FALSE, pipeline.DepthTest ? &depth : nullptr);
-            Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            if (pipeline.VertexBuffer)
-            {
-                Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
-            }
-            if (draw.Texture)
-            {
-                auto& texture = *draw.Texture->m_state;
-                ID3D12DescriptorHeap* heaps[]
-                {
-                    texture.Heap.Get(),
-                };
-                Commands->SetDescriptorHeaps(1, heaps);
-                Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
-            }
-            Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
+            Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
+            EncodeDraw(draw, depthMap);
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
@@ -475,9 +597,10 @@ namespace libe
     }
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
+        const RhiDepthMapPass& depthMap)
     {
-        m_state->Submit(width, height, color, commands);
+        m_state->Submit(width, height, color, commands, depthMap);
     }
 
     struct RhiOffscreenTarget::State final : D3d12FrameTarget
@@ -506,13 +629,13 @@ namespace libe
         EndRecording();
         try
         {
-            m_state->Submit(m_width, m_height, m_clearColor, m_commands);
-            m_commands.clear();
+            m_state->Submit(m_width, m_height, m_clearColor, m_commands, m_depthMap);
+            CancelFrame();
             return m_state->ReadPixels();
         }
         catch (...)
         {
-            m_commands.clear();
+            CancelFrame();
             throw;
         }
     }
@@ -526,7 +649,7 @@ namespace libe
 
     void RhiSwapchain::Shutdown() noexcept
     {
-        m_commands.clear();
+        CancelFrame();
         m_state.reset();
         m_deviceIdentity = nullptr;
         m_recording = false;

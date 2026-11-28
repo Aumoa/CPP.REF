@@ -229,7 +229,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
     public bool HasOutlinerMenuAt(int x, int y)
     {
-        var offset = ((y + 10) * Width + x + 148) * 3;
+        var offset = ((y + 10) * Width + x + 172) * 3;
         return Pixels[offset] is >= 80 and <= 95 && Pixels[offset + 1] is >= 85 and <= 100;
     }
 
@@ -406,8 +406,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
                 var green = Pixels[offset + 1];
                 var blue = Pixels[offset + 2];
                 var opposite = offset + (8 * Width + 8) * 3;
-                if (red is >= 160 and <= 225 && red - green > 65 && green - blue > 40 &&
-                    blue is >= 40 and <= 85 &&
+                if (red >= 115 && red - green > 48 && green - blue > 31 && blue is >= 29 and <= 85 &&
                     Math.Abs(red - Pixels[opposite]) <= 2 &&
                     Math.Abs(green - Pixels[opposite + 1]) <= 2 &&
                     Math.Abs(blue - Pixels[opposite + 2]) <= 2)

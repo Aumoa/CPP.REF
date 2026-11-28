@@ -135,6 +135,9 @@ namespace libe
         WindowGeometry RestoredGeometry;
         HCURSOR ClientCursor = nullptr;
         MouseCursor CursorShape = MouseCursor::Arrow;
+        std::optional<POINT> MouseLookOrigin;
+        POINT RightButtonPosition{};
+        POINT MouseLookCenter{};
         bool IsClosing = false;
         std::vector<PlatformEvent> Events;
         std::exception_ptr EventError;
@@ -257,8 +260,23 @@ namespace libe
             }
         }
 
+        void StopMouseLook() noexcept
+        {
+            if (MouseLookOrigin)
+            {
+                const auto origin = *MouseLookOrigin;
+                MouseLookOrigin.reset();
+                SetCursorPos(origin.x, origin.y);
+                if (WindowFromPoint(origin) == WindowHandle)
+                {
+                    ::SetCursor(ClientCursor ? ClientCursor : LoadCursorW(nullptr, IDC_ARROW));
+                }
+            }
+        }
+
         ~State() noexcept
         {
+            StopMouseLook();
             if (DragPreview != nullptr)
             {
                 ::DestroyWindow(DragPreview);
@@ -280,6 +298,11 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_SETCURSOR && state->MouseLookOrigin)
+                {
+                    ::SetCursor(nullptr);
+                    return TRUE;
+                }
                 if (message == WM_WINDOWPOSCHANGED && !IsIconic(window))
                 {
                     RECT outer{};
@@ -309,6 +332,7 @@ namespace libe
                     });
                     if (message == WM_KILLFOCUS)
                     {
+                        state->StopMouseLook();
                         state->IsComposing = false;
                         state->MouseButtons.fill(false);
                         if (GetCapture() == window)
@@ -370,10 +394,13 @@ namespace libe
                 }
                 else if (message == WM_MOUSEMOVE)
                 {
-                    state->Push(MouseMoveEvent
+                    if (!state->MouseLookOrigin)
                     {
-                        GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
-                    });
+                        state->Push(MouseMoveEvent
+                        {
+                            GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+                        });
+                    }
                 }
                 else if (message == WM_LBUTTONDOWN || message == WM_LBUTTONUP ||
                     message == WM_RBUTTONDOWN || message == WM_RBUTTONUP ||
@@ -397,6 +424,11 @@ namespace libe
                     }
 
                     state->MouseButtons[static_cast<std::size_t>(button)] = down;
+                    if (button == MouseButton::Right && down)
+                    {
+                        state->RightButtonPosition = POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+                        ClientToScreen(window, &state->RightButtonPosition);
+                    }
                     if (down)
                     {
                         SetCapture(window);
@@ -417,6 +449,7 @@ namespace libe
                 }
                 else if (message == WM_CAPTURECHANGED)
                 {
+                    state->StopMouseLook();
                     for (std::size_t index = 0; index < state->MouseButtons.size(); ++index)
                     {
                         if (state->MouseButtons[index])
@@ -648,7 +681,36 @@ namespace libe
             (GetCursorPos(&point) && WindowFromPoint(point) == window && ScreenToClient(window, &point) &&
                 GetClientRect(window, &client) && PtInRect(&client, point)))
         {
-            ::SetCursor(m_state->ClientCursor);
+            ::SetCursor(m_state->MouseLookOrigin ? nullptr : m_state->ClientCursor);
+        }
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || enabled == m_state->MouseLookOrigin.has_value())
+        {
+            return;
+        }
+        if (!enabled)
+        {
+            m_state->StopMouseLook();
+            return;
+        }
+
+        const auto window = m_state->WindowHandle;
+        RECT bounds{};
+        if (GetFocus() != window || GetCapture() != window ||
+            !m_state->MouseButtons[static_cast<std::size_t>(MouseButton::Right)] || !GetClientRect(window, &bounds))
+        {
+            return;
+        }
+
+        POINT center{bounds.right / 2, bounds.bottom / 2};
+        if (ClientToScreen(window, &center) && SetCursorPos(center.x, center.y))
+        {
+            m_state->MouseLookCenter = center;
+            m_state->MouseLookOrigin = m_state->RightButtonPosition;
+            ::SetCursor(nullptr);
         }
     }
 
@@ -680,6 +742,20 @@ namespace libe
         if (!m_state)
         {
             throw std::logic_error("No window exists.");
+        }
+
+        if (m_state->MouseLookOrigin)
+        {
+            POINT point{};
+            const auto center = m_state->MouseLookCenter;
+            if (GetCursorPos(&point) && (point.x != center.x || point.y != center.y))
+            {
+                SetCursorPos(center.x, center.y);
+                m_state->Push(MouseDeltaEvent
+                {
+                    static_cast<float>(point.x - center.x), static_cast<float>(point.y - center.y),
+                });
+            }
         }
 
         if (m_state->EventError)

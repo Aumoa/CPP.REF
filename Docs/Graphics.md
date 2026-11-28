@@ -1,14 +1,26 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
 ## Static meshes
 
-`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and local-to-clip transforms to RenderCore. The editor creates a Box beside Main Camera when opening a new game scene. Both views draw the same Actor through their own camera. The renderer expands the asset's indices into the current RHI position/color layout on first use, shares the cached GPU data across instances, and releases it when the asset expires. The bootstrap uses a fixed color shaded from local normals.
+`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
 
-Each frame target has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+`DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The opaque mesh shader transforms normals by reciprocal scale and rotation, then evaluates Lambert diffuse lighting per pixel. The mesh retains a fixed ambient term even without an active light. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
+
+The color pass has its own depth attachment, cleared to 1.0 each frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+
+### Directional shadows
+
+Before the color pass, RenderCore renders active static meshes from the first active Directional Light into one 2048 × 2048 depth map. It fits an orthographic projection to the mesh bounds in light space, independently of the camera. Each frame target lazily allocates and reuses its sampleable depth attachment. The depth pass uses a position-only vertex shader and forward depth.
+
+The opaque pass uses percentage-closer soft shadows (PCSS). It projects receivers into the light's clip space and searches the existing map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and a fixed 3-degree light angular radius, then filters using 16 depth comparisons. Both the search and filter radii are capped at 16 texels. The receiver's local depth gradient adjusts comparisons across the kernel to reduce self-shadowing on slopes. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
+
+This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
+
+Each window or offscreen target records the map once per frame and binds a separate clip-to-shadow transform for each viewport. Docking Game View and Scene View side by side shares the map, and a floating native window renders with its own device and frame target.
 
 ## Image decoding and texture upload
 
@@ -59,7 +71,9 @@ an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
 converts channel order during readback. The test needs a usable graphics device
 or software driver, with no desktop session or screen-capture permissions.
 
-The shared probe checks the default dock layout, both splitter drags and the
+The shared probe verifies that a Box casts a visible shadow onto a separate
+Plane receiver, and that lifting it widens the shadow's transition in both views.
+It also checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
 checks mesh picking and one translation-gizmo axis through preview, Escape and
 commit, simulates right-button camera movement and mouse look, and checks that Game View
@@ -97,8 +111,9 @@ vertex buffer. It transactionally loads precompiled metallib spans and resolves 
 vertex/fragment functions, reusing the library when both spans refer to the same bytes.
 Empty shaders/entry points, wrong shader stages, repeated initialization and an
 uninitialized device fail explicitly. Resource state retains the native device. Shader
-inputs use float3 position/color at attributes 0/1 from vertex buffer 0 (24-byte stride),
-and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four float4 rows
+inputs use float3 position/color at attributes 0/1 and opt-in float3 normals at attribute 2
+from vertex buffer 0. Both stages can read up to 32 float constants at buffer 1.
+The diagnostic MSL uses four float4 rows
 to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
 No public RHI API or D3D12/Vulkan implementation changes are required.
 
@@ -183,7 +198,7 @@ When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instan
 
 ## Triangle data and RHI contract
 
-SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with optional single-texture sampling and depth testing.
+SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, optional position/color/normal vertices and up to 32 float constants visible to both shader stages, with optional single-texture sampling and depth testing.
 
 ## Shader build
 
@@ -286,7 +301,7 @@ D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, on
 
 VulkanRhi creates an Xlib surface during device selection, then a swapchain using a supported presentation mode, command pool/buffer, acquire semaphore, submission fence, and one present-wait semaphore per swapchain image. It uses a Vulkan 1.1 render pass with a clear load operation, image views/framebuffers and vkCmdDraw when requested. Explicit transitions enter/leave COLOR_ATTACHMENT_OPTIMAL; the acquire wait and first transition both use COLOR_ATTACHMENT_OUTPUT. Framebuffers, views and the render pass are recreated together. Pipelines are prepared on demand against the current surface format and reused across compatible resize operations. Graphics and presentation use the same validated queue family. Per-image present semaphores are reused through reacquisition, not merely through the submission fence. Supported surface extent, format, image count, alpha mode and usage are queried. Resize, VK_ERROR_OUT_OF_DATE_KHR and VK_SUBOPTIMAL_KHR trigger recreation; zero extents defer it. Device-idle waits protect recreation/teardown. Surface/device loss is an explicit failure; recovery is future work.
 
-SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The current sky has fixed parameters and uses no texture. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
+SkyRenderer draws a screen-space triangle clipped to the active view. Its vertex shader uses the camera rotation and projection scale to reconstruct world-space ray directions. The fragment shader shades the horizon, sky gradient, and sun. Camera translation leaves the sky unchanged. The renderer owns its pipeline. HLSL and Metal share the color calculation. The default sky uses the same directional light as the opaque mesh pass. The sun disc and glow follow the direction toward the light source, while color and intensity tint the sky contribution. As the sun approaches the horizon the sky shifts through a warm sunset. Lowering the sun further fades to a dark blue sky with world-space stars. With no light or zero intensity the dim sky gradient remains. This procedural backdrop uses no texture and leaves mesh ambient lighting unchanged. GroundGridRenderer shares the sky's view-ray setup. It also passes the camera position and shades ray intersections with the world XZ plane. The grid has 1-unit minor lines, 10-unit major lines, colored axes, and an origin marker. Derivative-based coverage and distance fade soften distant lines. Only the Scene View asks Engine to record this pass.
 
 Visible rendering has no engine sleep or fixed FPS ceiling. D3D12 presents with sync interval zero and matching feature-detected ALLOW_TEARING flags on creation, resize and presentation, disabling explicit VSync; compositor/driver/display policies and the bootstrap single-allocator GPU fence can still limit throughput. Vulkan now queries surface present modes on every swapchain recreation and prefers IMMEDIATE, then MAILBOX, then FIFO; Metal sets CAMetalLayer.displaySyncEnabled to NO. Unsupported modes are never forced, and compositor/drawable availability can still limit throughput. See [FrameThroughput.md](FrameThroughput.md) for the measured Windows sleep/VSync comparison. Zero drawable extent switches to OS event wait; resumed frames reset the simulation timer so suspended wall time is excluded. Pending events return immediately from WaitForEvents. A general scheduler remains future work. Win32 background erasure is suppressed so GDI cannot paint over the swapchain.
 

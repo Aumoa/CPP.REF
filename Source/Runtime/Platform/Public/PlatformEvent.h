@@ -43,6 +43,13 @@ namespace libe
         int32_t Y = 0;
     };
 
+    // Relative movement in client backing pixels while the platform has locked the pointer.
+    struct MouseDeltaEvent
+    {
+        float X = 0.0f;
+        float Y = 0.0f;
+    };
+
     struct MouseButtonEvent
     {
         MouseButton Button = MouseButton::Count;
@@ -74,5 +81,5 @@ namespace libe
     };
 
     using PlatformEvent = std::variant<KeyEvent, TextInputEvent, TextCompositionEvent, MouseMoveEvent, MouseButtonEvent,
-        MouseWheelEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent>;
+        MouseWheelEvent, MouseDeltaEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent>;
 }

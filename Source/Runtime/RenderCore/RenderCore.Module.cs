@@ -25,6 +25,7 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/GroundGrid.hlsl", "PixelMain", "ps_6_0", "GroundGridPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthVertex", "vs_6_0", "StaticMeshDepthVertex"),
         ],
         PrivateDependencies = context.Platform switch
         {

@@ -1,14 +1,13 @@
 #pragma once
 
 #include "Matrix.h"
-#include "RhiViewport.h"
-#include <array>
+#include "RhiFrame.h"
 #include <cmath>
 #include <numbers>
 
 namespace libe
 {
-    inline std::array<float, 16> MakeViewRayConstants(const RhiViewport& viewport, const Matrix4x4f& view,
+    inline RhiDrawConstants MakeViewRayConstants(const RhiViewport& viewport, const Matrix4x4f& view,
         const Matrix4x4f& projection) noexcept
     {
         // Orthographic sky uses a directional backdrop with a 60-degree vertical field of view.

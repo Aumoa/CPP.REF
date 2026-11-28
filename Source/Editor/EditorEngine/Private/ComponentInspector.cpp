@@ -2,9 +2,11 @@
 
 #include "Actor.h"
 #include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
 #include "PropertiesEditor.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -92,6 +94,30 @@ namespace libe
             BuildCameraFields(view, drawers, component, &DrawAngle);
         }
 
+        void BuildDirectionalLight(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+            const WeakPtr<Component>& component)
+        {
+            const WeakPtr<DirectionalLightComponent> target(static_pointer_cast<DirectionalLightComponent>(component.Lock()));
+            TypedPropertyHandle<float> intensity(
+                [target]() -> std::optional<float>
+                {
+                    if (const auto light = target.Lock())
+                    {
+                        return light->GetIntensity();
+                    }
+                    return std::nullopt;
+                },
+                [target](const float& value)
+                {
+                    if (const auto light = target.Lock(); light && std::isfinite(value))
+                    {
+                        light->SetIntensity(std::max(0.0f, value));
+                    }
+                });
+            intensity.Label = String(u"Intensity");
+            drawers.Build(view, intensity);
+        }
+
         void BuildStaticMesh(PropertiesEditor& view, const PropertyDrawerRegistry&, const WeakPtr<Component>& component)
         {
             const WeakPtr<StaticMeshComponent> target(static_pointer_cast<StaticMeshComponent>(component.Lock()));
@@ -136,6 +162,7 @@ namespace libe
         : m_editors
         {
             {CameraComponent::StaticType(), Entry{&BuildDefaultCamera, &BuildCamera}},
+            {DirectionalLightComponent::StaticType(), Entry{&BuildDirectionalLight}},
             {StaticMeshComponent::StaticType(), Entry{&BuildStaticMesh}},
         }
     {

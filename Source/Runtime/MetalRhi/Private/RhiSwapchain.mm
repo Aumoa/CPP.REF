@@ -15,11 +15,11 @@ namespace libe
 {
     struct MetalFrameEncoder
     {
-        static id<MTLTexture> CreateDepth(id<MTLDevice> device, NSUInteger width, NSUInteger height)
+        static id<MTLTexture> CreateDepth(id<MTLDevice> device, NSUInteger width, NSUInteger height, bool sampleable = false)
         {
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
                 width:width height:height mipmapped:NO];
-            desc.usage = MTLTextureUsageRenderTarget;
+            desc.usage = sampleable ? MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead : MTLTextureUsageRenderTarget;
             desc.storageMode = MTLStorageModePrivate;
             id<MTLTexture> depth = [device newTextureWithDescriptor:desc];
             if (depth == nil)
@@ -30,12 +30,29 @@ namespace libe
         }
 
         static id<MTLCommandBuffer> Encode(id<MTLCommandQueue> queue, id<MTLTexture> target, id<MTLTexture> depth,
-            const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+            const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
+            const RhiDepthMapPass& depthMap, id<MTLTexture>& depthMapTexture)
         {
             id<MTLCommandBuffer> buffer = [queue commandBuffer];
             if (buffer == nil)
             {
                 throw std::runtime_error("Metal commandBuffer allocation failed.");
+            }
+
+            if (depthMap.IsEnabled())
+            {
+                if (depthMapTexture == nil)
+                {
+                    constexpr auto size = RhiDepthMapPass::kResolution;
+                    depthMapTexture = CreateDepth(queue.device, size, size, true);
+                }
+
+                MTLRenderPassDescriptor* shadowPass = [MTLRenderPassDescriptor renderPassDescriptor];
+                shadowPass.depthAttachment.texture = depthMapTexture;
+                shadowPass.depthAttachment.loadAction = MTLLoadActionClear;
+                shadowPass.depthAttachment.storeAction = MTLStoreActionStore;
+                shadowPass.depthAttachment.clearDepth = 1.0;
+                EncodeDraws(buffer, shadowPass, depthMap.Commands, depthMap, depthMapTexture);
             }
 
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -47,6 +64,13 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
+            EncodeDraws(buffer, pass, commands, depthMap, depthMapTexture);
+            return buffer;
+        }
+
+        static void EncodeDraws(id<MTLCommandBuffer> buffer, MTLRenderPassDescriptor* pass,
+            std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap, id<MTLTexture> depthMapTexture)
+        {
             id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
             {
@@ -73,23 +97,31 @@ namespace libe
                     .width = draw.Viewport.Width,
                     .height = draw.Viewport.Height,
                 };
-                std::array<float, 16> constants
-                {
-                };
-                std::copy_n(draw.Constants.begin(), draw.ConstantCount, constants.begin());
                 [encoder setRenderPipelineState:pipeline.Pipeline];
                 [encoder setDepthStencilState:pipeline.DepthState];
                 [encoder setViewport:viewport];
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
-                [encoder setVertexBytes:constants.data() length:sizeof(constants) atIndex:1];
-                [encoder setFragmentTexture:draw.Texture ? draw.Texture->m_state->Texture : nil atIndex:0];
-                [encoder setFragmentSamplerState:draw.Texture ? draw.Texture->m_state->Sampler : nil atIndex:0];
+                [encoder setVertexBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                if (!draw.Pipeline->m_depthOnly)
+                {
+                    [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                    if (draw.Pipeline->m_samplesDepthMap)
+                    {
+                        const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
+                        [encoder setVertexBytes:transform.data() length:sizeof(transform) atIndex:2];
+                        [encoder setFragmentTexture:depthMapTexture atIndex:0];
+                    }
+                    else if (draw.Texture)
+                    {
+                        [encoder setFragmentTexture:draw.Texture->m_state->Texture atIndex:0];
+                        [encoder setFragmentSamplerState:draw.Texture->m_state->Sampler atIndex:0];
+                    }
+                }
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.FirstVertex vertexCount:draw.VertexCount];
             }
 
             [encoder endEncoding];
-            return buffer;
         }
 
         static void Complete(id<MTLCommandBuffer> buffer)
@@ -113,6 +145,7 @@ namespace libe
         NSView* View = nil; // Borrowed; the window must outlive the swapchain.
         CAMetalLayer* Layer = nil;
         id<MTLTexture> Depth = nil;
+        id<MTLTexture> DepthMap = nil;
         CALayer* PreviousLayer = nil;
         bool PreviouslyWantedLayer = false;
 
@@ -125,6 +158,7 @@ namespace libe
             }
 
             [PreviousLayer release];
+            [DepthMap release];
             [Depth release];
             [Layer release];
         }
@@ -196,7 +230,8 @@ namespace libe
     }
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
-        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
+        const RhiDepthMapPass& depthMap)
     {
         check(m_state);
         if (![NSThread isMainThread])
@@ -248,7 +283,7 @@ namespace libe
             }
 
             auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawable.texture,
-                state.Depth, color, commands);
+                state.Depth, color, commands, depthMap, state.DepthMap);
             [buffer presentDrawable:drawable];
             MetalFrameEncoder::Complete(buffer);
         }
@@ -256,7 +291,7 @@ namespace libe
 
     void RhiSwapchain::Shutdown() noexcept
     {
-        m_commands.clear();
+        CancelFrame();
         m_state.reset();
         m_deviceIdentity = nullptr;
         m_recording = false;
@@ -267,12 +302,14 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         id<MTLTexture> Color = nil;
         id<MTLTexture> Depth = nil;
+        id<MTLTexture> DepthMap = nil;
         id<MTLBuffer> Readback = nil;
         NSUInteger RowPitch = 0;
 
         ~State() noexcept
         {
             [Readback release];
+            [DepthMap release];
             [Depth release];
             [Color release];
         }
@@ -300,11 +337,12 @@ namespace libe
             }
         }
 
-        std::vector<uint8_t> Read(const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+        std::vector<uint8_t> Read(const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
+            const RhiDepthMapPass& depthMap)
         {
             const auto width = Color.width;
             const auto height = Color.height;
-            auto buffer = MetalFrameEncoder::Encode(Device->GraphicsQueue, Color, Depth, color, commands);
+            auto buffer = MetalFrameEncoder::Encode(Device->GraphicsQueue, Color, Depth, color, commands, depthMap, DepthMap);
             id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
             if (blit == nil)
             {
@@ -366,14 +404,14 @@ namespace libe
                     m_state = std::move(resized);
                 }
 
-                auto pixels = m_state->Read(m_clearColor, m_commands);
-                m_commands.clear();
+                auto pixels = m_state->Read(m_clearColor, m_commands, m_depthMap);
+                CancelFrame();
                 return pixels;
             }
         }
         catch (...)
         {
-            m_commands.clear();
+            CancelFrame();
             throw;
         }
     }

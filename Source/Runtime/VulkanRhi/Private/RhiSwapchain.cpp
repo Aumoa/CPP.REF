@@ -53,7 +53,39 @@ namespace libe
         std::vector<VkImageView> Views;
         std::vector<VkFramebuffer> Framebuffers;
 
-        void CreatePipeline(RhiPipeline::State& pipeline)
+        struct DepthMapState
+        {
+            VkDevice Device;
+            VkFormat Format = VK_FORMAT_UNDEFINED;
+            VkImage Image = VK_NULL_HANDLE;
+            VkDeviceMemory Memory = VK_NULL_HANDLE;
+            VkImageView View = VK_NULL_HANDLE;
+            VkRenderPass Pass = VK_NULL_HANDLE;
+            VkFramebuffer Framebuffer = VK_NULL_HANDLE;
+            uint32_t TransformStride = 0;
+            std::size_t TransformCapacity = 0;
+            VkBuffer TransformBuffer = VK_NULL_HANDLE;
+            VkDeviceMemory TransformMemory = VK_NULL_HANDLE;
+            VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
+            VkDescriptorPool Pool = VK_NULL_HANDLE;
+            VkDescriptorSet Set = VK_NULL_HANDLE;
+
+            ~DepthMapState() noexcept
+            {
+                vkDestroyDescriptorPool(Device, Pool, nullptr);
+                vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
+                vkDestroyBuffer(Device, TransformBuffer, nullptr);
+                vkFreeMemory(Device, TransformMemory, nullptr);
+                vkDestroyFramebuffer(Device, Framebuffer, nullptr);
+                vkDestroyRenderPass(Device, Pass, nullptr);
+                vkDestroyImageView(Device, View, nullptr);
+                vkDestroyImage(Device, Image, nullptr);
+                vkFreeMemory(Device, Memory, nullptr);
+            }
+        };
+        std::unique_ptr<DepthMapState> DepthMap;
+
+        void CreatePipeline(RhiPipeline::State& pipeline, VkRenderPass renderPass)
         {
             if (pipeline.VertexShader == VK_NULL_HANDLE)
             {
@@ -81,10 +113,12 @@ namespace libe
                     0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0,
                 },
                 {
-                    1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12,
+                    1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Color),
+                },
+                {
+                    2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Normal),
                 },
             };
-            static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
             const VkPipelineVertexInputStateCreateInfo vertexInput
             {
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -92,7 +126,7 @@ namespace libe
                 .flags = 0,
                 .vertexBindingDescriptionCount = pipeline.HasVertices ? 1u : 0u,
                 .pVertexBindingDescriptions = pipeline.HasVertices ? &binding : nullptr,
-                .vertexAttributeDescriptionCount = pipeline.HasVertices ? 2u : 0u,
+                .vertexAttributeDescriptionCount = pipeline.HasVertices ? (pipeline.DepthOnly ? 1u : (pipeline.UsesVertexNormal ? 3u : 2u)) : 0u,
                 .pVertexAttributeDescriptions = pipeline.HasVertices ? attributes : nullptr,
             };
             const VkPipelineInputAssemblyStateCreateInfo assembly
@@ -179,8 +213,8 @@ namespace libe
                 .flags = 0,
                 .logicOpEnable = 0,
                 .logicOp = VK_LOGIC_OP_CLEAR,
-                .attachmentCount = 1,
-                .pAttachments = &attachment,
+                .attachmentCount = pipeline.DepthOnly ? 0u : 1u,
+                .pAttachments = pipeline.DepthOnly ? nullptr : &attachment,
                 .blendConstants =
                 {
                 },
@@ -202,7 +236,7 @@ namespace libe
                 .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                 .pNext = nullptr,
                 .flags = 0,
-                .stageCount = 2,
+                .stageCount = pipeline.DepthOnly ? 1u : 2u,
                 .pStages = stages,
                 .pVertexInputState = &vertexInput,
                 .pInputAssemblyState = &assembly,
@@ -214,7 +248,7 @@ namespace libe
                 .pColorBlendState = &blend,
                 .pDynamicState = &dynamic,
                 .layout = pipeline.Layout,
-                .renderPass = RenderPass,
+                .renderPass = renderPass,
                 .subpass = 0,
                 .basePipelineHandle = VK_NULL_HANDLE,
                 .basePipelineIndex = 0,
@@ -239,7 +273,8 @@ namespace libe
             throw std::runtime_error("No compatible Vulkan frame memory type is available.");
         }
 
-        void CreateDepthAttachment(VkFormat format)
+        void CreateDepthAttachment(VkFormat format, VkExtent2D extent, VkImageUsageFlags extraUsage,
+            VkImage& depthImage, VkDeviceMemory& depthMemory, VkImageView& depthView)
         {
             const auto device = Device->Device;
             const VkImageCreateInfo image
@@ -251,24 +286,24 @@ namespace libe
                 .format = format,
                 .extent =
                 {
-                    .width = Extent.width,
-                    .height = Extent.height,
+                    .width = extent.width,
+                    .height = extent.height,
                     .depth = 1,
                 },
                 .mipLevels = 1,
                 .arrayLayers = 1,
                 .samples = VK_SAMPLE_COUNT_1_BIT,
                 .tiling = VK_IMAGE_TILING_OPTIMAL,
-                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | extraUsage,
                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             };
-            Check(vkCreateImage(device, &image, nullptr, &DepthImage), "Create frame depth image");
+            Check(vkCreateImage(device, &image, nullptr, &depthImage), "Create frame depth image");
 
             VkMemoryRequirements requirements;
-            vkGetImageMemoryRequirements(device, DepthImage, &requirements);
+            vkGetImageMemoryRequirements(device, depthImage, &requirements);
             const VkMemoryAllocateInfo allocation
             {
                 .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
@@ -276,15 +311,15 @@ namespace libe
                 .allocationSize = requirements.size,
                 .memoryTypeIndex = FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
             };
-            Check(vkAllocateMemory(device, &allocation, nullptr, &DepthMemory), "Allocate frame depth memory");
-            Check(vkBindImageMemory(device, DepthImage, DepthMemory, 0), "Bind frame depth memory");
+            Check(vkAllocateMemory(device, &allocation, nullptr, &depthMemory), "Allocate frame depth memory");
+            Check(vkBindImageMemory(device, depthImage, depthMemory, 0), "Bind frame depth memory");
 
             const VkImageViewCreateInfo view
             {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                 .pNext = nullptr,
                 .flags = 0,
-                .image = DepthImage,
+                .image = depthImage,
                 .viewType = VK_IMAGE_VIEW_TYPE_2D,
                 .format = format,
                 .components =
@@ -299,7 +334,7 @@ namespace libe
                     .layerCount = 1,
                 },
             };
-            Check(vkCreateImageView(device, &view, nullptr, &DepthView), "Create frame depth view");
+            Check(vkCreateImageView(device, &view, nullptr, &depthView), "Create frame depth view");
         }
 
         void CreateAttachments(VkFormat format)
@@ -308,7 +343,7 @@ namespace libe
             vkGetPhysicalDeviceFormatProperties(Device->PhysicalDevice, VK_FORMAT_D32_SFLOAT, &depthProperties);
             const auto depthFormat = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0
                 ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_D16_UNORM;
-            CreateDepthAttachment(depthFormat);
+            CreateDepthAttachment(depthFormat, Extent, 0, DepthImage, DepthMemory, DepthView);
 
             const VkAttachmentDescription attachments[]
             {
@@ -638,7 +673,11 @@ namespace libe
             return true;
         }
         void Initialize();
-        void PrepareDraws(std::span<const RhiDrawCommand> commands);
+        void CreateDepthMap(std::size_t transformCount);
+        void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap);
+        void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
+        void RecordDepthMap(const RhiDepthMapPass& depthMap);
+        void EncodeDraws(std::span<const RhiDrawCommand> commands);
         void BeginCommands();
         void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands);
     };
@@ -682,20 +721,295 @@ namespace libe
         Check(vkCreateFence(Device->Device, &fence, nullptr, &Fence), "vkCreateFence");
     }
 
-    void VulkanFrameTarget::PrepareDraws(std::span<const RhiDrawCommand> commands)
+    void VulkanFrameTarget::CreateDepthMap(std::size_t transformCount)
+    {
+        const auto device = Device->Device;
+        auto result = std::make_unique<DepthMapState>();
+        result->Device = device;
+        constexpr auto kRequired = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        for (const auto format : { VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM })
+        {
+            VkFormatProperties properties;
+            vkGetPhysicalDeviceFormatProperties(Device->PhysicalDevice, format, &properties);
+            if ((properties.optimalTilingFeatures & kRequired) == kRequired)
+            {
+                result->Format = format;
+                break;
+            }
+        }
+        if (result->Format == VK_FORMAT_UNDEFINED)
+        {
+            throw std::runtime_error("No sampleable Vulkan depth attachment format is available.");
+        }
+
+        constexpr auto size = RhiDepthMapPass::kResolution;
+        CreateDepthAttachment(result->Format, VkExtent2D(size, size), VK_IMAGE_USAGE_SAMPLED_BIT,
+            result->Image, result->Memory, result->View);
+        const VkAttachmentDescription attachment
+        {
+            .flags = 0,
+            .format = result->Format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        const VkAttachmentReference depth
+        {
+            .attachment = 0,
+            .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        const VkSubpassDescription subpass
+        {
+            .flags = 0,
+            .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+            .inputAttachmentCount = 0,
+            .pInputAttachments = nullptr,
+            .colorAttachmentCount = 0,
+            .pColorAttachments = nullptr,
+            .pResolveAttachments = nullptr,
+            .pDepthStencilAttachment = &depth,
+            .preserveAttachmentCount = 0,
+            .pPreserveAttachments = nullptr,
+        };
+        const VkSubpassDependency dependency
+        {
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dependencyFlags = 0,
+        };
+        const VkRenderPassCreateInfo pass
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .attachmentCount = 1,
+            .pAttachments = &attachment,
+            .subpassCount = 1,
+            .pSubpasses = &subpass,
+            .dependencyCount = 1,
+            .pDependencies = &dependency,
+        };
+        Check(vkCreateRenderPass(device, &pass, nullptr, &result->Pass), "Create depth map pass");
+        const VkFramebufferCreateInfo framebuffer
+        {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .renderPass = result->Pass,
+            .attachmentCount = 1,
+            .pAttachments = &result->View,
+            .width = size,
+            .height = size,
+            .layers = 1,
+        };
+        Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create depth map framebuffer");
+
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(Device->PhysicalDevice, &properties);
+        const auto alignment = properties.limits.minUniformBufferOffsetAlignment;
+        const auto stride = (sizeof(RhiDepthMapTransform) + alignment - 1) & ~(alignment - 1);
+        if (transformCount > std::numeric_limits<uint32_t>::max() / stride)
+        {
+            throw std::length_error("Too many depth map transforms for Vulkan dynamic offsets.");
+        }
+        result->TransformStride = static_cast<uint32_t>(stride);
+        result->TransformCapacity = transformCount;
+        const VkBufferCreateInfo buffer
+        {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .size = transformCount * stride,
+            .usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+            .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+            .queueFamilyIndexCount = 0,
+            .pQueueFamilyIndices = nullptr,
+        };
+        Check(vkCreateBuffer(device, &buffer, nullptr, &result->TransformBuffer), "Create depth map transform buffer");
+        VkMemoryRequirements requirements;
+        vkGetBufferMemoryRequirements(device, result->TransformBuffer, &requirements);
+        const VkMemoryAllocateInfo memory
+        {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .allocationSize = requirements.size,
+            .memoryTypeIndex = FindMemoryType(requirements.memoryTypeBits,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+        };
+        Check(vkAllocateMemory(device, &memory, nullptr, &result->TransformMemory), "Allocate depth map transform memory");
+        Check(vkBindBufferMemory(device, result->TransformBuffer, result->TransformMemory, 0), "Bind depth map transform memory");
+
+        const VkDescriptorSetLayoutCreateInfo layout
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .bindingCount = 2,
+            .pBindings = kDepthMapBindings,
+        };
+        Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create depth map layout");
+        const VkDescriptorPoolSize sizes[]
+        {
+            {
+                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+            },
+            {
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1,
+            },
+        };
+        const VkDescriptorPoolCreateInfo pool
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .maxSets = 1,
+            .poolSizeCount = 2,
+            .pPoolSizes = sizes,
+        };
+        Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create depth map descriptor pool");
+        const VkDescriptorSetAllocateInfo set
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .descriptorPool = result->Pool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &result->Layout,
+        };
+        Check(vkAllocateDescriptorSets(device, &set, &result->Set), "Allocate depth map descriptors");
+        const VkDescriptorImageInfo imageInfo
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = result->View,
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorBufferInfo transformInfo
+        {
+            .buffer = result->TransformBuffer,
+            .offset = 0,
+            .range = sizeof(RhiDepthMapTransform),
+        };
+        const VkWriteDescriptorSet writes[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = result->Set,
+                .dstBinding = kDepthMapBindings[0].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .pImageInfo = &imageInfo,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = result->Set,
+                .dstBinding = kDepthMapBindings[1].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+                .pImageInfo = nullptr,
+                .pBufferInfo = &transformInfo,
+                .pTexelBufferView = nullptr,
+            },
+        };
+        vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+        DepthMap = std::move(result);
+    }
+
+    void VulkanFrameTarget::RecordDepthMap(const RhiDepthMapPass& depthMap)
+    {
+        if (!depthMap.IsEnabled())
+        {
+            return;
+        }
+
+        void* mapped = nullptr;
+        const auto stride = DepthMap->TransformStride;
+        const auto sizeBytes = depthMap.SampleTransforms.size() * stride;
+        Check(vkMapMemory(Device->Device, DepthMap->TransformMemory, 0, sizeBytes, 0, &mapped),
+            "Map depth map transform memory");
+        auto* destination = static_cast<std::byte*>(mapped);
+        for (const auto& transform : depthMap.SampleTransforms)
+        {
+            std::memcpy(destination, transform.data(), sizeof(transform));
+            destination += stride;
+        }
+        vkUnmapMemory(Device->Device, DepthMap->TransformMemory);
+
+        const VkClearValue clear
+        {
+            .depthStencil =
+            {
+                .depth = 1.0f,
+                .stencil = 0,
+            },
+        };
+        constexpr auto size = RhiDepthMapPass::kResolution;
+        const VkRenderPassBeginInfo pass
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .pNext = nullptr,
+            .renderPass = DepthMap->Pass,
+            .framebuffer = DepthMap->Framebuffer,
+            .renderArea =
+            {
+                .offset =
+                {
+                },
+                .extent =
+                {
+                    size, size,
+                },
+            },
+            .clearValueCount = 1,
+            .pClearValues = &clear,
+        };
+        vkCmdBeginRenderPass(Commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        EncodeDraws(depthMap.Commands);
+        vkCmdEndRenderPass(Commands);
+    }
+
+    void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap)
+    {
+        if (depthMap.IsEnabled())
+        {
+            const auto transformCount = depthMap.SampleTransforms.size();
+            if (!DepthMap || DepthMap->TransformCapacity < transformCount)
+            {
+                CreateDepthMap(transformCount);
+            }
+            constexpr auto size = RhiDepthMapPass::kResolution;
+            PrepareDraws(depthMap.Commands, DepthMap->Format, DepthMap->Pass, VkExtent2D(size, size));
+        }
+        PrepareDraws(commands, Format, RenderPass, Extent);
+    }
+
+    void VulkanFrameTarget::PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format,
+        VkRenderPass pass, VkExtent2D extent)
     {
         for (const auto& draw : commands)
         {
             auto& pipeline = *draw.Pipeline->m_state;
-            if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != Format)
+            if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != format)
             {
                 Check(vkDeviceWaitIdle(Device->Device), "Wait before pipeline update");
                 vkDestroyPipeline(Device->Device, pipeline.Pipeline, nullptr);
                 pipeline.Pipeline = VK_NULL_HANDLE;
-                CreatePipeline(pipeline);
-                pipeline.Format = Format;
+                CreatePipeline(pipeline, pass);
+                pipeline.Format = format;
             }
-            if (!draw.Viewport.Fits(Extent.width, Extent.height))
+            if (!draw.Viewport.Fits(extent.width, extent.height))
             {
                 throw std::invalid_argument("Draw viewport is outside the Vulkan frame extent.");
             }
@@ -754,6 +1068,12 @@ namespace libe
             .pClearValues = clears,
         };
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
+        EncodeDraws(commands);
+        vkCmdEndRenderPass(Commands);
+    }
+
+    void VulkanFrameTarget::EncodeDraws(std::span<const RhiDrawCommand> commands)
+    {
         for (const auto& draw : commands)
         {
             const auto& pipeline = *draw.Pipeline->m_state;
@@ -777,6 +1097,12 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &draw.Texture->m_state->Set, 0, nullptr);
             }
+            if (draw.Pipeline->m_samplesDepthMap)
+            {
+                const uint32_t offset = draw.DepthMapTransformIndex * DepthMap->TransformStride;
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &DepthMap->Set, 1, &offset);
+            }
             vkCmdSetViewport(Commands, 0, 1, &viewport);
             vkCmdSetScissor(Commands, 0, 1, &scissor);
             if (pipeline.HasVertices)
@@ -786,13 +1112,12 @@ namespace libe
             }
             if (draw.ConstantCount != 0)
             {
-                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT,
+                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                     0, draw.ConstantCount * sizeof(float), draw.Constants.data());
             }
             vkCmdDraw(Commands, draw.VertexCount, 1, draw.FirstVertex, 0);
         }
 
-        vkCmdEndRenderPass(Commands);
     }
 
     struct RhiSwapchain::State final : VulkanFrameTarget
@@ -817,7 +1142,8 @@ namespace libe
     }
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
-        const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands)
+        const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
+        const RhiDepthMapPass& depthMap)
     {
         check(m_state);
 
@@ -838,10 +1164,9 @@ namespace libe
                 }
             }
 
-            state.PrepareDraws(commands);
-
-            // Reusing this bootstrap's single command buffer requires completion of its last submission.
+            // Wait before reusing the command buffer or growing the depth-map transform storage.
             Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
+            state.PrepareFrame(commands, depthMap);
             uint32_t index = 0;
             const auto acquired = vkAcquireNextImageKHR(device, state.Swapchain, std::numeric_limits<uint64_t>::max(),
                 state.Acquired, VK_NULL_HANDLE, &index);
@@ -880,6 +1205,7 @@ namespace libe
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            state.RecordDepthMap(depthMap);
             state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -935,7 +1261,7 @@ namespace libe
 
     void RhiSwapchain::Shutdown() noexcept
     {
-        m_commands.clear();
+        CancelFrame();
         m_state.reset();
         m_deviceIdentity = nullptr;
         m_recording = false;
@@ -1016,10 +1342,11 @@ namespace libe
             CreateAttachments(kColorFormat);
         }
 
-        std::vector<uint8_t> Read(const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands)
+        std::vector<uint8_t> Read(const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
+            const RhiDepthMapPass& depthMap)
         {
             auto device = Device->Device;
-            PrepareDraws(commands);
+            PrepareFrame(commands, depthMap);
             BeginCommands();
 
             VkImageMemoryBarrier barrier
@@ -1045,6 +1372,7 @@ namespace libe
             // Each read waits for its submission. The next frame discards the previous color.
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            RecordDepthMap(depthMap);
             Record(0, clearColor, commands);
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -1161,15 +1489,15 @@ namespace libe
                 m_state = std::move(resized);
             }
 
-            auto pixels = m_state->Read(m_clearColor, m_commands);
-            m_commands.clear();
+            auto pixels = m_state->Read(m_clearColor, m_commands, m_depthMap);
+            CancelFrame();
             return pixels;
         }
         catch (...)
         {
             // A failed submission may have left commands in flight.
             vkDeviceWaitIdle(m_state->Device->Device);
-            m_commands.clear();
+            CancelFrame();
             throw;
         }
     }

@@ -1,6 +1,7 @@
 #include "PlatformApplication.h"
 
 #import <Cocoa/Cocoa.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -16,11 +17,21 @@ namespace
         id Delegate = nil;
         bool Closing = false;
         bool WaitingForEvent = false;
+        bool MouseLook = false;
         libe::MouseCursor Cursor = libe::MouseCursor::Arrow;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
         std::optional<libe::TextInputArea> InputArea;
         std::exception_ptr Error;
+
+        void StopMouseLook() noexcept
+        {
+            if (std::exchange(MouseLook, false))
+            {
+                CGAssociateMouseAndMouseCursorPosition(true);
+                [NSCursor unhide];
+            }
+        }
 
         template<typename T>
         void Push(T&& event) noexcept
@@ -219,6 +230,7 @@ namespace
 - (void)windowDidResignKey:(NSNotification*)notification
 {
     (void)notification;
+    State->StopMouseLook();
     State->Keyboard.Clear();
     State->Push(libe::FocusEvent{false});
 }
@@ -385,6 +397,15 @@ namespace
 }
 - (void)mouseMoved:(NSEvent*)event
 {
+    if (State->MouseLook)
+    {
+        const auto delta = [self convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
+        State->Push(libe::MouseDeltaEvent
+        {
+            static_cast<float>(delta.width), static_cast<float>(delta.height),
+        });
+        return;
+    }
     NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
     point = [self convertPointToBacking:point];
     State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x), static_cast<int32_t>(point.y)});
@@ -471,6 +492,7 @@ namespace libe
 
         ~State() noexcept
         {
+            StopMouseLook();
             [DragPreview orderOut:nil];
             [DragPreview close];
             [DragPreview release];
@@ -675,6 +697,25 @@ namespace libe
             {
                 [GetCocoaCursor(cursor) set];
             }
+        }
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || m_state->MouseLook == enabled)
+        {
+            return;
+        }
+        if (!enabled)
+        {
+            m_state->StopMouseLook();
+            return;
+        }
+        if ([m_state->Window isKeyWindow] && ([NSEvent pressedMouseButtons] & 2) != 0 &&
+            CGAssociateMouseAndMouseCursorPosition(false) == kCGErrorSuccess)
+        {
+            [NSCursor hide];
+            m_state->MouseLook = true;
         }
     }
 

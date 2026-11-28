@@ -188,6 +188,13 @@ namespace libe
         MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
         Cursor HorizontalCursor = 0;
         Cursor VerticalCursor = 0;
+        Cursor HiddenCursor = 0;
+        Window MouseLookRoot = 0;
+        int RightButtonRootX = 0;
+        int RightButtonRootY = 0;
+        int MouseLookCenterX = 0;
+        int MouseLookCenterY = 0;
+        bool MouseLookMoved = false;
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
@@ -196,6 +203,31 @@ namespace libe
         XIM InputMethod = nullptr;
         XIC InputContext = nullptr;
         std::optional<TextInputArea> InputArea;
+
+        void ApplyMouseCursor() noexcept
+        {
+            const auto cursor = MouseLookRoot != 0 ? HiddenCursor :
+                (DesiredMouseCursor == MouseCursor::ResizeHorizontal ? HorizontalCursor :
+                    DesiredMouseCursor == MouseCursor::ResizeVertical ? VerticalCursor : 0);
+            XDefineCursor(DisplayHandle, WindowHandle, cursor);
+            XFlush(DisplayHandle);
+        }
+
+        void StopMouseLook() noexcept
+        {
+            if (MouseLookRoot != 0)
+            {
+                XWarpPointer(DisplayHandle, 0, MouseLookRoot, 0, 0, 0, 0, RightButtonRootX, RightButtonRootY);
+                MouseLookRoot = 0;
+                MouseLookMoved = false;
+                if (WindowHandle != 0)
+                {
+                    XChangeActivePointerGrab(DisplayHandle, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                        0, CurrentTime);
+                    ApplyMouseCursor();
+                }
+            }
+        }
 
         void RequestPosition(WindowPoint position)
         {
@@ -222,6 +254,7 @@ namespace libe
         {
             if (DisplayHandle != nullptr)
             {
+                StopMouseLook();
                 if (InputContext != nullptr)
                 {
                     XDestroyIC(InputContext);
@@ -446,13 +479,8 @@ namespace libe
         }
 
         auto* display = m_state->DisplayHandle;
-        const auto window = m_state->WindowHandle;
         m_state->DesiredMouseCursor = cursor;
-        if (cursor == MouseCursor::Arrow)
-        {
-            XUndefineCursor(display, window);
-        }
-        else
+        if (cursor != MouseCursor::Arrow)
         {
             const bool horizontal = cursor == MouseCursor::ResizeHorizontal;
             auto& shape = horizontal ? m_state->HorizontalCursor : m_state->VerticalCursor;
@@ -460,9 +488,51 @@ namespace libe
             {
                 shape = XCreateFontCursor(display, horizontal ? XC_sb_h_double_arrow : XC_sb_v_double_arrow);
             }
-            XDefineCursor(display, window, shape);
         }
-        XFlush(display);
+        m_state->ApplyMouseCursor();
+    }
+
+    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    {
+        if (!m_state || m_state->WindowHandle == 0 || enabled == (m_state->MouseLookRoot != 0))
+        {
+            return;
+        }
+        auto& state = *m_state;
+        if (!enabled)
+        {
+            state.StopMouseLook();
+            return;
+        }
+
+        auto* display = state.DisplayHandle;
+        const auto window = state.WindowHandle;
+        Window root, child;
+        int rootX, rootY, x, y;
+        unsigned int buttons;
+        XWindowAttributes bounds;
+        if (!XGetWindowAttributes(display, window, &bounds) ||
+            !XQueryPointer(display, window, &root, &child, &rootX, &rootY, &x, &y, &buttons) ||
+            (buttons & Button3Mask) == 0)
+        {
+            return;
+        }
+
+        if (state.HiddenCursor == 0)
+        {
+            const char empty = 0;
+            const auto bitmap = XCreateBitmapFromData(display, window, &empty, 1, 1);
+            XColor color{};
+            state.HiddenCursor = XCreatePixmapCursor(display, bitmap, bitmap, &color, &color, 0, 0);
+            XFreePixmap(display, bitmap);
+        }
+        state.MouseLookRoot = root;
+        state.MouseLookCenterX = bounds.width / 2;
+        state.MouseLookCenterY = bounds.height / 2;
+        XWarpPointer(display, 0, window, 0, 0, 0, 0, state.MouseLookCenterX, state.MouseLookCenterY);
+        XChangeActivePointerGrab(display, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+            state.HiddenCursor, CurrentTime);
+        state.ApplyMouseCursor();
     }
 
     WindowSurface PlatformApplication::GetWindowSurface() const
@@ -496,6 +566,25 @@ namespace libe
             throw std::logic_error("No window exists.");
         }
 
+        auto& state = *m_state;
+        if (state.MouseLookMoved)
+        {
+            state.MouseLookMoved = false;
+            Window root, child;
+            int rootX, rootY, x, y;
+            unsigned int buttons;
+            if (XQueryPointer(state.DisplayHandle, state.WindowHandle, &root, &child, &rootX, &rootY, &x, &y, &buttons) &&
+                (x != state.MouseLookCenterX || y != state.MouseLookCenterY))
+            {
+                XWarpPointer(state.DisplayHandle, 0, state.WindowHandle, 0, 0, 0, 0,
+                    state.MouseLookCenterX, state.MouseLookCenterY);
+                XFlush(state.DisplayHandle);
+                state.Events.emplace_back(MouseDeltaEvent
+                {
+                    static_cast<float>(x - state.MouseLookCenterX), static_cast<float>(y - state.MouseLookCenterY),
+                });
+            }
+        }
         std::vector<PlatformEvent> result;
         result.swap(m_state->Events);
         return result;
@@ -538,6 +627,7 @@ namespace libe
                 });
                 if (!focused)
                 {
+                    m_state->StopMouseLook();
                     m_state->Keyboard.Clear();
                 }
 
@@ -618,10 +708,17 @@ namespace libe
             }
             else if (event.type == MotionNotify)
             {
-                m_state->Events.emplace_back(MouseMoveEvent
+                if (m_state->MouseLookRoot != 0)
                 {
-                    event.xmotion.x, event.xmotion.y,
-                });
+                    m_state->MouseLookMoved = true;
+                }
+                else
+                {
+                    m_state->Events.emplace_back(MouseMoveEvent
+                    {
+                        event.xmotion.x, event.xmotion.y,
+                    });
+                }
             }
             else if (event.type == ButtonPress || event.type == ButtonRelease)
             {
@@ -662,6 +759,11 @@ namespace libe
 
                     if (button != MouseButton::Count)
                     {
+                        if (button == MouseButton::Right && down)
+                        {
+                            m_state->RightButtonRootX = event.xbutton.x_root;
+                            m_state->RightButtonRootY = event.xbutton.y_root;
+                        }
                         m_state->Events.emplace_back(MouseButtonEvent
                         {
                             button, down, event.xbutton.x, event.xbutton.y,
@@ -690,6 +792,7 @@ namespace libe
                 }
 
                 m_state->WindowHandle = 0;
+                m_state->StopMouseLook();
                 m_state->IsClosing = true;
             }
         }

@@ -1,12 +1,39 @@
 #include "Engine.h"
+#include "DirectionalLightComponent.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace libe
 {
+    namespace
+    {
+        DirectionalLight FindDirectionalLight(const Scene& scene)
+        {
+            std::optional<DirectionalLight> light;
+            scene.ForEachActor([&](const Actor& actor)
+            {
+                if (light || !actor.IsActive())
+                {
+                    return;
+                }
+                if (const auto component = actor.GetComponent<DirectionalLightComponent>())
+                {
+                    // The light shines along local -Z. Shading uses the direction toward its source.
+                    light = DirectionalLight
+                    {
+                        .TowardLight = actor.GetTransform().Rotation.RotateVector(Vector3f(0.0f, 0.0f, 1.0f)),
+                        .Radiance = component->GetColor() * component->GetIntensity(),
+                    };
+                }
+            });
+            return light.value_or(DirectionalLight());
+        }
+    }
+
     Engine::~Engine() noexcept
     {
         Shutdown();
@@ -202,6 +229,7 @@ namespace libe
         }
         if (windowed)
         {
+            m_application.SetMouseLook(width != 0 && height != 0 && m_overlay && m_overlay->WantsMouseLook());
             m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
         }
         if (m_inputHandler)
@@ -220,16 +248,30 @@ namespace libe
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
-        for (const auto& overlayView : views)
+        if (!views.empty())
         {
-            const auto& view = overlayView.View;
-            m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix());
-            if (overlayView.ShowsGroundGrid)
+            const auto light = FindDirectionalLight(scene);
+            auto& device = m_renderContext.GetDevice();
+            std::vector<StaticMeshView> meshViews;
+            meshViews.reserve(views.size());
+            for (const auto& overlayView : views)
             {
-                m_groundGridRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                    view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
+                const auto& view = overlayView.View;
+                m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
+                    light.TowardLight, light.Radiance);
+                if (overlayView.ShowsGroundGrid)
+                {
+                    m_groundGridRenderer.Record(device, target, view.GetViewport(), view.GetViewMatrix(),
+                        view.GetProjectionMatrix(), view.GetPosition());
+                }
+                meshViews.push_back(StaticMeshView
+                {
+                    .Viewport = view.GetViewport(),
+                    .WorldToClip = view.GetViewProjectionMatrix(),
+                });
             }
 
+            std::vector<StaticMeshInstance> instances;
             scene.ForEachActor([&](const Actor& actor)
             {
                 if (!actor.IsActive())
@@ -243,12 +285,16 @@ namespace libe
                     {
                         if (const auto mesh = staticMesh->GetMesh())
                         {
-                            m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                                *mesh, view.GetLocalToClip(actor.GetTransform().GetMatrix()));
+                            instances.push_back(StaticMeshInstance
+                            {
+                                .Mesh = mesh->AsRef(),
+                                .Transform = actor.GetTransform(),
+                            });
                         }
                     }
                 });
             });
+            m_staticMeshRenderer.Record(device, target, meshViews, instances, light);
         }
 
         m_slateRenderer.Record(&target, width, height, draws);
@@ -271,6 +317,7 @@ namespace libe
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
     {
+        m_application.SetMouseLook(false);
         m_application.SetMouseCursor(MouseCursor::Arrow);
         m_overlay = std::move(overlay);
     }

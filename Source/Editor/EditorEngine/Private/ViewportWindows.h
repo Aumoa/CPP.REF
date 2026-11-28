@@ -21,6 +21,7 @@ namespace libe
         bool IsLooking() const noexcept;
         void EndLook() noexcept;
         void RotateCamera(const MouseMoveEvent& pointer);
+        void RotateCamera(float dx, float dy);
         const Transformf& GetCameraPose() const noexcept;
 
         bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept;

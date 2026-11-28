@@ -12,11 +12,22 @@ namespace libe
         {
             throw std::logic_error("A fresh nonempty frame and initialized target are required.");
         }
-        m_commands.clear();
         m_width = width;
         m_height = height;
         m_clearColor = clearColor;
         m_recording = true;
+    }
+
+    uint32_t RhiFrame::AddDepthMapTransform(const RhiDepthMapTransform& transform)
+    {
+        check(m_recording);
+        const auto index = m_depthMap.SampleTransforms.size();
+        if (index == std::numeric_limits<uint32_t>::max())
+        {
+            throw std::length_error("Too many depth map transforms in this frame.");
+        }
+        m_depthMap.SampleTransforms.push_back(transform);
+        return static_cast<uint32_t>(index);
     }
 
     void RhiFrame::Draw(const RhiDrawCommand& draw)
@@ -36,10 +47,18 @@ namespace libe
         {
             throw std::logic_error("Draw texture must belong to the same device.");
         }
+        const bool depthOnly = draw.Pipeline->m_depthOnly;
+        if ((depthOnly && !m_depthMap.IsEnabled()) ||
+            (draw.Pipeline->m_samplesDepthMap && draw.DepthMapTransformIndex >= m_depthMap.SampleTransforms.size()))
+        {
+            throw std::logic_error("Draw requires a registered depth map transform.");
+        }
+        const auto width = depthOnly ? RhiDepthMapPass::kResolution : m_width;
+        const auto height = depthOnly ? RhiDepthMapPass::kResolution : m_height;
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
             (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
-            !draw.Viewport.Fits(m_width, m_height) ||
+            !draw.Viewport.Fits(width, height) ||
             draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
             draw.Viewport.Y + draw.Viewport.Height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
         {
@@ -52,7 +71,8 @@ namespace libe
                 throw std::invalid_argument("Draw constants must be finite.");
             }
         }
-        m_commands.push_back(draw);
+        auto& commands = depthOnly ? m_depthMap.Commands : m_commands;
+        commands.push_back(draw);
     }
 
     void RhiFrame::EndRecording()
@@ -68,6 +88,8 @@ namespace libe
     void RhiFrame::CancelFrame() noexcept
     {
         m_commands.clear();
+        m_depthMap.Commands.clear();
+        m_depthMap.SampleTransforms.clear();
         m_recording = false;
     }
 }

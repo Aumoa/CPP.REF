@@ -8,6 +8,8 @@ struct SkyConstants
     float4 Right;
     float4 Up;
     float4 Forward;
+    float4 TowardSun;
+    float4 SunRadiance;
 };
 
 struct VertexOutput
@@ -26,7 +28,7 @@ vertex VertexOutput VertexMain(uint vertexId [[vertex_id]], constant SkyConstant
     };
 }
 
-fragment float4 PixelMain(VertexOutput input [[stage_in]])
+fragment float4 PixelMain(VertexOutput input [[stage_in]], constant SkyConstants& sky [[buffer(1)]])
 {
-    return float4(GetSkyRadiance(input.Direction), 1.0);
+    return float4(GetSkyRadiance(input.Direction, sky.TowardSun.xyz, sky.SunRadiance.xyz), 1.0);
 }

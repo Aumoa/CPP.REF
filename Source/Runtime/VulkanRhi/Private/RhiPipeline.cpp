@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "RhiFrame.h"
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -28,9 +29,11 @@ namespace libe
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() ||
+            desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
+            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
+            (desc.SamplesTexture && desc.SamplesDepthMap) ||
             desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
-            desc.VertexEntryPoint.empty() || desc.PixelEntryPoint.empty() ||
+            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
             desc.PixelEntryPoint.find('\0') != std::string_view::npos)
         {
@@ -41,8 +44,10 @@ namespace libe
         const auto native = result->Device->Device;
         auto& pipeline = *result;
         pipeline.HasVertices = !desc.Vertices.empty();
+        pipeline.UsesVertexNormal = desc.UsesVertexNormal;
         pipeline.AlphaBlend = desc.AlphaBlend;
         pipeline.DepthTest = desc.DepthTest;
+        pipeline.DepthOnly = desc.DepthOnly;
         if (pipeline.HasVertices)
         {
             const VkBufferCreateInfo buffer
@@ -108,12 +113,15 @@ namespace libe
             Check(vkCreateShaderModule(native, &info, nullptr, &shader), "Create shader module");
         };
         createShader(desc.VertexShader, pipeline.VertexShader);
-        createShader(desc.PixelShader, pipeline.PixelShader);
+        if (!desc.DepthOnly)
+        {
+            createShader(desc.PixelShader, pipeline.PixelShader);
+        }
         pipeline.VertexEntry = desc.VertexEntryPoint;
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
         {
-            VK_SHADER_STAGE_VERTEX_BIT, 0, 64,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(RhiDrawConstants),
         };
         const VkDescriptorSetLayoutBinding bindings[]
         {
@@ -130,7 +138,7 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .bindingCount = 2,
-            .pBindings = bindings,
+            .pBindings = desc.SamplesDepthMap ? kDepthMapBindings : bindings,
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
         const VkPipelineLayoutCreateInfo layout
@@ -145,6 +153,8 @@ namespace libe
         };
         Check(vkCreatePipelineLayout(native, &layout, nullptr, &pipeline.Layout), "Create pipeline layout");
         m_samplesTexture = desc.SamplesTexture;
+        m_depthOnly = desc.DepthOnly;
+        m_samplesDepthMap = desc.SamplesDepthMap;
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);

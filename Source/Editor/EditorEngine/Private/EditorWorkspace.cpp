@@ -6,6 +6,7 @@
 #include "ColorBlock.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
 #include "ViewportWindows.h"
@@ -40,7 +41,7 @@ namespace libe
         };
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
-        constexpr uint32_t kMenuWidth = 160;
+        constexpr uint32_t kMenuWidth = 184;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
         {
@@ -56,7 +57,23 @@ namespace libe
             const char16_t* Label;
             SharedRef<StaticMeshAsset> (*CreateMesh)();
             float Height = 0.0f;
+            void (*Configure)(Actor&, const Transformf&) = nullptr;
         };
+
+        void ConfigureCamera(Actor& actor, const Transformf& scenePose)
+        {
+            actor.SetTransform(scenePose);
+            actor.AddComponent<CameraComponent>();
+        }
+
+        void ConfigureDirectionalLight(Actor& actor, const Transformf&)
+        {
+            actor.GetTransform().Rotation =
+                Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), 0.65f) *
+                Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.55f);
+            actor.AddComponent<DirectionalLightComponent>();
+        }
+
         constexpr ActorCreation kActorCreations[]
         {
             {
@@ -69,7 +86,10 @@ namespace libe
                 u"Plane", u"Create Plane", primitives::CreatePlane,
             },
             {
-                u"Camera", u"Create Camera", nullptr,
+                u"Camera", u"Create Camera", nullptr, 0.0f, ConfigureCamera,
+            },
+            {
+                u"Directional Light", u"Create Directional Light", nullptr, 0.0f, ConfigureDirectionalLight,
             },
         };
         constexpr auto kDeleteMenuRow = std::size(kActorCreations);
@@ -464,6 +484,10 @@ namespace libe
                 boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
                 box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
 
+                const auto light = scene->CreateActor();
+                light->SetName(String(u"Directional Light"));
+                ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
+
                 for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
                     m_menuLabels[index] = MakeShared<TextBlock>(String(kActorCreations[index].Label), font, 16.0f, kTextColor);
@@ -541,6 +565,10 @@ namespace libe
                     CancelTabDrag();
                     m_sceneView->ResetGizmo();
                     CloseMenu();
+                    if (WantsMouseLook(*m_root))
+                    {
+                        m_sceneView->EndLook();
+                    }
                     m_root->Arrange(bounds);
                     m_outlinerRegion->ScrollRows(0);
                     m_paintDirty = true;
@@ -569,8 +597,8 @@ namespace libe
 
                 InputCapture capture
                 {
-                    .Keyboard = m_sceneView->IsLooking() || m_properties->GetEditor().GetEditedField().has_value(),
-                    .Mouse = m_sceneView->IsLooking() || m_editorClick || m_tabDrag.has_value() || !m_captured.IsExpired(),
+                    .Keyboard = WantsMouseLook(*layout) || m_properties->GetEditor().GetEditedField().has_value(),
+                    .Mouse = WantsMouseLook(*layout) || m_editorClick || m_tabDrag.has_value() || !m_captured.IsExpired(),
                 };
                 for (const auto& event : events)
                 {
@@ -603,7 +631,7 @@ namespace libe
                         continue;
                     }
 
-                    if (button && button->Button == MouseButton::Middle && button->IsDown && !m_sceneView->IsLooking())
+                    if (button && button->Button == MouseButton::Middle && button->IsDown && !WantsMouseLook(*layout))
                     {
                         const auto x = static_cast<float>(button->X);
                         const auto y = static_cast<float>(button->Y);
@@ -616,10 +644,13 @@ namespace libe
                     }
                     else if (button && button->Button == MouseButton::Right)
                     {
-                        const bool wasLooking = m_sceneView->IsLooking();
+                        const bool wasLooking = WantsMouseLook(*layout);
                         if (!button->IsDown)
                         {
-                            m_sceneView->EndLook();
+                            if (wasLooking)
+                            {
+                                m_sceneView->EndLook();
+                            }
                         }
                         else if (!wasLooking && m_captured.IsExpired() && OpenOutlinerMenu(*button))
                         {
@@ -630,11 +661,12 @@ namespace libe
                         else if (IsSceneView() && m_captured.IsExpired() && m_sceneView->BeginLook(*button))
                         {
                             m_properties->GetEditor().FinishEdit(false);
+                            m_pointer = MouseMoveEvent{button->X, button->Y};
                         }
-                        capture.Keyboard |= wasLooking || m_sceneView->IsLooking();
-                        capture.Mouse |= wasLooking || m_sceneView->IsLooking();
+                        capture.Keyboard |= wasLooking || WantsMouseLook(*layout);
+                        capture.Mouse |= wasLooking || WantsMouseLook(*layout);
                     }
-                    else if (button && button->Button == MouseButton::Left && !m_sceneView->IsLooking())
+                    else if (button && button->Button == MouseButton::Left && !WantsMouseLook(*layout))
                     {
                         m_pointer = MouseMoveEvent{button->X, button->Y};
                         if (!button->IsDown)
@@ -681,10 +713,14 @@ namespace libe
                             }
                         }
                     }
+                    else if (const auto* delta = std::get_if<MouseDeltaEvent>(&event); delta && WantsMouseLook(*layout))
+                    {
+                        m_sceneView->RotateCamera(delta->X, delta->Y);
+                    }
                     else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                     {
                         m_pointer = *move;
-                        if (m_sceneView->IsLooking())
+                        if (WantsMouseLook(*layout))
                         {
                             m_sceneView->RotateCamera(*move);
                         }
@@ -731,12 +767,15 @@ namespace libe
                         m_outlinerFocused = false;
                         m_properties->GetEditor().FinishEdit(m_properties->GetEditor().IsDragging());
                         m_editorClick = false;
-                        m_sceneView->EndLook();
+                        if (WantsMouseLook(*layout))
+                        {
+                            m_sceneView->EndLook();
+                        }
                         m_pointer.reset();
                     }
                     else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown)
                     {
-                        if (m_sceneView->IsLooking())
+                        if (WantsMouseLook(*layout))
                         {
                             if (key->KeyCode == Key::Escape)
                             {
@@ -803,6 +842,16 @@ namespace libe
             virtual MouseCursor GetMouseCursor() const noexcept override
             {
                 return m_cursor;
+            }
+
+            virtual bool WantsMouseLook() const noexcept override
+            {
+                return WantsMouseLook(*m_root);
+            }
+
+            bool WantsMouseLook(const Widget& root) const noexcept
+            {
+                return m_sceneView->IsLooking() && IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root);
             }
 
             virtual std::span<const OverlayView> UpdateViews(const InputState& input, float deltaTime) override
@@ -890,6 +939,10 @@ namespace libe
                     auto& window = *m_floatingWindows[index];
                     if (!window.Application.PollEvents())
                     {
+                        if (WantsMouseLook(*window.Root))
+                        {
+                            m_sceneView->EndLook();
+                        }
                         DockClosedWindow(window);
                         window.IsClosing = true;
                         continue;
@@ -903,6 +956,10 @@ namespace libe
                     };
                     if (window.Root->GetBounds() != bounds)
                     {
+                        if (WantsMouseLook(*window.Root))
+                        {
+                            m_sceneView->EndLook();
+                        }
                         if (m_tabDrag && m_tabDrag->SourceApplication == &window.Application)
                         {
                             FinishDrag(true);
@@ -922,6 +979,8 @@ namespace libe
                     }
                     window.Application.SetTextInputArea(GetTextInputArea(*window.Root));
                     CompactLayout(window.Root);
+                    window.Application.SetMouseLook(surface.Width != 0 && surface.Height != 0 &&
+                        WantsMouseLook(*window.Root));
                     if (!FindGroup(*window.Root, true))
                     {
                         window.IsClosing = true;
@@ -957,7 +1016,6 @@ namespace libe
                         m_inputLayout = &m_root;
                         FinishDrag(true);
                         CancelTabDrag();
-                        m_sceneView->EndLook();
                     }
                     return true;
                 });
@@ -1170,8 +1228,7 @@ namespace libe
                 }
                 else
                 {
-                    actor->SetTransform(m_sceneView->GetCameraPose());
-                    actor->AddComponent<CameraComponent>();
+                    item.Configure(*actor, m_sceneView->GetCameraPose());
                 }
                 scene->AddActor(actor);
                 RebuildOutliner(*scene);
@@ -2453,13 +2510,18 @@ namespace libe
 
     void SceneViewWindow::RotateCamera(const MouseMoveEvent& pointer)
     {
+        RotateCamera(static_cast<float>(pointer.X - m_lookPoint.X), static_cast<float>(pointer.Y - m_lookPoint.Y));
+        m_lookPoint = pointer;
+    }
+
+    void SceneViewWindow::RotateCamera(float dx, float dy)
+    {
         constexpr float kRadiansPerPixel = 0.003f;
         constexpr float kPitchLimit = std::numbers::pi_v<float> / 2.0f - 0.01f;
-        m_yaw = std::remainder(m_yaw - kRadiansPerPixel * (pointer.X - m_lookPoint.X),
+        m_yaw = std::remainder(m_yaw - kRadiansPerPixel * dx,
             2.0f * std::numbers::pi_v<float>);
-        m_pitch = std::clamp(m_pitch - kRadiansPerPixel * (pointer.Y - m_lookPoint.Y),
+        m_pitch = std::clamp(m_pitch - kRadiansPerPixel * dy,
             -kPitchLimit, kPitchLimit);
-        m_lookPoint = pointer;
         m_pose.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), m_yaw) *
             Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), m_pitch);
     }

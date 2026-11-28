@@ -7,13 +7,13 @@ namespace libe
         EndRecording();
         try
         {
-            PresentNative(m_width, m_height, m_clearColor, m_commands);
+            PresentNative(m_width, m_height, m_clearColor, m_commands, m_depthMap);
         }
         catch (...)
         {
-            m_commands.clear();
+            CancelFrame();
             throw;
         }
-        m_commands.clear();
+        CancelFrame();
     }
 }

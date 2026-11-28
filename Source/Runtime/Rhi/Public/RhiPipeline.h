@@ -17,9 +17,10 @@ namespace libe
         std::array<float, 3> Position;
         // Linear-light RGB; presentation encodes sRGB on Windows/Linux/macOS.
         std::array<float, 3> Color;
+        std::array<float, 3> Normal{};
     };
 
-    // Bootstrap pipeline: optional float3 position/color input and straight-alpha blending.
+    // Bootstrap pipeline: optional float3 position/color/normal input and straight-alpha blending.
     struct RhiPipelineDesc
     {
         std::span<const RhiVertex> Vertices;
@@ -28,6 +29,9 @@ namespace libe
         bool AlphaBlend = false;
         bool SamplesTexture = false;
         bool DepthTest = false; // Less comparison with depth writes enabled.
+        bool UsesVertexNormal = false;
+        bool DepthOnly = false; // Position input only. Requires depth testing and omits the pixel shader.
+        bool SamplesDepthMap = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };
@@ -56,5 +60,7 @@ namespace libe
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
         bool m_samplesTexture = false;
+        bool m_depthOnly = false;
+        bool m_samplesDepthMap = false;
     };
 }

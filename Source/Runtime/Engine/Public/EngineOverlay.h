@@ -40,6 +40,10 @@ namespace libe
         {
             return MouseCursor::Arrow;
         }
+        virtual bool WantsMouseLook() const noexcept
+        {
+            return false;
+        }
         virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
         {
             return std::nullopt;
