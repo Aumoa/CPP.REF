@@ -27,7 +27,6 @@ namespace libe
         }
     }
 
-#if PLATFORM_WINDOWS
     void Engine::InitializeOffscreen()
     {
         try
@@ -73,7 +72,6 @@ namespace libe
             throw;
         }
     }
-#endif
 
     void Engine::InitializeRenderers()
     {
@@ -245,9 +243,7 @@ namespace libe
         m_scene.Reset();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
-#if PLATFORM_WINDOWS
         m_renderContext.GetOffscreenTarget().CancelFrame();
-#endif
         m_staticMeshRenderer.Shutdown();
         m_slateRenderer.Shutdown();
         m_groundGridRenderer.Shutdown();

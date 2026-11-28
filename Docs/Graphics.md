@@ -2,7 +2,7 @@
 
 RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; on Windows, the offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
 ## Static meshes
 
@@ -40,18 +40,21 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 
 Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally initialize the device with a real Cocoa window surface. The test builds through BuildTool, verifies an unchanged second build has no compile/link actions, and exercises invalid surfaces, missing metadata before/after initialization, duplicate initialization, repeated shutdown/reinitialization and RAII destruction. It uses runtime checks in both configurations, not assertions removed by Release. macOS-only tests report Skipped on other hosts; GUI tests also report Skipped without their opt-in. These are device lifecycle checks, not rendered-pixel or GPU submission validation.
 
-### Windows offscreen editor regression
+### Windowless editor regression
 
-Run the targeted test from the engine root with a usable D3D12 adapter or WARP:
+Run the same test from the engine root on Windows x64, Linux x64 (including WSL), or macOS arm64:
 
 ```powershell
-dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~WindowsOffscreenEditorTests
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~OffscreenEditorTests
 ```
 
-The test starts the production managed editor layout, renders to a D3D12 color
-texture with the same sRGB format and depth behavior as the window target, and
-uses a fixed timestep and synthetic PlatformEvent clicks. The backend waits on
-its GPU fence and returns tightly packed, top-down RGBA8 pixels. The probe checks
+The test starts the production managed editor layout, renders to an sRGB color
+texture with the window target's draw encoder and depth behavior, and uses a
+fixed timestep and synthetic PlatformEvent clicks. D3D12, Vulkan and Metal wait
+for GPU work and return tightly packed, top-down sRGB RGBA8 pixels. Vulkan copies
+an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
+converts channel order during readback. The test needs a usable graphics device
+or software driver, with no desktop session or screen-capture permissions. The probe checks
 the initial Box, the Outliner context menu and the frame after deletion. It also
 checks that the Box is invalidated in the scene and the Main Camera remains live.
 Window event translation and presentation have their own window smoke tests.

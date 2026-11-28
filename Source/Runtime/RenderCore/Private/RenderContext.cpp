@@ -16,7 +16,6 @@ namespace libe
         }
     }
 
-#if PLATFORM_WINDOWS
     void RenderContext::InitializeOffscreen()
     {
         m_device.Initialize();
@@ -35,7 +34,6 @@ namespace libe
     {
         return m_offscreenTarget;
     }
-#endif
 
     RhiDevice& RenderContext::GetDevice() noexcept
     {
@@ -50,9 +48,7 @@ namespace libe
     void RenderContext::Shutdown() noexcept
     {
         m_swapchain.Shutdown();
-#if PLATFORM_WINDOWS
         m_offscreenTarget.Shutdown();
-#endif
         m_device.Shutdown();
     }
 }

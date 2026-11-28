@@ -22,12 +22,10 @@ namespace libe
         ~Engine() noexcept;
         void Initialize(const WindowDesc& desc);
         bool Tick();
-#if PLATFORM_WINDOWS
         void InitializeOffscreen();
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
         std::vector<uint8_t> TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
             std::span<const PlatformEvent> events = std::span<const PlatformEvent>());
-#endif
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;

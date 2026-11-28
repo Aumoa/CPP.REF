@@ -13,7 +13,7 @@ namespace
 {
     using namespace libe;
 
-    // Exercise D3D12 readback with a width that requires padded GPU rows.
+    // Exercise readback with a width that requires padded GPU rows on D3D12 and Metal.
     constexpr uint32_t kWidth = 1281;
     constexpr uint32_t kHeight = 720;
     constexpr float kDeltaTime = 1.0f / 60.0f;

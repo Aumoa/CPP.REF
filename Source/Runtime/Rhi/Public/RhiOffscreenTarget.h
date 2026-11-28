@@ -1,9 +1,7 @@
 #pragma once
 
-#include "PlatformDefines.h"
 #include "RhiFrame.h"
 
-#if PLATFORM_WINDOWS
 namespace libe
 {
     // Device-backed color and depth attachments with synchronous readback.
@@ -25,4 +23,3 @@ namespace libe
         std::unique_ptr<State> m_state;
     };
 }
-#endif
