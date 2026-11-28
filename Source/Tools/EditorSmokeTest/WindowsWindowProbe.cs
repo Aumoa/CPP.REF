@@ -122,10 +122,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void Click(int x, int y)
+    public override void Click(int x, int y, bool rightButton = false)
     {
-        PostPointer(0x0201, x, y, 1);
-        PostPointer(0x0202, x, y, 0);
+        PostPointer(rightButton ? 0x0204u : 0x0201u, x, y, rightButton ? 2u : 1u);
+        PostPointer(rightButton ? 0x0205u : 0x0202u, x, y, 0);
     }
 
     public override void Look(int x, int y, int deltaY)

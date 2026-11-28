@@ -165,10 +165,11 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override void Click(int x, int y)
+    public override void Click(int x, int y, bool rightButton = false)
     {
-        SendPointer(4, 1 << 2, x, y, 1, 0);
-        SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
+        var button = rightButton ? 3u : 1u;
+        SendPointer(4, 1 << 2, x, y, button, 0);
+        SendPointer(5, 1 << 3, x, y, button, 1u << (7 + (int)button));
         XSync(display, false);
     }
 

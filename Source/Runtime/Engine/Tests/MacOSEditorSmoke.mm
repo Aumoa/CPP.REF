@@ -77,6 +77,12 @@ namespace
         SendMouse(window, NSEventTypeLeftMouseUp, x, y);
     }
 
+    void RightClick(NSWindow* window, double x, double y)
+    {
+        SendMouse(window, NSEventTypeRightMouseDown, x, y);
+        SendMouse(window, NSEventTypeRightMouseUp, x, y);
+    }
+
     void DragSplitter(NSWindow* window, double x, double y, double delta)
     {
         SendMouse(window, NSEventTypeLeftMouseDown, x, y);
@@ -323,6 +329,35 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
+                    Click(window, handles[1] + 8 + 20, 53);
+                    RightClick(window, 24, 70);
+                    break;
+                case 12:
+                    if (!Validate(window, directory, @"outliner-menu.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, 44, 172);
+                    break;
+                case 13:
+                    if (!Validate(window, directory, @"box-deleted.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    RightClick(window, 24, 120);
+                    Click(window, 44, 134);
+                    break;
+                case 14:
+                    if (!Validate(window, directory, @"box-added.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [timer invalidate];
                     [window performClose:nil];
                     break;
@@ -349,7 +384,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 12)
+        if (result != 0 || stage != 15)
         {
             return 1;
         }

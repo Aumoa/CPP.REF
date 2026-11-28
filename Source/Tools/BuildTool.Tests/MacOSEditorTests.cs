@@ -61,7 +61,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(11, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(14, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
@@ -72,6 +72,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
             "scene-view", "scene-view-strafed", "scene-view-look",
             "actor-inspector", "actor-inactive",
+            "outliner-menu", "box-deleted", "box-added",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -94,6 +95,18 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             if (name.StartsWith("actor-", StringComparison.Ordinal))
             {
                 Assert.True(frame.HasActorInspector(isActive), $"Actor Inspector pixels did not match in {name}.");
+            }
+            if (name == "outliner-menu")
+            {
+                Assert.True(frame.HasOutlinerMenuAt(24, 70), "The Outliner context menu did not open.");
+            }
+            if (name == "box-deleted")
+            {
+                Assert.False(frame.HasOutlinerActorAt(1) || frame.HasStaticMeshBox(), "The deleted Box was still visible.");
+            }
+            if (name == "box-added")
+            {
+                Assert.True(frame.HasOutlinerActorAt(1) && frame.HasStaticMeshBox(), "The new Box was not visible.");
             }
             if (name == "scene-view")
             {

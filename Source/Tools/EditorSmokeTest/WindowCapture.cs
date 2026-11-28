@@ -225,6 +225,29 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return true;
     }
 
+    public bool HasOutlinerMenuAt(int x, int y)
+    {
+        var offset = ((y + 10) * Width + x + 148) * 3;
+        return Pixels[offset] is >= 80 and <= 95 && Pixels[offset + 1] is >= 85 and <= 100;
+    }
+
+    public bool HasOutlinerActorAt(int row)
+    {
+        var top = 38 + row * 22;
+        for (var y = top; y < top + 22; ++y)
+        {
+            for (var x = 10; x < 85; ++x)
+            {
+                if (Pixels[(y * Width + x) * 3] > 150)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public bool HasStaticMeshBox()
     {
         if (!TryGetSplitters(out var handles))

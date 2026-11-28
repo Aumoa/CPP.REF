@@ -182,6 +182,29 @@ internal static class Program
                 await CaptureFrame("box-inactive", frame => frame.HasActorInspector(isActive: false) && !frame.HasStaticMeshBox());
                 probe.Click(checkboxX, 53);
                 await CaptureFrame("box-active", frame => frame.HasActorInspector(isActive: true) && frame.HasStaticMeshBox());
+
+                probe.Click(24, 70, rightButton: true);
+                await CaptureFrame("outliner-menu", frame => frame.HasOutlinerMenuAt(24, 70));
+                probe.Click(44, 172);
+                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshBox());
+
+                for (var item = 0; item < 3; ++item)
+                {
+                    probe.Click(24, 120, rightButton: true);
+                    probe.Click(44, 134 + item * 22);
+                    await CaptureFrame($"primitive-{item}-added", frame =>
+                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
+                    probe.Click(24, 70, rightButton: true);
+                    probe.Click(44, 172);
+                    await CaptureFrame($"primitive-{item}-deleted", frame => !frame.HasOutlinerActorAt(1));
+                }
+
+                probe.Click(24, 120, rightButton: true);
+                probe.Click(44, 200);
+                await CaptureFrame("camera-added", frame => frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
+                probe.Click(24, 46, rightButton: true);
+                probe.Click(44, 148);
+                await CaptureFrame("camera-fallback", frame => frame.HasOutlinerActorAt(0) && !frame.HasOutlinerActorAt(1));
             }
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
@@ -313,7 +336,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract WindowCapture Capture();
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
-    public abstract void Click(int x, int y);
+    public abstract void Click(int x, int y, bool rightButton = false);
     public abstract void Look(int x, int y, int deltaY);
     public abstract void SetStrafeRight(int x, int y, bool down);
     public abstract void TypeText(string text);

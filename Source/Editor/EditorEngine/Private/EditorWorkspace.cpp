@@ -24,6 +24,39 @@ namespace libe
         constexpr uint32_t kTabBarHeight = 30;
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
+        constexpr uint32_t kMenuWidth = 160;
+        constexpr uint32_t kMenuPadding = 4;
+        constexpr std::array<float, 4> kMenuBackground
+        {
+            0.092f, 0.102f, 0.125f, 1.0f,
+        };
+        constexpr std::array<float, 4> kMenuBorder
+        {
+            0.19f, 0.21f, 0.25f, 1.0f,
+        };
+        struct ActorCreation
+        {
+            const char16_t* Name;
+            const char16_t* Label;
+            SharedRef<StaticMeshAsset> (*CreateMesh)();
+            float Height = 0.0f;
+        };
+        constexpr ActorCreation kActorCreations[]
+        {
+            {
+                u"Box", u"Create Box", primitives::CreateBox, 0.5f,
+            },
+            {
+                u"Sphere", u"Create Sphere", primitives::CreateSphere, 0.5f,
+            },
+            {
+                u"Plane", u"Create Plane", primitives::CreatePlane,
+            },
+            {
+                u"Camera", u"Create Camera", nullptr,
+            },
+        };
+        constexpr auto kDeleteMenuRow = std::size(kActorCreations);
         constexpr std::array<float, 4> kTextColor
         {
             0.78f, 0.82f, 0.88f, 1,
@@ -325,13 +358,12 @@ namespace libe
                 boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
                 box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
 
-                const auto outlinerRegion = m_outlinerRegion.Lock();
-                scene->ForEachActor([&](Actor& actor)
+                for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
-                    const auto row = m_actors.size();
-                    outlinerRegion->SetRow(row, GetOutlinerName(actor, row));
-                    m_actors.emplace_back(actor.AsRef());
-                });
+                    m_menuLabels[index] = MakeShared<TextBlock>(String(kActorCreations[index].Label), font, 16.0f, kTextColor);
+                }
+                m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
+                RebuildOutliner(*scene, nullptr);
             }
 
             virtual void Arrange(uint32_t width, uint32_t height) noexcept override
@@ -344,6 +376,7 @@ namespace libe
                 if (m_root.Get() != nullptr && m_root->GetBounds() != bounds)
                 {
                     FinishDrag(true);
+                    CloseMenu();
                     m_root->Arrange(bounds);
                     m_paintDirty = true;
                     m_cursorDirty = true;
@@ -359,6 +392,11 @@ namespace libe
                 };
                 for (const auto& event : events)
                 {
+                    if (HandleMenuInput(event, capture))
+                    {
+                        continue;
+                    }
+
                     const auto* button = std::get_if<MouseButtonEvent>(&event);
                     if (button && button->Button == MouseButton::Right)
                     {
@@ -367,6 +405,12 @@ namespace libe
                         if (!button->IsDown)
                         {
                             m_isLooking = false;
+                        }
+                        else if (!m_isLooking && m_captured.IsExpired() && OpenOutlinerMenu(*button))
+                        {
+                            capture.Mouse = true;
+                            capture.Keyboard = true;
+                            continue;
                         }
                         else if (IsSceneView() && viewport && m_captured.IsExpired() &&
                             viewport->GetBounds().Contains(static_cast<float>(button->X), static_cast<float>(button->Y)))
@@ -428,6 +472,7 @@ namespace libe
                     else if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
                     {
                         FinishDrag(true);
+                        CloseMenu();
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
                         m_isLooking = false;
@@ -533,6 +578,7 @@ namespace libe
                                 PaintLabel(m_draws, *m_noCameraLabel, bounds, bounds.Y + kInset);
                             }
                         }
+                        PaintMenu();
                     }
 
                     m_paintDirty = false;
@@ -542,6 +588,202 @@ namespace libe
             }
 
         private:
+            void RebuildOutliner(Scene& scene, const Actor* selected)
+            {
+                const auto outliner = m_outlinerRegion.Lock();
+                outliner->ClearRows();
+                m_actors.clear();
+                std::optional<std::size_t> selectedRow;
+                scene.ForEachActor([&](Actor& actor)
+                {
+                    const auto row = m_actors.size();
+                    outliner->SetRow(row, GetOutlinerName(actor, row));
+                    m_actors.emplace_back(actor.AsRef());
+                    if (&actor == selected)
+                    {
+                        selectedRow = row;
+                    }
+                });
+                SelectActor(selectedRow);
+            }
+
+            std::size_t GetMenuRowCount() const noexcept
+            {
+                return kDeleteMenuRow + (m_selected.has_value() ? 1 : 0);
+            }
+
+            bool OpenOutlinerMenu(const MouseButtonEvent& button)
+            {
+                const auto outliner = m_outlinerRegion.Lock();
+                const auto x = static_cast<float>(button.X);
+                const auto y = static_cast<float>(button.Y);
+                if (m_gameScene.IsExpired() || !outliner || !outliner->GetBounds().Contains(x, y))
+                {
+                    return false;
+                }
+
+                m_propertiesEditor.FinishEdit(false);
+                auto row = outliner->GetRowAt(x, y, m_actors.size());
+                if (row && m_actors[*row].IsExpired())
+                {
+                    row.reset();
+                }
+                if (row != m_selected)
+                {
+                    SelectActor(row);
+                }
+
+                const auto root = ToPixels(m_root->GetBounds());
+                const uint32_t height = static_cast<uint32_t>(GetMenuRowCount()) * kRowHeight + 2 * kMenuPadding;
+                if (root.Width < kMenuWidth || root.Height < height)
+                {
+                    return true;
+                }
+
+                m_menu = RhiViewport
+                {
+                    .X = std::min(static_cast<uint32_t>(button.X), root.Width - kMenuWidth),
+                    .Y = std::min(static_cast<uint32_t>(button.Y), root.Height - height),
+                    .Width = kMenuWidth,
+                    .Height = height,
+                };
+                m_pointer = MouseMoveEvent
+                {
+                    button.X, button.Y,
+                };
+                m_paintDirty = true;
+                return true;
+            }
+
+            std::optional<std::size_t> GetMenuRowAt(int32_t x, int32_t y) const noexcept
+            {
+                const auto& menu = *m_menu;
+                const auto left = static_cast<int32_t>(menu.X + kMenuPadding);
+                const auto top = static_cast<int32_t>(menu.Y + kMenuPadding);
+                if (x < left || x >= left + static_cast<int32_t>(menu.Width - 2 * kMenuPadding) ||
+                    y < top || y >= top + static_cast<int32_t>(menu.Height - 2 * kMenuPadding))
+                {
+                    return std::nullopt;
+                }
+
+                return static_cast<std::size_t>(y - top) / kRowHeight;
+            }
+
+            void CloseMenu() noexcept
+            {
+                if (m_menu)
+                {
+                    m_menu.reset();
+                    m_paintDirty = true;
+                }
+            }
+
+            bool HandleMenuInput(const PlatformEvent& event, InputCapture& capture)
+            {
+                if (!m_menu)
+                {
+                    return false;
+                }
+
+                capture.Mouse = true;
+                capture.Keyboard = true;
+                if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+                {
+                    if (button->IsDown)
+                    {
+                        const auto row = GetMenuRowAt(button->X, button->Y);
+                        CloseMenu();
+                        if (button->Button == MouseButton::Left)
+                        {
+                            m_editorClick = true;
+                            if (row)
+                            {
+                                RunMenuAction(*row);
+                            }
+                        }
+                    }
+                    return true;
+                }
+                if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                {
+                    const auto previous = m_pointer ? GetMenuRowAt(m_pointer->X, m_pointer->Y) : std::nullopt;
+                    m_pointer = *move;
+                    m_paintDirty |= previous != GetMenuRowAt(move->X, move->Y);
+                    return true;
+                }
+                if (const auto* key = std::get_if<KeyEvent>(&event))
+                {
+                    if (key->IsDown && key->KeyCode == Key::Escape)
+                    {
+                        CloseMenu();
+                    }
+                    return true;
+                }
+                return std::holds_alternative<TextInputEvent>(event);
+            }
+
+            void RunMenuAction(std::size_t row)
+            {
+                const auto scene = m_gameScene.Lock();
+                if (!scene)
+                {
+                    return;
+                }
+                if (row == kDeleteMenuRow)
+                {
+                    if (m_selected && scene->DestroyActor(m_actors[*m_selected].Lock()))
+                    {
+                        RebuildOutliner(*scene, nullptr);
+                    }
+                    return;
+                }
+
+                const auto& item = kActorCreations[row];
+                const auto actor = MakeShared<Actor>();
+                actor->SetName(String(item.Name));
+                if (item.CreateMesh)
+                {
+                    actor->GetTransform().Position[1] = item.Height;
+                    actor->AddComponent<StaticMeshComponent>()->SetMesh(item.CreateMesh());
+                }
+                else
+                {
+                    actor->SetTransform(m_scenePose);
+                    actor->AddComponent<CameraComponent>();
+                }
+                scene->AddActor(actor);
+                RebuildOutliner(*scene, actor.Get());
+            }
+
+            void PaintMenu()
+            {
+                if (!m_menu)
+                {
+                    return;
+                }
+
+                const auto& menu = *m_menu;
+                Fill(m_draws, menu, kMenuBorder);
+                Fill(m_draws, RhiViewport
+                {
+                    menu.X + 1, menu.Y + 1, menu.Width - 2, menu.Height - 2,
+                }, kMenuBackground);
+                const auto hover = m_pointer ? GetMenuRowAt(m_pointer->X, m_pointer->Y) : std::nullopt;
+                for (std::size_t index = 0; index < GetMenuRowCount(); ++index)
+                {
+                    const RhiViewport row
+                    {
+                        menu.X + kMenuPadding, menu.Y + kMenuPadding + static_cast<uint32_t>(index) * kRowHeight,
+                        menu.Width - 2 * kMenuPadding, kRowHeight,
+                    };
+                    if (hover == index)
+                    {
+                        Fill(m_draws, row, kRowHighlight);
+                    }
+                    PaintLabel(m_draws, *m_menuLabels[index], row, row.Y + 2, 8);
+                }
+            }
+
             bool IsSceneView() const noexcept
             {
                 const auto dock = m_viewportDock.Lock();
@@ -656,6 +898,7 @@ namespace libe
                 m_selected = row;
                 m_selectedName.reset();
                 m_cursorDirty = true;
+                m_paintDirty = true;
                 m_propertiesEditor.Clear();
                 if (auto properties = m_properties.Lock())
                 {
@@ -798,6 +1041,8 @@ namespace libe
             WeakPtr<Scene> m_gameScene;
             WeakPtr<const CameraComponent> m_gameCamera;
             SharedPtr<TextBlock> m_noCameraLabel;
+            std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
+            std::optional<RhiViewport> m_menu;
             Camera m_sceneCamera;
             Transformf m_scenePose
             {
