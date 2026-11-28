@@ -1,10 +1,11 @@
 #include "EditorWorkspace.h"
+#include "AssetMetadata.h"
+#include "AssetRegistry.h"
 #include "EditorSelection.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
 #include "PlatformProcess.h"
 #include "ProjectBrowser.h"
-#include "StaticMeshFile.h"
 #include "StaticMeshComponent.h"
 #include "TranslationGizmo.h"
 #include "Engine.h"
@@ -32,7 +33,8 @@ namespace libe
         constexpr std::size_t kProjectHeaderRows = 3;
         struct ProjectAssetDrag
         {
-            std::filesystem::path File;
+            std::string Guid;
+            String Name;
             MouseMoveEvent Start;
             bool IsActive = false;
         };
@@ -50,19 +52,19 @@ namespace libe
         {
             const char16_t* Name;
             const char16_t* Label;
-            const char* MeshFile;
+            const char* MeshGuid;
             float Height = 0.0f;
         };
         constexpr ActorCreation kActorCreations[]
         {
             {
-                u"Box", u"Create Box", "Box.libeasset", 0.5f,
+                u"Box", u"Create Box", "149344ad-a87f-45c9-bdf5-56beae41e9f6", 0.5f,
             },
             {
-                u"Sphere", u"Create Sphere", "Sphere.libeasset", 0.5f,
+                u"Sphere", u"Create Sphere", "6817a6ba-433f-498b-92cf-97ea454fc1dd", 0.5f,
             },
             {
-                u"Plane", u"Create Plane", "Plane.libeasset",
+                u"Plane", u"Create Plane", "4eefa7e1-241d-4041-9933-1c2694855894",
             },
             {
                 u"Camera", u"Create Camera", nullptr,
@@ -331,6 +333,7 @@ namespace libe
                 , m_properties(properties)
                 , m_projectRegion(project)
                 , m_projectBrowser(projectRoot)
+                , m_assets({PlatformProcess::GetExecutablePath().parent_path() / "Assets", m_projectBrowser.GetRoot()})
                 , m_inspector(inspector)
             {
             }
@@ -358,6 +361,8 @@ namespace libe
                 {
                     return;
                 }
+
+                RefreshAssets();
 
                 const auto scene = engine.GetScene();
                 m_gameScene = scene;
@@ -804,8 +809,7 @@ namespace libe
                 {
                     try
                     {
-                        const auto directory = PlatformProcess::GetExecutablePath().parent_path() / "Assets/Meshes/Primitives";
-                        mesh = LoadStaticMesh(directory / kActorCreations[row].MeshFile);
+                        mesh = m_assets.LoadStaticMesh(kActorCreations[row].MeshGuid);
                     }
                     catch (const std::runtime_error& error)
                     {
@@ -835,7 +839,7 @@ namespace libe
                 const auto& item = kActorCreations[row];
                 const auto actor = MakeShared<Actor>();
                 actor->SetName(String(item.Name));
-                if (item.MeshFile)
+                if (item.MeshGuid)
                 {
                     const auto mesh = GetPrimitiveMesh(row);
                     if (!mesh)
@@ -934,6 +938,14 @@ namespace libe
                 m_paintDirty = true;
             }
 
+            void RefreshAssets()
+            {
+                for (const auto& issue : m_assets.Refresh())
+                {
+                    PlatformProcess::WriteError(issue);
+                }
+            }
+
             bool ClickProjectBrowser(float x, float y)
             {
                 const auto region = m_projectRegion.Lock();
@@ -958,6 +970,7 @@ namespace libe
                 else if (*row == 2)
                 {
                     m_projectBrowser.Refresh();
+                    RefreshAssets();
                     m_projectRowsDirty = true;
                 }
                 else if (*row >= kProjectHeaderRows && *row - kProjectHeaderRows + m_projectScroll < entries.size())
@@ -965,14 +978,26 @@ namespace libe
                     const auto& entry = entries[*row - kProjectHeaderRows + m_projectScroll];
                     if (!entry.IsDirectory && entry.Path.extension() == ".libeasset")
                     {
-                        m_projectAssetDrag = ProjectAssetDrag
+                        try
                         {
-                            .File = entry.Path,
-                            .Start =
+                            auto metadata = LoadAssetMetadata(entry.Path);
+                            if (metadata.Type == kStaticMeshAssetType)
                             {
-                                static_cast<int32_t>(x), static_cast<int32_t>(y),
-                            },
-                        };
+                                m_projectAssetDrag = ProjectAssetDrag
+                                {
+                                    .Guid = std::move(metadata.Guid),
+                                    .Name = String(entry.Path.stem().u16string()),
+                                    .Start =
+                                    {
+                                        static_cast<int32_t>(x), static_cast<int32_t>(y),
+                                    },
+                                };
+                            }
+                        }
+                        catch (const std::runtime_error& error)
+                        {
+                            PlatformProcess::WriteError(error.what());
+                        }
                     }
                     const auto directory = m_projectBrowser.GetDirectory();
                     m_projectRowsDirty |= entry.IsDirectory;
@@ -1022,7 +1047,7 @@ namespace libe
                     m_paintDirty = true;
                     if (drag.IsActive)
                     {
-                        PlaceProjectMesh(drag.File, button->X, button->Y);
+                        PlaceProjectMesh(drag, button->X, button->Y);
                     }
                 }
                 else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown && key->KeyCode == Key::Escape)
@@ -1046,7 +1071,7 @@ namespace libe
                 }
             }
 
-            void PlaceProjectMesh(const std::filesystem::path& path, int32_t x, int32_t y)
+            void PlaceProjectMesh(const ProjectAssetDrag& drag, int32_t x, int32_t y)
             {
                 const auto scene = m_gameScene.Lock();
                 const auto viewport = GetSceneViewportAt(x, y);
@@ -1065,7 +1090,7 @@ namespace libe
                 SharedPtr<StaticMeshAsset> mesh;
                 try
                 {
-                    mesh = LoadStaticMesh(path);
+                    mesh = m_assets.LoadStaticMesh(drag.Guid);
                 }
                 catch (const std::runtime_error& error)
                 {
@@ -1074,7 +1099,7 @@ namespace libe
                 }
 
                 const auto actor = MakeShared<Actor>();
-                actor->SetName(String(path.stem().u16string()));
+                actor->SetName(drag.Name);
                 actor->GetTransform().Position = *position;
                 actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
                 scene->AddActor(actor);
@@ -1438,6 +1463,7 @@ namespace libe
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<EditorRegion> m_projectRegion;
             ProjectBrowser m_projectBrowser;
+            AssetRegistry m_assets;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
             std::size_t m_projectScroll = 0;
             std::size_t m_projectCapacity = 0;

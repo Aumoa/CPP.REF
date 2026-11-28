@@ -164,7 +164,8 @@ namespace libe
 
     SharedRef<StaticMeshAsset> LoadStaticMesh(const std::filesystem::path& path)
     {
-        if (LoadAssetMetadata(path).Type != kStaticMeshAssetType)
+        auto metadata = LoadAssetMetadata(path);
+        if (metadata.Type != kStaticMeshAssetType)
         {
             throw FileError(path, "metadata does not describe a static mesh.");
         }
@@ -221,7 +222,7 @@ namespace libe
         }
         try
         {
-            return MakeShared<StaticMeshAsset>(std::move(vertices), std::move(indices));
+            return MakeShared<StaticMeshAsset>(std::move(vertices), std::move(indices), std::move(metadata.Guid));
         }
         catch (const std::invalid_argument& error)
         {

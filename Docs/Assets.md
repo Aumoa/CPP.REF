@@ -12,4 +12,12 @@ settings:
 
 Metadata is a single YAML document with a root mapping. The GUID is a lowercase, hyphenated UUID. The optional `settings` mapping accepts scalar values and exposes them as strings to asset loaders. Static meshes currently have no settings that change their loaded geometry. Each key may appear once in its mapping. Tags, anchors and aliases are unsupported. Metadata versioning is independent of the binary payload version.
 
-`LoadStaticMesh` requires a valid companion file with `type: StaticMesh`. When converting old metadata to YAML, keep its GUID and move any `settings.*` keys into the `settings` mapping. If the mesh has no metadata yet, generate a GUID once (for example, PowerShell `[guid]::NewGuid().ToString()`). The binary can be kept byte for byte. `SaveStaticMesh` replaces the binary payload only. Author the metadata alongside it on first creation. GUID-based lookup and project-wide duplicate detection are future work.
+`LoadStaticMesh` requires a valid companion file with `type: StaticMesh`. When converting old metadata to YAML, keep its GUID and move any `settings.*` keys into the `settings` mapping. If the mesh has no metadata yet, generate a GUID once (for example, PowerShell `[guid]::NewGuid().ToString()`). The binary can be kept byte for byte. `SaveStaticMesh` replaces the binary payload only. Author the metadata alongside it on first creation.
+
+## GUID references
+
+Persist the asset GUID as the reference. Use `AssetRegistry::FindPath(guid)` to resolve its location and `AssetRegistry::LoadStaticMesh(guid)` to load a mesh. Loaded assets expose the GUID through `Asset::GetGuid()`. In-memory assets may have an empty GUID.
+
+The registry scans its configured roots on `Refresh()` and returns diagnostics for entries that could not be indexed. Duplicate GUIDs across the roots are ambiguous and loads fail until the duplicates are resolved. Open the project or click **Refresh** in Project Browser after moving asset files on disk. The editor indexes the deployed engine assets and the open game's Assets directory, and loads both built-in primitives and meshes dropped from Project Browser by GUID.
+
+Scene serialization and filesystem watching are outside this scope. BuildTool still stages engine assets from explicitly declared build inputs. Update those inputs and clean the target if you relocate a staged engine asset in the source tree.

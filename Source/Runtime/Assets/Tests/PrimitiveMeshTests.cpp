@@ -1,4 +1,5 @@
 #include "AssetMetadata.h"
+#include "AssetRegistry.h"
 #include "StaticMeshFile.h"
 #include "Type.h"
 
@@ -122,6 +123,65 @@ namespace
         Require(refused, "The mesh loader accepted a payload with missing metadata.");
         std::filesystem::remove(path);
     }
+
+    void CheckGuidResolution(const libe::StaticMeshAsset& mesh)
+    {
+        using namespace libe;
+        namespace fs = std::filesystem;
+        const auto root = fs::current_path() / "Artifacts" / "mesh-guid-resolution";
+        const auto relocatedDirectory = root / "Moved";
+        fs::create_directories(relocatedDirectory);
+        const auto original = root / "Original.libeasset";
+        const auto relocated = relocatedDirectory / "Renamed.libeasset";
+        constexpr auto guid = "edce836d-3a66-4ec7-b00f-8edf290022ac";
+        {
+            std::ofstream metadata(GetAssetMetadataPath(original), std::ios::binary);
+            metadata << "version: 1\nguid: " << guid << "\ntype: StaticMesh\n";
+        }
+        SaveStaticMesh(original, mesh);
+
+        AssetRegistry registry({root, relocatedDirectory, root / "Missing"});
+        Require(registry.Refresh().empty() && registry.LoadStaticMesh(guid)->GetGuid() == guid,
+            "The original GUID did not resolve.");
+
+        fs::rename(original, relocated);
+        fs::rename(GetAssetMetadataPath(original), GetAssetMetadataPath(relocated));
+        Require(registry.Refresh().empty() && registry.FindPath(guid) == fs::canonical(relocated),
+            "The GUID did not follow the moved and renamed asset.");
+        Require(std::ranges::equal(registry.LoadStaticMesh(guid)->GetIndices(), mesh.GetIndices()),
+            "The relocated asset did not load through the original GUID.");
+
+        // Replacing an indexed path must never resolve the old GUID to the new asset.
+        fs::copy_file(relocated, original);
+        fs::copy_file(GetAssetMetadataPath(relocated), GetAssetMetadataPath(original));
+        {
+            std::ofstream metadata(GetAssetMetadataPath(relocated), std::ios::binary | std::ios::trunc);
+            metadata << "version: 1\nguid: e1c60d29-2a3a-4bd7-b712-8008ee455f15\ntype: StaticMesh\n";
+        }
+        bool refused = false;
+        try
+        {
+            registry.LoadStaticMesh(guid);
+        }
+        catch (const std::runtime_error&)
+        {
+            refused = true;
+        }
+        Require(refused, "A stale GUID resolved to a different asset.");
+
+        fs::copy_file(GetAssetMetadataPath(original), GetAssetMetadataPath(relocated),
+            fs::copy_options::overwrite_existing);
+        Require(registry.Refresh().size() == 1 && !registry.FindPath(guid), "Duplicate GUID remained resolvable.");
+        fs::remove(original);
+        fs::remove(GetAssetMetadataPath(original));
+        Require(registry.Refresh().empty() && registry.LoadStaticMesh(guid)->GetGuid() == guid,
+            "Removing the duplicate did not restore the original reference.");
+
+        fs::remove(relocated);
+        fs::remove(GetAssetMetadataPath(relocated));
+        fs::remove(relocatedDirectory);
+        fs::remove(root);
+    }
 }
 
 int RunPrimitiveMeshTests()
@@ -174,5 +234,6 @@ int RunPrimitiveMeshTests()
     CheckTriangles(*sphere);
     CheckTriangles(*plane);
     CheckFileRoundTrip(*sphere);
+    CheckGuidResolution(*sphere);
     return 0;
 }

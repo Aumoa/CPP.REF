@@ -50,7 +50,8 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(),
             "libe.EditorEngine", "libe.EditorEngine");
         var captures = Path.Combine(AppContext.BaseDirectory, "MacOSEditorCaptures", configuration.ToString());
-        var gameManifest = Path.Combine(fixture.Root, "Chess.libeproj");
+        var gameDirectory = Directory.CreateDirectory(Path.Combine(fixture.Root, "Chess"));
+        var gameManifest = Path.Combine(gameDirectory.FullName, "Chess.libeproj");
         await File.WriteAllTextAsync(gameManifest, """
             { "schemaVersion": 3, "name": "Chess", "owner": "Game" }
             """, timeout.Token);
