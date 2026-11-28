@@ -10,7 +10,15 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 `DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The opaque mesh shader transforms normals by reciprocal scale and rotation, then evaluates Lambert diffuse lighting per pixel. The mesh retains a fixed ambient term even without an active light. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 
-Each frame target has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+The color pass has its own depth attachment, cleared to 1.0 each frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+
+### Directional shadows
+
+Before the color pass, RenderCore renders active static meshes from the first active Directional Light into one 2048 × 2048 depth map. It fits an orthographic projection to the mesh bounds in light space, independently of the camera. Each frame target lazily allocates and reuses its sampleable depth attachment. The depth pass uses a position-only vertex shader and forward depth.
+
+The opaque pass projects receivers into the light's clip space and compares their depth to the map with a slope-dependent receiver bias and a 3 × 3 percentage-closer filter. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
+
+This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
 
 ## Image decoding and texture upload
 
@@ -61,7 +69,8 @@ an RGBA image to host-visible staging memory and Metal blits a BGRA texture and
 converts channel order during readback. The test needs a usable graphics device
 or software driver, with no desktop session or screen-capture permissions.
 
-The shared probe checks the default dock layout, both splitter drags and the
+The shared probe verifies that a Box casts a visible shadow onto a separate
+Plane receiver in both views. It also checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
 checks mesh picking and one translation-gizmo axis through preview, Escape and
 commit, simulates right-button camera movement and mouse look, and checks that Game View

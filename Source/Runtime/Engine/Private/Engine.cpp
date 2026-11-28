@@ -3,6 +3,7 @@
 #include "StaticMeshComponent.h"
 #include <array>
 #include <stdexcept>
+#include <vector>
 
 namespace libe
 {
@@ -214,6 +215,7 @@ namespace libe
                         view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
                 }
 
+                std::vector<StaticMeshInstance> instances;
                 m_scene->ForEachActor([&](const Actor& actor)
                 {
                     if (!actor.IsActive())
@@ -227,13 +229,17 @@ namespace libe
                         {
                             if (const auto mesh = staticMesh->GetMesh())
                             {
-                                const auto& transform = actor.GetTransform();
-                                m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                                    *mesh, transform, view.GetLocalToClip(transform.GetMatrix()), light);
+                                instances.push_back(StaticMeshInstance
+                                {
+                                    .Mesh = mesh->AsRef(),
+                                    .Transform = actor.GetTransform(),
+                                });
                             }
                         }
                     });
                 });
+                m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
+                    instances, view.GetViewProjectionMatrix(), light);
             }
             m_slateRenderer.Record(&target, width, height, m_overlay->Paint());
         }

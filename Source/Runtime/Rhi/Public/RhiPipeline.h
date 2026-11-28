@@ -30,6 +30,8 @@ namespace libe
         bool SamplesTexture = false;
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;
+        bool DepthOnly = false; // Position input only. Requires depth testing and omits the pixel shader.
+        bool SamplesDepthMap = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };
@@ -58,5 +60,7 @@ namespace libe
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
         bool m_samplesTexture = false;
+        bool m_depthOnly = false;
+        bool m_samplesDepthMap = false;
     };
 }

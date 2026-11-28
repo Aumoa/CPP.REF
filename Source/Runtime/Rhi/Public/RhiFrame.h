@@ -27,11 +27,23 @@ namespace libe
         std::shared_ptr<class RhiTexture> Texture = nullptr;
     };
 
+    // A depth-only pass precedes the color pass. Its depth map is sampled by the latter.
+    struct RhiDepthMapPass
+    {
+        static constexpr uint32_t kResolution = 2048;
+        std::array<float, 16> SampleTransform;
+        std::vector<RhiDrawCommand> Commands;
+        bool Enabled = false;
+    };
+
     // Main-thread command recording shared by window and offscreen targets.
     // Recorded resource references are retained until submission or cancellation.
     class RhiFrame
     {
     public:
+        // Enables the depth map once per active frame. Rows transform color clip space to depth-map clip space.
+        void SetDepthMapTransform(const std::array<float, 16>& transform);
+
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
 
@@ -50,6 +62,7 @@ namespace libe
 
         const void* m_deviceIdentity = nullptr;
         std::vector<RhiDrawCommand> m_commands;
+        RhiDepthMapPass m_depthMap;
         std::array<float, 4> m_clearColor{};
         uint32_t m_width = 0;
         uint32_t m_height = 0;

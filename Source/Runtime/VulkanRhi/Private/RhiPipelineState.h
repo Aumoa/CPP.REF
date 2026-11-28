@@ -7,6 +7,16 @@
 
 namespace libe
 {
+    inline constexpr VkDescriptorSetLayoutBinding kDepthMapBindings[]
+    {
+        {
+            0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+        },
+        {
+            2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr,
+        },
+    };
+
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
@@ -40,6 +50,7 @@ namespace libe
         bool UsesVertexNormal = false;
         bool AlphaBlend = false;
         bool DepthTest = false;
+        bool DepthOnly = false;
     };
 
 }

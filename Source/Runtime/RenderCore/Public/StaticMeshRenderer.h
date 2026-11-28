@@ -5,6 +5,7 @@
 #include "StaticMeshAsset.h"
 #include "Transform.h"
 #include "WeakPtr.h"
+#include <span>
 #include <unordered_map>
 
 namespace libe
@@ -20,12 +21,18 @@ namespace libe
         Vector3f Radiance;
     };
 
+    struct StaticMeshInstance
+    {
+        SharedRef<const StaticMeshAsset> Mesh;
+        Transformf Transform;
+    };
+
     class StaticMeshRenderer final : public Renderer
     {
     public:
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
-            const StaticMeshAsset& mesh, const Transformf& transform, const Matrix4x4f& localToClip,
+            std::span<const StaticMeshInstance> instances, const Matrix4x4f& worldToClip,
             const DirectionalLight& light);
         virtual void Shutdown() noexcept override;
 
@@ -34,8 +41,13 @@ namespace libe
         {
             WeakPtr<const StaticMeshAsset> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
+            std::shared_ptr<RhiPipeline> DepthPipeline;
+            Vector3f BoundsMin;
+            Vector3f BoundsMax;
             uint32_t VertexCount;
         };
+
+        const MeshEntry& GetMesh(RhiDevice& device, const StaticMeshAsset& mesh);
 
         std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
     };

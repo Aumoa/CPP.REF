@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
+#include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <cstdlib>
@@ -299,6 +300,61 @@ namespace
         (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
     }
 
+    void VerifyShadows(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
+    {
+        const auto originalCamera = camera.GetTransform();
+        const auto originalBox = box.GetTransform();
+        const auto originalLight = light.GetTransform();
+        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.25f);
+        box.GetTransform().Position = Vector3f(0.0f, 1.1f, -1.5f);
+        light.GetTransform().Rotation =
+            Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), 1.15f) *
+            Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.65f);
+        const auto receiver = scene.CreateActor();
+        receiver->GetTransform().Position = Vector3f(0.0f, 0.0f, -1.5f);
+        receiver->GetTransform().Scale = Vector3f(12.0f, 1.0f, 12.0f);
+        receiver->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreatePlane());
+
+        for (const auto tabOffset : {4, 115})
+        {
+            box.SetActive(false);
+            const auto litPixels =
+                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+            const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
+            box.SetActive(true);
+            const auto shadowPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const std::vector<uint8_t> shadow(shadowPixels.begin(), shadowPixels.end());
+            receiver->SetActive(false);
+            const auto withoutReceiver = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+
+            // Demand ambient-only receiver pixels where the Box itself is absent from the camera image.
+            int occluded = 0;
+            for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    if (lit[offset] > 175 && std::abs(shadow[offset] - 118) <= 2 &&
+                        std::abs(shadow[offset + 1] - 66) <= 2 && std::abs(shadow[offset + 2] - 31) <= 2 &&
+                        withoutReceiver[offset] <= withoutReceiver[offset + 2])
+                    {
+                        ++occluded;
+                    }
+                }
+            }
+
+            Require(occluded > 60, tabOffset == 4
+                ? "The Box did not cast a visible shadow onto the Plane in Game View."
+                : "The Box did not cast a visible shadow onto the Plane in Scene View.");
+            receiver->SetActive(true);
+        }
+
+        scene.DestroyActor(receiver);
+        camera.GetTransform() = originalCamera;
+        box.GetTransform() = originalBox;
+        light.GetTransform() = originalLight;
+    }
+
     void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
     {
         auto rename = EditName(U"inspection camera", Key::Enter);
@@ -415,6 +471,7 @@ namespace
                 }
             });
             Require(box && camera && light && scene->GetActorCount() == 3, "The editor did not create its default scene.");
+            VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
