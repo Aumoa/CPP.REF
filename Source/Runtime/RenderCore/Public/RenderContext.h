@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RhiDevice.h"
+#include "RhiOffscreenTarget.h"
 #include "RhiSwapchain.h"
 
 namespace libe
@@ -10,6 +11,8 @@ namespace libe
     {
     public:
         void Initialize(const WindowSurface& surface);
+        void InitializeOffscreen();
+        RhiOffscreenTarget& GetOffscreenTarget() noexcept;
         RhiDevice& GetDevice() noexcept;
         RhiSwapchain& GetSwapchain() noexcept;
         void Shutdown() noexcept;
@@ -17,5 +20,6 @@ namespace libe
     private:
         RhiDevice m_device;
         RhiSwapchain m_swapchain;
+        RhiOffscreenTarget m_offscreenTarget;
     };
 }

@@ -1,4 +1,5 @@
 #include "RhiSwapchain.h"
+#include "RhiOffscreenTarget.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
@@ -23,7 +24,7 @@ namespace libe
         }
     }
 
-    struct RhiSwapchain::State
+    struct VulkanFrameTarget
     {
         std::shared_ptr<RhiDevice::State> Device;
         VkSwapchainKHR Swapchain = VK_NULL_HANDLE;
@@ -40,6 +41,10 @@ namespace libe
         VkExtent2D Extent
         {
         };
+        VkImage OffscreenColor = VK_NULL_HANDLE;
+        VkDeviceMemory OffscreenMemory = VK_NULL_HANDLE;
+        VkBuffer Readback = VK_NULL_HANDLE;
+        VkDeviceMemory ReadbackMemory = VK_NULL_HANDLE;
         VkRenderPass RenderPass = VK_NULL_HANDLE;
         VkFormat Format = VK_FORMAT_UNDEFINED;
         VkImage DepthImage = VK_NULL_HANDLE;
@@ -218,6 +223,22 @@ namespace libe
                 "Create graphics pipeline");
         }
 
+        uint32_t FindMemoryType(uint32_t allowedTypes, VkMemoryPropertyFlags flags) const
+        {
+            VkPhysicalDeviceMemoryProperties properties;
+            vkGetPhysicalDeviceMemoryProperties(Device->PhysicalDevice, &properties);
+            for (uint32_t index = 0; index < properties.memoryTypeCount; ++index)
+            {
+                if ((allowedTypes & (1u << index)) != 0 &&
+                    (properties.memoryTypes[index].propertyFlags & flags) == flags)
+                {
+                    return index;
+                }
+            }
+
+            throw std::runtime_error("No compatible Vulkan frame memory type is available.");
+        }
+
         void CreateDepthAttachment(VkFormat format)
         {
             const auto device = Device->Device;
@@ -244,35 +265,19 @@ namespace libe
                 .pQueueFamilyIndices = nullptr,
                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
             };
-            Check(vkCreateImage(device, &image, nullptr, &DepthImage), "Create swapchain depth image");
+            Check(vkCreateImage(device, &image, nullptr, &DepthImage), "Create frame depth image");
 
             VkMemoryRequirements requirements;
             vkGetImageMemoryRequirements(device, DepthImage, &requirements);
-            VkPhysicalDeviceMemoryProperties properties;
-            vkGetPhysicalDeviceMemoryProperties(Device->PhysicalDevice, &properties);
-            uint32_t memoryType = 0;
-            for (; memoryType < properties.memoryTypeCount; ++memoryType)
-            {
-                if ((requirements.memoryTypeBits & (1u << memoryType)) != 0 &&
-                    (properties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0)
-                {
-                    break;
-                }
-            }
-            if (memoryType == properties.memoryTypeCount)
-            {
-                throw std::runtime_error("No compatible Vulkan depth memory type is available.");
-            }
-
             const VkMemoryAllocateInfo allocation
             {
                 .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                 .pNext = nullptr,
                 .allocationSize = requirements.size,
-                .memoryTypeIndex = memoryType,
+                .memoryTypeIndex = FindMemoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
             };
-            Check(vkAllocateMemory(device, &allocation, nullptr, &DepthMemory), "Allocate swapchain depth memory");
-            Check(vkBindImageMemory(device, DepthImage, DepthMemory, 0), "Bind swapchain depth memory");
+            Check(vkAllocateMemory(device, &allocation, nullptr, &DepthMemory), "Allocate frame depth memory");
+            Check(vkBindImageMemory(device, DepthImage, DepthMemory, 0), "Bind frame depth memory");
 
             const VkImageViewCreateInfo view
             {
@@ -294,7 +299,7 @@ namespace libe
                     .layerCount = 1,
                 },
             };
-            Check(vkCreateImageView(device, &view, nullptr, &DepthView), "Create swapchain depth view");
+            Check(vkCreateImageView(device, &view, nullptr, &DepthView), "Create frame depth view");
         }
 
         void CreateAttachments(VkFormat format)
@@ -389,7 +394,7 @@ namespace libe
                     },
                 };
                 VkImageView view = VK_NULL_HANDLE;
-                Check(vkCreateImageView(Device->Device, &viewDesc, nullptr, &view), "Create swapchain view");
+                Check(vkCreateImageView(Device->Device, &viewDesc, nullptr, &view), "Create frame color view");
                 Views.push_back(view);
                 const VkImageView frameViews[]
                 {
@@ -449,10 +454,14 @@ namespace libe
             }
         }
 
-        ~State() noexcept
+        ~VulkanFrameTarget() noexcept
         {
             vkDeviceWaitIdle(Device->Device);
             DestroySwapchain();
+            vkDestroyImage(Device->Device, OffscreenColor, nullptr);
+            vkFreeMemory(Device->Device, OffscreenMemory, nullptr);
+            vkDestroyBuffer(Device->Device, Readback, nullptr);
+            vkFreeMemory(Device->Device, ReadbackMemory, nullptr);
             vkDestroyFence(Device->Device, Fence, nullptr);
             vkDestroySemaphore(Device->Device, Acquired, nullptr);
             vkDestroyCommandPool(Device->Device, Pool, nullptr);
@@ -628,6 +637,166 @@ namespace libe
             NeedsRecreate = false;
             return true;
         }
+        void Initialize();
+        void PrepareDraws(std::span<const RhiDrawCommand> commands);
+        void BeginCommands();
+        void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands);
+    };
+
+    void VulkanFrameTarget::Initialize()
+    {
+        const VkCommandPoolCreateInfo pool
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
+            .queueFamilyIndex = Device->GraphicsFamily,
+        };
+        Check(vkCreateCommandPool(Device->Device, &pool, nullptr, &Pool), "vkCreateCommandPool");
+        const VkCommandBufferAllocateInfo commands
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .commandPool = Pool,
+            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+            .commandBufferCount = 1,
+        };
+        Check(vkAllocateCommandBuffers(Device->Device, &commands, &Commands), "vkAllocateCommandBuffers");
+        if (Device->Surface != VK_NULL_HANDLE)
+        {
+            const VkSemaphoreCreateInfo semaphore
+            {
+                .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+            };
+            Check(vkCreateSemaphore(Device->Device, &semaphore, nullptr, &Acquired), "Create acquire semaphore");
+        }
+
+        const VkFenceCreateInfo fence
+        {
+            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = VK_FENCE_CREATE_SIGNALED_BIT,
+        };
+        Check(vkCreateFence(Device->Device, &fence, nullptr, &Fence), "vkCreateFence");
+    }
+
+    void VulkanFrameTarget::PrepareDraws(std::span<const RhiDrawCommand> commands)
+    {
+        for (const auto& draw : commands)
+        {
+            auto& pipeline = *draw.Pipeline->m_state;
+            if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != Format)
+            {
+                Check(vkDeviceWaitIdle(Device->Device), "Wait before pipeline update");
+                vkDestroyPipeline(Device->Device, pipeline.Pipeline, nullptr);
+                pipeline.Pipeline = VK_NULL_HANDLE;
+                CreatePipeline(pipeline);
+                pipeline.Format = Format;
+            }
+            if (!draw.Viewport.Fits(Extent.width, Extent.height))
+            {
+                throw std::invalid_argument("Draw viewport is outside the Vulkan frame extent.");
+            }
+        }
+    }
+
+    void VulkanFrameTarget::BeginCommands()
+    {
+        Check(vkResetCommandBuffer(Commands, 0), "vkResetCommandBuffer");
+        const VkCommandBufferBeginInfo begin
+        {
+            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+            .pNext = nullptr,
+            .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+            .pInheritanceInfo = nullptr,
+        };
+        Check(vkBeginCommandBuffer(Commands, &begin), "vkBeginCommandBuffer");
+    }
+
+    void VulkanFrameTarget::Record(uint32_t index, const std::array<float, 4>& clearColor,
+        std::span<const RhiDrawCommand> commands)
+    {
+        const VkClearValue clears[]
+        {
+            {
+                .color =
+                {
+                    .float32 =
+                    {
+                        clearColor[0], clearColor[1], clearColor[2], clearColor[3],
+                    },
+                },
+            },
+            {
+                .depthStencil =
+                {
+                    .depth = 1.0f,
+                    .stencil = 0,
+                },
+            },
+        };
+        const VkRenderPassBeginInfo render
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .pNext = nullptr,
+            .renderPass = RenderPass,
+            .framebuffer = Framebuffers[index],
+            .renderArea =
+            {
+                .offset =
+                {
+                },
+                .extent = Extent,
+            },
+            .clearValueCount = 2,
+            .pClearValues = clears,
+        };
+        vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
+        for (const auto& draw : commands)
+        {
+            const auto& pipeline = *draw.Pipeline->m_state;
+            const VkViewport viewport
+            {
+                static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
+                static_cast<float>(draw.Viewport.Width), static_cast<float>(draw.Viewport.Height), 0.0f, 1.0f,
+            };
+            const VkRect2D scissor
+            {
+                {
+                    static_cast<int32_t>(draw.Viewport.X), static_cast<int32_t>(draw.Viewport.Y),
+                },
+                {
+                    draw.Viewport.Width, draw.Viewport.Height,
+                },
+            };
+            vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Pipeline);
+            if (draw.Texture)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &draw.Texture->m_state->Set, 0, nullptr);
+            }
+            vkCmdSetViewport(Commands, 0, 1, &viewport);
+            vkCmdSetScissor(Commands, 0, 1, &scissor);
+            if (pipeline.HasVertices)
+            {
+                const VkDeviceSize offset = 0;
+                vkCmdBindVertexBuffers(Commands, 0, 1, &pipeline.VertexBuffer, &offset);
+            }
+            if (draw.ConstantCount != 0)
+            {
+                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT,
+                    0, draw.ConstantCount * sizeof(float), draw.Constants.data());
+            }
+            vkCmdDraw(Commands, draw.VertexCount, 1, draw.FirstVertex, 0);
+        }
+
+        vkCmdEndRenderPass(Commands);
+    }
+
+    struct RhiSwapchain::State final : VulkanFrameTarget
+    {
     };
 
     RhiSwapchain::RhiSwapchain() noexcept = default;
@@ -642,37 +811,7 @@ namespace libe
 
         auto state = std::make_unique<State>();
         state->Device = device.m_state;
-        const VkCommandPoolCreateInfo pool
-        {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-            .queueFamilyIndex = state->Device->GraphicsFamily,
-        };
-        Check(vkCreateCommandPool(state->Device->Device, &pool, nullptr, &state->Pool), "vkCreateCommandPool");
-        const VkCommandBufferAllocateInfo commands
-        {
-            .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-            .pNext = nullptr,
-            .commandPool = state->Pool,
-            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
-            .commandBufferCount = 1,
-        };
-        Check(vkAllocateCommandBuffers(state->Device->Device, &commands, &state->Commands), "vkAllocateCommandBuffers");
-        const VkSemaphoreCreateInfo semaphore
-        {
-            .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-        };
-        Check(vkCreateSemaphore(state->Device->Device, &semaphore, nullptr, &state->Acquired), "Create acquire semaphore");
-        const VkFenceCreateInfo fence
-        {
-            .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = VK_FENCE_CREATE_SIGNALED_BIT,
-        };
-        Check(vkCreateFence(state->Device->Device, &fence, nullptr, &state->Fence), "vkCreateFence");
+        state->Initialize();
         m_deviceIdentity = device.m_state.get();
         m_state = std::move(state);
     }
@@ -699,22 +838,7 @@ namespace libe
                 }
             }
 
-            for (const auto& draw : commands)
-            {
-                auto& pipeline = *draw.Pipeline->m_state;
-                if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != state.Format)
-                {
-                    Check(vkDeviceWaitIdle(device), "Wait before pipeline update");
-                    vkDestroyPipeline(device, pipeline.Pipeline, nullptr);
-                    pipeline.Pipeline = VK_NULL_HANDLE;
-                    state.CreatePipeline(pipeline);
-                    pipeline.Format = state.Format;
-                }
-                if (!draw.Viewport.Fits(state.Extent.width, state.Extent.height))
-                {
-                    throw std::invalid_argument("Draw viewport is outside the Vulkan surface extent.");
-                }
-            }
+            state.PrepareDraws(commands);
 
             // Reusing this bootstrap's single command buffer requires completion of its last submission.
             Check(vkWaitForFences(device, 1, &state.Fence, VK_TRUE, 10000000000ULL), "Wait frame fence");
@@ -732,15 +856,7 @@ namespace libe
                 Check(acquired, "vkAcquireNextImageKHR");
             }
 
-            Check(vkResetCommandBuffer(state.Commands, 0), "vkResetCommandBuffer");
-            const VkCommandBufferBeginInfo begin
-            {
-                .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                .pNext = nullptr,
-                .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
-                .pInheritanceInfo = nullptr,
-            };
-            Check(vkBeginCommandBuffer(state.Commands, &begin), "vkBeginCommandBuffer");
+            state.BeginCommands();
             VkImageMemoryBarrier barrier
             {
                 .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -764,81 +880,7 @@ namespace libe
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            const VkClearValue clears[]
-            {
-                {
-                    .color =
-                    {
-                        .float32 =
-                        {
-                            clearColor[0], clearColor[1], clearColor[2], clearColor[3],
-                        },
-                    },
-                },
-                {
-                    .depthStencil =
-                    {
-                        .depth = 1.0f,
-                        .stencil = 0,
-                    },
-                },
-            };
-            const VkRenderPassBeginInfo render
-            {
-                .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-                .pNext = nullptr,
-                .renderPass = state.RenderPass,
-                .framebuffer = state.Framebuffers[index],
-                .renderArea =
-                {
-                    .offset =
-                    {
-                    },
-                    .extent = state.Extent,
-                },
-                .clearValueCount = 2,
-                .pClearValues = clears,
-            };
-            vkCmdBeginRenderPass(state.Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
-            for (const auto& draw : commands)
-            {
-                const auto& pipeline = *draw.Pipeline->m_state;
-                const VkViewport viewport
-                {
-                    static_cast<float>(draw.Viewport.X), static_cast<float>(draw.Viewport.Y),
-                    static_cast<float>(draw.Viewport.Width), static_cast<float>(draw.Viewport.Height), 0.0f, 1.0f,
-                };
-                const VkRect2D scissor
-                {
-                    {
-                        static_cast<int32_t>(draw.Viewport.X), static_cast<int32_t>(draw.Viewport.Y),
-                    },
-                    {
-                        draw.Viewport.Width, draw.Viewport.Height,
-                    },
-                };
-                vkCmdBindPipeline(state.Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Pipeline);
-                if (draw.Texture)
-                {
-                    vkCmdBindDescriptorSets(state.Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                        0, 1, &draw.Texture->m_state->Set, 0, nullptr);
-                }
-                vkCmdSetViewport(state.Commands, 0, 1, &viewport);
-                vkCmdSetScissor(state.Commands, 0, 1, &scissor);
-                if (pipeline.HasVertices)
-                {
-                    const VkDeviceSize offset = 0;
-                    vkCmdBindVertexBuffers(state.Commands, 0, 1, &pipeline.VertexBuffer, &offset);
-                }
-                if (draw.ConstantCount != 0)
-                {
-                    vkCmdPushConstants(state.Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT,
-                        0, draw.ConstantCount * sizeof(float), draw.Constants.data());
-                }
-                vkCmdDraw(state.Commands, draw.VertexCount, 1, draw.FirstVertex, 0);
-            }
-
-            vkCmdEndRenderPass(state.Commands);
+            state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -897,5 +939,245 @@ namespace libe
         m_state.reset();
         m_deviceIdentity = nullptr;
         m_recording = false;
+    }
+
+    struct RhiOffscreenTarget::State final : VulkanFrameTarget
+    {
+        void Allocate(uint32_t width, uint32_t height)
+        {
+            constexpr auto kColorFormat = VK_FORMAT_R8G8B8A8_SRGB;
+            const auto device = Device->Device;
+            const VkImageCreateInfo image
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .imageType = VK_IMAGE_TYPE_2D,
+                .format = kColorFormat,
+                .extent =
+                {
+                    .width = width,
+                    .height = height,
+                    .depth = 1,
+                },
+                .mipLevels = 1,
+                .arrayLayers = 1,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            };
+            Check(vkCreateImage(device, &image, nullptr, &OffscreenColor), "Create offscreen color image");
+            VkMemoryRequirements imageRequirements;
+            vkGetImageMemoryRequirements(device, OffscreenColor, &imageRequirements);
+            const VkMemoryAllocateInfo imageAllocation
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .pNext = nullptr,
+                .allocationSize = imageRequirements.size,
+                .memoryTypeIndex = FindMemoryType(imageRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+            };
+            Check(vkAllocateMemory(device, &imageAllocation, nullptr, &OffscreenMemory), "Allocate offscreen color memory");
+            Check(vkBindImageMemory(device, OffscreenColor, OffscreenMemory, 0), "Bind offscreen color memory");
+
+            const VkBufferCreateInfo buffer
+            {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .size = static_cast<VkDeviceSize>(width) * height * 4,
+                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+            };
+            Check(vkCreateBuffer(device, &buffer, nullptr, &Readback), "Create offscreen readback buffer");
+            VkMemoryRequirements bufferRequirements;
+            vkGetBufferMemoryRequirements(device, Readback, &bufferRequirements);
+            const VkMemoryAllocateInfo bufferAllocation
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .pNext = nullptr,
+                .allocationSize = bufferRequirements.size,
+                .memoryTypeIndex = FindMemoryType(bufferRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT),
+            };
+            Check(vkAllocateMemory(device, &bufferAllocation, nullptr, &ReadbackMemory), "Allocate readback memory");
+            Check(vkBindBufferMemory(device, Readback, ReadbackMemory, 0), "Bind readback memory");
+
+            Extent = VkExtent2D
+            {
+                .width = width,
+                .height = height,
+            };
+            Images.push_back(OffscreenColor);
+            CreateAttachments(kColorFormat);
+        }
+
+        std::vector<uint8_t> Read(const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands)
+        {
+            auto device = Device->Device;
+            PrepareDraws(commands);
+            BeginCommands();
+
+            VkImageMemoryBarrier barrier
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = OffscreenColor,
+                .subresourceRange =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            };
+            // Each read waits for its submission. The next frame discards the previous color.
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
+            Record(0, clearColor, commands);
+
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
+
+            const VkBufferImageCopy copy
+            {
+                .bufferOffset = 0,
+                .bufferRowLength = 0,
+                .bufferImageHeight = 0,
+                .imageSubresource =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .mipLevel = 0,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+                .imageOffset =
+                {
+                },
+                .imageExtent =
+                {
+                    .width = Extent.width,
+                    .height = Extent.height,
+                    .depth = 1,
+                },
+            };
+            vkCmdCopyImageToBuffer(Commands, OffscreenColor, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, Readback, 1, &copy);
+
+            const VkBufferMemoryBarrier hostBarrier
+            {
+                .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_HOST_READ_BIT,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .buffer = Readback,
+                .offset = 0,
+                .size = VK_WHOLE_SIZE,
+            };
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                0, 0, nullptr, 1, &hostBarrier, 0, nullptr);
+            Check(vkEndCommandBuffer(Commands), "End offscreen frame");
+            Check(vkResetFences(device, 1, &Fence), "Reset offscreen fence");
+            const VkSubmitInfo submit
+            {
+                .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                .pNext = nullptr,
+                .waitSemaphoreCount = 0,
+                .pWaitSemaphores = nullptr,
+                .pWaitDstStageMask = nullptr,
+                .commandBufferCount = 1,
+                .pCommandBuffers = &Commands,
+                .signalSemaphoreCount = 0,
+                .pSignalSemaphores = nullptr,
+            };
+            Check(vkQueueSubmit(Device->GraphicsQueue, 1, &submit, Fence), "Submit offscreen frame");
+            Check(vkWaitForFences(device, 1, &Fence, VK_TRUE, 10000000000ULL), "Wait for offscreen frame");
+
+            std::vector<uint8_t> pixels(static_cast<size_t>(Extent.width) * Extent.height * 4);
+            void* mapped = nullptr;
+            Check(vkMapMemory(device, ReadbackMemory, 0, VK_WHOLE_SIZE, 0, &mapped), "Map offscreen pixels");
+            const VkMappedMemoryRange range
+            {
+                .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
+                .pNext = nullptr,
+                .memory = ReadbackMemory,
+                .offset = 0,
+                .size = VK_WHOLE_SIZE,
+            };
+            const auto invalidated = vkInvalidateMappedMemoryRanges(device, 1, &range);
+            if (invalidated == VK_SUCCESS)
+            {
+                std::memcpy(pixels.data(), mapped, pixels.size());
+            }
+            vkUnmapMemory(device, ReadbackMemory);
+            Check(invalidated, "Invalidate offscreen pixels");
+            return pixels;
+        }
+    };
+
+    RhiOffscreenTarget::RhiOffscreenTarget() noexcept = default;
+    RhiOffscreenTarget::~RhiOffscreenTarget() noexcept = default;
+
+    void RhiOffscreenTarget::Initialize(RhiDevice& device)
+    {
+        if (m_state || !device.IsInitialized() || device.m_state->Surface != VK_NULL_HANDLE)
+        {
+            throw std::logic_error("A fresh offscreen target and a headless device are required.");
+        }
+
+        auto state = std::make_unique<State>();
+        state->Device = device.m_state;
+        m_deviceIdentity = device.m_state.get();
+        m_state = std::move(state);
+    }
+
+    std::vector<uint8_t> RhiOffscreenTarget::ReadPixels()
+    {
+        EndRecording();
+        try
+        {
+            if (m_state->Extent.width != m_width || m_state->Extent.height != m_height)
+            {
+                auto resized = std::make_unique<State>();
+                resized->Device = m_state->Device;
+                resized->Initialize();
+                resized->Allocate(m_width, m_height);
+                m_state = std::move(resized);
+            }
+
+            auto pixels = m_state->Read(m_clearColor, m_commands);
+            m_commands.clear();
+            return pixels;
+        }
+        catch (...)
+        {
+            // A failed submission may have left commands in flight.
+            vkDeviceWaitIdle(m_state->Device->Device);
+            m_commands.clear();
+            throw;
+        }
+    }
+
+    void RhiOffscreenTarget::Shutdown() noexcept
+    {
+        CancelFrame();
+        m_state.reset();
+        m_deviceIdentity = nullptr;
     }
 }

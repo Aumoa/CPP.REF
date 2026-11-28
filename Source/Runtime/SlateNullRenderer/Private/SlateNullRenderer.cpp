@@ -7,7 +7,7 @@ namespace libe
         m_draws.clear();
     }
 
-    void SlateNullRenderer::Record(RhiSwapchain*, uint32_t width, uint32_t height,
+    void SlateNullRenderer::Record(RhiFrame*, uint32_t width, uint32_t height,
         std::span<const SlateColorRect> rectangles)
     {
         m_draws = Prepare(width, height, rectangles);

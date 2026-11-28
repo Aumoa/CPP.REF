@@ -1,6 +1,6 @@
 #include "SkyRenderer.h"
 #include "PlatformDefines.h"
-#include "RhiSwapchain.h"
+#include "RhiFrame.h"
 #include "ViewRayConstants.h"
 #if PLATFORM_MACOS
 #include "SkyLibrary.h"
@@ -34,7 +34,7 @@ namespace libe
         m_pipeline.reset();
     }
 
-    void SkyRenderer::Record(RhiSwapchain& target, const RhiViewport& viewport, const Matrix4x4f& view,
+    void SkyRenderer::Record(RhiFrame& target, const RhiViewport& viewport, const Matrix4x4f& view,
         const Matrix4x4f& projection) const
     {
         target.Draw(RhiDrawCommand

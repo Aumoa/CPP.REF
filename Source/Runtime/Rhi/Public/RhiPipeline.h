@@ -47,6 +47,10 @@ namespace libe
 
     private:
         friend class RhiSwapchain;
+        friend class D3d12FrameTarget;
+        friend struct VulkanFrameTarget;
+        friend struct MetalFrameEncoder;
+        friend class RhiFrame;
         struct State;
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;

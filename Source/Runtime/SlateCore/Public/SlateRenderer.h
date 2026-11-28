@@ -7,13 +7,13 @@
 
 namespace libe
 {
-    class RhiSwapchain;
+    class RhiFrame;
 
     class SlateRenderer : public Renderer
     {
     public:
         // A GPU renderer requires a target; a headless renderer may accept nullptr.
-        virtual void Record(RhiSwapchain* target, uint32_t width, uint32_t height,
+        virtual void Record(RhiFrame* target, uint32_t width, uint32_t height,
             std::span<const SlateColorRect> rectangles) = 0;
 
     protected:

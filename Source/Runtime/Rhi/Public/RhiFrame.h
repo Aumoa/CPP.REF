@@ -1,0 +1,55 @@
+#pragma once
+
+#include "RhiViewport.h"
+#include "RhiPipeline.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace libe
+{
+    class RhiDevice;
+
+    struct RhiDrawCommand
+    {
+        std::shared_ptr<RhiPipeline> Pipeline;
+        std::array<float, 16> Constants;
+        uint32_t ConstantCount;
+        uint32_t FirstVertex = 0;
+        uint32_t VertexCount;
+        RhiViewport Viewport;
+        std::shared_ptr<class RhiTexture> Texture = nullptr;
+    };
+
+    // Main-thread command recording shared by window and offscreen targets.
+    // Recorded resource references are retained until submission or cancellation.
+    class RhiFrame
+    {
+    public:
+        // Requires an active frame; diagnosed when DO_CHECK is enabled.
+        void Draw(const RhiDrawCommand& draw);
+
+        RhiFrame(const RhiFrame&) = delete;
+        RhiFrame& operator=(const RhiFrame&) = delete;
+
+    protected:
+        RhiFrame() = default;
+        ~RhiFrame() = default;
+
+        // Requires an initialized target, nonzero dimensions and no active frame.
+        // RGB is linear light; sRGB attachments encode it. Alpha is always linear.
+        void BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor);
+        void EndRecording();
+        void CancelFrame() noexcept;
+
+        const void* m_deviceIdentity = nullptr;
+        std::vector<RhiDrawCommand> m_commands;
+        std::array<float, 4> m_clearColor{};
+        uint32_t m_width = 0;
+        uint32_t m_height = 0;
+        bool m_recording = false;
+    };
+}

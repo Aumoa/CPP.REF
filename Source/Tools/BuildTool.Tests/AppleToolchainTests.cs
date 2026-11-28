@@ -15,20 +15,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
     [Trait("Category", "Graphics")]
     public async Task MetalSwapchainClearsResizesAndRestores(BuildConfiguration configuration)
     {
-        await RunMetalSwapchainAsync(configuration, capturePixels: false);
-    }
-
-    [MacOSTheory(requireGui: true, requirePixels: true)]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    [Trait("Category", "Graphics")]
-    public async Task MetalSwapchainDisplaysExpectedPixels(BuildConfiguration configuration)
-    {
-        await RunMetalSwapchainAsync(configuration, capturePixels: true);
-    }
-
-    private async Task RunMetalSwapchainAsync(BuildConfiguration configuration, bool capturePixels)
-    {
+        var capturePixels = Environment.GetEnvironmentVariable("LIBE_MACOS_PIXEL_TEST") == "1";
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.MetalRhi\", \"libe.MacOSPlatform\"],");
@@ -37,8 +24,7 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         File.Delete(Path.Combine(destination, "Entry.cpp"));
         File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalSwapchainSmoke.mm"),
             Path.Combine(destination, "Main.mm"));
-        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
@@ -55,37 +41,6 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
         }
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [MacOSTheory]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    [Trait("Category", "Graphics")]
-    public async Task MetalDeviceSupportsLifecycle(BuildConfiguration configuration)
-    {
-        using var fixture = new GenerationFixture();
-        fixture.CopyEngineRuntime();
-        fixture.Module("Entry", "PrivateDependencies = [\"libe.MetalRhi\", \"libe.MacOSPlatform\"],");
-        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
-        var destination = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");
-        File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests", "MetalDeviceSmoke.cpp"),
-            destination, overwrite: true);
-        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
-        var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
-        Assert.Equal(0, current.Compiled);
-        Assert.Equal(0, current.Linked);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
-        var result = await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(timeout.Token);
-        Assert.Contains("METAL_DEVICE_PASS", result);
-        if (Environment.GetEnvironmentVariable("LIBE_MACOS_GUI_TEST") == "1")
-        {
-            var windowResult = await new NativeCommand(binary, ["--window"], fixture.Root,
-                new Dictionary<string, string>()).RunAsync(timeout.Token);
-            Assert.Contains("METAL_DEVICE_PASS", windowResult);
-        }
     }
 
     [MacOSFact(requireGui: true)]

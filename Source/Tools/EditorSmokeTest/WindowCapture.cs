@@ -53,6 +53,18 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             Math.Abs(Width - handles.Right - handleWidth - propertiesWidth) <= 1;
     }
 
+    public bool IsViewTabSelected(bool sceneView)
+    {
+        const int accentY = 29;
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        var x = handles.Left + 8 + (sceneView ? 119 : 4);
+        return x < handles.Right && Pixels[(accentY * Width + x) * 3 + 2] > 170;
+    }
+
     public bool HasCameraWorkspace(bool hasCameraActor, bool sceneView = false, bool hasActiveCamera = true)
     {
         const int viewportTop = 30;
@@ -157,11 +169,6 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
     public int GetNameCaretX()
     {
         return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 40, 45) : 0;
-    }
-
-    public int GetFocusedVectorFieldStart()
-    {
-        return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 8, 106) : 0;
     }
 
     private int FindCaret(int left, int top)
@@ -288,43 +295,6 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
     }
 
     public bool HasStaticMeshBox() => TryGetStaticMeshPixel(out _);
-
-    public bool TryGetTranslationHandle(int axis, out (int X, int Y) handle)
-    {
-        handle = default;
-        if (!TryGetSplitters(out var splitters))
-        {
-            return false;
-        }
-
-        var (red, green, blue) = axis switch
-        {
-            0 => (255, 66, 77),
-            1 => (97, 249, 105),
-            _ => (75, 160, 255),
-        };
-        var best = int.MinValue;
-        for (var y = 30; y < Height; ++y)
-        {
-            for (var x = splitters.Left + 8; x < splitters.Right; ++x)
-            {
-                var pixel = (y * Width + x) * 3;
-                if (Math.Abs(Pixels[pixel] - red) > 3 || Math.Abs(Pixels[pixel + 1] - green) > 3 ||
-                    Math.Abs(Pixels[pixel + 2] - blue) > 3)
-                {
-                    continue;
-                }
-
-                var distance = axis == 0 ? x : axis == 1 ? -y : y;
-                if (distance > best)
-                {
-                    best = distance;
-                    handle = (x, y);
-                }
-            }
-        }
-        return best != int.MinValue;
-    }
 
     public bool HasSamePositionText(WindowCapture other)
     {
