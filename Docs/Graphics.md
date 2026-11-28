@@ -2,13 +2,13 @@
 
 RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. Call Draw only between BeginFrame and Present or CancelFrame. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. The swapchain rejects pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish. This is a window-target bootstrap, not a render graph or offscreen rendering API.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; on Windows, the offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
 ## Static meshes
 
 `StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and local-to-clip transforms to RenderCore. The editor creates a Box beside Main Camera when opening a new game scene. Both views draw the same Actor through their own camera. The renderer expands the asset's indices into the current RHI position/color layout on first use, shares the cached GPU data across instances, and releases it when the asset expires. The bootstrap uses a fixed color shaded from local normals.
 
-The swapchain has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+Each frame target has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
 
 ## Image decoding and texture upload
 
@@ -39,6 +39,22 @@ dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQu
 ```
 
 Set `LIBE_MACOS_GUI_TEST=1` in a logged-in graphical session to additionally initialize the device with a real Cocoa window surface. The test builds through BuildTool, verifies an unchanged second build has no compile/link actions, and exercises invalid surfaces, missing metadata before/after initialization, duplicate initialization, repeated shutdown/reinitialization and RAII destruction. It uses runtime checks in both configurations, not assertions removed by Release. macOS-only tests report Skipped on other hosts; GUI tests also report Skipped without their opt-in. These are device lifecycle checks, not rendered-pixel or GPU submission validation.
+
+### Windows offscreen editor regression
+
+Run the targeted test from the engine root with a usable D3D12 adapter or WARP:
+
+```powershell
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~WindowsOffscreenEditorTests
+```
+
+The test starts the production managed editor layout, renders to a D3D12 color
+texture with the same sRGB format and depth behavior as the window target, and
+uses a fixed timestep and synthetic PlatformEvent clicks. The backend waits on
+its GPU fence and returns tightly packed, top-down RGBA8 pixels. The probe checks
+the initial Box, the Outliner context menu and the frame after deletion. It also
+checks that the Box is invalidated in the scene and the Main Camera remains live.
+Window event translation and presentation have their own window smoke tests.
 
 ### Metal presentation
 

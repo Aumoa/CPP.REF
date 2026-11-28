@@ -10,14 +10,14 @@ namespace libe
 {
     class RhiPipeline;
     class RhiDevice;
-    class RhiSwapchain;
+    class RhiFrame;
     struct RhiViewport;
 
     class StaticMeshRenderer final : public Renderer
     {
     public:
         void RemoveExpiredMeshes();
-        void Record(RhiDevice& device, RhiSwapchain& target, const RhiViewport& viewport,
+        void Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
             const StaticMeshAsset& mesh, const Matrix4x4f& localToClip);
         virtual void Shutdown() noexcept override;
 

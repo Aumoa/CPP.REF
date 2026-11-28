@@ -1,6 +1,6 @@
 #include "StaticMeshRenderer.h"
 #include "PlatformDefines.h"
-#include "RhiSwapchain.h"
+#include "RhiFrame.h"
 #if PLATFORM_MACOS
 #include "StaticMeshLibrary.h"
 #else
@@ -22,7 +22,7 @@ namespace libe
         });
     }
 
-    void StaticMeshRenderer::Record(RhiDevice& device, RhiSwapchain& target, const RhiViewport& viewport,
+    void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
         const StaticMeshAsset& mesh, const Matrix4x4f& localToClip)
     {
         const auto* identity = mesh.GetReferencer();
