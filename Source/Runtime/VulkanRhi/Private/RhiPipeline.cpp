@@ -42,6 +42,7 @@ namespace libe
         auto& pipeline = *result;
         pipeline.HasVertices = !desc.Vertices.empty();
         pipeline.AlphaBlend = desc.AlphaBlend;
+        pipeline.DepthTest = desc.DepthTest;
         if (pipeline.HasVertices)
         {
             const VkBufferCreateInfo buffer

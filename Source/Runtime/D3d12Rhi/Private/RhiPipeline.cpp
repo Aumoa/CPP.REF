@@ -142,6 +142,8 @@ namespace libe
             },
             .DepthStencilState =
             {
+                .DepthEnable = desc.DepthTest ? TRUE : FALSE,
+                .DepthWriteMask = desc.DepthTest ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO,
                 .DepthFunc = D3D12_COMPARISON_FUNC_LESS,
             },
             .InputLayout =
@@ -155,6 +157,7 @@ namespace libe
             {
                 DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
             },
+            .DSVFormat = desc.DepthTest ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN,
             .SampleDesc =
             {
                 .Count = 1,
@@ -173,6 +176,7 @@ namespace libe
         }
         result->RootSignature = std::move(root);
         result->Pipeline = std::move(pipeline);
+        result->DepthTest = desc.DepthTest;
         if (!desc.Vertices.empty())
         {
             ComPtr<ID3D12Resource> buffer;

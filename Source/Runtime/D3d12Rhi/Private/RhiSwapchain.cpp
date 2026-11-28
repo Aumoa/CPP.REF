@@ -34,6 +34,8 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         ComPtr<IDXGISwapChain3> Swapchain;
         ComPtr<ID3D12DescriptorHeap> RtvHeap;
+        ComPtr<ID3D12DescriptorHeap> DsvHeap;
+        ComPtr<ID3D12Resource> Depth;
         std::array<ComPtr<ID3D12Resource>, 2> Buffers;
         ComPtr<ID3D12CommandAllocator> Allocator;
         ComPtr<ID3D12GraphicsCommandList> Commands;
@@ -163,6 +165,38 @@ namespace libe
                 handle.ptr += RtvStride;
             }
 
+            const D3D12_HEAP_PROPERTIES heap
+            {
+                .Type = D3D12_HEAP_TYPE_DEFAULT,
+            };
+            const D3D12_RESOURCE_DESC depthDesc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                .Width = width,
+                .Height = height,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .Format = DXGI_FORMAT_D32_FLOAT,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
+            };
+            const D3D12_CLEAR_VALUE depthClear
+            {
+                .Format = DXGI_FORMAT_D32_FLOAT,
+                .DepthStencil =
+                {
+                    .Depth = 1.0f,
+                },
+            };
+            Check(Device->Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &depthDesc,
+                D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(Depth.ReleaseAndGetAddressOf())),
+                "Create swapchain depth buffer");
+            Device->Device->CreateDepthStencilView(Depth.Get(), nullptr,
+                DsvHeap->GetCPUDescriptorHandleForHeapStart());
+
             Width = width;
             Height = height;
         }
@@ -203,6 +237,12 @@ namespace libe
             .NumDescriptors = static_cast<UINT>(state->Buffers.size()),
         };
         Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&state->RtvHeap)), "Create RTV heap");
+        const D3D12_DESCRIPTOR_HEAP_DESC depthHeap
+        {
+            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
+            .NumDescriptors = 1,
+        };
+        Check(native->CreateDescriptorHeap(&depthHeap, IID_PPV_ARGS(&state->DsvHeap)), "Create DSV heap");
         state->RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         m_deviceIdentity = device.m_state.get();
         m_state = std::move(state);
@@ -242,6 +282,8 @@ namespace libe
         auto target = state.RtvHeap->GetCPUDescriptorHandleForHeapStart();
         target.ptr += static_cast<SIZE_T>(index) * state.RtvStride;
         state.Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+        const auto depth = state.DsvHeap->GetCPUDescriptorHandleForHeapStart();
+        state.Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         for (const auto& draw : commands)
         {
             const auto& pipeline = *draw.Pipeline->m_state;
@@ -264,7 +306,7 @@ namespace libe
             }
             state.Commands->RSSetViewports(1, &viewport);
             state.Commands->RSSetScissorRects(1, &scissor);
-            state.Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
+            state.Commands->OMSetRenderTargets(1, &target, FALSE, pipeline.DepthTest ? &depth : nullptr);
             state.Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             if (pipeline.VertexBuffer)
             {

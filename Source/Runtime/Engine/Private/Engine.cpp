@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "StaticMeshComponent.h"
 #include <array>
 
 namespace libe
@@ -93,6 +94,7 @@ namespace libe
 
         auto& target = m_renderContext.GetSwapchain();
         target.BeginFrame(surface.Width, surface.Height, color);
+        m_staticMeshRenderer.RemoveExpiredMeshes();
 
         if (m_overlay)
         {
@@ -105,6 +107,26 @@ namespace libe
                     m_groundGridRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
                         view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
                 }
+
+                m_scene->ForEachActor([&](const Actor& actor)
+                {
+                    if (!actor.IsActive())
+                    {
+                        return;
+                    }
+
+                    actor.ForEachComponent([&](const Component& component)
+                    {
+                        if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
+                        {
+                            if (const auto mesh = staticMesh->GetMesh())
+                            {
+                                m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
+                                    *mesh, view.GetLocalToClip(actor.GetTransform().GetMatrix()));
+                            }
+                        }
+                    });
+                });
             }
             m_slateRenderer.Record(&target, surface.Width, surface.Height, m_overlay->Paint());
         }
@@ -152,6 +174,7 @@ namespace libe
         m_scene.Reset();
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
+        m_staticMeshRenderer.Shutdown();
         m_slateRenderer.Shutdown();
         m_groundGridRenderer.Shutdown();
         m_skyRenderer.Shutdown();

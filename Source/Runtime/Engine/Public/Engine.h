@@ -9,6 +9,7 @@
 #include "RenderContext.h"
 #include "SkyRenderer.h"
 #include "SlateRhiRenderer.h"
+#include "StaticMeshRenderer.h"
 #include <functional>
 #include <memory>
 #include <span>
@@ -36,6 +37,7 @@ namespace libe
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;
         GroundGridRenderer m_groundGridRenderer;
+        StaticMeshRenderer m_staticMeshRenderer;
         SlateRhiRenderer m_slateRenderer;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();

@@ -1,5 +1,7 @@
 #include "EditorWorkspace.h"
 #include "CameraComponent.h"
+#include "PrimitiveMeshes.h"
+#include "StaticMeshComponent.h"
 #include "Engine.h"
 #include "FontFace.h"
 #include "RhiViewport.h"
@@ -315,6 +317,13 @@ namespace libe
                 actor->SetName(String(u"Main Camera"));
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
                 m_gameCamera = actor->AddComponent<CameraComponent>();
+
+                const auto box = scene->CreateActor();
+                box->SetName(String(u"Box"));
+                auto& boxTransform = box->GetTransform();
+                boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
+                boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
+                box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
 
                 const auto outlinerRegion = m_outlinerRegion.Lock();
                 scene->ForEachActor([&](Actor& actor)

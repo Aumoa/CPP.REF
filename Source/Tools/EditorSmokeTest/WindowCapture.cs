@@ -225,6 +225,36 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return true;
     }
 
+    public bool HasStaticMeshBox()
+    {
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        for (var y = 38; y + 8 < Height; y += 8)
+        {
+            for (var x = handles.Left + 8; x + 8 < handles.Right; x += 8)
+            {
+                var offset = (y * Width + x) * 3;
+                var red = Pixels[offset];
+                var green = Pixels[offset + 1];
+                var blue = Pixels[offset + 2];
+                var opposite = offset + (8 * Width + 8) * 3;
+                if (red is >= 160 and <= 225 && red - green > 65 && green - blue > 40 &&
+                    blue is >= 40 and <= 85 &&
+                    Math.Abs(red - Pixels[opposite]) <= 2 &&
+                    Math.Abs(green - Pixels[opposite + 1]) <= 2 &&
+                    Math.Abs(blue - Pixels[opposite + 2]) <= 2)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public int GetViewportBrightness(double x, double y)
     {
         TryGetSplitters(out var handles);

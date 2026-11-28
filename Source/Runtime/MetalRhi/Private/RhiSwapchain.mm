@@ -16,6 +16,7 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         NSView* View = nil; // Borrowed; the window must outlive the swapchain.
         CAMetalLayer* Layer = nil;
+        id<MTLTexture> Depth = nil;
         CALayer* PreviousLayer = nil;
         bool PreviouslyWantedLayer = false;
 
@@ -28,6 +29,7 @@ namespace libe
             }
 
             [PreviousLayer release];
+            [Depth release];
             [Layer release];
         }
     };
@@ -140,6 +142,22 @@ namespace libe
                 throw std::runtime_error("CAMetalLayer nextDrawable timed out or could not allocate a drawable.");
             }
 
+            if (state.Depth == nil || state.Depth.width != drawable.texture.width ||
+                state.Depth.height != drawable.texture.height)
+            {
+                MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                    width:drawable.texture.width height:drawable.texture.height mipmapped:NO];
+                desc.usage = MTLTextureUsageRenderTarget;
+                desc.storageMode = MTLStorageModePrivate;
+                id<MTLTexture> depth = [state.Device->Device newTextureWithDescriptor:desc];
+                if (depth == nil)
+                {
+                    throw std::runtime_error("Cannot allocate Metal depth texture.");
+                }
+                [state.Depth release];
+                state.Depth = depth;
+            }
+
             id<MTLCommandBuffer> buffer = [state.Device->GraphicsQueue commandBuffer];
             if (buffer == nil)
             {
@@ -151,6 +169,10 @@ namespace libe
             pass.colorAttachments[0].loadAction = MTLLoadActionClear;
             pass.colorAttachments[0].storeAction = MTLStoreActionStore;
             pass.colorAttachments[0].clearColor = MTLClearColorMake(color[0], color[1], color[2], color[3]);
+            pass.depthAttachment.texture = state.Depth;
+            pass.depthAttachment.loadAction = MTLLoadActionClear;
+            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+            pass.depthAttachment.clearDepth = 1.0;
             id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
             {
@@ -182,6 +204,7 @@ namespace libe
                 };
                 std::copy_n(draw.Constants.begin(), draw.ConstantCount, constants.begin());
                 [encoder setRenderPipelineState:pipeline.Pipeline];
+                [encoder setDepthStencilState:pipeline.DepthState];
                 [encoder setViewport:viewport];
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];

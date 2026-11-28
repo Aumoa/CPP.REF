@@ -11,17 +11,20 @@ public sealed class RenderCore : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.Numerics", "libe.Rhi"],
+        PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi"],
         Shaders = context.Platform == "MacOS" ?
         [
             new("../../../Assets/Shaders/Sky.metal", "", "metal-library", "SkyLibrary"),
             new("../../../Assets/Shaders/GroundGrid.metal", "", "metal-library", "GroundGridLibrary"),
+            new("../../../Assets/Shaders/StaticMesh.metal", "", "metal-library", "StaticMeshLibrary"),
         ] :
         [
             new("../../../Assets/Shaders/Sky.hlsl", "VertexMain", "vs_6_0", "SkyVertex"),
             new("../../../Assets/Shaders/Sky.hlsl", "PixelMain", "ps_6_0", "SkyPixel"),
             new("../../../Assets/Shaders/GroundGrid.hlsl", "VertexMain", "vs_6_0", "GroundGridVertex"),
             new("../../../Assets/Shaders/GroundGrid.hlsl", "PixelMain", "ps_6_0", "GroundGridPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
         ],
         PrivateDependencies = context.Platform switch
         {

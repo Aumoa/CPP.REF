@@ -38,6 +38,7 @@ namespace libe
         std::string PixelEntry;
         bool HasVertices = false;
         bool AlphaBlend = false;
+        bool DepthTest = false;
     };
 
 }

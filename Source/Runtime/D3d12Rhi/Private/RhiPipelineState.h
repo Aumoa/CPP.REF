@@ -39,6 +39,7 @@ namespace libe
         ComPtr<ID3D12RootSignature> RootSignature;
         ComPtr<ID3D12PipelineState> Pipeline;
         ComPtr<ID3D12Resource> VertexBuffer;
+        bool DepthTest = false;
         D3D12_VERTEX_BUFFER_VIEW VertexView
         {
         };

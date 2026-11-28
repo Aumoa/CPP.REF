@@ -87,6 +87,10 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             var isActive = name != "actor-inactive";
             Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView, hasActiveCamera: isActive),
                 $"Editor workspace pixels did not match in {name} ({width}x{height}).");
+            if (name is "initial" or "scene-view" or "restored")
+            {
+                Assert.True(frame.HasStaticMeshBox(), $"The static mesh was not visible in {name}.");
+            }
             if (name.StartsWith("actor-", StringComparison.Ordinal))
             {
                 Assert.True(frame.HasActorInspector(isActive), $"Actor Inspector pixels did not match in {name}.");

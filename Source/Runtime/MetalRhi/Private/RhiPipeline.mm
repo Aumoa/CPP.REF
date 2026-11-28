@@ -83,6 +83,7 @@ namespace libe
                 ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
+            pipeline.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
             pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             pipeline.rasterSampleCount = 1;
             auto* color = pipeline.colorAttachments[0];
@@ -121,6 +122,15 @@ namespace libe
             if (state->Pipeline == nil)
             {
                 throw MetalError("Create Metal render pipeline", error);
+            }
+
+            MTLDepthStencilDescriptor* depth = [[[MTLDepthStencilDescriptor alloc] init] autorelease];
+            depth.depthCompareFunction = desc.DepthTest ? MTLCompareFunctionLess : MTLCompareFunctionAlways;
+            depth.depthWriteEnabled = desc.DepthTest;
+            state->DepthState = [native newDepthStencilStateWithDescriptor:depth];
+            if (state->DepthState == nil)
+            {
+                throw std::runtime_error("Cannot create Metal depth state.");
             }
 
             m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());

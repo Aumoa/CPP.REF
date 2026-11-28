@@ -124,10 +124,12 @@ internal static class Program
                 }
             }
 
-            var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
+            var initialFrame = await CaptureFrame("initial", frame =>
+                frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(initial.Left + 8 + 115, 14);
-            var scene = await CaptureFrame("scene-view", frame => frame.TryGetGroundOrigin(out _), sceneView: true);
+            var scene = await CaptureFrame("scene-view", frame =>
+                frame.TryGetGroundOrigin(out _) && frame.HasStaticMeshBox() == (project is not null), sceneView: true);
             scene.TryGetGroundOrigin(out var originX);
             var viewX = (initial.Left + initial.Right) / 2;
             var viewY = scene.Height / 2;
@@ -174,6 +176,12 @@ internal static class Program
                     hasActiveCamera: false);
                 probe.Click(checkboxX, 53);
                 await CaptureFrame("actor-active", frame => frame.HasActorInspector(isActive: true));
+
+                probe.Click(36, 70);
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("box-inactive", frame => frame.HasActorInspector(isActive: false) && !frame.HasStaticMeshBox());
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("box-active", frame => frame.HasActorInspector(isActive: true) && frame.HasStaticMeshBox());
             }
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);

@@ -27,6 +27,7 @@ namespace libe
         std::span<const std::byte> PixelShader;
         bool AlphaBlend = false;
         bool SamplesTexture = false;
+        bool DepthTest = false; // Less comparison with depth writes enabled.
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
     };

@@ -42,6 +42,9 @@ namespace libe
         };
         VkRenderPass RenderPass = VK_NULL_HANDLE;
         VkFormat Format = VK_FORMAT_UNDEFINED;
+        VkImage DepthImage = VK_NULL_HANDLE;
+        VkDeviceMemory DepthMemory = VK_NULL_HANDLE;
+        VkImageView DepthView = VK_NULL_HANDLE;
         std::vector<VkImageView> Views;
         std::vector<VkFramebuffer> Framebuffers;
 
@@ -133,6 +136,25 @@ namespace libe
                 .alphaToCoverageEnable = 0,
                 .alphaToOneEnable = 0,
             };
+            const VkPipelineDepthStencilStateCreateInfo depth
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .depthTestEnable = pipeline.DepthTest,
+                .depthWriteEnable = pipeline.DepthTest,
+                .depthCompareOp = VK_COMPARE_OP_LESS,
+                .depthBoundsTestEnable = VK_FALSE,
+                .stencilTestEnable = VK_FALSE,
+                .front =
+                {
+                },
+                .back =
+                {
+                },
+                .minDepthBounds = 0.0f,
+                .maxDepthBounds = 1.0f,
+            };
             const VkPipelineColorBlendAttachmentState attachment
             {
                 .blendEnable = pipeline.AlphaBlend ? VK_TRUE : VK_FALSE,
@@ -183,7 +205,7 @@ namespace libe
                 .pViewportState = &viewport,
                 .pRasterizationState = &raster,
                 .pMultisampleState = &multisample,
-                .pDepthStencilState = nullptr,
+                .pDepthStencilState = &depth,
                 .pColorBlendState = &blend,
                 .pDynamicState = &dynamic,
                 .layout = pipeline.Layout,
@@ -196,23 +218,125 @@ namespace libe
                 "Create graphics pipeline");
         }
 
+        void CreateDepthAttachment(VkFormat format)
+        {
+            const auto device = Device->Device;
+            const VkImageCreateInfo image
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .imageType = VK_IMAGE_TYPE_2D,
+                .format = format,
+                .extent =
+                {
+                    .width = Extent.width,
+                    .height = Extent.height,
+                    .depth = 1,
+                },
+                .mipLevels = 1,
+                .arrayLayers = 1,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .tiling = VK_IMAGE_TILING_OPTIMAL,
+                .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                .queueFamilyIndexCount = 0,
+                .pQueueFamilyIndices = nullptr,
+                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            };
+            Check(vkCreateImage(device, &image, nullptr, &DepthImage), "Create swapchain depth image");
+
+            VkMemoryRequirements requirements;
+            vkGetImageMemoryRequirements(device, DepthImage, &requirements);
+            VkPhysicalDeviceMemoryProperties properties;
+            vkGetPhysicalDeviceMemoryProperties(Device->PhysicalDevice, &properties);
+            uint32_t memoryType = 0;
+            for (; memoryType < properties.memoryTypeCount; ++memoryType)
+            {
+                if ((requirements.memoryTypeBits & (1u << memoryType)) != 0 &&
+                    (properties.memoryTypes[memoryType].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0)
+                {
+                    break;
+                }
+            }
+            if (memoryType == properties.memoryTypeCount)
+            {
+                throw std::runtime_error("No compatible Vulkan depth memory type is available.");
+            }
+
+            const VkMemoryAllocateInfo allocation
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                .pNext = nullptr,
+                .allocationSize = requirements.size,
+                .memoryTypeIndex = memoryType,
+            };
+            Check(vkAllocateMemory(device, &allocation, nullptr, &DepthMemory), "Allocate swapchain depth memory");
+            Check(vkBindImageMemory(device, DepthImage, DepthMemory, 0), "Bind swapchain depth memory");
+
+            const VkImageViewCreateInfo view
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .image = DepthImage,
+                .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                .format = format,
+                .components =
+                {
+                },
+                .subresourceRange =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            };
+            Check(vkCreateImageView(device, &view, nullptr, &DepthView), "Create swapchain depth view");
+        }
+
         void CreateAttachments(VkFormat format)
         {
-            const VkAttachmentDescription attachment
+            VkFormatProperties depthProperties;
+            vkGetPhysicalDeviceFormatProperties(Device->PhysicalDevice, VK_FORMAT_D32_SFLOAT, &depthProperties);
+            const auto depthFormat = (depthProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0
+                ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_D16_UNORM;
+            CreateDepthAttachment(depthFormat);
+
+            const VkAttachmentDescription attachments[]
             {
-                .flags = 0,
-                .format = format,
-                .samples = VK_SAMPLE_COUNT_1_BIT,
-                .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-                .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-                .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                {
+                    .flags = 0,
+                    .format = format,
+                    .samples = VK_SAMPLE_COUNT_1_BIT,
+                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                    .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                    .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                    .initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                    .finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                },
+                {
+                    .flags = 0,
+                    .format = depthFormat,
+                    .samples = VK_SAMPLE_COUNT_1_BIT,
+                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                    .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                    .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                    .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                    .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                    .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                },
             };
             const VkAttachmentReference reference
             {
                 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            };
+            const VkAttachmentReference depth
+            {
+                1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
             };
             const VkSubpassDescription subpass
             {
@@ -223,7 +347,7 @@ namespace libe
                 .colorAttachmentCount = 1,
                 .pColorAttachments = &reference,
                 .pResolveAttachments = nullptr,
-                .pDepthStencilAttachment = nullptr,
+                .pDepthStencilAttachment = &depth,
                 .preserveAttachmentCount = 0,
                 .pPreserveAttachments = nullptr,
             };
@@ -232,8 +356,8 @@ namespace libe
                 .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
                 .pNext = nullptr,
                 .flags = 0,
-                .attachmentCount = 1,
-                .pAttachments = &attachment,
+                .attachmentCount = 2,
+                .pAttachments = attachments,
                 .subpassCount = 1,
                 .pSubpasses = &subpass,
                 .dependencyCount = 0,
@@ -267,14 +391,18 @@ namespace libe
                 VkImageView view = VK_NULL_HANDLE;
                 Check(vkCreateImageView(Device->Device, &viewDesc, nullptr, &view), "Create swapchain view");
                 Views.push_back(view);
+                const VkImageView frameViews[]
+                {
+                    view, DepthView,
+                };
                 const VkFramebufferCreateInfo frameDesc
                 {
                     .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
                     .pNext = nullptr,
                     .flags = 0,
                     .renderPass = RenderPass,
-                    .attachmentCount = 1,
-                    .pAttachments = &view,
+                    .attachmentCount = 2,
+                    .pAttachments = frameViews,
                     .width = Extent.width,
                     .height = Extent.height,
                     .layers = 1,
@@ -301,6 +429,9 @@ namespace libe
             }
 
             Views.clear();
+            vkDestroyImageView(Device->Device, std::exchange(DepthView, VK_NULL_HANDLE), nullptr);
+            vkDestroyImage(Device->Device, std::exchange(DepthImage, VK_NULL_HANDLE), nullptr);
+            vkFreeMemory(Device->Device, std::exchange(DepthMemory, VK_NULL_HANDLE), nullptr);
             vkDestroyRenderPass(Device->Device, RenderPass, nullptr);
             RenderPass = VK_NULL_HANDLE;
             for (auto semaphore : Finished)
@@ -633,13 +764,22 @@ namespace libe
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            const VkClearValue color
+            const VkClearValue clears[]
             {
-                .color =
                 {
-                    .float32 =
+                    .color =
                     {
-                        clearColor[0], clearColor[1], clearColor[2], clearColor[3],
+                        .float32 =
+                        {
+                            clearColor[0], clearColor[1], clearColor[2], clearColor[3],
+                        },
+                    },
+                },
+                {
+                    .depthStencil =
+                    {
+                        .depth = 1.0f,
+                        .stencil = 0,
                     },
                 },
             };
@@ -656,8 +796,8 @@ namespace libe
                     },
                     .extent = state.Extent,
                 },
-                .clearValueCount = 1,
-                .pClearValues = &color,
+                .clearValueCount = 2,
+                .pClearValues = clears,
             };
             vkCmdBeginRenderPass(state.Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
             for (const auto& draw : commands)

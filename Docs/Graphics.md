@@ -1,8 +1,14 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky for the selected RenderView when available, optionally applies the Scene View grid, records Slate draws, and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. BeginFrame starts CPU command collection, Draw appends validated commands in order, and Present submits and presents once; CancelFrame discards unsubmitted commands. Call Draw only between BeginFrame and Present or CancelFrame. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. The swapchain rejects pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish. This is a window-target bootstrap, not a render graph or offscreen rendering API.
+
+## Static meshes
+
+`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and local-to-clip transforms to RenderCore. The editor creates a Box beside Main Camera when opening a new game scene. Both views draw the same Actor through their own camera. The renderer expands the asset's indices into the current RHI position/color layout on first use, shares the cached GPU data across instances, and releases it when the asset expires. The bootstrap uses a fixed color shaded from local normals.
+
+The swapchain has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
 
 ## Image decoding and texture upload
 
@@ -68,7 +74,7 @@ and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four fl
 to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
 No public RHI API or D3D12/Vulkan implementation changes are required.
 
-The fixed presentation contract is single-sample BGRA8Unorm_sRGB, no depth or culling,
+The fixed presentation contract is single-sample BGRA8Unorm_sRGB with a Depth32Float attachment, no culling,
 triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alpha blending
 uses source-alpha/inverse-source-alpha RGB and one/inverse-source-alpha alpha.
 Bufferless shaders use vertex_id. Each draw explicitly binds its own state, including
@@ -152,7 +158,7 @@ When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instan
 
 ## Triangle data and RHI contract
 
-SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with optional single-texture sampling and no depth. It is not a general mesh, render-pass or command-buffer API.
+SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with optional single-texture sampling and depth testing.
 
 ## Shader build
 
