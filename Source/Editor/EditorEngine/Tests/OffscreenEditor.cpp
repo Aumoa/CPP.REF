@@ -366,34 +366,6 @@ namespace
             Require(liftedEdgeWidth > contactEdgeWidth * 1.5f + 0.25f, tabOffset == 4
                 ? "Lifting the Box did not widen the penumbra in Game View."
                 : "Lifting the Box did not widen the penumbra in Scene View.");
-
-            if (tabOffset == 4)
-            {
-                const auto preferred = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
-                const auto preferredMethod = engine.GetLastShadowMethod();
-                const auto toggle = Click(MouseButton::Left, kRightHandle - 40, kHeight - 22);
-                const auto pcss = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, toggle);
-                Require(engine.GetLastShadowMethod() == ShadowMethod::Pcss, "The shadow button did not switch to PCSS.");
-                if (preferredMethod == ShadowMethod::RayTracing)
-                {
-                    bool differs = false;
-                    for (uint32_t y = 64; y < kHeight - 40 && !differs; ++y)
-                    {
-                        for (int32_t x = kViewLeft; x < kRightHandle; ++x)
-                        {
-                            const auto pixel = (static_cast<std::size_t>(y) * kWidth + x) * 4;
-                            if (preferred[pixel] != pcss[pixel])
-                            {
-                                differs = true;
-                                break;
-                            }
-                        }
-                    }
-                    Require(differs, "The shadow modes produced identical pixels in the unchanged view.");
-                }
-                (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, toggle);
-                Require(engine.GetLastShadowMethod() == preferredMethod, "The shadow button did not restore the first mode.");
-            }
         }
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.

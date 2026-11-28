@@ -56,7 +56,6 @@ namespace libe
     public:
         void Prepare(const std::shared_ptr<FontFace>& font);
         void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
-        bool HasCamera() const noexcept;
         std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
         virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 

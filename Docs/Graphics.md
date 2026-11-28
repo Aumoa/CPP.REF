@@ -22,8 +22,6 @@ Widely separated meshes share the fallback depth map's texels, so its edges lose
 
 Docking Game View and Scene View side by side shares the acceleration structure or fallback depth map, with a separate clip transform for each view. A floating native window renders with its own device and frame target.
 
-In a game project, the **Shadows** button at the lower right of the viewport toggles between preferring ray tracing and forcing PCSS. It applies to both views and floating windows for the editor session. The label reports the last rendered method for that window, including PCSS fallback when the ray tracing path cannot run. Switching leaves the scene and cameras in place.
-
 ## Image decoding and texture upload
 
 `Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. The Image module uses pinned stb_image to decode PNG, JPEG and TGA into tightly packed, top-to-bottom RGBA8 with straight alpha; malformed or unsupported inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The decoded-image texture assumes sRGB and uses a single RGBA8 SRGB mip (RGB is decoded to linear on sampling; alpha is unchanged), and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.
