@@ -15,6 +15,19 @@ namespace libe
     class RhiDevice;
     class RhiFrame;
 
+    enum class ShadowPreference
+    {
+        RayTracing,
+        Pcss,
+    };
+
+    enum class ShadowMethod
+    {
+        None,
+        Pcss,
+        RayTracing,
+    };
+
     struct DirectionalLight
     {
         Vector3f TowardLight;
@@ -37,9 +50,8 @@ namespace libe
     {
     public:
         void RemoveExpiredMeshes();
-        void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-            std::span<const StaticMeshInstance> instances,
-            const DirectionalLight& light);
+        ShadowMethod Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+            std::span<const StaticMeshInstance> instances, const DirectionalLight& light, ShadowPreference preference);
         virtual void Shutdown() noexcept override;
 
     private:

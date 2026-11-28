@@ -34,6 +34,8 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInset = 12;
+        constexpr uint32_t kShadowButtonWidth = 168;
+        constexpr uint32_t kShadowButtonHeight = 24;
         constexpr uint32_t kTabBarHeight = 30;
         constexpr std::array<float, 4> kTabDropColor
         {
@@ -455,6 +457,7 @@ namespace libe
 
             void Prepare(Engine& engine)
             {
+                m_engine = &engine;
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
                 m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
@@ -472,6 +475,7 @@ namespace libe
 
                 const auto scene = engine.GetScene();
                 m_gameScene = scene;
+                m_shadowButton = MakeShared<TextBlock>(String(u"Shadows: Off (RT)"), font, 16.0f, kTextColor);
                 const auto actor = scene->CreateActor();
                 actor->SetName(String(u"Main Camera"));
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
@@ -704,7 +708,8 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (BeginTabPress(x, y) || ClickRegion(button->X, button->Y) ||
+                            else if (ClickShadowButton(*layout, x, y) ||
+                                BeginTabPress(x, y) || ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
                                 m_editorClick = true;
@@ -849,6 +854,11 @@ namespace libe
                 return WantsMouseLook(*m_root);
             }
 
+            virtual ShadowPreference GetShadowPreference() const noexcept override
+            {
+                return m_shadowPreference;
+            }
+
             bool WantsMouseLook(const Widget& root) const noexcept
             {
                 return m_sceneView->IsLooking() && IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root);
@@ -886,20 +896,101 @@ namespace libe
             {
                 RefreshProperties();
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
+                const auto shadowMethod = m_engine->GetLastShadowMethod();
+                m_paintDirty |= shadowMethod != m_mainShadowMethod;
                 if (m_paintDirty)
                 {
-                    PaintWindow(*m_root, *m_mainApplication, m_draws);
+                    PaintWindow(*m_root, *m_mainApplication, shadowMethod, m_draws);
+                    m_mainShadowMethod = shadowMethod;
                     m_paintDirty = false;
                 }
                 return m_draws;
             }
 
-            void PaintWindow(const Widget& root, const PlatformApplication& application, std::vector<SlateColorRect>& draws)
+            RhiViewport GetShadowButtonBounds(const Widget& root) const noexcept
+            {
+                if (!m_shadowButton)
+                {
+                    return {};
+                }
+                const EditorWindow* view = nullptr;
+                if (IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root))
+                {
+                    view = m_sceneView.Get();
+                }
+                else if (m_gameView->HasCamera() && IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
+                {
+                    view = m_gameView.Get();
+                }
+                if (!view)
+                {
+                    return {};
+                }
+
+                const auto bounds = ToPixels(view->GetBounds());
+                if (bounds.Width < kShadowButtonWidth + 2 * kInset || bounds.Height < kShadowButtonHeight + 2 * kInset)
+                {
+                    return {};
+                }
+                return RhiViewport
+                {
+                    .X = bounds.X + bounds.Width - kShadowButtonWidth - kInset,
+                    .Y = bounds.Y + bounds.Height - kShadowButtonHeight - kInset,
+                    .Width = kShadowButtonWidth,
+                    .Height = kShadowButtonHeight,
+                };
+            }
+
+            bool ClickShadowButton(const Widget& root, float x, float y)
+            {
+                const auto bounds = GetShadowButtonBounds(root);
+                if (x < bounds.X || x >= bounds.X + bounds.Width || y < bounds.Y || y >= bounds.Y + bounds.Height)
+                {
+                    return false;
+                }
+                m_shadowPreference = m_shadowPreference == ShadowPreference::RayTracing
+                    ? ShadowPreference::Pcss : ShadowPreference::RayTracing;
+                m_paintDirty = true;
+                return true;
+            }
+
+            void PaintShadowButton(const Widget& root, ShadowMethod method, std::vector<SlateColorRect>& draws)
+            {
+                const auto bounds = GetShadowButtonBounds(root);
+                if (bounds.IsEmpty())
+                {
+                    return;
+                }
+                const bool prefersRays = m_shadowPreference == ShadowPreference::RayTracing;
+                const char16_t* label = nullptr;
+                switch (method)
+                {
+                case ShadowMethod::RayTracing:
+                    label = u"Shadows: Ray Tracing";
+                    break;
+                case ShadowMethod::Pcss:
+                    label = prefersRays ? u"Shadows: PCSS (fallback)" : u"Shadows: PCSS";
+                    break;
+                case ShadowMethod::None:
+                    label = prefersRays ? u"Shadows: Off (RT)" : u"Shadows: Off (PCSS)";
+                    break;
+                }
+                if (m_shadowButton->GetText().View() != label)
+                {
+                    m_shadowButton->SetText(String(label));
+                }
+                Fill(draws, bounds, kMenuBackground);
+                PaintLabel(draws, *m_shadowButton, bounds, bounds.Y + 3, 8);
+            }
+
+            void PaintWindow(const Widget& root, const PlatformApplication& application, ShadowMethod shadowMethod,
+                std::vector<SlateColorRect>& draws)
             {
                 draws.clear();
                 const auto captured = m_captured.Lock();
                 m_outlinerRegion->SetHighlightedRow(FindOutlinerRow(m_selection.GetActor()));
                 PaintTree(root, captured.Get(), ToPixels(root.GetBounds()), draws);
+                PaintShadowButton(root, shadowMethod, draws);
                 if (m_pointerApplication == &application)
                 {
                     PaintMenu(draws);
@@ -988,8 +1079,8 @@ namespace libe
                     if (!window.IsClosing && surface.Width != 0 && surface.Height != 0)
                     {
                         const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
-                        PaintWindow(*window.Root, window.Application, window.Draws);
-                        window.Renderer.Render(surface, *scene, views, window.Draws);
+                        PaintWindow(*window.Root, window.Application, window.Renderer.GetLastShadowMethod(), window.Draws);
+                        window.Renderer.Render(surface, *scene, views, window.Draws, m_shadowPreference);
                         presented = true;
                     }
                 }
@@ -2311,6 +2402,7 @@ namespace libe
             std::vector<SharedPtr<EditorTabGroup>> m_detachedGroups;
             SharedPtr<Widget> m_root;
             SharedPtr<Widget>* m_inputLayout = nullptr;
+            const Engine* m_engine = nullptr;
             const PlatformApplication* m_mainApplication = nullptr;
             const PlatformApplication* m_inputApplication = nullptr;
             const PlatformApplication* m_pointerApplication = nullptr;
@@ -2329,6 +2421,9 @@ namespace libe
             std::filesystem::path m_layoutPath;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
+            SharedPtr<TextBlock> m_shadowButton;
+            ShadowPreference m_shadowPreference = ShadowPreference::RayTracing;
+            ShadowMethod m_mainShadowMethod = ShadowMethod::None;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
@@ -2357,6 +2452,11 @@ namespace libe
     void GameViewWindow::SetCamera(const SharedRef<CameraComponent>& camera) noexcept
     {
         m_camera = camera;
+    }
+
+    bool GameViewWindow::HasCamera() const noexcept
+    {
+        return m_hasCamera;
     }
 
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)

@@ -94,7 +94,8 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws);
+        const auto shadows = m_overlay ? m_overlay->GetShadowPreference() : ShadowPreference::RayTracing;
+        return m_renderer.RenderOffscreen(width, height, *m_scene, views, draws, shadows);
     }
 
     bool Engine::Tick()
@@ -147,7 +148,8 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *m_scene, views, draws);
+        const auto shadows = m_overlay ? m_overlay->GetShadowPreference() : ShadowPreference::RayTracing;
+        m_renderer.Render(surface, *m_scene, views, draws, shadows);
         return true;
     }
 
@@ -170,7 +172,7 @@ namespace libe
     }
 
     void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-        std::span<const SlateColorRect> draws)
+        std::span<const SlateColorRect> draws, ShadowPreference shadows)
     {
         const std::array<float, 4> color
         {
@@ -181,8 +183,9 @@ namespace libe
         target.BeginFrame(surface.Width, surface.Height, color);
         try
         {
-            RecordFrame(target, surface.Width, surface.Height, scene, views, draws);
+            const auto method = RecordFrame(target, surface.Width, surface.Height, scene, views, draws, shadows);
             target.Present();
+            m_lastShadowMethod = method;
         }
         catch (...)
         {
@@ -192,7 +195,7 @@ namespace libe
     }
 
     std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, ShadowPreference shadows)
     {
         const std::array<float, 4> color
         {
@@ -203,14 +206,21 @@ namespace libe
         target.BeginFrame(width, height, color);
         try
         {
-            RecordFrame(target, width, height, scene, views, draws);
-            return target.ReadPixels();
+            const auto method = RecordFrame(target, width, height, scene, views, draws, shadows);
+            auto pixels = target.ReadPixels();
+            m_lastShadowMethod = method;
+            return pixels;
         }
         catch (...)
         {
             target.CancelFrame();
             throw;
         }
+    }
+
+    ShadowMethod WindowRenderer::GetLastShadowMethod() const noexcept
+    {
+        return m_lastShadowMethod;
     }
 
     bool Engine::ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed)
@@ -243,10 +253,11 @@ namespace libe
         return static_cast<bool>(m_scene);
     }
 
-    void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+    ShadowMethod WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, ShadowPreference shadows)
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
+        auto method = ShadowMethod::None;
 
         if (!views.empty())
         {
@@ -294,10 +305,11 @@ namespace libe
                     }
                 });
             });
-            m_staticMeshRenderer.Record(device, target, meshViews, instances, light);
+            method = m_staticMeshRenderer.Record(device, target, meshViews, instances, light, shadows);
         }
 
         m_slateRenderer.Record(&target, width, height, draws);
+        return method;
     }
 
     SharedPtr<Scene> Engine::GetScene() noexcept
@@ -313,6 +325,11 @@ namespace libe
     const PlatformApplication& Engine::GetApplication() const noexcept
     {
         return m_application;
+    }
+
+    ShadowMethod Engine::GetLastShadowMethod() const noexcept
+    {
+        return m_renderer.GetLastShadowMethod();
     }
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept

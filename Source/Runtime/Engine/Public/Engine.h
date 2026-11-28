@@ -25,6 +25,7 @@ namespace libe
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
         const PlatformApplication& GetApplication() const noexcept;
+        ShadowMethod GetLastShadowMethod() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
         using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;

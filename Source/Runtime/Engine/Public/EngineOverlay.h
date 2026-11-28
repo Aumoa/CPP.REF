@@ -4,6 +4,7 @@
 #include "PlatformApplication.h"
 #include "RenderView.h"
 #include "SlateDrawData.h"
+#include "StaticMeshRenderer.h"
 #include <span>
 
 namespace libe
@@ -43,6 +44,10 @@ namespace libe
         virtual bool WantsMouseLook() const noexcept
         {
             return false;
+        }
+        virtual ShadowPreference GetShadowPreference() const noexcept
+        {
+            return ShadowPreference::RayTracing;
         }
         virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
         {

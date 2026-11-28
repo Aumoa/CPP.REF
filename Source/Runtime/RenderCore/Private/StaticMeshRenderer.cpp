@@ -230,19 +230,20 @@ namespace libe
         }).first->second;
     }
 
-    void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-        std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
+    ShadowMethod StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& light, ShadowPreference preference)
     {
         if (instances.empty() || views.empty())
         {
-            return;
+            return ShadowMethod::None;
         }
 
         const bool castsShadows = std::ranges::any_of(light.Radiance.Values, [](float channel)
         {
             return channel > 0.0f;
         });
-        const bool useRayQueries = castsShadows && device.GetInfo().SupportsRayQuery &&
+        const bool useRayQueries = castsShadows && preference == ShadowPreference::RayTracing &&
+            device.GetInfo().SupportsRayQuery &&
             std::ranges::all_of(instances, HasInvertibleScale);
         const bool useDepthMap = castsShadows && !useRayQueries;
         const auto worldToLight = useDepthMap ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();
@@ -376,6 +377,7 @@ namespace libe
                 });
             }
         }
+        return useRayQueries ? ShadowMethod::RayTracing : (useDepthMap ? ShadowMethod::Pcss : ShadowMethod::None);
     }
 
     void StaticMeshRenderer::Shutdown() noexcept

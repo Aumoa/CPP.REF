@@ -19,20 +19,22 @@ namespace libe
         void Initialize(const WindowSurface& surface);
         void InitializeOffscreen();
         void Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-            std::span<const SlateColorRect> draws);
+            std::span<const SlateColorRect> draws, ShadowPreference shadows);
         std::vector<uint8_t> RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, ShadowPreference shadows);
+        ShadowMethod GetLastShadowMethod() const noexcept;
         void Shutdown() noexcept;
 
     private:
         void InitializeRenderers();
-        void RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+        ShadowMethod RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
+            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, ShadowPreference shadows);
 
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;
         GroundGridRenderer m_groundGridRenderer;
         StaticMeshRenderer m_staticMeshRenderer;
         SlateRhiRenderer m_slateRenderer;
+        ShadowMethod m_lastShadowMethod = ShadowMethod::None;
     };
 }
