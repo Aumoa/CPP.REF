@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <stdexcept>
 #include <utility>
 
 namespace libe
@@ -46,6 +47,15 @@ namespace libe
         m_refreshLabel = MakeShared<TextBlock>(String(u"Refresh"), font, 15.0f, kLabelColor);
         m_pathLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor, fallbackFonts);
         m_statusLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor);
+        m_sceneStatusLabel = MakeShared<TextBlock>(String(), font, 14.0f, kLabelColor, fallbackFonts);
+        constexpr std::array names
+        {
+            u"New", u"Open", u"Save", u"Save As",
+        };
+        for (std::size_t command = 0; command < names.size(); ++command)
+        {
+            m_sceneCommandLabels[command] = MakeShared<TextBlock>(String(names[command]), font, 15.0f, kLabelColor);
+        }
         Refresh();
     }
 
@@ -129,22 +139,51 @@ namespace libe
         return entries;
     }
 
-    void ProjectBrowser::Open(const std::filesystem::path& folder)
+    void ProjectBrowser::Open(const std::filesystem::path& folder, const std::filesystem::path& selectedFile)
     {
-        if (!IsBrowsableDirectory(folder) || folder == m_directory)
+        if (!IsBrowsableDirectory(folder) || (folder == m_directory && selectedFile.empty()))
         {
             return;
         }
 
-        m_directory = folder;
-        for (auto parent = folder; parent != m_root; parent = parent.parent_path())
+        if (folder != m_directory)
         {
-            m_expanded.insert(parent);
+            m_directory = folder;
+            for (auto parent = folder; parent != m_root; parent = parent.parent_path())
+            {
+                m_expanded.insert(parent);
+            }
+            m_expanded.insert(m_root);
+            m_contents->ScrollToStart();
         }
-        m_expanded.insert(m_root);
-        m_selection.clear();
-        m_contents->ScrollToStart();
+        m_selection = selectedFile;
         Refresh();
+    }
+
+    void ProjectBrowser::RevealFile(const std::filesystem::path& path)
+    {
+        std::error_code error;
+        const auto parent = std::filesystem::canonical(path.parent_path(), error);
+        const auto relative = parent.lexically_relative(m_canonicalRoot);
+        if (error || relative.empty() || *relative.begin() == "..")
+        {
+            return;
+        }
+
+        const auto folder = relative == "." ? m_root : m_root / relative;
+        if (!Matches(path.filename().u16string(), m_filter->GetText()))
+        {
+            m_filter->Clear();
+        }
+        Open(folder, folder / path.filename());
+        if (const auto row = m_tree->GetSelectedRow())
+        {
+            m_tree->RevealRow(*row);
+        }
+        if (const auto row = m_contents->GetSelectedRow())
+        {
+            m_contents->RevealRow(*row);
+        }
     }
 
     void ProjectBrowser::RebuildTree()
@@ -236,7 +275,7 @@ namespace libe
         const float x = bounds.X + 6;
         const float y = bounds.Y + 6;
         const float width = std::max(0.0f, bounds.Width - 12);
-        const float height = std::max(0.0f, bounds.Height - 58);
+        const float height = std::max(0.0f, bounds.Height - 101);
         const float treeWidth = width >= 230 ? std::clamp(width * 0.4f, 90.0f, 240.0f) : 0;
         const float divider = treeWidth > 0 ? 4.0f : 0;
         const float refreshWidth = std::clamp(width - 35, 0.0f, 57.0f);
@@ -258,15 +297,28 @@ namespace libe
             {
                 x, y + 25, width, 20,
             },
+            .SceneCommands = {},
             .Tree =
             {
-                x, y + 47, treeWidth, height,
+                x, y + 69, treeWidth, height,
             },
             .Contents =
             {
-                x + treeWidth + divider, y + 47, width - treeWidth - divider, height,
+                x + treeWidth + divider, y + 69, width - treeWidth - divider, height,
+            },
+            .SceneStatus =
+            {
+                x, y + 71 + height, width, 20,
             },
         };
+        const float commandWidth = width / m_layout.SceneCommands.size();
+        for (std::size_t command = 0; command < m_layout.SceneCommands.size(); ++command)
+        {
+            m_layout.SceneCommands[command] = SlateRect
+            {
+                x + commandWidth * command, y + 45, std::max(0.0f, commandWidth - 3.0f), 21,
+            };
+        }
         m_tree->Arrange(m_layout.Tree);
         m_contents->Arrange(m_layout.Contents);
         m_filter->Arrange(m_layout.Search);
@@ -280,6 +332,17 @@ namespace libe
             return ClickResult::Handled;
         }
 
+        constexpr std::array commands
+        {
+            ClickResult::NewScene, ClickResult::OpenScene, ClickResult::SaveScene, ClickResult::SaveSceneAs,
+        };
+        for (std::size_t command = 0; command < commands.size(); ++command)
+        {
+            if (m_layout.SceneCommands[command].Contains(x, y))
+            {
+                return commands[command];
+            }
+        }
         if (m_layout.Up.Contains(x, y) && CanGoUp())
         {
             Open(m_directory.parent_path());
@@ -373,6 +436,28 @@ namespace libe
         return m_filter->SetComposition(composition);
     }
 
+    std::filesystem::path ProjectBrowser::GetSceneSaveDirectory()
+    {
+        if (!m_root.empty() && m_directory == m_root && !std::filesystem::exists(m_root))
+        {
+            std::filesystem::create_directory(m_root);
+        }
+        if (m_canonicalRoot.empty())
+        {
+            Refresh();
+        }
+        if (!IsBrowsableDirectory(m_directory))
+        {
+            throw std::runtime_error("Browse to a writable project Assets folder.");
+        }
+        return m_directory;
+    }
+
+    void ProjectBrowser::SetSceneStatus(const String& status)
+    {
+        m_sceneStatusLabel->SetText(Display(status));
+    }
+
     String ProjectBrowser::Display(String text) const
     {
         return TextBlock::ReplaceUnsupportedGlyphs(text, *m_font, m_fallbackFonts);
@@ -398,7 +483,7 @@ namespace libe
         return m_directory != m_root;
     }
 
-    bool ProjectBrowser::HasFilterFocus() const noexcept
+    bool ProjectBrowser::HasTextFocus() const noexcept
     {
         return m_filterFocused;
     }
@@ -423,7 +508,7 @@ namespace libe
         return *m_refreshLabel;
     }
 
-    const TextBlock& ProjectBrowser::GetFilterLabel()
+    const TextBlock& ProjectBrowser::GetInputLabel()
     {
         return m_filter->GetLabel();
     }
@@ -436,5 +521,15 @@ namespace libe
     const TextBlock& ProjectBrowser::GetStatusLabel() const noexcept
     {
         return *m_statusLabel;
+    }
+
+    const TextBlock& ProjectBrowser::GetSceneCommandLabel(std::size_t command) const noexcept
+    {
+        return *m_sceneCommandLabels[command];
+    }
+
+    const TextBlock& ProjectBrowser::GetSceneStatusLabel() const noexcept
+    {
+        return *m_sceneStatusLabel;
     }
 }

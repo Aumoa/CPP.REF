@@ -137,7 +137,7 @@ internal static class Program
             if (project is not null)
             {
                 // Exercise delivery of native text input and Enter once.
-                probe.Click(36, 46);
+                probe.Click(36, 68);
                 probe.Click(initialFrame.Width - 80, 48);
                 probe.TypeText("native input smoke");
                 probe.FinishTextEdit(cancel: false);

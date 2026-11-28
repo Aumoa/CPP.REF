@@ -24,6 +24,8 @@ namespace libe
             std::span<const PlatformEvent> events = std::span<const PlatformEvent>());
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
+        // Installs an already loaded scene on the owner thread and invalidates the old scene.
+        void ReplaceScene(const SharedRef<Scene>& scene) noexcept;
         const PlatformApplication& GetApplication() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
@@ -31,6 +33,7 @@ namespace libe
         void SetInputHandler(InputHandler handler);
         const InputState& GetInputState() const noexcept;
         const RoutedInput& GetRoutedInput() const noexcept;
+        void ResetFrameTimer() noexcept;
         void Shutdown() noexcept;
 
     private:

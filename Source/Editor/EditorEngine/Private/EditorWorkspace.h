@@ -55,6 +55,7 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        void SetSceneName(String name);
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
         bool ScrollRows(int rows) noexcept;
         bool RevealRow(std::size_t row) noexcept;
@@ -64,6 +65,7 @@ namespace libe
     private:
         std::size_t GetVisibleRowCount() const noexcept;
 
+        SharedPtr<TextBlock> m_sceneLabel;
         std::size_t m_firstVisibleRow = 0;
         std::optional<std::size_t> m_highlighted;
     };

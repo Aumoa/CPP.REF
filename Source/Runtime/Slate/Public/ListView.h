@@ -24,6 +24,7 @@ namespace libe
         void SetRows(std::vector<Row> rows);
         void SetSelectedRow(std::optional<std::size_t> row) noexcept;
         void ScrollToStart() noexcept;
+        void RevealRow(std::size_t row) noexcept;
         bool Scroll(float vertical) noexcept;
 
         std::optional<std::size_t> HitTest(float x, float y) const noexcept;

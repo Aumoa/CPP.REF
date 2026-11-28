@@ -310,6 +310,17 @@ namespace libe
         return m_scene;
     }
 
+    void Engine::ReplaceScene(const SharedRef<Scene>& scene) noexcept
+    {
+        check(scene);
+        auto previous = m_scene;
+        m_scene = scene;
+        if (previous != m_scene)
+        {
+            previous.Destroy();
+        }
+    }
+
     const PlatformApplication& Engine::GetApplication() const noexcept
     {
         return m_application;
@@ -335,6 +346,11 @@ namespace libe
     const RoutedInput& Engine::GetRoutedInput() const noexcept
     {
         return m_routedInput;
+    }
+
+    void Engine::ResetFrameTimer() noexcept
+    {
+        m_frameTimer.Reset();
     }
 
     void Engine::Shutdown() noexcept

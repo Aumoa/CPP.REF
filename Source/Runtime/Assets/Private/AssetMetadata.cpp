@@ -86,31 +86,31 @@ namespace libe
             yaml_parser_t m_parser{};
             yaml_event_t m_event{};
         };
+    }
 
-        bool IsGuid(std::string_view guid) noexcept
+    bool IsAssetGuid(std::string_view guid) noexcept
+    {
+        if (guid.size() != 36 || guid == "00000000-0000-0000-0000-000000000000")
         {
-            if (guid.size() != 36 || guid == "00000000-0000-0000-0000-000000000000")
-            {
-                return false;
-            }
+            return false;
+        }
 
-            for (std::size_t index = 0; index < guid.size(); ++index)
+        for (std::size_t index = 0; index < guid.size(); ++index)
+        {
+            const auto character = guid[index];
+            if (index == 8 || index == 13 || index == 18 || index == 23)
             {
-                const auto character = guid[index];
-                if (index == 8 || index == 13 || index == 18 || index == 23)
-                {
-                    if (character != '-')
-                    {
-                        return false;
-                    }
-                }
-                else if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))
+                if (character != '-')
                 {
                     return false;
                 }
             }
-            return true;
+            else if (!((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f')))
+            {
+                return false;
+            }
         }
+        return true;
     }
 
     std::filesystem::path GetAssetMetadataPath(const std::filesystem::path& assetPath)
@@ -192,7 +192,7 @@ namespace libe
         reader.Advance();
         reader.Require(YAML_STREAM_END_EVENT, "expected a single metadata document.");
 
-        if (fields["version"] != "1" || !IsGuid(fields["guid"]) || fields["type"].empty())
+        if (fields["version"] != "1" || !IsAssetGuid(fields["guid"]) || fields["type"].empty())
         {
             throw MetadataError(path, "expected version 1, a GUID and an asset type.");
         }

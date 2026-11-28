@@ -2,6 +2,7 @@
 
 #include "ListView.h"
 #include "TextBox.h"
+#include <array>
 #include <filesystem>
 #include <set>
 
@@ -18,8 +19,10 @@ namespace libe
             SlateRect Refresh;
             SlateRect Search;
             SlateRect Path;
+            std::array<SlateRect, 4> SceneCommands;
             SlateRect Tree;
             SlateRect Contents;
+            SlateRect SceneStatus;
         };
 
         enum class ClickResult
@@ -27,12 +30,17 @@ namespace libe
             Handled,
             Refresh,
             File,
+            NewScene,
+            OpenScene,
+            SaveScene,
+            SaveSceneAs,
         };
 
         explicit ProjectBrowser(const std::filesystem::path& projectRoot);
         void Prepare(const std::shared_ptr<FontFace>& font,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void Refresh();
+        void RevealFile(const std::filesystem::path& path);
         void Arrange(const SlateRect& bounds) noexcept;
         ClickResult Click(float x, float y);
         bool Scroll(float x, float y, float vertical) noexcept;
@@ -40,19 +48,23 @@ namespace libe
         bool HandleText(char32_t scalar);
         bool SetComposition(std::u16string_view composition);
         bool Blur() noexcept;
+        std::filesystem::path GetSceneSaveDirectory();
+        void SetSceneStatus(const String& status);
 
         const std::filesystem::path& GetRoot() const noexcept;
         const std::filesystem::path& GetSelectedFile() const noexcept;
         const Layout& GetLayout() const noexcept;
         bool CanGoUp() const noexcept;
-        bool HasFilterFocus() const noexcept;
+        bool HasTextFocus() const noexcept;
         ListView& GetTree() noexcept;
         ListView& GetContents() noexcept;
         const TextBlock& GetUpLabel() const noexcept;
         const TextBlock& GetRefreshLabel() const noexcept;
-        const TextBlock& GetFilterLabel();
+        const TextBlock& GetInputLabel();
         const TextBlock& GetPathLabel() const noexcept;
         const TextBlock& GetStatusLabel() const noexcept;
+        const TextBlock& GetSceneCommandLabel(std::size_t command) const noexcept;
+        const TextBlock& GetSceneStatusLabel() const noexcept;
 
     private:
         struct Entry
@@ -69,7 +81,7 @@ namespace libe
 
         bool IsBrowsableDirectory(const std::filesystem::path& path) const;
         std::vector<Entry> ReadDirectory(const std::filesystem::path& path, bool directoriesOnly, bool& failed) const;
-        void Open(const std::filesystem::path& folder);
+        void Open(const std::filesystem::path& folder, const std::filesystem::path& selectedFile = {});
         void RebuildTree();
         void AppendFolders(const std::filesystem::path& directory, std::size_t depth,
             std::vector<ListView::Row>& rows, std::optional<std::size_t>& selected);
@@ -94,6 +106,8 @@ namespace libe
         SharedPtr<TextBlock> m_refreshLabel;
         SharedPtr<TextBlock> m_pathLabel;
         SharedPtr<TextBlock> m_statusLabel;
+        std::array<SharedPtr<TextBlock>, 4> m_sceneCommandLabels;
+        SharedPtr<TextBlock> m_sceneStatusLabel;
         bool m_filterFocused = false;
         bool m_readError = false;
     };

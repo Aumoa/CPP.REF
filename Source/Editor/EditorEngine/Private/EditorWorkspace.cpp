@@ -7,6 +7,7 @@
 #include "EditorSelection.h"
 #include "ColorBlock.h"
 #include "ScenePicking.h"
+#include "SceneFile.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "PlatformProcess.h"
@@ -22,9 +23,11 @@
 #include "Type.h"
 #include "WeakPtr.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <set>
 #include <numbers>
 #include <stdexcept>
@@ -42,6 +45,7 @@ namespace libe
         };
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
+        constexpr uint32_t kOutlinerActorTop = kFirstRowTop + kRowHeight;
         constexpr uint32_t kMenuWidth = 184;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
@@ -427,6 +431,7 @@ namespace libe
 
             void Prepare(Engine& engine)
             {
+                m_engine = &engine;
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
                 m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
@@ -443,26 +448,15 @@ namespace libe
                 }
                 RefreshAssets();
 
-                const auto scene = engine.GetScene();
-                m_gameScene = scene;
-                const auto actor = scene->CreateActor();
-                actor->SetName(String(u"Main Camera"));
-                actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
-                m_gameView->SetCamera(actor->AddComponent<CameraComponent>());
-
-                if (const auto mesh = GetPrimitiveMesh(0))
+                if (!RestoreLastScene())
                 {
-                    const auto box = scene->CreateActor();
-                    box->SetName(String(u"Box"));
-                    auto& boxTransform = box->GetTransform();
-                    boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
-                    boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
-                    box->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                    const auto scene = engine.GetScene();
+                    m_gameScene = scene;
+                    UpdateOutlinerSceneName();
+                    PopulateDefaultScene(*scene);
+                    m_savedScene = SerializeScene(*scene);
+                    RebuildOutliner(*scene);
                 }
-
-                const auto light = scene->CreateActor();
-                light->SetName(String(u"Directional Light"));
-                ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
 
                 for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
@@ -486,7 +480,6 @@ namespace libe
                     m_addComponentLabels.push_back(MakeShared<TextBlock>(type->GetName(), font, 16.0f, kTextColor));
                 }
                 m_removeComponentLabel = MakeShared<TextBlock>(String(u"Remove Component"), font, 16.0f, kTextColor);
-                RebuildOutliner(*scene);
             }
 
             virtual void OnMainWindowClose() noexcept override
@@ -665,7 +658,11 @@ namespace libe
                             const auto x = static_cast<float>(button->X);
                             const auto y = static_cast<float>(button->Y);
                             m_outlinerFocused = false;
-                            m_paintDirty |= m_project->GetBrowser().Blur();
+                            auto& browser = m_project->GetBrowser();
+                            if (!BrowserHasFocus(*layout) || !browser.GetLayout().Search.Contains(x, y))
+                            {
+                                m_paintDirty |= browser.Blur();
+                            }
                             const auto properties = m_properties;
                             if (IsInLayout(*properties, *layout) && IsActiveTab(*properties) && m_properties->GetEditor().GetTextField())
                             {
@@ -771,12 +768,27 @@ namespace libe
                     }
                     else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown)
                     {
+                        if (key->KeyCode == Key::Escape && (m_pendingSceneChange || m_sceneStatusIsError))
+                        {
+                            m_pendingSceneChange.reset();
+                            SetSceneStatus(String());
+                            capture.Keyboard = true;
+                        }
                         if (WantsMouseLook(*layout))
                         {
                             if (key->KeyCode == Key::Escape)
                             {
                                 m_sceneView->EndLook();
                             }
+                        }
+                        else if (key->KeyCode == Key::S && key->HasShortcutModifier && !key->IsRepeat && !m_gameScene.IsExpired())
+                        {
+                            m_properties->GetEditor().FinishEdit(false);
+                            m_project->GetBrowser().Blur();
+                            const bool saveAs = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
+                            HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
+                                ProjectBrowser::ClickResult::SaveScene);
+                            capture.Keyboard = true;
                         }
                         else if (BrowserHasFocus(*layout))
                         {
@@ -949,6 +961,21 @@ namespace libe
                     }
                     Fill(draws, ToPixels(m_tabDrag->Marker), color);
                 }
+                if (m_sceneStatusIsError && &application == m_mainApplication)
+                {
+                    const auto bounds = ToPixels(root.GetBounds());
+                    constexpr uint32_t kBannerHeight = 28;
+                    if (bounds.Width > 2 * kInset && bounds.Height > kBannerHeight + kInset)
+                    {
+                        const RhiViewport banner
+                        {
+                            bounds.X + kInset, bounds.Y + bounds.Height - kBannerHeight - kInset,
+                            bounds.Width - 2 * kInset, kBannerHeight,
+                        };
+                        Fill(draws, banner, kMenuBackground);
+                        PaintLabel(draws, m_project->GetBrowser().GetSceneStatusLabel(), banner, banner.Y + 5);
+                    }
+                }
             }
 
             virtual bool HasAdditionalWindows() const noexcept override
@@ -959,8 +986,7 @@ namespace libe
             virtual bool TickAdditionalWindows(float deltaTime) override
             {
                 bool presented = false;
-                const auto scene = m_scene.Lock();
-                if (!scene)
+                if (m_scene.IsExpired())
                 {
                     return false;
                 }
@@ -1031,8 +1057,11 @@ namespace libe
                     {
                         const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
                         PaintWindow(*window.Root, window.Application, window.Draws);
-                        window.Renderer.Render(surface, *scene, views, window.Draws);
-                        presented = true;
+                        if (const auto scene = m_scene.Lock())
+                        {
+                            window.Renderer.Render(surface, *scene, views, window.Draws);
+                            presented = true;
+                        }
                     }
                 }
 
@@ -1065,6 +1094,28 @@ namespace libe
             }
 
         private:
+            void PopulateDefaultScene(Scene& scene)
+            {
+                const auto actor = scene.CreateActor();
+                actor->SetName(String(u"Main Camera"));
+                actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
+                m_gameView->SetCamera(actor->AddComponent<CameraComponent>());
+
+                if (const auto mesh = GetPrimitiveMesh(0))
+                {
+                    const auto box = scene.CreateActor();
+                    box->SetName(String(u"Box"));
+                    auto& transform = box->GetTransform();
+                    transform.Position = Vector3f(1.0f, 0.5f, 0.0f);
+                    transform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
+                    box->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                }
+
+                const auto light = scene.CreateActor();
+                light->SetName(String(u"Directional Light"));
+                ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
+            }
+
             void RebuildOutliner(Scene& scene)
             {
                 const auto outliner = m_outlinerRegion;
@@ -1362,7 +1413,7 @@ namespace libe
 
             bool BrowserHasFocus(const Widget& layout) const noexcept
             {
-                return m_project->GetBrowser().HasFilterFocus() && IsActiveTab(*m_project) &&
+                return m_project->GetBrowser().HasTextFocus() && IsActiveTab(*m_project) &&
                     IsInLayout(*m_project, layout);
             }
 
@@ -1371,6 +1422,284 @@ namespace libe
                 for (const auto& issue : m_assets.Refresh())
                 {
                     PlatformProcess::WriteError(issue);
+                }
+            }
+
+            void SetSceneStatus(const String& status, bool isError = false)
+            {
+                m_project->GetBrowser().SetSceneStatus(status);
+                m_sceneStatusIsError = isError;
+                m_paintDirty = true;
+            }
+
+            bool CanReplaceScene(const std::filesystem::path& path)
+            {
+                if (m_pendingSceneChange && *m_pendingSceneChange == path)
+                {
+                    m_pendingSceneChange.reset();
+                    return true;
+                }
+
+                const auto current = m_gameScene.Lock();
+                try
+                {
+                    if (current && SerializeScene(*current) == m_savedScene)
+                    {
+                        return true;
+                    }
+                }
+                catch (const std::exception&)
+                {
+                    // Unserializable edits still require an explicit discard.
+                }
+
+                m_pendingSceneChange = path;
+                SetSceneStatus(path.empty() ? String(u"Unsaved changes. Repeat New to discard.") :
+                    String(u"Unsaved changes. Repeat Open to discard."));
+                return false;
+            }
+
+            void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
+            {
+                SelectActor(nullptr);
+                m_engine->ReplaceScene(next);
+                m_scene = next;
+                m_gameScene = next;
+                RebuildOutliner(*next);
+                m_outlinerRegion->ScrollRows(0);
+                m_savedScene = std::move(snapshot);
+                m_scenePath = std::move(path);
+                UpdateOutlinerSceneName();
+                m_pendingSceneChange.reset();
+                SetSceneStatus(m_scenePath.empty() ? String(u"New scene (unsaved)") :
+                    String(u"Opened ") + String(m_scenePath.stem().u16string()));
+            }
+
+            std::filesystem::path GetLastScenePath() const
+            {
+                auto path = m_layoutPath;
+                path.replace_extension(".last-scene");
+                return path;
+            }
+
+            bool RestoreLastScene()
+            {
+                if (m_layoutPath.empty())
+                {
+                    return false;
+                }
+                try
+                {
+                    const auto statePath = GetLastScenePath();
+                    if (!std::filesystem::exists(statePath))
+                    {
+                        return false;
+                    }
+
+                    std::array<char, 36> guid;
+                    std::ifstream state(statePath, std::ios::binary);
+                    if (!state.read(guid.data(), static_cast<std::streamsize>(guid.size())) ||
+                        state.peek() != std::char_traits<char>::eof() || state.bad() ||
+                        !IsAssetGuid(std::string_view(guid.data(), guid.size())))
+                    {
+                        throw std::runtime_error("The local scene GUID is invalid.");
+                    }
+
+                    const auto path = m_assets.FindPath(std::string_view(guid.data(), guid.size()));
+                    if (!path || !IsInsideProjectAssets(path->parent_path()))
+                    {
+                        throw std::runtime_error("The last scene could not be found in the project.");
+                    }
+                    const auto scene = LoadScene(*path, m_assets);
+                    auto snapshot = SerializeScene(*scene);
+                    m_project->GetBrowser().RevealFile(*path);
+                    InstallEditorScene(scene, *path, std::move(snapshot));
+                    return true;
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError("Could not restore the last scene.");
+                    PlatformProcess::WriteError(error.what());
+                    return false;
+                }
+            }
+
+            void RememberScene() const
+            {
+                if (m_layoutPath.empty())
+                {
+                    return;
+                }
+
+                std::filesystem::path temporary;
+                try
+                {
+                    const auto metadata = LoadAssetMetadata(m_scenePath);
+                    const auto path = GetLastScenePath();
+                    std::filesystem::create_directories(path.parent_path());
+                    temporary = path;
+                    temporary += "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";
+                    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+                    file.exceptions(std::ios::failbit | std::ios::badbit);
+                    file.write(metadata.Guid.data(), static_cast<std::streamsize>(metadata.Guid.size()));
+                    file.close();
+                    std::filesystem::rename(temporary, path);
+                }
+                catch (const std::exception& error)
+                {
+                    if (!temporary.empty())
+                    {
+                        std::error_code ignored;
+                        std::filesystem::remove(temporary, ignored);
+                    }
+                    PlatformProcess::WriteError("Could not remember the last scene.");
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+
+            void NewEditorScene()
+            {
+                if (!CanReplaceScene({}))
+                {
+                    return;
+                }
+                const auto scene = MakeShared<Scene>();
+                const auto actor = scene->CreateActor();
+                actor->SetName(String(u"Main Camera"));
+                actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
+                actor->AddComponent<CameraComponent>();
+                InstallEditorScene(scene, {}, SerializeScene(*scene));
+            }
+
+            void OpenEditorScene()
+            {
+                const auto path = m_project->GetBrowser().GetSelectedFile();
+                if (path.extension() != ".libeasset")
+                {
+                    throw std::runtime_error("Select a scene asset to open.");
+                }
+                RefreshAssets();
+                const auto scene = LoadScene(path, m_assets);
+                if (CanReplaceScene(path))
+                {
+                    InstallEditorScene(scene, path, SerializeScene(*scene));
+                    RememberScene();
+                }
+            }
+
+            void SaveEditorScene(std::filesystem::path path, bool isNewFile)
+            {
+                const auto scene = m_gameScene.Lock();
+                if (!scene)
+                {
+                    throw std::runtime_error("No game scene to save.");
+                }
+                if (isNewFile && (std::filesystem::exists(std::filesystem::symlink_status(path)) ||
+                    std::filesystem::exists(std::filesystem::symlink_status(GetAssetMetadataPath(path)))))
+                {
+                    SetSceneStatus(String(u"A file with that name already exists. Choose a new name."), true);
+                    return;
+                }
+                if (!isNewFile && !std::filesystem::is_regular_file(std::filesystem::symlink_status(path)))
+                {
+                    SetSceneStatus(String(u"Scene file moved or was removed. Use Save As."), true);
+                    return;
+                }
+
+                m_savedScene = SaveScene(path, *scene);
+                m_scenePath = std::move(path);
+                RememberScene();
+                UpdateOutlinerSceneName();
+                m_pendingSceneChange.reset();
+                auto& browser = m_project->GetBrowser();
+                browser.RevealFile(m_scenePath);
+                RefreshAssets();
+                SetSceneStatus(String(u"Saved ") + String(m_scenePath.stem().u16string()));
+            }
+
+            void UpdateOutlinerSceneName()
+            {
+                m_outlinerRegion->SetSceneName(m_scenePath.empty() ? String(u"Untitled") :
+                    String(m_scenePath.stem().u16string()));
+                m_paintDirty = true;
+            }
+
+            bool IsInsideProjectAssets(const std::filesystem::path& directory)
+            {
+                const auto root = std::filesystem::canonical(m_project->GetBrowser().GetRoot());
+                const auto relative = directory.lexically_relative(root);
+                return !relative.empty() && *relative.begin() != "..";
+            }
+
+            void ShowSceneSaveDialog()
+            {
+                namespace fs = std::filesystem;
+
+                const auto* owner = m_inputApplication;
+                if (!owner->HasWindow())
+                {
+                    return;
+                }
+
+                auto& browser = m_project->GetBrowser();
+                const auto directory = fs::canonical(browser.GetSceneSaveDirectory());
+                auto path = owner->ShowSaveFileDialog(directory / (m_scenePath.empty() ?
+                    fs::path("Untitled.libeasset") : m_scenePath.filename()));
+                m_engine->ResetFrameTimer();
+                m_editKeys.Clear();
+                if (!path)
+                {
+                    return;
+                }
+
+                const auto parent = fs::canonical(path->parent_path());
+                if (!IsInsideProjectAssets(parent))
+                {
+                    SetSceneStatus(String(u"Scene was not saved. Choose a folder inside the project's Assets folder."), true);
+                    return;
+                }
+
+                auto destination = parent / path->filename();
+                if (destination.extension() != ".libeasset")
+                {
+                    destination += ".libeasset";
+                }
+                SaveEditorScene(std::move(destination), true);
+            }
+
+            void ReportSceneError(const char16_t* status, const std::exception& error)
+            {
+                PlatformProcess::WriteError(error.what());
+                SetSceneStatus(String(status), true);
+            }
+
+            void HandleSceneCommand(ProjectBrowser::ClickResult action)
+            {
+                using Command = ProjectBrowser::ClickResult;
+                try
+                {
+                    if (action == Command::NewScene)
+                    {
+                        NewEditorScene();
+                    }
+                    else if (action == Command::OpenScene)
+                    {
+                        OpenEditorScene();
+                    }
+                    else if (action == Command::SaveScene && !m_scenePath.empty())
+                    {
+                        SaveEditorScene(m_scenePath, false);
+                    }
+                    else
+                    {
+                        ShowSceneSaveDialog();
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    m_pendingSceneChange.reset();
+                    ReportSceneError(action == Command::OpenScene ? u"Open failed. Current scene kept." :
+                        u"Scene command failed. See the editor log.", error);
                 }
             }
 
@@ -1396,11 +1725,16 @@ namespace libe
                 if (!IsActiveTab(*m_project) || !IsInLayout(*m_project, **m_inputLayout) ||
                     !m_project->GetBounds().Contains(x, y))
                 {
+                    m_pendingSceneChange.reset();
                     return false;
                 }
 
                 auto& browser = m_project->GetBrowser();
                 const auto action = browser.Click(x, y);
+                if (action != ProjectBrowser::ClickResult::NewScene && action != ProjectBrowser::ClickResult::OpenScene)
+                {
+                    m_pendingSceneChange.reset();
+                }
                 if (action == ProjectBrowser::ClickResult::Refresh)
                 {
                     RefreshAssets();
@@ -1429,6 +1763,10 @@ namespace libe
                             PlatformProcess::WriteError(error.what());
                         }
                     }
+                }
+                else if (action != ProjectBrowser::ClickResult::Handled)
+                {
+                    HandleSceneCommand(action);
                 }
 
                 m_paintDirty = true;
@@ -2646,6 +2984,7 @@ namespace libe
             const PlatformApplication* m_mainApplication = nullptr;
             const PlatformApplication* m_inputApplication = nullptr;
             const PlatformApplication* m_pointerApplication = nullptr;
+            Engine* m_engine = nullptr;
             WeakPtr<Scene> m_scene;
             SharedRef<OutlinerWindow> m_outlinerRegion;
             SharedRef<PropertiesWindow> m_properties;
@@ -2665,6 +3004,10 @@ namespace libe
             std::filesystem::path m_layoutPath;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
+            std::filesystem::path m_scenePath;
+            std::string m_savedScene;
+            std::optional<std::filesystem::path> m_pendingSceneChange;
+            bool m_sceneStatusIsError = false;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
@@ -3019,11 +3362,20 @@ namespace libe
         paintField(layout.Up, m_browser.GetUpLabel(),
             m_browser.CanGoUp() ? kTabColor : kTabBarColor);
         paintField(layout.Refresh, m_browser.GetRefreshLabel(), kTabColor);
-        paintField(layout.Search, m_browser.GetFilterLabel(),
-            m_browser.HasFilterFocus() ? kRowHighlight : kFieldColor);
+        paintField(layout.Search, m_browser.GetInputLabel(),
+            m_browser.HasTextFocus() ? kRowHighlight : kFieldColor);
 
         const auto path = ToPixels(layout.Path);
         PaintLabel(draws, m_browser.GetPathLabel(), path, path.Y + 1, 3);
+        for (std::size_t command = 0; command < layout.SceneCommands.size(); ++command)
+        {
+            paintField(layout.SceneCommands[command], m_browser.GetSceneCommandLabel(command), kTabColor);
+        }
+        if (bounds.Height >= 101)
+        {
+            const auto status = ToPixels(layout.SceneStatus);
+            PaintLabel(draws, m_browser.GetSceneStatusLabel(), status, status.Y + 1, 3);
+        }
         Fill(draws, ToPixels(layout.Tree), kTreeBackground);
         Fill(draws, ToPixels(layout.Contents), kTabBarColor);
         PaintBrowserList(m_browser.GetTree(), draws);
@@ -3539,10 +3891,25 @@ namespace libe
         m_rows.clear();
     }
 
+    void OutlinerWindow::SetSceneName(String name)
+    {
+        const auto& font = GetEditorFont();
+        const auto& fallbacks = GetEditorFallbackFonts();
+        auto caption = TextBlock::ReplaceUnsupportedGlyphs(name, *font, fallbacks);
+        if (m_sceneLabel)
+        {
+            m_sceneLabel->SetText(std::move(caption));
+        }
+        else
+        {
+            m_sceneLabel = MakeShared<TextBlock>(std::move(caption), font, 16.0f, kTextColor, fallbacks);
+        }
+    }
+
     std::size_t OutlinerWindow::GetVisibleRowCount() const noexcept
     {
         const auto height = ToPixels(GetBounds()).Height;
-        return height > kFirstRowTop ? std::max(1u, (height - kFirstRowTop) / kRowHeight) : 1;
+        return height > kOutlinerActorTop ? std::max(1u, (height - kOutlinerActorTop) / kRowHeight) : 1;
     }
 
     bool OutlinerWindow::ScrollRows(int rows) noexcept
@@ -3573,7 +3940,7 @@ namespace libe
     std::optional<std::size_t> OutlinerWindow::GetRowAt(float x, float y, std::size_t rowCount) const noexcept
     {
         const auto bounds = ToPixels(GetBounds());
-        const auto rowTop = bounds.Y + kFirstRowTop;
+        const auto rowTop = bounds.Y + kOutlinerActorTop;
         if (!GetBounds().Contains(x, y) || y < rowTop)
         {
             return {};
@@ -3824,7 +4191,17 @@ namespace libe
         }
 
         const auto bottom = bounds.Y + bounds.Height;
-        auto top = bounds.Y + kFirstRowTop;
+        const auto headingTop = bounds.Y + kFirstRowTop;
+        if (m_sceneLabel && headingTop < bottom)
+        {
+            Fill(draws, RhiViewport
+            {
+                bounds.X, headingTop, bounds.Width, std::min(kRowHeight, bottom - headingTop),
+            }, kTabBarColor);
+            PaintLabel(draws, *m_sceneLabel, bounds, headingTop + 3);
+        }
+
+        auto top = bounds.Y + kOutlinerActorTop;
         for (std::size_t index = m_firstVisibleRow; index < rows.size() && top < bottom; ++index, top += kRowHeight)
         {
             if (m_highlighted == index)
@@ -3835,7 +4212,7 @@ namespace libe
                 }, kRowHighlight);
             }
 
-            PaintLabel(draws, *rows[index], bounds, top + 3);
+            PaintLabel(draws, *rows[index], bounds, top + 3, kInset + 16);
         }
     }
 

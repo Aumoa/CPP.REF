@@ -12,6 +12,6 @@ public sealed class MacOSPlatform : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
-        Frameworks = ["Cocoa", "CoreGraphics"],
+        Frameworks = ["Cocoa", "CoreGraphics", "UniformTypeIdentifiers"],
     };
 }
