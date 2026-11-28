@@ -106,6 +106,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
     [
         ("Core", "StringTests"),
         ("CoreObject", "ObjectLifetimeTests"),
+        ("Assets", "PrimitiveMeshTests"),
         ("Engine", "ActorTests"),
         ("Engine", "CameraTests"),
         ("Engine", "SceneTests"),
