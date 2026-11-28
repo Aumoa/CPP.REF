@@ -13,7 +13,7 @@ EditorEngine (or a runtime product)
 
 `Platform` is a header-only Runtime module containing the common `WindowDesc`, `PlatformApplication`, and `PlatformProcess` contracts. It has no OS headers or dependency on a concrete backend. Each backend publicly depends on Platform and supplies the same platform API symbols. Engine publicly depends on Platform and privately selects exactly one backend from `BuildContext.Platform`. Launch privately depends on Engine and publicly exposes the Platform contract. EditorEngine only depends on Launch. Runtime modules never depend on Editor modules.
 
-`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor uses the same Script workspace and renders the scene triangle and FPS inside its resizable viewport. The native executable is not yet packaged as an app bundle.
+`MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor uses the same Script workspace with a resizable viewport. The native executable is not yet packaged as an app bundle.
 
 On a Mac with a logged-in graphical session, opt into the Cocoa platform smoke test with `LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents`. The test opens a real window, injects a key, observes committed text and resize, waits for a native close request and checks process exit. Without macOS or the opt-in it reports Skipped. It is not a graphics or Metal test. Platform event enqueueing wakes a blocked Cocoa wait when native callbacks produce events, including timer-driven close requests; test callers do not inject an extra wake event.
 
@@ -29,7 +29,7 @@ The current application owns one resizable top-level window and is confined to t
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick draws a transformed RGB triangle over black and a right-anchored FPS TextBlock continuously while visible, without an engine frame-rate cap. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets simulation/FPS timing on resume; this is not a general frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick clears the frame and paints the editor workspace continuously while visible, without an engine frame-rate cap. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -92,21 +92,21 @@ renderer/backend sources, and EditorEngine's window configuration. Only the fixt
 main is replaced by a native UI-thread driver; production modules have no test hooks.
 The driver captures actual window pixels, converts the embedded screenshot profile to
 sRGB for comparisons, and exports unscaled client RGB bytes to the same C# WindowCapture
-validator used on Windows/Linux. It checks scene transform/interpolation, black clear,
-right-anchored numeric FPS text, resize, minimize/restore, native close and exit 0.
+validator used on Windows/Linux. It opens a game and checks the empty Outliner, black viewport, dock tabs, splitter drags,
+resize, minimize/restore, native close and exit 0.
 It runs with Metal API Validation and checks stdout/stderr. A second unchanged build must perform no native work.
 Screen-capture authorization is required; capture failures fail the opted-in test.
 Captures are saved beneath
 `Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MacOSEditorCaptures/<Configuration>/`.
-This probe does not automate keyboard camera movement or measure idle CPU on macOS.
+This probe does not measure idle CPU on macOS.
 
-Follow-up validation on 2026-11-21 covered the current black-clear/triangle/FPS scene
+Follow-up validation on 2026-11-21 covered the former black-clear/triangle/FPS scene
 on macOS arm64 with Metal API Validation: Debug/Release actual window pixels,
 resize, minimize/restore and clean close passed. NativeTextBlockLayout also passed
 in Debug/Release, and the FontFace regression test passed (five focused cases total).
 The initial Debug probe exposed a test readiness race: its first screenshot could
-precede the first half-second FPS sample and contain FPS: --. The native driver now
-polls for a numeric suffix before advancing, with a 15-second overall readiness
+precede the first half-second FPS sample and contain FPS: --. The former probe
+polled for a numeric suffix before advancing, with a 15-second overall readiness
 limit, while the shared C# validator still checks the complete scene. No production
 entry point, renderer, timer or FPS behavior was changed to accommodate the test.
 

@@ -13,6 +13,6 @@ public sealed class EditorEngine : ModuleRules
         Role = ModuleRole.Editor,
         GenerateReflection = true,
         ManagedReferences = ["libe.Slate", "libe.SlateCore"],
-        PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Slate", "libe.SlateCore"],
+        PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Font", "libe.Slate", "libe.SlateCore", "ThirdParty.Abel"],
     };
 }

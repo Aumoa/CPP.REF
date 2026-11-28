@@ -1,10 +1,13 @@
 #include "EditorWorkspace.h"
 #include "CameraComponent.h"
 #include "Engine.h"
+#include "FontFace.h"
+#include "RhiViewport.h"
 #include "PropertiesEditor.h"
 #include "PropertyDrawer.h"
 #include "Splitter.h"
 #include "Type.h"
+#include "WeakPtr.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -135,21 +138,21 @@ namespace libe
             return false;
         }
 
-        void PrepareTree(Widget& widget, const Engine& engine)
+        void PrepareTree(Widget& widget, const std::shared_ptr<FontFace>& font)
         {
             if (auto* region = dynamic_cast<EditorRegion*>(&widget))
             {
-                region->Prepare(engine);
+                region->Prepare(font);
             }
             else if (auto* dock = dynamic_cast<EditorDockWindow*>(&widget))
             {
-                dock->Prepare(engine);
+                dock->Prepare(font);
             }
             if (auto* panel = dynamic_cast<Panel*>(&widget))
             {
                 for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
                 {
-                    PrepareTree(*panel->GetChild(index), engine);
+                    PrepareTree(*panel->GetChild(index), font);
                 }
             }
         }
@@ -183,13 +186,12 @@ namespace libe
         {
         public:
             WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-                const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties,
-                const ActorInspector& inspector)
+                const SharedRef<EditorRegion>& properties, const ActorInspector& inspector, bool openNewScene)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
-                , m_viewport(viewport)
                 , m_properties(properties)
                 , m_inspector(inspector)
+                , m_openNewScene(openNewScene)
             {
             }
 
@@ -201,9 +203,19 @@ namespace libe
             void Prepare(Engine& engine)
             {
                 m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
-                PrepareTree(*m_root, engine);
+                static constexpr uint8_t kEditorFont[]
+                {
+#include <AbelRegular.inc>
+                };
+                const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kEditorFont)));
+                PrepareTree(*m_root, font);
                 m_root->Measure();
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
+
+                if (!m_openNewScene)
+                {
+                    return;
+                }
 
                 const auto outlinerRegion = m_outlinerRegion.Lock();
                 engine.GetScene()->ForEachActor([&](Actor& actor)
@@ -319,16 +331,6 @@ namespace libe
             virtual MouseCursor GetMouseCursor() const noexcept override
             {
                 return m_cursor;
-            }
-
-            virtual RhiViewport GetSceneViewport() const noexcept override
-            {
-                if (auto viewport = m_viewport.Lock())
-                {
-                    return ToPixels(viewport->GetBounds());
-                }
-
-                return {};
             }
 
             virtual std::span<const SlateColorRect> Paint() override
@@ -500,12 +502,12 @@ namespace libe
 
             SharedPtr<Widget> m_root;
             WeakPtr<EditorRegion> m_outlinerRegion;
-            WeakPtr<EditorRegion> m_viewport;
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             std::optional<std::size_t> m_selected;
             ActorInspector m_inspector;
+            bool m_openNewScene;
             PropertyDrawerRegistry m_drawers;
             PropertiesEditor m_propertiesEditor;
             std::vector<SlateColorRect> m_draws;
@@ -543,9 +545,9 @@ namespace libe
         }
     }
 
-    void EditorDockWindow::Prepare(const Engine& engine)
+    void EditorDockWindow::Prepare(const std::shared_ptr<FontFace>& font)
     {
-        m_label = MakeShared<TextBlock>(m_title, engine.GetUiFont(), 16.0f, kTextColor);
+        m_label = MakeShared<TextBlock>(m_title, font, 16.0f, kTextColor);
     }
 
     SlateSize EditorDockWindow::MeasureContent() noexcept
@@ -619,9 +621,9 @@ namespace libe
         return m_kind;
     }
 
-    void EditorRegion::Prepare(const Engine& engine)
+    void EditorRegion::Prepare(const std::shared_ptr<FontFace>& font)
     {
-        m_font = engine.GetUiFont();
+        m_font = font;
     }
 
     void EditorRegion::SetRow(std::size_t index, String text)
@@ -746,7 +748,7 @@ namespace libe
     }
 
     void EditorWorkspace::Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-        const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties)
+        const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties, bool openNewScene)
     {
         const auto containsRegion = [&](const EditorRegion& region, EditorRegion::Kind kind)
         {
@@ -767,7 +769,7 @@ namespace libe
             throw std::logic_error("The editor requires one detached layout containing its outliner, viewport and properties.");
         }
 
-        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, viewport, properties, m_inspector);
+        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, properties, m_inspector, openNewScene);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

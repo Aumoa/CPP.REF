@@ -90,12 +90,10 @@ These references describe conventions, not runtime library dependencies.
 
 ## Bootstrap and validation
 
-The static triangle uses an explicitly selected perspective CameraComponent on
+The former diagnostic triangle used an explicitly selected perspective CameraComponent on
 an Actor at (0.2,0.1,1), identity rotation
-and 90-degree vertical FOV. The model retains scale (0.8,0.8,1) and position
-(0.1,0.05,0). Resize updates viewport aspect; world dimensions retain their pixel
-proportions. The loop is still event-driven. Camera controls, depth testing,
-indexed geometry and continuous simulation are separate work.
+and 90-degree vertical FOV. The model used scale (0.8,0.8,1) and position
+(0.1,0.05,0). Resizing updated the viewport aspect. The editor now starts with an empty viewport.
 
 CameraTests.cpp checks float/double near/far mapping, FOV/aspect corners,
 perspective foreshortening versus orthographic size, positive/negative clip w,
@@ -105,15 +103,10 @@ compile/run it through BuildTool in Debug and Release. Run:
 
 ```powershell
 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~NativeRuntimeTests
-./Scripts/BuildEditor.ps1 -Platform Windows -SmokeTest
-./Scripts/BuildEditor.ps1 -Platform Linux -SmokeTest
 ```
 
-EditorSmokeTest uses an independent analytic projection of the diagnostic triangle
-to check three RGB barycentric samples and its center across resize/restore,
-alongside background, idle wait and close checks. Actual captures remain under
-Artifacts/Tests/EditorSmokeTest. See [Graphics.md](Graphics.md) for graphics
-validation layers and software-Vulkan limitations.
+The earlier editor smoke test used an independent analytic projection to check the
+former diagnostic triangle across resize and restore. See [Graphics.md](Graphics.md).
 
 Validated on 2026-11-15: all 51 C# tests passed, including Debug/Release native
 Camera and existing Numerics probes. An independent GCC 15 `-O2 -Wall -Wextra

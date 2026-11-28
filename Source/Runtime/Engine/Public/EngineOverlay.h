@@ -2,12 +2,11 @@
 
 #include "InputRouter.h"
 #include "PlatformApplication.h"
-#include "RhiViewport.h"
 #include "SlateDrawData.h"
 
 namespace libe
 {
-    // Optional application UI composed by Engine after the scene draw.
+    // Optional application UI composed by Engine over the frame clear.
     class EngineOverlay
     {
     public:
@@ -18,7 +17,6 @@ namespace libe
         {
             return MouseCursor::Arrow;
         }
-        virtual RhiViewport GetSceneViewport() const noexcept = 0;
         virtual std::span<const SlateColorRect> Paint() = 0;
     };
 }

@@ -165,53 +165,11 @@ internal sealed class LinuxWindowProbe : WindowProbe
         }
     }
 
-    public override void SetMovementKey(bool down)
-    {
-        SendKey('d', down);
-        XSync(display, false);
-    }
-
     public override void Click(int x, int y)
     {
         SendPointer(4, 1 << 2, x, y, 1, 0);
         SendPointer(5, 1 << 3, x, y, 1, 1 << 8);
         XSync(display, false);
-    }
-
-    public override void TypeNumber(string text)
-    {
-        foreach (var character in text)
-        {
-            SendKey(character, true);
-            SendKey(character, false);
-        }
-
-        XSync(display, false);
-    }
-
-    public override void FinishPropertyEdit(bool cancel)
-    {
-        var keysym = cancel ? 0xff1bu : 0xff0du;
-        SendKey(keysym, true);
-        SendKey(keysym, false);
-        XSync(display, false);
-    }
-
-    private void SendKey(nuint keysym, bool down)
-    {
-        var message = new KeyEvent
-        {
-            Type = down ? 2 : 3,
-            Display = display,
-            Window = window,
-            Root = XDefaultRootWindow(display),
-            KeyCode = XKeysymToKeycode(display, keysym),
-            SameScreen = 1,
-        };
-        if (message.KeyCode == 0 || XSendKeyEvent(display, window, false, down ? 1 : 2, ref message) == 0)
-        {
-            throw new InvalidOperationException("Sending editor key failed.");
-        }
     }
 
     public override void BeginPointerDrag(int x, int y, int deltaX)
@@ -284,17 +242,6 @@ internal sealed class LinuxWindowProbe : WindowProbe
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 192)]
-    private struct KeyEvent
-    {
-        [FieldOffset(0)] public int Type;
-        [FieldOffset(24)] public nint Display;
-        [FieldOffset(32)] public nuint Window;
-        [FieldOffset(40)] public nuint Root;
-        [FieldOffset(84)] public uint KeyCode;
-        [FieldOffset(88)] public int SameScreen;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 192)]
     private struct PointerEvent
     {
         [FieldOffset(0)] public int Type;
@@ -364,11 +311,7 @@ internal sealed class LinuxWindowProbe : WindowProbe
     [DllImport(X11)]
     private static extern int XSendEvent(nint display, nuint window, bool propagate, nint mask, ref ClientMessage message);
     [DllImport(X11, EntryPoint = "XSendEvent")]
-    private static extern int XSendKeyEvent(nint display, nuint window, bool propagate, nint mask, ref KeyEvent message);
-    [DllImport(X11, EntryPoint = "XSendEvent")]
     private static extern int XSendPointerEvent(nint display, nuint window, bool propagate, nint mask, ref PointerEvent message);
-    [DllImport(X11)]
-    private static extern byte XKeysymToKeycode(nint display, nuint keysym);
     [DllImport(X11)]
     private static extern int XSync(nint display, bool discard);
     [DllImport(X11)]

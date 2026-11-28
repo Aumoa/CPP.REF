@@ -36,8 +36,7 @@ returns false.
 `InputRouter` suppresses captured keyboard input and reports mouse availability.
 Keys/buttons held while captured remain suppressed until they are released, even
 if capture ends first. `Engine::GetRoutedInput()` exposes the latest routed keyboard and mouse
-availability for other consumers. The debug camera receives only the routed
-keyboard state.
+availability for other consumers.
 This is a coarse input boundary, not a general event propagation or per-widget
 focus system. GUI event translation and rendering remain future work. There is
 also no timed event wait yet: a GUI animation will need to request wakeups before

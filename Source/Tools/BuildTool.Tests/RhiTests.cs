@@ -22,7 +22,6 @@ public sealed class RhiTests(ITestOutputHelper output)
         Assert.Contains("libe.MacOSPlatform", plan);
         Assert.DoesNotContain("libe.D3d12Rhi", plan);
         Assert.DoesNotContain("libe.VulkanRhi", plan);
-        Assert.Contains("Triangle.metal", plan);
         Assert.Contains("SlateColor.metal", plan);
         Assert.Contains("SlateImage.metal", plan);
         Assert.DoesNotContain(".hlsl", plan);

@@ -95,8 +95,7 @@ internal static class Program
                 captures = Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             }
 
-            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
-                double triangleX = 0.1, double rotationDegrees = 0, double scaleX = 0.8, double cameraX = 0.2)
+            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null)
             {
                 timeout.Restart();
                 while (true)
@@ -107,7 +106,7 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasExpectedFrame(triangleX, rotationDegrees, scaleX, cameraX) &&
+                    if (capture.HasEmptyWorkspace() &&
                         (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
@@ -127,54 +126,7 @@ internal static class Program
             var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(24, 46);
-            var actorFrame = await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
-            void ClickField(WindowCapture frame, int row, int column)
-            {
-                var (x, y) = frame.GetPropertyFieldPoint(row, column);
-                probe.Click(x, y);
-            }
-            probe.Click(24, 14);
-            ClickField(actorFrame, 0, 0);
-            probe.TypeNumber("0.5");
-            await CaptureFrame("actor-position-preview", frame => frame.HasActorProperties(editing: (0, 0)), triangleX: 0.5);
-            probe.FinishPropertyEdit(cancel: true);
-            await CaptureFrame("actor-position-canceled", frame => frame.HasActorProperties());
-
-            var positionLabel = actorFrame.GetPropertyFieldPoint(0, 0, label: true);
-            probe.DragPointer(positionLabel.X, positionLabel.Y, 40);
-            await CaptureFrame("actor-position-applied", frame => frame.HasActorProperties(), triangleX: 0.5);
-            ClickField(actorFrame, 0, 0);
-            probe.TypeNumber("0.1");
-            probe.FinishPropertyEdit(cancel: false);
-            await CaptureFrame("actor-position-restored", frame => frame.HasActorProperties());
-
-            var rotationLabel = actorFrame.GetPropertyFieldPoint(1, 2, label: true);
-            probe.BeginPointerDrag(rotationLabel.X, rotationLabel.Y, 25);
-            await CaptureFrame("actor-rotation-preview", frame => frame.HasActorProperties(editing: (1, 2)),
-                rotationDegrees: 25);
-            probe.FinishPropertyEdit(cancel: true);
-            probe.EndPointerDrag(rotationLabel.X + 25, rotationLabel.Y);
-            await CaptureFrame("actor-rotation-canceled", frame => frame.HasActorProperties());
-
-            ClickField(actorFrame, 2, 0);
-            probe.TypeNumber("0.45");
-            await CaptureFrame("actor-scale-preview", frame => frame.HasActorProperties(editing: (2, 0)), scaleX: 0.45);
-            probe.FinishPropertyEdit(cancel: false);
-            await CaptureFrame("actor-scale-applied", frame => frame.HasActorProperties(), scaleX: 0.45);
-            ClickField(actorFrame, 2, 0);
-            probe.TypeNumber("0.8");
-            probe.FinishPropertyEdit(cancel: false);
-            await CaptureFrame("actor-scale-restored", frame => frame.HasActorProperties());
-
-            probe.Click(24, 68);
-            // The managed drawer puts Rotation first, so Position X is on the second row.
-            ClickField(actorFrame, 1, 0);
-            probe.TypeNumber("-0.2");
-            await CaptureFrame("camera-managed-drawer-preview",
-                frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: -0.2);
-            probe.FinishPropertyEdit(cancel: true);
-            await CaptureFrame("camera-managed-drawer-canceled",
-                frame => frame.HasActorProperties(cameraSelected: true));
+            await CaptureFrame("empty-outliner-clicked");
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
@@ -202,21 +154,13 @@ internal static class Program
                     await Task.Delay(50);
                 }
 
-                var resized = await CaptureFrame($"resized-{size.Item1}x{size.Item2}",
-                    frame => frame.HasActorProperties(cameraSelected: true));
+                var resized = await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
                 if (size.Item1 == 640)
                 {
                     if (!resized.TryGetSplitters(out var handles) || resized.Width - handles.Right - 8 < 216)
                     {
                         throw new InvalidOperationException("The Properties pane shrank below its configured minimum.");
                     }
-                    ClickField(resized, 1, 0);
-                    probe.TypeNumber("0");
-                    await CaptureFrame("camera-narrow-inspector-preview",
-                        frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: 0);
-                    probe.FinishPropertyEdit(cancel: true);
-                    await CaptureFrame("camera-narrow-inspector-canceled",
-                        frame => frame.HasActorProperties(cameraSelected: true));
                 }
             }
 
@@ -258,20 +202,6 @@ internal static class Program
 
             await CaptureFrame("restored");
 
-            var beforeMovement = probe.Capture();
-            probe.SetMovementKey(true);
-            await Task.Delay(350);
-            probe.SetMovementKey(false);
-            await Task.Delay(300);
-            var afterMovement = probe.Capture();
-            if (beforeMovement.Width != afterMovement.Width || beforeMovement.Height != afterMovement.Height ||
-                beforeMovement.Pixels.Zip(afterMovement.Pixels).Count(pair => Math.Abs(pair.First - pair.Second) > 20) < 3000)
-            {
-                throw new InvalidOperationException("Camera movement did not visibly change the presented frame.");
-            }
-
-            afterMovement.Save(Path.Combine(captures, "camera-moved.png"));
-
             probe.Close();
             using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await process.WaitForExitAsync(exitTimeout.Token);
@@ -298,7 +228,7 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} dock tabs, Actor selection and Transform edits, both splitter drags, viewport triangle and FPS, resize x3, suspend/restore, camera movement, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} dock tabs, empty viewport and Outliner, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -327,10 +257,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract WindowCapture Capture();
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
-    public abstract void SetMovementKey(bool down);
     public abstract void Click(int x, int y);
-    public abstract void TypeNumber(string text);
-    public abstract void FinishPropertyEdit(bool cancel);
     public void DragPointer(int x, int y, int deltaX)
     {
         BeginPointerDrag(x, y, deltaX);

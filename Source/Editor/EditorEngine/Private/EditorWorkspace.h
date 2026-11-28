@@ -22,7 +22,7 @@ namespace libe
 
         LIBEFUNCTION()
         void Configure(int tab);
-        void Prepare(const Engine& engine);
+        void Prepare(const std::shared_ptr<FontFace>& font);
         bool HitsTabBar(float x, float y) const noexcept;
         void Paint(std::vector<SlateColorRect>& draws) const;
 
@@ -53,7 +53,7 @@ namespace libe
         LIBEFUNCTION()
         void Configure(int kind);
         Kind GetKind() const noexcept;
-        void Prepare(const Engine& engine);
+        void Prepare(const std::shared_ptr<FontFace>& font);
         void SetRow(std::size_t index, String text);
         void ClearRows() noexcept;
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
@@ -78,7 +78,7 @@ namespace libe
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties);
+            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties, bool openNewScene);
 
     private:
         ActorInspector m_inspector;

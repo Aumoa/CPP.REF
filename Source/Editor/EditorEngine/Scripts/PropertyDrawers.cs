@@ -29,7 +29,7 @@ internal interface IPropertyDrawer
 
 internal sealed class ActorInspectorConfiguration(EditorWorkspace workspace)
 {
-    private readonly Dictionary<Type, Type> drawers = DiscoverDrawers(typeof(ActorInspectorConfiguration).Assembly);
+    private Dictionary<Type, Type>? drawers;
 
     public void AddProperty<T>(ActorProperty<T> property)
     {
@@ -38,6 +38,7 @@ internal sealed class ActorInspectorConfiguration(EditorWorkspace workspace)
 
     public void OverrideDrawer<T>(ActorProperty<T> property, ActorSelectionKind selectionKind)
     {
+        drawers ??= DiscoverDrawers(typeof(ActorInspectorConfiguration).Assembly);
         if (!drawers.TryGetValue(typeof(T), out var drawerType))
         {
             throw new InvalidOperationException($"No managed property drawer was registered for {typeof(T)}.");
@@ -71,24 +72,5 @@ internal sealed class ActorInspectorConfiguration(EditorWorkspace workspace)
         }
 
         return found;
-    }
-}
-
-// Field IDs match the native TransformDrawer projections.
-internal enum TransformField
-{
-    Position,
-    Rotation,
-    Scale,
-}
-
-[CustomPropertyDrawer(typeof(Transformf))]
-internal sealed class CameraTransformDrawer : IPropertyDrawer
-{
-    public void Build(InspectorDrawerLayout layout)
-    {
-        layout.AddField((int)TransformField.Rotation);
-        layout.AddField((int)TransformField.Position);
-        layout.AddField((int)TransformField.Scale);
     }
 }

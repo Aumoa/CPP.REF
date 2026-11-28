@@ -23,11 +23,8 @@ public static class EditorStartup
         using var viewport = CreateRegion(Region.Viewport);
         using var properties = CreateRegion(Region.Properties);
 
-        using var viewportLayer = new Overlay();
-        viewportLayer.AddChild(viewport);
-
         using var outlinerWindow = CreateDockWindow(Region.Outliner, outliner);
-        using var viewportWindow = CreateDockWindow(Region.Viewport, viewportLayer);
+        using var viewportWindow = CreateDockWindow(Region.Viewport, viewport);
         using var propertiesWindow = CreateDockWindow(Region.Properties, properties);
 
         using var viewportAndProperties = new Splitter
@@ -49,8 +46,7 @@ public static class EditorStartup
         using var workspace = new EditorWorkspace();
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
-        inspector.OverrideDrawer(ActorProperties.Transform, ActorSelectionKind.Camera);
-        workspace.Install(body, outliner, viewport, properties);
+        workspace.Install(body, outliner, viewport, properties, CurrentProject is not null);
     }
 
     private static EditorProject? OpenProject(IReadOnlyList<string> arguments)

@@ -1,7 +1,6 @@
 #include "Launch.h"
 
 #import <Cocoa/Cocoa.h>
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <chrono>
@@ -68,52 +67,11 @@ namespace
         SendMouse(window, NSEventTypeLeftMouseUp, x, y);
     }
 
-    std::array<double, 2> GetPropertyFieldPoint(NSWindow* window, uint32_t rightSplitter,
-        int row, int column, bool label = false)
-    {
-        const auto extent = [window.contentView convertSizeToBacking:window.contentView.bounds.size];
-        const auto paneLeft = rightSplitter + 8;
-        const auto width = extent.width - paneLeft - 16;
-        const bool stacked = width < 193;
-        const auto labelWidth = stacked ? 0 : std::floor(std::min(width - 129, std::clamp(width * 0.34, 64.0, 144.0))) + 4;
-        const auto fieldWidth = (width - labelWidth - 8) / 3;
-        const auto componentLabelWidth = label ? 0 : std::floor(std::min(11.0, fieldWidth * 0.4));
-        return
-        {
-            paneLeft + 10 + labelWidth + std::round(column * (fieldWidth + 4)) + componentLabelWidth,
-            40.0 + (stacked ? 22 + row * 48 : row * 26),
-        };
-    }
-
-    void ClickPropertyField(NSWindow* window, uint32_t rightSplitter, int row, int column)
-    {
-        const auto [x, y] = GetPropertyFieldPoint(window, rightSplitter, row, column);
-        Click(window, x, y);
-    }
-
     void DragSplitter(NSWindow* window, double x, double y, double delta)
     {
         SendMouse(window, NSEventTypeLeftMouseDown, x, y);
         SendMouse(window, NSEventTypeLeftMouseDragged, x + delta, y);
         SendMouse(window, NSEventTypeLeftMouseUp, x + delta, y);
-    }
-
-    void CancelPositionEdit(NSWindow* window)
-    {
-        for (const auto type : std::array{NSEventTypeKeyDown, NSEventTypeKeyUp})
-        {
-            NSEvent* event = [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0
-                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
-                characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53];
-            if (type == NSEventTypeKeyDown)
-            {
-                [window.contentView keyDown:event];
-            }
-            else
-            {
-                [window.contentView keyUp:event];
-            }
-        }
     }
 
     bool Validate(NSWindow* window, NSString* directory, NSString* name, std::array<uint32_t, 2>& handles)
@@ -124,7 +82,7 @@ namespace
         const double width = extent.width;
         const double height = extent.height;
         const double title = window.frame.size.height - view.bounds.size.height;
-        // Export unscaled sRGB client pixels for the same C# scene/FPS validator used on Windows/Linux.
+        // Export unscaled sRGB client pixels for the same C# workspace validator used on Windows/Linux.
         Require(!image.isPlanar && image.bitsPerSample == 8 &&
             (image.samplesPerPixel == 3 || image.samplesPerPixel == 4), "Unsupported screenshot bitmap layout.");
         const uint32_t size[]
@@ -164,27 +122,7 @@ namespace
                 x += 7;
             }
         }
-        if (count < handles.size() || handles[1] < 29)
-        {
-            return false;
-        }
-
-        // A cold Debug initialization can leave the initial FPS placeholder visible at the
-        // first timer callback. Poll for numeric ink rather than treating that frame as final.
-        uint32_t numericRows = 0;
-        for (uint32_t y = 30; y < 86; ++y)
-        {
-            for (uint32_t x = handles[1] - 29; x < handles[1] - 16; ++x)
-            {
-                const auto pixel = (static_cast<size_t>(y) * size[0] + x) * 3;
-                if (rgb[pixel] > 128 && rgb[pixel + 1] > 128 && rgb[pixel + 2] > 128)
-                {
-                    ++numericRows;
-                    break;
-                }
-            }
-        }
-        if (numericRows < 7)
+        if (count < handles.size())
         {
             return false;
         }
@@ -293,79 +231,10 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
-                    Click(window, 24, 68);
-                    ClickPropertyField(window, handles[1], 1, 0);
-                    [(id<NSTextInputClient>)window.contentView insertText:@"-0.1"
-                        replacementRange:NSMakeRange(NSNotFound, 0)];
-                    break;
-                case 7:
-                    if (!Validate(window, directory, @"camera-managed-drawer-preview.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
-                    CancelPositionEdit(window);
-                    break;
-                case 8:
-                    if (!Validate(window, directory, @"camera-managed-drawer-canceled.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
                     Click(window, 24, 46);
                     break;
-                case 9:
-                    if (!Validate(window, directory, @"actor-selected.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
-                    {
-                        const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
-                        SendMouse(window, NSEventTypeLeftMouseDown, x, y);
-                        SendMouse(window, NSEventTypeLeftMouseDragged, x + 30, y);
-                    }
-                    break;
-                case 10:
-                    if (!Validate(window, directory, @"actor-position-preview.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
-                    CancelPositionEdit(window);
-                    {
-                        const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
-                        SendMouse(window, NSEventTypeLeftMouseUp, x + 30, y);
-                    }
-                    break;
-                case 11:
-                    if (!Validate(window, directory, @"actor-position-canceled.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
-                    ClickPropertyField(window, handles[1], 1, 2);
-                    [(id<NSTextInputClient>)window.contentView insertText:@"25"
-                        replacementRange:NSMakeRange(NSNotFound, 0)];
-                    break;
-                case 12:
-                    if (!Validate(window, directory, @"actor-rotation-preview.png", handles))
-                    {
-                        break;
-                    }
-
-                    ++stage;
-                    ClickPropertyField(window, handles[1], 2, 0);
-                    [(id<NSTextInputClient>)window.contentView insertText:@"0.45"
-                        replacementRange:NSMakeRange(NSNotFound, 0)];
-                    break;
-                case 13:
-                    if (!Validate(window, directory, @"actor-scale-preview.png", handles))
+                case 7:
+                    if (!Validate(window, directory, @"empty-outliner-clicked.png", handles))
                     {
                         break;
                     }
@@ -397,11 +266,11 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 14)
+        if (result != 0 || stage != 8)
         {
             return 1;
         }
-        std::puts("MACOS_EDITOR_PASS: production launch, dock tabs, splitters, Actor transform edits, scene triangle, FPS, resize, suspend/restore, close.");
+        std::puts("MACOS_EDITOR_PASS: production launch, dock tabs, splitters, empty viewport and Outliner, resize, suspend/restore, close.");
         return 0;
     }
 }

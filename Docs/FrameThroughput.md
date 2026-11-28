@@ -24,7 +24,7 @@ CPU timings also explain why a fence wait must not be reported as GPU rendering 
 
 Engine no longer sleeps or imposes a 60 FPS ceiling. Windows probes DXGI_FEATURE_PRESENT_ALLOW_TEARING. When supported, swapchain creation and ResizeBuffers both use DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING and Present uses sync interval zero plus DXGI_PRESENT_ALLOW_TEARING. Unsupported/failed feature queries retain zero flags and sync interval zero; compositor/driver limits can remain. This follows [Microsoft's windowed VSync-off contract](https://learn.microsoft.com/en-us/windows/win32/direct3ddxgi/variable-refresh-rate-displays). Tearing is now permitted on supported Windows displays. The engine uses windowed flip-discard presentation and does not enter exclusive fullscreen.
 
-Minimized/zero-extent windows still wait for OS events; simulation and FPS timing reset on resume. CPU-use assertions now measure this suspended state, because uncapped visible rendering may legitimately use a full CPU core. At the time of this Windows investigation Vulkan still used FIFO and Metal still enabled layer display synchronization. A subsequent non-performance audit changed Vulkan to supported IMMEDIATE/MAILBOX/FIFO preference and Metal to displaySyncEnabled=NO; see Graphics.md. The Windows measurements above are unchanged.
+Minimized/zero-extent windows still wait for OS events; the simulation timer resets on resume. CPU-use assertions now measure this suspended state, because uncapped visible rendering may legitimately use a full CPU core. At the time of this Windows investigation Vulkan still used FIFO and Metal still enabled layer display synchronization. A subsequent non-performance audit changed Vulkan to supported IMMEDIATE/MAILBOX/FIFO preference and Metal to displaySyncEnabled=NO; see Graphics.md. The Windows measurements above are unchanged.
 
 To validate the final scene:
 
@@ -34,7 +34,7 @@ To validate the final scene:
 ./Scripts/BuildEditor.ps1 -Platform Linux -Configuration Debug -SmokeTest
 ```
 
-For a manual throughput check, use the same command with -Run instead of -SmokeTest, wait for startup/cache warmup, and read the FPS overlay at 1280x720. Throughput depends on GPU, driver, compositor, configuration and foreground activity. A fresh instrumented comparison can start from baseline 7c9aa67, vary only the sleep and DXGI settings above, and place GPU queries before clear, before the first textured draw, and after the final present-state barrier. [D3D12 timestamp semantics](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing) describe frequency conversion.
+The measurements used the former FPS overlay at 1280x720. That overlay was removed from editor startup. Throughput depends on GPU, driver, compositor, configuration and foreground activity. A fresh instrumented comparison can start from baseline 7c9aa67, vary only the sleep and DXGI settings above, and place GPU queries before clear, before the first textured draw, and after the final present-state barrier. [D3D12 timestamp semantics](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing) describe frequency conversion.
 
 The temporary profiler was removed before final builds. Per-run logs, the instrumentation patch, source snapshots and the local nine-second launcher remain ignored beneath Artifacts/FpsInvestigation; no profiling/test switch was added to production entry points. The table includes profiler overhead and should not be treated as an exact maximum for the uninstrumented executable.
 

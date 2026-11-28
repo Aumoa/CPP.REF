@@ -135,6 +135,7 @@ namespace
         {
             Engine engine;
             retained = engine.GetScene();
+            Require(retained && retained->GetActorCount() == 0, "A new Engine Scene has no default actors.");
             const auto reference = retained->CreateActor();
             child = reference;
             const auto readOnly = std::as_const(engine).GetScene();

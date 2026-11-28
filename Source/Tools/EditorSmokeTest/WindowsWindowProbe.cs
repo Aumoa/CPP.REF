@@ -121,38 +121,10 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void SetMovementKey(bool down)
-    {
-        if (!PostMessageW(window, down ? 0x0100u : 0x0101u, (nuint)'D', 0))
-        {
-            throw new InvalidOperationException("Posting movement key failed.");
-        }
-    }
-
     public override void Click(int x, int y)
     {
         PostPointer(0x0201, x, y, 1);
         PostPointer(0x0202, x, y, 0);
-    }
-
-    public override void TypeNumber(string text)
-    {
-        foreach (var character in text)
-        {
-            if (!PostMessageW(window, 0x0102, character, 0))
-            {
-                throw new InvalidOperationException("Posting editor text failed.");
-            }
-        }
-    }
-
-    public override void FinishPropertyEdit(bool cancel)
-    {
-        var key = cancel ? 0x1Bu : 0x0Du;
-        if (!PostMessageW(window, 0x0100, key, 0) || !PostMessageW(window, 0x0101, key, 0))
-        {
-            throw new InvalidOperationException("Posting editor key failed.");
-        }
     }
 
     public override void BeginPointerDrag(int x, int y, int deltaX)
