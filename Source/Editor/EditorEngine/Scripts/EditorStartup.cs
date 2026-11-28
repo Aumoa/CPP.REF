@@ -19,34 +19,39 @@ public static class EditorStartup
             Console.WriteLine($"Opened game project '{project.Name}' ({project.ManifestPath}).");
         }
 
-        using var outliner = CreateRegion(Region.Outliner);
-        using var viewport = CreateRegion(Region.Viewport);
-        using var properties = CreateRegion(Region.Properties);
-
-        using var outlinerWindow = CreateDockWindow(Region.Outliner, outliner);
-        using var viewportWindow = CreateDockWindow(Region.Viewport, viewport);
-        using var propertiesWindow = CreateDockWindow(Region.Properties, properties);
+        using var outliner = new EditorTabGroup();
+        using var viewport = new EditorTabGroup();
+        using var properties = new EditorTabGroup();
 
         using var viewportAndProperties = new Splitter
         {
             Ratio = 0.65f,
         };
         viewportAndProperties.SetMinimumSizes(220, 216);
-        viewportAndProperties.AddChild(viewportWindow);
-        viewportAndProperties.AddChild(propertiesWindow);
+        viewportAndProperties.AddChild(viewport);
+        viewportAndProperties.AddChild(properties);
 
         using var body = new Splitter
         {
             Ratio = 0.26f,
         };
         body.SetMinimumSizes(140, 444);
-        body.AddChild(outlinerWindow);
+        body.AddChild(outliner);
         body.AddChild(viewportAndProperties);
 
         using var workspace = new EditorWorkspace();
+        if (CurrentProject is { } layoutProject)
+        {
+            var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+            var name = Path.GetFileNameWithoutExtension(layoutProject.ManifestPath);
+            workspace.SetLayoutPath(Path.Combine(layoutProject.Root, "Artifacts", "Editor", $"{name}.{platform}.layout"));
+        }
+
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
         workspace.Install(body, outliner, viewport, properties, CurrentProject is not null);
+
+        ScriptExampleWindow.Register(outliner);
     }
 
     private static EditorProject? OpenProject(IReadOnlyList<string> arguments)
@@ -82,29 +87,6 @@ public static class EditorStartup
         }
 
         return new EditorProject(name, manifestPath);
-    }
-
-    private static EditorRegion CreateRegion(Region kind)
-    {
-        var region = new EditorRegion();
-        region.Configure((int)kind);
-        return region;
-    }
-
-    private static EditorDockWindow CreateDockWindow(Region tab, Widget content)
-    {
-        var window = new EditorDockWindow();
-        window.Configure((int)tab);
-        window.AddChild(content);
-        return window;
-    }
-
-    // Matches the native region and tab roles.
-    private enum Region
-    {
-        Outliner,
-        Viewport,
-        Properties,
     }
 
     internal sealed record EditorProject(string Name, string ManifestPath)

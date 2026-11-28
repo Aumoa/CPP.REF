@@ -3,6 +3,7 @@
 #include "Launch.h"
 #include "ManagedHost.h"
 #include "StaticMeshComponent.h"
+#include "Splitter.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -25,7 +26,7 @@ namespace
     constexpr uint32_t kWidth = 1281;
     constexpr uint32_t kHeight = 720;
     constexpr float kDeltaTime = 1.0f / 60.0f;
-    constexpr int32_t kHandleWidth = 8;
+    constexpr int32_t kHandleWidth = Splitter::kHandleSize;
     constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
     constexpr int32_t kViewLeft = kLeftHandle + kHandleWidth;
     constexpr int32_t kRightHandle = kViewLeft + static_cast<int32_t>((kWidth - kViewLeft - kHandleWidth) * 0.65f);
@@ -346,10 +347,12 @@ namespace
 
     void VerifySplitters(Engine& engine)
     {
-        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + 4, kMiddleY, 64, 0));
+        Capture(engine, "tab-reordered", Drag(MouseButton::Left, kViewLeft + 20, 14, 210, 0));
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kViewLeft + 120, 14, -112, 0));
+        Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + kHandleWidth / 2, kMiddleY, 64, 0));
         // The nested splitter keeps its ratio as its parent shrinks.
         constexpr auto movedRight = kRightHandle + 22;
-        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + 4, kMiddleY, -52, 0));
+        Capture(engine, "right-splitter", Drag(MouseButton::Left, movedRight + kHandleWidth / 2, kMiddleY, -52, 0));
         Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 

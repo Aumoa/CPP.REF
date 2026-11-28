@@ -12,7 +12,7 @@
 
 namespace libe
 {
-    class EditorRegion;
+    class PropertiesWindow;
     enum class Key;
 
     // Native editor schema. The owner binds callbacks and clears them when the target changes.
@@ -118,7 +118,7 @@ namespace libe
         std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
         std::optional<std::size_t> GetActionAt(const SlateRect& bounds, float x, float y) const noexcept;
         std::optional<FieldIndex> GetEditedField() const noexcept;
-        bool Refresh(EditorRegion& region);
+        bool Refresh(PropertiesWindow& region);
 
     private:
         using Number = std::variant<float, double, int8_t, uint8_t, int16_t, uint16_t,

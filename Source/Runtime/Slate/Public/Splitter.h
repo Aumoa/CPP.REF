@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Panel.h"
+#include <array>
 #include <optional>
 #include "Splitter.generated.h"
 
@@ -12,6 +13,7 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        static constexpr float kHandleSize = 4;
         Splitter() noexcept;
 
         // Horizontal means side-by-side. The first child is on the left or top.
@@ -26,6 +28,7 @@ namespace libe
         LIBEFUNCTION()
         void SetMinimumSizes(float first, float second);
 
+        std::array<float, 2> GetMinimumSizes() const noexcept;
         SlateRect GetHandleBounds() const noexcept;
         // The caller captures the pointer after a successful BeginDrag and routes
         // movement, release and capture loss until the drag ends.
@@ -48,7 +51,6 @@ namespace libe
             float StartRatio;
         };
 
-        static constexpr float kHandleSize = 8;
         void ResetHandle() noexcept;
         std::optional<Drag> m_drag;
         SlateRect m_handleBounds;

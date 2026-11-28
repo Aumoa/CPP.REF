@@ -6,12 +6,16 @@
 #include <X11/keysym.h>
 #include <X11/cursorfont.h>
 #include <X11/Xutil.h>
+#include <algorithm>
 #include <string>
 #include <cerrno>
+#include <chrono>
+#include <cmath>
 #include <clocale>
 #include <poll.h>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <system_error>
 #include <unistd.h>
 
@@ -171,6 +175,16 @@ namespace libe
     {
         Display* DisplayHandle = nullptr;
         Window WindowHandle = 0;
+        Window DragPreview = 0;
+        struct PlacementRequest
+        {
+            WindowPoint Target;
+            WindowPoint Requested;
+            std::chrono::steady_clock::time_point CheckAt;
+            unsigned Corrections = 0;
+        };
+        std::optional<WindowPoint> InitialPosition;
+        std::optional<PlacementRequest> Placement;
         MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
         Cursor HorizontalCursor = 0;
         Cursor VerticalCursor = 0;
@@ -182,6 +196,27 @@ namespace libe
         XIM InputMethod = nullptr;
         XIC InputContext = nullptr;
         std::optional<TextInputArea> InputArea;
+
+        void RequestPosition(WindowPoint position)
+        {
+            const auto x = static_cast<int>(position.X);
+            const auto y = static_cast<int>(position.Y);
+            XMoveWindow(DisplayHandle, WindowHandle, x, y);
+
+            XEvent request{};
+            request.xclient.type = ClientMessage;
+            request.xclient.window = WindowHandle;
+            request.xclient.message_type = XInternAtom(DisplayHandle, "_NET_MOVERESIZE_WINDOW", False);
+            request.xclient.format = 32;
+            constexpr long kHasPosition = (1L << 8) | (1L << 9);
+            constexpr long kFromApplication = 1L << 12;
+            request.xclient.data.l[0] = StaticGravity | kHasPosition | kFromApplication;
+            request.xclient.data.l[1] = x;
+            request.xclient.data.l[2] = y;
+            XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
+                SubstructureNotifyMask | SubstructureRedirectMask, &request);
+            XFlush(DisplayHandle);
+        }
 
         ~State() noexcept
         {
@@ -232,8 +267,10 @@ namespace libe
         }
 
         const int screen = DefaultScreen(state->DisplayHandle);
+        const int x = desc.Position ? static_cast<int>(desc.Position->X) : 100;
+        const int y = desc.Position ? static_cast<int>(desc.Position->Y) : 100;
         state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, RootWindow(state->DisplayHandle, screen),
-            100, 100, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+            x, y, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
         if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
@@ -275,9 +312,107 @@ namespace libe
         const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
         XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
+        if (desc.Position)
+        {
+            XSizeHints hints{};
+            hints.flags = USPosition | PWinGravity;
+            hints.win_gravity = StaticGravity;
+            hints.x = x;
+            hints.y = y;
+            XSetWMNormalHints(state->DisplayHandle, state->WindowHandle, &hints);
+            state->InitialPosition = desc.Position;
+        }
         XMapWindow(state->DisplayHandle, state->WindowHandle);
         XFlush(state->DisplayHandle);
         m_state = std::move(state);
+    }
+
+    WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
+    {
+        XWindowAttributes attributes{};
+        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes) == 0)
+        {
+            return {};
+        }
+
+        return WindowGeometry
+        {
+            .Position = ToScreen(WindowPoint()),
+            .Width = static_cast<uint32_t>(attributes.width),
+            .Height = static_cast<uint32_t>(attributes.height),
+        };
+    }
+
+    WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, m_state->WindowHandle, DefaultRootWindow(m_state->DisplayHandle),
+            static_cast<int>(client.X), static_cast<int>(client.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    WindowPoint PlatformApplication::FromScreen(WindowPoint screen) const noexcept
+    {
+        int x = 0;
+        int y = 0;
+        Window unused = 0;
+        XTranslateCoordinates(m_state->DisplayHandle, DefaultRootWindow(m_state->DisplayHandle), m_state->WindowHandle,
+            static_cast<int>(screen.X), static_cast<int>(screen.Y), &x, &y, &unused);
+        return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
+    }
+
+    void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
+    {
+        constexpr int kWidth = 108;
+        constexpr int kHeight = 26;
+        constexpr int kOffset = 14;
+        constexpr char kTitle[] = "Move tab";
+        auto* display = m_state->DisplayHandle;
+        const auto screenIndex = DefaultScreen(display);
+        auto& preview = m_state->DragPreview;
+        if (preview == 0)
+        {
+            XSetWindowAttributes attributes
+            {
+            };
+            attributes.background_pixel = WhitePixel(display, screenIndex);
+            attributes.border_pixel = BlackPixel(display, screenIndex);
+            attributes.override_redirect = True;
+            preview = XCreateWindow(display, DefaultRootWindow(display), 0, 0, kWidth, kHeight, 1,
+                CopyFromParent, InputOutput, nullptr, CWBackPixel | CWBorderPixel | CWOverrideRedirect, &attributes);
+            if (preview == 0)
+            {
+                return;
+            }
+            const auto utf8 = XInternAtom(display, "UTF8_STRING", False);
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_NAME", False), utf8, 8, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(kTitle), sizeof(kTitle) - 1);
+            const auto pid = static_cast<unsigned long>(getpid());
+            XChangeProperty(display, preview, XInternAtom(display, "_NET_WM_PID", False), XA_CARDINAL, 32, PropModeReplace,
+                reinterpret_cast<const unsigned char*>(&pid), 1);
+        }
+
+        const auto pointerX = static_cast<int>(screen.X);
+        const auto pointerY = static_cast<int>(screen.Y);
+        const auto x = pointerX + kOffset + kWidth > DisplayWidth(display, screenIndex)
+            ? pointerX - kOffset - kWidth : pointerX + kOffset;
+        const auto y = pointerY + kOffset + kHeight > DisplayHeight(display, screenIndex)
+            ? pointerY - kOffset - kHeight : pointerY + kOffset;
+        XMoveWindow(display, preview, x, y);
+        XMapRaised(display, preview);
+        XDrawString(display, preview, DefaultGC(display, screenIndex), 28, 17, kTitle, sizeof(kTitle) - 1);
+        XFlush(display);
+    }
+
+    void PlatformApplication::HideDragPreview() const noexcept
+    {
+        if (m_state->DragPreview != 0)
+        {
+            XUnmapWindow(m_state->DisplayHandle, m_state->DragPreview);
+            XFlush(m_state->DisplayHandle);
+        }
     }
 
     void PlatformApplication::CloseWindow() noexcept
@@ -380,6 +515,18 @@ namespace libe
             if (XFilterEvent(&event, 0) || event.xany.window != m_state->WindowHandle)
             {
                 continue;
+            }
+
+            if (event.type == MapNotify && m_state->InitialPosition)
+            {
+                const auto position = std::exchange(m_state->InitialPosition, std::nullopt).value();
+                m_state->RequestPosition(position);
+                m_state->Placement = State::PlacementRequest
+                {
+                    .Target = position,
+                    .Requested = position,
+                    .CheckAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(100),
+                };
             }
 
             if (event.type == FocusIn || event.type == FocusOut)
@@ -544,6 +691,29 @@ namespace libe
 
                 m_state->WindowHandle = 0;
                 m_state->IsClosing = true;
+            }
+        }
+
+        const auto now = std::chrono::steady_clock::now();
+        if (m_state->Placement && !m_state->IsClosing && now >= m_state->Placement->CheckAt)
+        {
+            auto& placement = *m_state->Placement;
+            const auto actual = ToScreen(WindowPoint());
+            const auto dx = placement.Target.X - actual.X;
+            const auto dy = placement.Target.Y - actual.Y;
+            const auto difference = std::max(std::abs(dx), std::abs(dy));
+            // Some XWayland managers apply their decoration offset even with StaticGravity.
+            if (difference > 1 && difference <= 64 && placement.Corrections < 2)
+            {
+                ++placement.Corrections;
+                placement.Requested.X += dx;
+                placement.Requested.Y += dy;
+                placement.CheckAt = now + std::chrono::milliseconds(100);
+                m_state->RequestPosition(placement.Requested);
+            }
+            else
+            {
+                m_state->Placement.reset();
             }
         }
 

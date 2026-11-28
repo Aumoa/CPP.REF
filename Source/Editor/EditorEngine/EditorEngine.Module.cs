@@ -12,7 +12,28 @@ public sealed class EditorEngine : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Editor,
         GenerateReflection = true,
+        BindingMappings =
+        [
+            new()
+            {
+                NativeType = "libe::EditorText",
+                ManagedType = "libe.EditorText",
+                ProviderModule = "libe.EditorEngine",
+                NativeHeader = "EditorText.h",
+                BoundarySize = 16,
+                NativeBoundaryType = "libe::bindings::EditorTextArgument",
+                ManagedBoundaryType = "libe.EditorText",
+                NativeToBoundary = "libe::bindings::EditorTextToBoundary",
+                NativeFromBoundary = "libe::bindings::EditorTextFromBoundary",
+                ManagedToBoundary = "libe.EditorText.ToBoundary",
+                ManagedFromBoundary = "libe.EditorText.FromBoundary",
+                Ownership = BindingOwnership.Value,
+                Forms = BindingValueForms.ReadOnlyReference,
+                InputFiles = ["Private/EditorText.h", "Scripts/EditorWindow.cs"],
+            },
+        ],
         ManagedReferences = ["libe.Slate", "libe.SlateCore"],
-        PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Font", "libe.Slate", "libe.SlateCore", "ThirdParty.Abel"],
+        PublicDependencies = ["libe.Slate", "libe.SlateCore"],
+        PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Font", "ThirdParty.Abel"],
     };
 }

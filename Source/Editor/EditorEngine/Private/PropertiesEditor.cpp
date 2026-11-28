@@ -743,7 +743,7 @@ namespace libe
         return m_edit ? std::optional(m_edit->Index) : std::nullopt;
     }
 
-    bool PropertiesEditor::Refresh(EditorRegion& region)
+    bool PropertiesEditor::Refresh(PropertiesWindow& region)
     {
         const auto& bounds = region.GetBounds();
         bool changed = m_dirty;

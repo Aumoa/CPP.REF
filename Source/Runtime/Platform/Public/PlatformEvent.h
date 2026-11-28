@@ -49,6 +49,7 @@ namespace libe
         bool IsDown = false;
         int32_t X = 0;
         int32_t Y = 0;
+        bool IsCanceled = false;
     };
 
     struct MouseWheelEvent
