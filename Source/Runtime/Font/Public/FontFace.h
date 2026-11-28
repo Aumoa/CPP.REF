@@ -42,6 +42,7 @@ namespace libe
         FontFace(FontFace&&) = delete;
         FontFace& operator=(FontFace&&) = delete;
 
+        bool HasGlyph(char32_t codePoint) const noexcept;
         // Cached by resolved glyph index within this face; no rasterization, scaling or hinting.
         std::shared_ptr<const GlyphOutline> GetOutline(char32_t codePoint);
         // FreeType automatic NORMAL grid fitting at this exact pixel size; cached separately.

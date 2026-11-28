@@ -83,7 +83,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
                 Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
             }
             var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal);
-            Assert.True(frame.HasCameraWorkspace(hasGameCamera: true, sceneView),
+            Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView),
                 $"Editor workspace pixels did not match in {name} ({width}x{height}).");
             if (name == "scene-view")
             {

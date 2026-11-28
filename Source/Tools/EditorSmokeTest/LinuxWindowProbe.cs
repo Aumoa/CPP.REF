@@ -182,21 +182,44 @@ internal sealed class LinuxWindowProbe : WindowProbe
 
     public override void SetStrafeRight(int x, int y, bool down)
     {
+        SendKey('d', down);
+        SendPointer(down ? 4 : 5, down ? 1 << 2 : 1 << 3, x, y, 3, down ? 0u : 1u << 10);
+        XSync(display, false);
+    }
+
+    public override void TypeText(string text)
+    {
+        foreach (var character in text)
+        {
+            SendKey(character, down: true);
+            SendKey(character, down: false);
+        }
+        XSync(display, false);
+    }
+
+    public override void FinishTextEdit(bool cancel)
+    {
+        var keysym = cancel ? 0xff1bu : 0xff0du;
+        SendKey(keysym, down: true);
+        SendKey(keysym, down: false);
+        XSync(display, false);
+    }
+
+    private void SendKey(nuint keysym, bool down)
+    {
         var key = new KeyEvent
         {
             Type = down ? 2 : 3,
             Display = display,
             Window = window,
             Root = XDefaultRootWindow(display),
-            KeyCode = XKeysymToKeycode(display, 'd'),
+            KeyCode = XKeysymToKeycode(display, keysym),
             SameScreen = 1,
         };
         if (key.KeyCode == 0 || XSendKeyEvent(display, window, false, down ? 1 : 2, ref key) == 0)
         {
             throw new InvalidOperationException("Sending editor keyboard event failed.");
         }
-        SendPointer(down ? 4 : 5, down ? 1 << 2 : 1 << 3, x, y, 3, down ? 0u : 1u << 10);
-        XSync(display, false);
     }
 
     public override void BeginPointerDrag(int x, int y, int deltaX)

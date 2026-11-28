@@ -52,19 +52,44 @@ namespace libe
             }
         }
 
+        const String& GetFieldLabel(const auto& field) noexcept
+        {
+            static const String kEmpty;
+            if (const auto* number = std::get_if<PropertiesEditor::NumberField>(&field))
+            {
+                return number->Label;
+            }
+            return kEmpty;
+        }
     }
 
     void PropertiesEditor::AddHeading(String label)
     {
-        m_rows.push_back(Row
-        {
-            .Label = std::move(label),
-            .Fields = {},
-        });
-        m_dirty = true;
+        AddFields(std::move(label), {});
     }
 
     void PropertiesEditor::AddRow(String label, std::vector<NumberField> fields)
+    {
+        std::vector<Field> values;
+        values.reserve(fields.size());
+        for (auto& field : fields)
+        {
+            values.emplace_back(std::move(field));
+        }
+        AddFields(std::move(label), std::move(values));
+    }
+
+    void PropertiesEditor::AddText(String label, ValueBinding<String> binding)
+    {
+        AddFields(std::move(label), {std::move(binding)});
+    }
+
+    void PropertiesEditor::AddToggle(String label, ValueBinding<bool> binding)
+    {
+        AddFields(std::move(label), {std::move(binding)});
+    }
+
+    void PropertiesEditor::AddFields(String label, std::vector<Field> fields)
     {
         m_maxFieldCount = std::max(m_maxFieldCount, fields.size());
         m_rows.push_back(Row
@@ -83,29 +108,50 @@ namespace libe
     void PropertiesEditor::Clear() noexcept
     {
         m_edit.reset();
+        m_textEdit.reset();
         m_rows.clear();
         m_maxFieldCount = 0;
         m_observers.clear();
         m_dirty = true;
     }
 
-    bool PropertiesEditor::IsFieldWritable(FieldIndex index) const
+    bool PropertiesEditor::IsFieldDraggable(FieldIndex index) const
     {
-        const auto& field = m_rows[index.Row].Fields[index.Column];
-        return std::visit([](const auto& binding)
+        const auto* field = std::get_if<NumberField>(&m_rows[index.Row].Fields[index.Column]);
+        return field && std::visit([](const auto& binding)
         {
             return static_cast<bool>(binding.Write);
-        }, field.Binding);
+        }, field->Binding);
     }
 
     void PropertiesEditor::BeginEdit(FieldIndex index, std::optional<int32_t> dragX)
     {
-        if (!IsFieldWritable(index))
+        const auto& value = m_rows[index.Row].Fields[index.Column];
+        if (!dragX)
+        {
+            if (const auto* toggle = std::get_if<ValueBinding<bool>>(&value); toggle && toggle->Write)
+            {
+                toggle->Write(!toggle->Read());
+                m_dirty = true;
+                return;
+            }
+            if (const auto* text = std::get_if<ValueBinding<String>>(&value); text && text->Write)
+            {
+                m_textEdit = TextEdit
+                {
+                    .Index = index,
+                    .Buffer = {},
+                };
+                m_dirty = true;
+                return;
+            }
+        }
+        if (!IsFieldDraggable(index))
         {
             return;
         }
 
-        const auto& field = m_rows[index.Row].Fields[index.Column];
+        const auto& field = GetNumberField(index);
         m_edit = Edit
         {
             .Index = index,
@@ -135,7 +181,7 @@ namespace libe
         m_edit->LastX = x;
         const auto pixels = static_cast<int64_t>(x) - *m_edit->DragX;
         const auto index = m_edit->Index;
-        const auto step = m_rows[index.Row].Fields[index.Column].DragStep;
+        const auto step = GetNumberField(index).DragStep;
         const auto value = std::visit([pixels, step](auto original) -> Number
         {
             return OffsetNumber(original, pixels, step);
@@ -145,6 +191,18 @@ namespace libe
 
     void PropertiesEditor::FinishEdit(bool cancel)
     {
+        if (m_textEdit)
+        {
+            if (!cancel && m_textEdit->HasTyped)
+            {
+                const auto index = m_textEdit->Index;
+                const auto& binding = std::get<ValueBinding<String>>(m_rows[index.Row].Fields[index.Column]);
+                binding.Write(String(m_textEdit->Buffer));
+            }
+            m_textEdit.reset();
+            m_dirty = true;
+            return;
+        }
         if (!m_edit)
         {
             return;
@@ -182,7 +240,22 @@ namespace libe
             FinishEdit(true);
             break;
         case Key::Backspace:
-            if (m_edit->Length != 0)
+            if (m_textEdit)
+            {
+                auto& buffer = m_textEdit->Buffer;
+                if (!buffer.empty())
+                {
+                    const auto last = buffer.back();
+                    buffer.pop_back();
+                    if (last >= 0xdc00 && last <= 0xdfff)
+                    {
+                        buffer.pop_back();
+                    }
+                }
+                m_textEdit->HasTyped = true;
+                m_dirty = true;
+            }
+            else if (m_edit->Length != 0)
             {
                 --m_edit->Length;
                 ApplyNumber();
@@ -195,6 +268,29 @@ namespace libe
 
     void PropertiesEditor::HandleText(char32_t codePoint)
     {
+        if (m_textEdit)
+        {
+            if (codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f) ||
+                (codePoint >= 0xd800 && codePoint <= 0xdfff) || codePoint > 0x10ffff)
+            {
+                return;
+            }
+
+            auto& buffer = m_textEdit->Buffer;
+            if (codePoint <= 0xffff)
+            {
+                buffer.push_back(static_cast<char16_t>(codePoint));
+            }
+            else
+            {
+                codePoint -= 0x10000;
+                buffer.push_back(static_cast<char16_t>(0xd800 + (codePoint >> 10)));
+                buffer.push_back(static_cast<char16_t>(0xdc00 + (codePoint & 0x3ff)));
+            }
+            m_textEdit->HasTyped = true;
+            m_dirty = true;
+            return;
+        }
         if (IsDragging() || m_edit->Length == m_edit->Buffer.size() ||
             !((codePoint >= U'0' && codePoint <= U'9') || codePoint == U'.' || codePoint == U'-' ||
                 codePoint == U'e' || codePoint == U'E' || codePoint == U'+'))
@@ -271,9 +367,10 @@ namespace libe
         const auto& fields = m_rows[index.Row].Fields;
         auto value = row.GetField(index.Column, fields.size());
         SlateRect label;
-        if (fields[index.Column].Label)
+        const auto& fieldLabel = GetFieldLabel(fields[index.Column]);
+        if (fieldLabel)
         {
-            const auto desired = static_cast<float>(fields[index.Column].Label.Length()) * 8 + 3;
+            const auto desired = static_cast<float>(fieldLabel.Length()) * 8 + 3;
             const auto width = std::floor(std::min(desired, value.Width * 0.4f));
             label = SlateRect
             {
@@ -282,7 +379,7 @@ namespace libe
             value.X += width;
             value.Width -= width;
         }
-        else if (fields.size() == 1)
+        else if (fields.size() == 1 && std::holds_alternative<NumberField>(fields[index.Column]))
         {
             label = row.Label;
         }
@@ -320,6 +417,10 @@ namespace libe
 
     std::optional<PropertiesEditor::FieldIndex> PropertiesEditor::GetEditedField() const noexcept
     {
+        if (m_textEdit)
+        {
+            return m_textEdit->Index;
+        }
         return m_edit ? std::optional(m_edit->Index) : std::nullopt;
     }
 
@@ -343,11 +444,22 @@ namespace libe
             for (std::size_t column = 0; column < fields.size(); ++column)
             {
                 const auto& field = fields[column];
-                region.SetRow(textIndex++, field.Label);
+                region.SetRow(textIndex++, GetFieldLabel(field));
                 if (m_edit && m_edit->Index == FieldIndex{row, column} && m_edit->HasTyped)
                 {
                     const std::u16string input(m_edit->Buffer.begin(), m_edit->Buffer.begin() + m_edit->Length);
                     region.SetRow(textIndex++, String(input));
+                }
+                else if (const auto* textBinding = std::get_if<ValueBinding<String>>(&field))
+                {
+                    const bool hasInput = m_textEdit && m_textEdit->Index == FieldIndex{row, column} && m_textEdit->HasTyped;
+                    region.SetRow(textIndex++, hasInput ? String(m_textEdit->Buffer) : textBinding->Read());
+                }
+                else if (const auto* toggleBinding = std::get_if<ValueBinding<bool>>(&field))
+                {
+                    static const String kOn(u"On");
+                    static const String kOff(u"Off");
+                    region.SetRow(textIndex++, toggleBinding->Read() ? kOn : kOff);
                 }
                 else
                 {
@@ -362,7 +474,7 @@ namespace libe
                         {
                             return String::Format(u"{}", +value);
                         }
-                    }, field.Binding);
+                    }, std::get<NumberField>(field).Binding);
                     region.SetRow(textIndex++, text);
                 }
             }
@@ -370,6 +482,11 @@ namespace libe
 
         m_dirty = false;
         return true;
+    }
+
+    const PropertiesEditor::NumberField& PropertiesEditor::GetNumberField(FieldIndex index) const
+    {
+        return std::get<NumberField>(m_rows[index.Row].Fields[index.Column]);
     }
 
     void PropertiesEditor::ApplyNumber()
@@ -382,7 +499,7 @@ namespace libe
         }
 
         const auto index = m_edit->Index;
-        const auto& field = m_rows[index.Row].Fields[index.Column];
+        const auto& field = GetNumberField(index);
         std::visit([this, first, last]<class T>(const NumberBinding<T>&)
         {
             T value = 0;
@@ -411,7 +528,7 @@ namespace libe
         std::visit([&number]<class T>(const NumberBinding<T>& binding)
         {
             binding.Write(std::get<T>(number));
-        }, m_rows[index.Row].Fields[index.Column].Binding);
+        }, GetNumberField(index).Binding);
         m_edit->HasAppliedValue = true;
         m_dirty = true;
     }

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -21,11 +22,14 @@ namespace libe
         using Restore = std::function<void()>;
 
         template<class T>
-        struct NumberBinding
+        struct ValueBinding
         {
             std::function<T()> Read;
             std::function<void(T)> Write;
         };
+
+        template<class T>
+        using NumberBinding = ValueBinding<T>;
 
         struct NumberField
         {
@@ -68,10 +72,12 @@ namespace libe
 
         void AddHeading(String label);
         void AddRow(String label, std::vector<NumberField> fields);
+        void AddText(String label, ValueBinding<String> binding);
+        void AddToggle(String label, ValueBinding<bool> binding);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
         void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
-        bool IsFieldWritable(FieldIndex index) const;
+        bool IsFieldDraggable(FieldIndex index) const;
         bool IsDragging() const noexcept;
         void DragTo(int32_t x);
         void FinishEdit(bool cancel);
@@ -88,11 +94,12 @@ namespace libe
     private:
         using Number = std::variant<float, double, int8_t, uint8_t, int16_t, uint16_t,
             int32_t, uint32_t, int64_t, uint64_t>;
+        using Field = std::variant<NumberField, ValueBinding<String>, ValueBinding<bool>>;
 
         struct Row
         {
             String Label;
-            std::vector<NumberField> Fields;
+            std::vector<Field> Fields;
         };
 
         struct Edit
@@ -108,6 +115,15 @@ namespace libe
             bool HasAppliedValue = false;
         };
 
+        struct TextEdit
+        {
+            FieldIndex Index;
+            std::u16string Buffer;
+            bool HasTyped = false;
+        };
+
+        void AddFields(String label, std::vector<Field> fields);
+        const NumberField& GetNumberField(FieldIndex index) const;
         void ApplyNumber();
         void WriteNumber(const Number& number);
 
@@ -115,6 +131,7 @@ namespace libe
         std::size_t m_maxFieldCount = 0;
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
+        std::optional<TextEdit> m_textEdit;
         bool m_dirty = true;
     };
 }

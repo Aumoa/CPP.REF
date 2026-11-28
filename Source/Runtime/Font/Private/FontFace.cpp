@@ -87,6 +87,11 @@ namespace libe
 
     FontFace::~FontFace() noexcept = default;
 
+    bool FontFace::HasGlyph(char32_t codePoint) const noexcept
+    {
+        return FT_Get_Char_Index(m_state->Face, static_cast<FT_ULong>(codePoint)) != 0;
+    }
+
     std::shared_ptr<const GlyphOutline> FontFace::GetOutline(char32_t codePoint)
     {
         if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))

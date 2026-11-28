@@ -28,7 +28,7 @@ Callbacks retain the existing destruction/borrow contract, and managed exception
 through the checked ABI with their original identity. These callbacks are synchronous and
 owner-thread-only; no additional tick scheduler is introduced.
 
-The engine polls events and renders continuously while visible, even when no
+Scene dispatch requires an active Actor. Deactivation suppresses the Actor and its components without changing their TickEnabled flags. Reactivation uses the retained flags. The engine polls events and renders continuously while visible, even when no
 gameplay tick is enabled. There is no engine sleep or fixed frame-rate ceiling; measured delta includes
 rendering and presentation. D3D12 presents with sync interval zero, Vulkan prefers supported IMMEDIATE then
 MAILBOX then FIFO, and Metal disables displaySyncEnabled. Surface/compositor limits

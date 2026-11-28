@@ -95,7 +95,8 @@ internal static class Program
                 captures = Path.Combine(root.FullName, "Artifacts", "Tests", "EditorSmokeTest", OperatingSystem.IsWindows() ? "Windows" : "Linux");
             }
 
-            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null, bool sceneView = false)
+            async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
+                bool sceneView = false, bool hasActiveCamera = true)
             {
                 timeout.Restart();
                 while (true)
@@ -106,7 +107,7 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasCameraWorkspace(project is not null, sceneView) &&
+                    if (capture.HasCameraWorkspace(project is not null, sceneView, hasActiveCamera) &&
                         (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
@@ -148,6 +149,26 @@ internal static class Program
             probe.Click(initial.Left + 12, 14);
             await CaptureFrame("game-view", frame =>
                 frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
+
+            if (project is not null)
+            {
+                var nameWidth = initialFrame.GetActorNameWidth();
+                var fieldX = initialFrame.Width - 80;
+                probe.Click(36, 46);
+                probe.Click(fieldX, 48);
+                probe.TypeText("inspection camera");
+                probe.FinishTextEdit(cancel: false);
+                var renamed = await CaptureFrame("actor-renamed", frame => frame.GetActorNameWidth() > nameWidth + 15);
+
+                probe.Click(fieldX, 48);
+                probe.TypeText("x");
+                probe.FinishTextEdit(cancel: true);
+                probe.Click(fieldX, 74);
+                await CaptureFrame("actor-inactive",
+                    frame => frame.GetActorNameWidth() == renamed.GetActorNameWidth(), hasActiveCamera: false);
+                probe.Click(fieldX, 74);
+                await CaptureFrame("actor-active");
+            }
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
@@ -281,6 +302,8 @@ internal abstract class WindowProbe : IDisposable
     public abstract void Click(int x, int y);
     public abstract void Look(int x, int y, int deltaY);
     public abstract void SetStrafeRight(int x, int y, bool down);
+    public abstract void TypeText(string text);
+    public abstract void FinishTextEdit(bool cancel);
     public void DragPointer(int x, int y, int deltaX)
     {
         BeginPointerDrag(x, y, deltaX);

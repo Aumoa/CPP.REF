@@ -53,7 +53,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             Math.Abs(Width - handles.Right - handleWidth - propertiesWidth) <= 1;
     }
 
-    public bool HasCameraWorkspace(bool hasGameCamera, bool sceneView = false)
+    public bool HasCameraWorkspace(bool hasCameraActor, bool sceneView = false, bool hasActiveCamera = true)
     {
         const int viewportTop = 30;
         if (Width < 320 || Height < 200 || !TryGetSplitters(out var splitters))
@@ -102,21 +102,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             return false;
         }
 
-        var actorInk = false;
-        for (var y = 38; y < 60; ++y)
-        {
-            for (var x = 12; x < 64; ++x)
-            {
-                actorInk |= Pixels[(y * Width + x) * 3] > 128;
-            }
-        }
-
-        if (actorInk != hasGameCamera)
+        if ((GetActorNameWidth() != 0) != hasCameraActor)
         {
             return false;
         }
 
-        if (sceneView || hasGameCamera)
+        if (sceneView || (hasCameraActor && hasActiveCamera))
         {
             return GetViewportBrightness(0.5, 0.18) > 280 && GetViewportBrightness(0.5, 0.82) > 160 &&
                 (sceneView || !TryGetGroundOrigin(out _));
@@ -140,6 +131,27 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
             }
         }
         return message;
+    }
+
+    public int GetActorNameWidth()
+    {
+        if (Height < 60 || !TryGetSplitters(out var handles))
+        {
+            return 0;
+        }
+
+        var width = 0;
+        for (var y = 38; y < 60; ++y)
+        {
+            for (var x = 12; x < handles.Left - 8; ++x)
+            {
+                if (Pixels[(y * Width + x) * 3] > 128)
+                {
+                    width = Math.Max(width, x - 11);
+                }
+            }
+        }
+        return width;
     }
 
     public bool TryGetGroundOrigin(out int originX)

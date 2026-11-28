@@ -12,6 +12,7 @@
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 
 namespace libe
 {
@@ -49,6 +50,49 @@ namespace libe
         {
             0.15f, 0.42f, 0.72f, 1,
         };
+
+        String GetOutlinerName(const Actor& actor, std::size_t row)
+        {
+            if (const auto& name = actor.GetName(); !name.IsEmpty())
+            {
+                return name;
+            }
+
+            const auto kind = actor.GetComponent<CameraComponent>() ? u"Camera" : u"Actor";
+            return String::Format(u"{} {}", kind, row + 1);
+        }
+
+        String GetDisplayText(const String& text, const FontFace& font)
+        {
+            const auto units = text.View();
+            std::optional<std::u16string> display;
+            for (std::size_t index = 0; index < units.size();)
+            {
+                const auto first = index;
+                char32_t scalar = units[index++];
+                if (scalar >= 0xd800 && scalar <= 0xdbff && index < units.size() &&
+                    units[index] >= 0xdc00 && units[index] <= 0xdfff)
+                {
+                    scalar = 0x10000 + ((scalar - 0xd800) << 10) + (units[index++] - 0xdc00);
+                }
+                const bool isPrintableAscii = scalar >= 0x20 && scalar <= 0x7e;
+                const bool replace = !isPrintableAscii && (scalar < 0xa0 ||
+                    (scalar >= 0xd800 && scalar <= 0xdfff) || !font.HasGlyph(scalar));
+                if (replace)
+                {
+                    if (!display)
+                    {
+                        display.emplace(units.substr(0, first));
+                    }
+                    display->push_back(u'?');
+                }
+                else if (display)
+                {
+                    display->append(units.substr(first, index - first));
+                }
+            }
+            return display ? String(*display) : text;
+        }
 
         RhiViewport ToPixels(const SlateRect& bounds) noexcept
         {
@@ -225,6 +269,7 @@ namespace libe
                 const auto scene = engine.GetScene();
                 m_gameScene = scene;
                 const auto actor = scene->CreateActor();
+                actor->SetName(String(u"Main Camera"));
                 actor->GetTransform().Position = Vector3f(0.0f, 2.0f, 5.0f);
                 m_gameCamera = actor->AddComponent<CameraComponent>();
 
@@ -232,8 +277,7 @@ namespace libe
                 scene->ForEachActor([&](Actor& actor)
                 {
                     const auto row = m_actors.size();
-                    outlinerRegion->SetRow(row, String::Format(u"{} {}", actor.GetComponent<CameraComponent>()
-                        ? u"Camera" : u"Actor", row + 1));
+                    outlinerRegion->SetRow(row, GetOutlinerName(actor, row));
                     m_actors.emplace_back(actor.AsRef());
                 });
             }
@@ -473,7 +517,8 @@ namespace libe
                 if (const auto scene = m_gameScene.Lock())
                 {
                     SharedPtr<const CameraComponent> camera = m_gameCamera.Lock();
-                    if (camera && camera->IsAttached() && camera->GetOwner()->GetScene() == scene.Get())
+                    const auto* owner = camera && camera->IsAttached() ? camera->GetOwner() : nullptr;
+                    if (owner && owner->IsActive() && owner->GetScene() == scene.Get())
                     {
                         return camera;
                     }
@@ -481,7 +526,7 @@ namespace libe
                     camera.Reset();
                     std::as_const(*scene).ForEachActor([&](const Actor& actor)
                     {
-                        if (!camera)
+                        if (!camera && actor.IsActive())
                         {
                             camera = actor.GetComponent<CameraComponent>();
                         }
@@ -546,7 +591,7 @@ namespace libe
                 if (const auto properties = m_properties.Lock())
                 {
                     const auto field = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y);
-                    if (field && field->IsLabel && m_propertiesEditor.IsFieldWritable(field->Index))
+                    if (field && field->IsLabel && m_propertiesEditor.IsFieldDraggable(field->Index))
                     {
                         return MouseCursor::ResizeHorizontal;
                     }
@@ -557,6 +602,7 @@ namespace libe
             void SelectActor(std::optional<std::size_t> row)
             {
                 m_selected = row;
+                m_selectedName.reset();
                 m_cursorDirty = true;
                 m_propertiesEditor.Clear();
                 if (auto properties = m_properties.Lock())
@@ -611,9 +657,25 @@ namespace libe
 
             void RefreshProperties()
             {
-                if (m_selected && m_actors[*m_selected].IsExpired())
+                if (m_selected)
                 {
-                    SelectActor(std::nullopt);
+                    if (const auto actor = m_actors[*m_selected].Lock())
+                    {
+                        const auto& name = actor->GetName();
+                        if (m_selectedName != name)
+                        {
+                            if (auto outliner = m_outlinerRegion.Lock())
+                            {
+                                outliner->SetRow(*m_selected, GetOutlinerName(*actor, *m_selected));
+                                m_paintDirty = true;
+                            }
+                            m_selectedName = name;
+                        }
+                    }
+                    else
+                    {
+                        SelectActor(std::nullopt);
+                    }
                 }
 
                 if (auto properties = m_properties.Lock())
@@ -678,6 +740,7 @@ namespace libe
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             std::optional<std::size_t> m_selected;
+            std::optional<String> m_selectedName;
             ActorInspector m_inspector;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
@@ -861,6 +924,7 @@ namespace libe
 
     void EditorRegion::SetRow(std::size_t index, String text)
     {
+        text = GetDisplayText(text, *m_font);
         check(index <= m_rows.size());
         if (index == m_rows.size())
         {

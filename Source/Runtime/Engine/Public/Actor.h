@@ -5,6 +5,7 @@
 #include "ReflectionMacros.h"
 #include "Transform.h"
 #include "SharedRef.h"
+#include "String_.h"
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,14 @@ namespace libe
     public:
         Actor() noexcept;
         virtual ~Actor() noexcept override;
+
+        const String& GetName() const noexcept;
+        void SetName(String name) noexcept;
+
+        LIBEFUNCTION(Property)
+        bool IsActive() const noexcept;
+        LIBEFUNCTION(Property)
+        void SetActive(bool active) noexcept;
 
         // Tick is disabled by default and receives elapsed seconds.
         LIBEFUNCTION()
@@ -146,6 +155,8 @@ namespace libe
         }
 
     private:
+        String m_name;
+        bool m_isActive = true;
         bool m_isTickEnabled = false;
         friend class Scene;
         friend class Component;

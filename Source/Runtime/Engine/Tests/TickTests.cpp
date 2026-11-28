@@ -102,6 +102,15 @@ int main()
         Require(calls == std::vector<int>({1, 2, 3}), "Actor ticks before its components.");
 
         calls.clear();
+        actor->SetActive(false);
+        Require(!scene.HasTickableObjects(), "An inactive actor and its components are not tickable.");
+        scene.Tick(0.25f);
+        Require(calls.empty() && scene.ContainsActor(reference), "Deactivation preserves actor ownership and suppresses ticks.");
+        actor->SetActive(true);
+        scene.Tick(0.25f);
+        Require(calls == std::vector<int>({1, 2, 3}), "Reactivation preserves the actor's and components' tick settings.");
+
+        calls.clear();
         actor->ReenterOnTick = true;
         bool reentryRejected = false;
         try

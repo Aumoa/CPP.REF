@@ -59,6 +59,26 @@ namespace libe
         PrepareForDestroy();
     }
 
+    const String& Actor::GetName() const noexcept
+    {
+        return m_name;
+    }
+
+    void Actor::SetName(String name) noexcept
+    {
+        m_name = std::move(name);
+    }
+
+    bool Actor::IsActive() const noexcept
+    {
+        return m_isActive;
+    }
+
+    void Actor::SetActive(bool active) noexcept
+    {
+        m_isActive = active;
+    }
+
     void Actor::Tick(float deltaTime)
     {
         (void)deltaTime;

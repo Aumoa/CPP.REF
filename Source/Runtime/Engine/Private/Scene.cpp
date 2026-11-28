@@ -201,6 +201,11 @@ namespace libe
         bool enabled = false;
         ForEachActor([&](const Actor& actor)
         {
+            if (enabled || !actor.IsActive())
+            {
+                return;
+            }
+
             enabled |= actor.IsTickEnabled();
             actor.ForEachComponent([&](const Component& component)
             {
@@ -257,7 +262,7 @@ namespace libe
         for (const auto& entry : entries)
         {
             auto* actor = entry.Reference.Get();
-            if (actor == nullptr)
+            if (actor == nullptr || !actor->IsActive())
             {
                 continue;
             }
@@ -275,6 +280,10 @@ namespace libe
 
             for (const auto& reference : entry.Components)
             {
+                if (!actor->IsActive())
+                {
+                    break;
+                }
                 if (auto* component = reference.Get(); component != nullptr && component->IsTickEnabled())
                 {
                     component->Tick(deltaTime);

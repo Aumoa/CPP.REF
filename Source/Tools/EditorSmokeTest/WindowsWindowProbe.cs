@@ -163,6 +163,26 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
+    public override void TypeText(string text)
+    {
+        foreach (var codeUnit in text)
+        {
+            if (!PostMessageW(window, 0x0102, codeUnit, 1))
+            {
+                throw new InvalidOperationException("Posting editor text input failed.");
+            }
+        }
+    }
+
+    public override void FinishTextEdit(bool cancel)
+    {
+        if (!PostMessageW(window, 0x0100, cancel ? 0x1bu : 0x0du, 1) ||
+            !PostMessageW(window, 0x0101, cancel ? 0x1bu : 0x0du, unchecked((int)0xc0000001)))
+        {
+            throw new InvalidOperationException("Posting editor edit completion failed.");
+        }
+    }
+
     public override void BeginPointerDrag(int x, int y, int deltaX)
     {
         PostPointer(0x0201, x, y, 1);
