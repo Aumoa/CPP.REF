@@ -30,6 +30,12 @@ namespace libe
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
         constexpr std::size_t kProjectHeaderRows = 3;
+        struct ProjectAssetDrag
+        {
+            std::filesystem::path File;
+            MouseMoveEvent Start;
+            bool IsActive = false;
+        };
         constexpr uint32_t kMenuWidth = 160;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
@@ -388,6 +394,7 @@ namespace libe
                 if (m_root.Get() != nullptr && m_root->GetBounds() != bounds)
                 {
                     FinishDrag(true);
+                    m_projectAssetDrag.reset();
                     m_gizmo.FinishDrag(true);
                     m_gizmo.Hide();
                     CloseMenu();
@@ -401,12 +408,12 @@ namespace libe
             {
                 InputCapture capture
                 {
-                    .Keyboard = m_isLooking || m_propertiesEditor.GetEditedField().has_value(),
-                    .Mouse = m_isLooking || m_editorClick || !m_captured.IsExpired(),
+                    .Keyboard = m_isLooking || m_projectAssetDrag.has_value() || m_propertiesEditor.GetEditedField().has_value(),
+                    .Mouse = m_isLooking || m_editorClick || m_projectAssetDrag.has_value() || !m_captured.IsExpired(),
                 };
                 for (const auto& event : events)
                 {
-                    if (HandleGizmoInput(event, capture) || HandleMenuInput(event, capture))
+                    if (HandleProjectAssetDrag(event, capture) || HandleGizmoInput(event, capture) || HandleMenuInput(event, capture))
                     {
                         continue;
                     }
@@ -570,7 +577,7 @@ namespace libe
                     const auto view = m_sceneCamera.CreateRenderView(m_scenePose, viewport);
                     if (const auto actor = m_selection.GetActor())
                     {
-                        const auto pointer = m_pointer && !m_isLooking && !m_menu
+                        const auto pointer = m_pointer && !m_isLooking && !m_menu && !m_projectAssetDrag
                             ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
                         m_paintDirty |= m_gizmo.Update(view, actor->GetTransform().Position, pointer);
                     }
@@ -619,6 +626,7 @@ namespace libe
                             }
                         }
                         m_gizmo.Paint(m_draws);
+                        PaintProjectAssetDropTarget();
                         PaintMenu();
                     }
 
@@ -955,6 +963,17 @@ namespace libe
                 else if (*row >= kProjectHeaderRows && *row - kProjectHeaderRows + m_projectScroll < entries.size())
                 {
                     const auto& entry = entries[*row - kProjectHeaderRows + m_projectScroll];
+                    if (!entry.IsDirectory && entry.Path.extension() == ".libeasset")
+                    {
+                        m_projectAssetDrag = ProjectAssetDrag
+                        {
+                            .File = entry.Path,
+                            .Start =
+                            {
+                                static_cast<int32_t>(x), static_cast<int32_t>(y),
+                            },
+                        };
+                    }
                     const auto directory = m_projectBrowser.GetDirectory();
                     m_projectRowsDirty |= entry.IsDirectory;
                     m_projectBrowser.Activate(entry);
@@ -966,6 +985,101 @@ namespace libe
 
                 m_paintDirty = true;
                 return true;
+            }
+
+            bool HandleProjectAssetDrag(const PlatformEvent& event, InputCapture& capture)
+            {
+                if (!m_projectAssetDrag)
+                {
+                    return false;
+                }
+
+                capture.Mouse = true;
+                capture.Keyboard = true;
+                if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
+                {
+                    m_projectAssetDrag.reset();
+                    m_paintDirty = true;
+                    return false;
+                }
+
+                if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                {
+                    m_pointer = *move;
+                    const Vector2f delta(static_cast<float>(move->X) - m_projectAssetDrag->Start.X,
+                        static_cast<float>(move->Y) - m_projectAssetDrag->Start.Y);
+                    constexpr float kDragThreshold = 5.0f;
+                    m_projectAssetDrag->IsActive |= delta.LengthSquared() >= kDragThreshold * kDragThreshold;
+                    m_paintDirty |= m_projectAssetDrag->IsActive;
+                }
+                else if (const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    button && button->Button == MouseButton::Left && !button->IsDown)
+                {
+                    m_pointer = MouseMoveEvent{button->X, button->Y};
+                    auto drag = std::move(*m_projectAssetDrag);
+                    m_projectAssetDrag.reset();
+                    m_editorClick = false;
+                    m_paintDirty = true;
+                    if (drag.IsActive)
+                    {
+                        PlaceProjectMesh(drag.File, button->X, button->Y);
+                    }
+                }
+                else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown && key->KeyCode == Key::Escape)
+                {
+                    m_projectAssetDrag.reset();
+                    m_editorClick = false;
+                    m_paintDirty = true;
+                }
+                return true;
+            }
+
+            void PaintProjectAssetDropTarget()
+            {
+                if (!m_projectAssetDrag || !m_projectAssetDrag->IsActive || !m_pointer)
+                {
+                    return;
+                }
+                if (const auto viewport = GetSceneViewportAt(m_pointer->X, m_pointer->Y))
+                {
+                    Fill(m_draws, RhiViewport{viewport->X, viewport->Y, viewport->Width, 2}, kActiveHandleColor);
+                }
+            }
+
+            void PlaceProjectMesh(const std::filesystem::path& path, int32_t x, int32_t y)
+            {
+                const auto scene = m_gameScene.Lock();
+                const auto viewport = GetSceneViewportAt(x, y);
+                if (!scene || !viewport)
+                {
+                    return;
+                }
+
+                const auto view = m_sceneCamera.CreateRenderView(m_scenePose, *viewport);
+                const auto position = FindScenePlacement(*scene, view, x, y);
+                if (!position)
+                {
+                    return;
+                }
+
+                SharedPtr<StaticMeshAsset> mesh;
+                try
+                {
+                    mesh = LoadStaticMesh(path);
+                }
+                catch (const std::runtime_error& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                    return;
+                }
+
+                const auto actor = MakeShared<Actor>();
+                actor->SetName(String(path.stem().u16string()));
+                actor->GetTransform().Position = *position;
+                actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                scene->AddActor(actor);
+                RebuildOutliner(*scene);
+                SelectActor(actor);
             }
 
             void PaintProjectBrowser(EditorRegion& region)
@@ -1169,12 +1283,12 @@ namespace libe
                 m_inspector.Build(m_propertiesEditor, m_drawers, actor, isCamera);
             }
 
-            bool ClickSceneView(int32_t x, int32_t y)
+            std::optional<RhiViewport> GetSceneViewportAt(int32_t x, int32_t y) const
             {
                 const auto region = m_viewport.Lock();
                 if (!IsSceneView() || !region)
                 {
-                    return false;
+                    return std::nullopt;
                 }
 
                 const auto viewport = ToPixels(region->GetBounds());
@@ -1182,9 +1296,18 @@ namespace libe
                     static_cast<uint32_t>(x) < viewport.X || static_cast<uint32_t>(x) >= viewport.X + viewport.Width ||
                     static_cast<uint32_t>(y) < viewport.Y || static_cast<uint32_t>(y) >= viewport.Y + viewport.Height)
                 {
+                    return std::nullopt;
+                }
+                return viewport;
+            }
+
+            bool ClickSceneView(int32_t x, int32_t y)
+            {
+                const auto viewport = GetSceneViewportAt(x, y);
+                if (!viewport)
+                {
                     return false;
                 }
-
                 if (const auto scene = m_gameScene.Lock())
                 {
                     if (const auto selected = m_selection.GetActor(); selected && m_gizmo.BeginDrag(selected, Vector2f(x, y)))
@@ -1192,7 +1315,7 @@ namespace libe
                         return true;
                     }
 
-                    const auto view = m_sceneCamera.CreateRenderView(m_scenePose, viewport);
+                    const auto view = m_sceneCamera.CreateRenderView(m_scenePose, *viewport);
                     const auto actor = PickSceneActor(*scene, view, x, y);
                     if (actor && !FindOutlinerRow(actor))
                     {
@@ -1315,6 +1438,7 @@ namespace libe
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<EditorRegion> m_projectRegion;
             ProjectBrowser m_projectBrowser;
+            std::optional<ProjectAssetDrag> m_projectAssetDrag;
             std::size_t m_projectScroll = 0;
             std::size_t m_projectCapacity = 0;
             bool m_projectRowsDirty = true;
