@@ -4,8 +4,10 @@
 #include "Launch.h"
 #include "ManagedHost.h"
 #include "PrimitiveMeshes.h"
+#include "RotatorComponent.h"
 #include "StaticMeshComponent.h"
 #include "Splitter.h"
+#include "Type.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -546,25 +548,8 @@ namespace
         Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
     }
 
-    class PlayTickProbe final : public Actor
+    class UnsupportedPlayActor final : public Actor
     {
-    public:
-        explicit PlayTickProbe(const SharedPtr<Actor>& box) : m_box(box)
-        {
-            SetTickEnabled(true);
-        }
-
-        virtual void Tick(float deltaTime) override
-        {
-            Require(deltaTime > 0.0f, "Play received no simulation delta.");
-            if (const auto box = m_box.Lock())
-            {
-                box->SetActive(false);
-            }
-        }
-
-    private:
-        WeakPtr<Actor> m_box;
     };
 
     void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
@@ -573,9 +558,12 @@ namespace
         constexpr auto toolbarY = -kToolbarHeight / 2;
         const auto play = Click(MouseButton::Left, kWidth / 2 - 34, toolbarY);
         const auto stop = Click(MouseButton::Left, kWidth / 2 + 34, toolbarY);
-        const auto unsupported = editorScene.CreateActor<PlayTickProbe>(editorBox);
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
-        Require(engine.GetScene().Get() == &editorScene && editorBox->IsActive(),
+        // Use the same reflected factory as the editor's Add Component menu.
+        const auto rotator = editorBox->AddComponent(*RotatorComponent::StaticType());
+        const auto authoredRotation = editorBox->GetTransform().Rotation;
+        const auto unsupported = editorScene.CreateActor<UnsupportedPlayActor>();
+        const auto editing = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        Require(engine.GetScene().Get() == &editorScene && editorBox->GetTransform().Rotation == authoredRotation,
             "An unsupported actor started Play, or the editor scene ticked.");
         Require(editorScene.DestroyActor(unsupported), "Cannot remove the unsupported probe actor.");
 
@@ -596,19 +584,24 @@ namespace
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
             "Play did not retain the authored mesh asset.");
 
-        const auto mesh = FindViewportPixel(started, [](int red, int green, int blue)
-        {
-            return red > 110 && red > green + 24 && green > blue + 16;
-        });
-        const auto offset = (static_cast<std::size_t>(mesh.Y) * kWidth + mesh.X) * 4;
-        playScene->CreateActor<PlayTickProbe>(playBox);
-        const auto running = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
-        Require(editorBox->IsActive() && !playBox->IsActive() &&
-            started[offset] != running[offset], "Gameplay did not tick and render exclusively in the play scene.");
+        const auto playRotator = playBox->GetComponent<RotatorComponent>();
+        Require(playRotator && playRotator != rotator && playRotator->IsTickEnabled(),
+            "Play did not recreate the tick-enabled Rotator component.");
+        constexpr float kExtraDelta = 0.5f;
+        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, play);
+        const auto expectedRotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
+            (kDeltaTime + kExtraDelta) * std::numbers::pi_v<float> / 2.0f) * authoredRotation;
+        const Vector3f forward(0.0f, 0.0f, -1.0f);
+        const auto actualForward = playBox->GetTransform().Rotation.RotateVector(forward);
+        Require((actualForward - expectedRotation.RotateVector(forward)).Length() < 0.0001f &&
+            editorBox->GetTransform().Rotation == authoredRotation && started != running,
+            "The Rotator did not advance and render only in the play scene.");
 
         const auto stopped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, stop);
-        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && editorBox->IsActive() &&
-            stopped[offset] == started[offset], "Stop did not discard the play scene and restore the editor preview.");
+        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator &&
+            editorBox->GetTransform().Rotation == authoredRotation && stopped == editing,
+            "Stop did not discard the play scene and restore the editor preview.");
+        Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
     }
 
     void VerifySplitters(Engine& engine)

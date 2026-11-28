@@ -2,6 +2,7 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
+#include "RotatorComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <typeinfo>
@@ -29,6 +30,10 @@ namespace libe
             if (type == typeid(MovementComponent))
             {
                 return target.AddComponent<MovementComponent>();
+            }
+            if (type == typeid(RotatorComponent))
+            {
+                return target.AddComponent<RotatorComponent>();
             }
             if (type == typeid(StaticMeshComponent))
             {
