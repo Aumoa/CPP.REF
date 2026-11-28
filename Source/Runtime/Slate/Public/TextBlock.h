@@ -13,14 +13,15 @@ namespace libe
     class FontFace;
 
     // UI-thread-confined simple left-to-right text with cached layout and paint data.
-    // Retains the face for subsequent edits. No shaping, fallback or wrapping yet.
+    // Retains the face for subsequent edits. Optional ordered fallback faces. No shaping or wrapping yet.
     LIBECLASS()
     class TextBlock final : public Widget
     {
         GENERATED_BODY()
 
     public:
-        TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color);
+        TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color,
+            std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
         void SetText(String text);
         const String& GetText() const noexcept;
         // Logical advance width (including spaces) and line-box height; ink may overhang.
@@ -40,13 +41,21 @@ namespace libe
             double Baseline;
         };
 
-        std::shared_ptr<const GlyphOutline> GetOutline(char32_t scalar);
+        struct ResolvedGlyph
+        {
+            std::shared_ptr<const GlyphOutline> Outline;
+            FontFace* Face;
+        };
+
+        const ResolvedGlyph& GetGlyph(char32_t scalar);
+
         double GetKerning(uint32_t left, uint32_t right);
 
         std::shared_ptr<FontFace> m_font;
         double m_lineHeight;
         double m_ascender;
-        std::unordered_map<char32_t, std::shared_ptr<const GlyphOutline>> m_outlines;
+        std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
+        std::unordered_map<char32_t, ResolvedGlyph> m_outlines;
         std::unordered_map<uint64_t, double> m_kerning;
         String m_text;
         float m_pixelHeight;

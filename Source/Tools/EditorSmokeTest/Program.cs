@@ -7,9 +7,10 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length is < 1 or > 3)
+        var editingOnly = args.Length == 4 && args[3] == "--editing-only";
+        if (!editingOnly && args.Length is < 1 or > 3)
         {
-            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory [game-manifest]]");
+            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory [game-manifest [--editing-only]]]");
             return 1;
         }
 
@@ -23,7 +24,7 @@ internal static class Program
                 WorkingDirectory = Path.GetTempPath(),
             },
         };
-        var project = args.Length == 3 ? Path.GetFullPath(args[2]) : null;
+        var project = args.Length >= 3 ? Path.GetFullPath(args[2]) : null;
         if (project is not null)
         {
             process.StartInfo.ArgumentList.Add("--project");
@@ -127,6 +128,135 @@ internal static class Program
             var initialFrame = await CaptureFrame("initial", frame =>
                 frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
             initialFrame.TryGetSplitters(out var initial);
+            async Task CheckEditing()
+            {
+                var nameWidth = initialFrame.GetActorNameWidth();
+                var fieldX = initialFrame.Width - 80;
+                var checkboxX = initial.Right + 8 + 20;
+                probe.Click(36, 46);
+                probe.PressKey(EditKey.Rename);
+                probe.TypeText("inspection camera");
+                probe.FinishTextEdit(cancel: false);
+                var renamed = await CaptureFrame("actor-renamed", frame =>
+                    frame.HasActorInspector(isActive: true) && frame.GetActorNameWidth() > nameWidth + 15);
+
+                probe.Click(fieldX, 48);
+                var nameCaret = await CaptureFrame("name-caret-on-click", frame => frame.GetNameCaretX() > 0);
+                probe.Click(initial.Right + 45, 48);
+                await CaptureFrame("name-caret-moved", frame =>
+                    frame.GetNameCaretX() > 0 && frame.GetNameCaretX() < nameCaret.GetNameCaretX());
+                probe.TypeText("x");
+                probe.FinishTextEdit(cancel: true);
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("actor-inactive",
+                    frame => frame.HasActorInspector(isActive: false) && frame.GetActorNameWidth() == renamed.GetActorNameWidth(),
+                    hasActiveCamera: false);
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("actor-active", frame => frame.HasActorInspector(isActive: true));
+
+                if (probe is WindowsWindowProbe windowsProbe)
+                {
+                    probe.Click(36, 46);
+                    probe.PressKey(EditKey.Rename);
+                    await CaptureFrame("ime-edit-focused", frame => frame.GetNameCaretX() > 0);
+                    windowsProbe.CommitImeText("편집테스트카메라");
+                    await CaptureFrame("ime-result-pending", frame =>
+                        frame.GetNameCaretX() > 0 && frame.GetActorNameWidth() == renamed.GetActorNameWidth());
+                    probe.FinishTextEdit(cancel: false);
+                    await CaptureFrame("ime-result-committed", frame =>
+                        frame.GetActorNameWidth() >= 95 && frame.GetActorNameWidth() != renamed.GetActorNameWidth());
+                }
+
+                probe.Click(36, 70);
+                probe.Click(initialFrame.Width - 155, 114);
+                var vectorX = await CaptureFrame("vector-x-edit", frame => frame.GetFocusedVectorFieldStart() > 0);
+                probe.TypeText("9");
+                probe.PressKey(EditKey.Tab);
+                var vectorY = await CaptureFrame("vector-y-edit", frame =>
+                    frame.GetFocusedVectorFieldStart() > vectorX.GetFocusedVectorFieldStart());
+                probe.PressKey(EditKey.Tab);
+                await CaptureFrame("vector-z-edit", frame =>
+                    frame.GetFocusedVectorFieldStart() > vectorY.GetFocusedVectorFieldStart());
+                probe.PressKey(EditKey.Tab, shift: true);
+                await CaptureFrame("vector-shift-tab", frame =>
+                    frame.GetFocusedVectorFieldStart() == vectorY.GetFocusedVectorFieldStart());
+                probe.FinishTextEdit(cancel: true);
+                probe.Click(initialFrame.Width - 155, 114);
+                probe.TypeText("1");
+                probe.FinishTextEdit(cancel: false);
+
+                probe.Click(36, 70);
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("box-inactive", frame => frame.HasActorInspector(isActive: false) && !frame.HasStaticMeshBox());
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("box-active", frame => frame.HasActorInspector(isActive: true) && frame.HasStaticMeshBox());
+
+                probe.Click(24, 46, rightButton: true);
+                await CaptureFrame("outliner-menu", frame => frame.HasOutlinerMenuAt(24, 46));
+                probe.Click(24, 70, rightButton: true);
+                await CaptureFrame("outliner-menu-retargeted", frame =>
+                    frame.HasOutlinerMenuAt(24, 70) && !frame.HasOutlinerMenuAt(24, 46));
+                probe.FinishTextEdit(cancel: true);
+                probe.PressKey(EditKey.Delete);
+                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshBox());
+
+                for (var item = 0; item < 3; ++item)
+                {
+                    probe.Click(24, 120, rightButton: true);
+                    probe.Click(44, 134 + item * 22);
+                    await CaptureFrame($"primitive-{item}-added", frame =>
+                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
+                    probe.Click(24, 70, rightButton: true);
+                    probe.Click(44, 172);
+                    await CaptureFrame($"primitive-{item}-deleted", frame => !frame.HasOutlinerActorAt(1));
+                }
+
+                probe.Click(24, 120, rightButton: true);
+                probe.Click(44, 200);
+                await CaptureFrame("camera-added", frame => frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
+                probe.Click(24, 46, rightButton: true);
+                probe.Click(44, 148);
+                await CaptureFrame("camera-fallback", frame => frame.HasOutlinerActorAt(0) && !frame.HasOutlinerActorAt(1));
+            }
+
+            async Task FinishProbe()
+            {
+                probe.Close();
+                using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await process.WaitForExitAsync(exitTimeout.Token);
+                if (process.ExitCode != 0)
+                {
+                    throw new InvalidOperationException($"Editor failed on close: {process.ExitCode} {await ReadDiagnostics()}");
+                }
+
+                var diagnostics = await ReadDiagnostics();
+                if (project is not null && (!diagnostics.Contains("Opened game project '", StringComparison.Ordinal) ||
+                    !diagnostics.Contains($"({project}).", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException($"Editor did not report opening {project}.\n{diagnostics}");
+                }
+
+                if (diagnostics.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) ||
+                    diagnostics.Contains("VUID-", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"Graphics validation reported an error: {diagnostics}");
+                }
+
+                if (!string.IsNullOrWhiteSpace(diagnostics))
+                {
+                    Console.Error.WriteLine(diagnostics.TrimEnd());
+                }
+
+            }
+
+            if (editingOnly)
+            {
+                await CheckEditing();
+                await FinishProbe();
+                Console.WriteLine($"PASS: editor field navigation, renaming, context-menu switching and deletion. Captures: {captures}");
+                return 0;
+            }
+
             probe.Click(initial.Left + 8 + 115, 14);
             var scene = await CaptureFrame("scene-view", frame =>
                 frame.TryGetGroundOrigin(out _) && frame.HasStaticMeshBox() == (project is not null), sceneView: true);
@@ -195,54 +325,7 @@ internal static class Program
 
             if (project is not null)
             {
-                var nameWidth = initialFrame.GetActorNameWidth();
-                var fieldX = initialFrame.Width - 80;
-                var checkboxX = initial.Right + 8 + 20;
-                probe.Click(36, 46);
-                probe.Click(fieldX, 48);
-                probe.TypeText("inspection camera");
-                probe.FinishTextEdit(cancel: false);
-                var renamed = await CaptureFrame("actor-renamed", frame =>
-                    frame.HasActorInspector(isActive: true) && frame.GetActorNameWidth() > nameWidth + 15);
-
-                probe.Click(fieldX, 48);
-                probe.TypeText("x");
-                probe.FinishTextEdit(cancel: true);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("actor-inactive",
-                    frame => frame.HasActorInspector(isActive: false) && frame.GetActorNameWidth() == renamed.GetActorNameWidth(),
-                    hasActiveCamera: false);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("actor-active", frame => frame.HasActorInspector(isActive: true));
-
-                probe.Click(36, 70);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("box-inactive", frame => frame.HasActorInspector(isActive: false) && !frame.HasStaticMeshBox());
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("box-active", frame => frame.HasActorInspector(isActive: true) && frame.HasStaticMeshBox());
-
-                probe.Click(24, 70, rightButton: true);
-                await CaptureFrame("outliner-menu", frame => frame.HasOutlinerMenuAt(24, 70));
-                probe.Click(44, 172);
-                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshBox());
-
-                for (var item = 0; item < 3; ++item)
-                {
-                    probe.Click(24, 120, rightButton: true);
-                    probe.Click(44, 134 + item * 22);
-                    await CaptureFrame($"primitive-{item}-added", frame =>
-                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
-                    probe.Click(24, 70, rightButton: true);
-                    probe.Click(44, 172);
-                    await CaptureFrame($"primitive-{item}-deleted", frame => !frame.HasOutlinerActorAt(1));
-                }
-
-                probe.Click(24, 120, rightButton: true);
-                probe.Click(44, 200);
-                await CaptureFrame("camera-added", frame => frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
-                probe.Click(24, 46, rightButton: true);
-                probe.Click(44, 148);
-                await CaptureFrame("camera-fallback", frame => frame.HasOutlinerActorAt(0) && !frame.HasOutlinerActorAt(1));
+                await CheckEditing();
             }
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);
@@ -319,32 +402,7 @@ internal static class Program
 
             await CaptureFrame("restored");
 
-            probe.Close();
-            using var exitTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await process.WaitForExitAsync(exitTimeout.Token);
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"Editor failed on close: {process.ExitCode} {await ReadDiagnostics()}");
-            }
-
-            var diagnostics = await ReadDiagnostics();
-            if (project is not null && (!diagnostics.Contains("Opened game project '", StringComparison.Ordinal) ||
-                !diagnostics.Contains($"({project}).", StringComparison.Ordinal)))
-            {
-                throw new InvalidOperationException($"Editor did not report opening {project}.\n{diagnostics}");
-            }
-
-            if (diagnostics.Contains("Validation Error", StringComparison.OrdinalIgnoreCase) ||
-                diagnostics.Contains("VUID-", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException($"Graphics validation reported an error: {diagnostics}");
-            }
-
-            if (!string.IsNullOrWhiteSpace(diagnostics))
-            {
-                Console.Error.WriteLine(diagnostics.TrimEnd());
-            }
-
+            await FinishProbe();
             Console.WriteLine($"PASS: visible {original.Width}x{original.Height} camera workspace, Scene-only grid, right-button strafe and look, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
@@ -365,6 +423,13 @@ internal static class Program
     }
 }
 
+internal enum EditKey
+{
+    Tab,
+    Rename,
+    Delete,
+}
+
 internal abstract class WindowProbe : IDisposable
 {
     public abstract bool Find(int processId);
@@ -379,6 +444,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract void SetStrafeRight(int x, int y, bool down);
     public abstract void TypeText(string text);
     public abstract void FinishTextEdit(bool cancel);
+    public abstract void PressKey(EditKey key, bool shift = false);
     public void DragPointer(int x, int y, int deltaX)
     {
         BeginPointerDrag(x, y, deltaX);

@@ -4,6 +4,7 @@
 #include "WindowDesc.h"
 #include "WindowSurface.h"
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace libe
@@ -13,6 +14,15 @@ namespace libe
         Arrow,
         ResizeHorizontal,
         ResizeVertical,
+    };
+
+    // Bottom-left of the active text field in client pixels.
+    struct TextInputArea
+    {
+        int32_t X;
+        int32_t Y;
+
+        bool operator==(const TextInputArea&) const noexcept = default;
     };
 
     // Main-thread-only single-window bootstrap. The selected backend supplies these symbols.
@@ -31,6 +41,7 @@ namespace libe
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
         void SetMouseCursor(MouseCursor cursor) noexcept;
+        void SetTextInputArea(std::optional<TextInputArea> area) noexcept;
         WindowSurface GetWindowSurface() const;
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();

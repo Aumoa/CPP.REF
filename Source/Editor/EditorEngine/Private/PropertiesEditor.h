@@ -89,7 +89,20 @@ namespace libe
         bool IsDragging() const noexcept;
         void DragTo(int32_t x);
         void FinishEdit(bool cancel);
-        void HandleKey(Key key);
+        void HandleKey(Key key, bool shift, bool shortcut);
+        bool BeginNameEdit();
+        void SetComposition(std::u16string_view text);
+        std::u16string_view GetTextEditBuffer() const noexcept;
+        void PlaceTextCaret(std::size_t offset) noexcept;
+
+        struct TextEditDecoration
+        {
+            std::u16string_view BeforeCaret;
+            std::u16string_view Composition;
+            bool IsSelected;
+        };
+        TextEditDecoration GetTextEditDecoration() const noexcept;
+        std::optional<FieldIndex> GetTextField() const noexcept;
         void HandleText(char32_t codePoint);
         std::size_t GetRowCount() const noexcept;
         std::size_t GetFieldCount(std::size_t row) const noexcept;
@@ -131,9 +144,11 @@ namespace libe
         {
             FieldIndex Index;
             std::u16string Buffer;
-            bool HasTyped = false;
+            std::size_t Caret = 0;
+            bool SelectAll = false;
         };
 
+        void MoveEdit(bool backwards);
         void AddFields(RowKind kind, String label, std::vector<Field> fields);
         const NumberField& GetNumberField(FieldIndex index) const;
         void ApplyNumber();
@@ -146,6 +161,7 @@ namespace libe
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         std::optional<TextEdit> m_textEdit;
+        std::u16string m_composition;
         bool m_dirty = true;
     };
 }

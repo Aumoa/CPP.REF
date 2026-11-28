@@ -154,6 +154,39 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return width;
     }
 
+    public int GetNameCaretX()
+    {
+        return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 40, 45) : 0;
+    }
+
+    public int GetFocusedVectorFieldStart()
+    {
+        return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 8, 106) : 0;
+    }
+
+    private int FindCaret(int left, int top)
+    {
+        const int height = 15;
+        if (Height < top + height)
+        {
+            return 0;
+        }
+
+        for (var x = left; x < Width - 8; ++x)
+        {
+            var y = top;
+            while (y < top + height && Pixels[(y * Width + x) * 3] > 200)
+            {
+                ++y;
+            }
+            if (y == top + height)
+            {
+                return x;
+            }
+        }
+        return 0;
+    }
+
     public bool HasActorInspector(bool isActive)
     {
         if (Height < 126 || !TryGetSplitters(out var handles))

@@ -206,6 +206,28 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
+    public override void PressKey(EditKey key, bool shift = false)
+    {
+        var symbol = key switch
+        {
+            EditKey.Tab => 0xff09u,
+            EditKey.Rename => 0xffbfu,
+            EditKey.Delete => 0xffffu,
+            _ => throw new ArgumentOutOfRangeException(nameof(key)),
+        };
+        if (shift)
+        {
+            SendKey(0xffe1u, down: true);
+        }
+        SendKey(symbol, down: true);
+        SendKey(symbol, down: false);
+        if (shift)
+        {
+            SendKey(0xffe1u, down: false);
+        }
+        XSync(display, false);
+    }
+
     private void SendKey(nuint keysym, bool down)
     {
         var key = new KeyEvent

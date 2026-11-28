@@ -130,6 +130,7 @@ namespace libe
     {
         m_edit.reset();
         m_textEdit.reset();
+        m_composition.clear();
         m_rows.clear();
         m_maxFieldCount = 0;
         m_contentHeight = 0.0f;
@@ -163,8 +164,9 @@ namespace libe
                 m_textEdit = TextEdit
                 {
                     .Index = index,
-                    .Buffer = {},
+                    .Buffer = std::u16string(text->Read().View()),
                 };
+                m_textEdit->Caret = m_textEdit->Buffer.size();
                 m_dirty = true;
                 return;
             }
@@ -216,13 +218,18 @@ namespace libe
     {
         if (m_textEdit)
         {
-            if (!cancel && m_textEdit->HasTyped)
+            if (!cancel)
             {
                 const auto index = m_textEdit->Index;
                 const auto& binding = std::get<ValueBinding<String>>(m_rows[index.Row].Fields[index.Column]);
-                binding.Write(String(m_textEdit->Buffer));
+                const String value(m_textEdit->Buffer);
+                if (value != binding.Read())
+                {
+                    binding.Write(value);
+                }
             }
             m_textEdit.reset();
+            m_composition.clear();
             m_dirty = true;
             return;
         }
@@ -247,15 +254,194 @@ namespace libe
         m_dirty = true;
     }
 
-    void PropertiesEditor::HandleKey(Key key)
+    bool PropertiesEditor::BeginNameEdit()
+    {
+        // Actor settings register a single inline text field.
+        for (std::size_t row = 0; row < m_rows.size(); ++row)
+        {
+            const auto& fields = m_rows[row].Fields;
+            for (std::size_t column = 0; column < fields.size(); ++column)
+            {
+                if (const auto* text = std::get_if<ValueBinding<String>>(&fields[column]); text && text->Write)
+                {
+                    BeginEdit(FieldIndex{row, column});
+                    m_textEdit->SelectAll = true;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    std::optional<PropertiesEditor::FieldIndex> PropertiesEditor::GetTextField() const noexcept
+    {
+        return m_textEdit ? std::optional(m_textEdit->Index) : std::nullopt;
+    }
+
+    void PropertiesEditor::SetComposition(std::u16string_view text)
+    {
+        if (m_textEdit && m_composition != text)
+        {
+            m_composition = text;
+            m_dirty = true;
+        }
+    }
+
+    std::u16string_view PropertiesEditor::GetTextEditBuffer() const noexcept
+    {
+        return m_textEdit->Buffer;
+    }
+
+    void PropertiesEditor::PlaceTextCaret(std::size_t offset) noexcept
+    {
+        // Keep the insertion point stable while the platform owns the composition.
+        if (m_composition.empty())
+        {
+            m_textEdit->Caret = offset;
+            m_textEdit->SelectAll = false;
+            m_dirty = true;
+        }
+    }
+
+    PropertiesEditor::TextEditDecoration PropertiesEditor::GetTextEditDecoration() const noexcept
+    {
+        return TextEditDecoration
+        {
+            .BeforeCaret = std::u16string_view(m_textEdit->Buffer).substr(0, m_textEdit->SelectAll ? 0 : m_textEdit->Caret),
+            .Composition = m_composition,
+            .IsSelected = m_textEdit->SelectAll && m_composition.empty(),
+        };
+    }
+
+    void PropertiesEditor::MoveEdit(bool backwards)
+    {
+        const auto current = *GetEditedField();
+        FinishEdit(false);
+        std::optional<FieldIndex> first;
+        std::optional<FieldIndex> previous;
+        bool passedCurrent = false;
+        for (std::size_t row = 0; row < m_rows.size(); ++row)
+        {
+            for (std::size_t column = 0; column < m_rows[row].Fields.size(); ++column)
+            {
+                const FieldIndex index{row, column};
+                if (!IsFieldDraggable(index))
+                {
+                    continue;
+                }
+
+                if (backwards && index == current && previous)
+                {
+                    BeginEdit(*previous);
+                    return;
+                }
+                if (!backwards && passedCurrent)
+                {
+                    BeginEdit(index);
+                    return;
+                }
+                if (!first)
+                {
+                    first = index;
+                }
+                previous = index;
+                passedCurrent = index == current;
+            }
+        }
+
+        if (const auto wrap = backwards ? previous : first)
+        {
+            BeginEdit(*wrap);
+        }
+    }
+
+    void PropertiesEditor::HandleKey(Key key, bool shift, bool shortcut)
     {
         if (IsDragging() && key != Key::Escape)
         {
             return;
         }
 
+        if (m_textEdit)
+        {
+            auto& edit = *m_textEdit;
+            auto& buffer = edit.Buffer;
+            auto& caret = edit.Caret;
+            const auto previous = [&]()
+            {
+                const bool surrogate = caret >= 2 && buffer[caret - 1] >= 0xdc00 && buffer[caret - 1] <= 0xdfff;
+                return caret == 0 ? 0 : caret - (surrogate ? 2 : 1);
+            };
+            const auto next = [&]()
+            {
+                const bool surrogate = caret + 1 < buffer.size() && buffer[caret] >= 0xd800 && buffer[caret] <= 0xdbff;
+                return caret == buffer.size() ? caret : caret + (surrogate ? 2 : 1);
+            };
+            if (shortcut && key == Key::A)
+            {
+                edit.SelectAll = true;
+                m_dirty = true;
+                return;
+            }
+            if (key == Key::Home || key == Key::End || key == Key::Left || key == Key::Right)
+            {
+                if (key == Key::Home || (key == Key::Left && edit.SelectAll))
+                {
+                    caret = 0;
+                }
+                else if (key == Key::End || (key == Key::Right && edit.SelectAll))
+                {
+                    caret = buffer.size();
+                }
+                else
+                {
+                    caret = key == Key::Left ? previous() : next();
+                }
+            }
+            else if (key == Key::Backspace || key == Key::Delete)
+            {
+                if (edit.SelectAll)
+                {
+                    buffer.clear();
+                    caret = 0;
+                }
+                else if (key == Key::Backspace)
+                {
+                    const auto start = previous();
+                    buffer.erase(start, caret - start);
+                    caret = start;
+                }
+                else
+                {
+                    buffer.erase(caret, next() - caret);
+                }
+            }
+            else
+            {
+                switch (key)
+                {
+                case Key::Enter:
+                case Key::Tab:
+                    FinishEdit(false);
+                    break;
+                case Key::Escape:
+                    FinishEdit(true);
+                    break;
+                default:
+                    break;
+                }
+                return;
+            }
+            edit.SelectAll = false;
+            m_dirty = true;
+            return;
+        }
+
         switch (key)
         {
+        case Key::Tab:
+            MoveEdit(shift);
+            break;
         case Key::Enter:
             FinishEdit(false);
             break;
@@ -263,22 +449,7 @@ namespace libe
             FinishEdit(true);
             break;
         case Key::Backspace:
-            if (m_textEdit)
-            {
-                auto& buffer = m_textEdit->Buffer;
-                if (!buffer.empty())
-                {
-                    const auto last = buffer.back();
-                    buffer.pop_back();
-                    if (last >= 0xdc00 && last <= 0xdfff)
-                    {
-                        buffer.pop_back();
-                    }
-                }
-                m_textEdit->HasTyped = true;
-                m_dirty = true;
-            }
-            else if (m_edit->Length != 0)
+            if (m_edit->Length != 0)
             {
                 --m_edit->Length;
                 ApplyNumber();
@@ -299,18 +470,29 @@ namespace libe
                 return;
             }
 
-            auto& buffer = m_textEdit->Buffer;
+            auto& edit = *m_textEdit;
+            auto& buffer = edit.Buffer;
+            if (edit.SelectAll)
+            {
+                edit.SelectAll = false;
+                edit.Caret = 0;
+                buffer.clear();
+            }
             if (codePoint <= 0xffff)
             {
-                buffer.push_back(static_cast<char16_t>(codePoint));
+                buffer.insert(edit.Caret++, 1, static_cast<char16_t>(codePoint));
             }
             else
             {
                 codePoint -= 0x10000;
-                buffer.push_back(static_cast<char16_t>(0xd800 + (codePoint >> 10)));
-                buffer.push_back(static_cast<char16_t>(0xdc00 + (codePoint & 0x3ff)));
+                const char16_t pair[] =
+                {
+                    static_cast<char16_t>(0xd800 + (codePoint >> 10)),
+                    static_cast<char16_t>(0xdc00 + (codePoint & 0x3ff)),
+                };
+                buffer.insert(edit.Caret, pair, 2);
+                edit.Caret += 2;
             }
-            m_textEdit->HasTyped = true;
             m_dirty = true;
             return;
         }
@@ -517,8 +699,23 @@ namespace libe
                 }
                 else if (const auto* textBinding = std::get_if<ValueBinding<String>>(&field))
                 {
-                    const bool hasInput = m_textEdit && m_textEdit->Index == FieldIndex{row, column} && m_textEdit->HasTyped;
-                    region.SetRow(textIndex++, hasInput ? String(m_textEdit->Buffer) : textBinding->Read());
+                    if (m_textEdit && m_textEdit->Index == FieldIndex{row, column})
+                    {
+                        if (m_composition.empty())
+                        {
+                            region.SetRow(textIndex++, String(m_textEdit->Buffer));
+                        }
+                        else
+                        {
+                            auto preview = m_textEdit->SelectAll ? std::u16string() : m_textEdit->Buffer;
+                            preview.insert(m_textEdit->SelectAll ? 0 : m_textEdit->Caret, m_composition);
+                            region.SetRow(textIndex++, String(preview));
+                        }
+                    }
+                    else
+                    {
+                        region.SetRow(textIndex++, textBinding->Read());
+                    }
                 }
                 else if (std::holds_alternative<ValueBinding<bool>>(field))
                 {
