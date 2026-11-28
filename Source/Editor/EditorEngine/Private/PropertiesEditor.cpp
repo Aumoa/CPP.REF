@@ -15,6 +15,10 @@ namespace libe
         constexpr float kInset = 8;
         constexpr float kGap = 4;
         constexpr float kFieldHeight = 22;
+        constexpr float kHeaderHeight = 30;
+        constexpr float kSectionHeight = 24;
+        constexpr float kSectionSpacing = 4;
+        constexpr float kCheckboxSize = 16;
         constexpr float kMinFieldWidth = 39;
         constexpr float kMinLabelWidth = 64;
         constexpr float kMaxLabelWidth = 144;
@@ -65,7 +69,12 @@ namespace libe
 
     void PropertiesEditor::AddHeading(String label)
     {
-        AddFields(std::move(label), {});
+        AddFields(RowKind::Fields, std::move(label), {});
+    }
+
+    void PropertiesEditor::AddSection(String title)
+    {
+        AddFields(RowKind::Section, std::move(title), {});
     }
 
     void PropertiesEditor::AddRow(String label, std::vector<NumberField> fields)
@@ -76,27 +85,39 @@ namespace libe
         {
             values.emplace_back(std::move(field));
         }
-        AddFields(std::move(label), std::move(values));
+        AddFields(RowKind::Fields, std::move(label), std::move(values));
     }
 
-    void PropertiesEditor::AddText(String label, ValueBinding<String> binding)
+    void PropertiesEditor::AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text)
     {
-        AddFields(std::move(label), {std::move(binding)});
+        std::vector<Field> fields;
+        fields.reserve(2);
+        fields.emplace_back(std::move(checkbox));
+        fields.emplace_back(std::move(text));
+        AddFields(RowKind::Inline, String(), std::move(fields));
     }
 
-    void PropertiesEditor::AddToggle(String label, ValueBinding<bool> binding)
+    void PropertiesEditor::AddFields(RowKind kind, String label, std::vector<Field> fields)
     {
-        AddFields(std::move(label), {std::move(binding)});
-    }
+        const auto top = m_contentHeight + (kind == RowKind::Section ? kSectionSpacing : 0.0f);
+        const auto height = kind == RowKind::Inline ? kHeaderHeight :
+            (kind == RowKind::Section ? kSectionHeight : kFieldHeight);
+        const auto stackedOffset = m_stackedOffset;
+        if (kind == RowKind::Fields && !fields.empty())
+        {
+            m_maxFieldCount = std::max(m_maxFieldCount, fields.size());
+            m_stackedOffset += kFieldHeight;
+        }
 
-    void PropertiesEditor::AddFields(String label, std::vector<Field> fields)
-    {
-        m_maxFieldCount = std::max(m_maxFieldCount, fields.size());
         m_rows.push_back(Row
         {
+            .Kind = kind,
             .Label = std::move(label),
             .Fields = std::move(fields),
+            .Top = top,
+            .StackedOffset = stackedOffset,
         });
+        m_contentHeight = top + height + kGap;
         m_dirty = true;
     }
 
@@ -111,6 +132,8 @@ namespace libe
         m_textEdit.reset();
         m_rows.clear();
         m_maxFieldCount = 0;
+        m_contentHeight = 0.0f;
+        m_stackedOffset = 0.0f;
         m_observers.clear();
         m_dirty = true;
     }
@@ -334,13 +357,24 @@ namespace libe
         const auto count = static_cast<float>(m_maxFieldCount);
         const auto minContent = count * (kMinFieldWidth + kGap) - kGap;
         const bool stacked = m_maxFieldCount != 0 && width < kMinLabelWidth + kGap + minContent;
-        const auto stride = kFieldHeight + kGap + (stacked ? kFieldHeight : 0);
-        const auto top = std::round(bounds.Y) + kInset + static_cast<float>(row) * stride;
+        const auto& item = m_rows[row];
+        const auto top = std::round(bounds.Y) + kInset + item.Top + (stacked ? item.StackedOffset : 0);
+        if (item.Kind == RowKind::Inline)
+        {
+            return RowLayout
+            {
+                .Kind = item.Kind,
+                .Label = {left, top, width, kHeaderHeight},
+                .Content = {left + kGap, top + (kHeaderHeight - kFieldHeight) / 2,
+                    std::max(0.0f, width - 2 * kGap), kFieldHeight},
+            };
+        }
         if (GetFieldCount(row) == 0)
         {
             return RowLayout
             {
-                .Label = {left, top, width, kFieldHeight},
+                .Kind = item.Kind,
+                .Label = {left, top, width, item.Kind == RowKind::Section ? kSectionHeight : kFieldHeight},
                 .Content = {},
             };
         }
@@ -348,6 +382,7 @@ namespace libe
         {
             return RowLayout
             {
+                .Kind = item.Kind,
                 .Label = {left, top, width, kFieldHeight},
                 .Content = {left, top + kFieldHeight, width, kFieldHeight},
             };
@@ -357,6 +392,7 @@ namespace libe
             std::clamp(width * 0.34f, kMinLabelWidth, kMaxLabelWidth)));
         return RowLayout
         {
+            .Kind = item.Kind,
             .Label = {left, top, labelWidth, kFieldHeight},
             .Content = {left + labelWidth + kGap, top, width - labelWidth - kGap, kFieldHeight},
         };
@@ -365,6 +401,26 @@ namespace libe
     PropertiesEditor::FieldLayout PropertiesEditor::GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept
     {
         const auto& fields = m_rows[index.Row].Fields;
+        if (row.Kind == RowKind::Inline)
+        {
+            const auto& content = row.Content;
+            const auto checkboxWidth = std::min(content.Width, kCheckboxSize);
+            const auto textOffset = std::min(content.Width, checkboxWidth + 2 * kGap);
+            if (index.Column == 0)
+            {
+                return FieldLayout
+                {
+                    .Label = {},
+                    .Value = {content.X, content.Y + (content.Height - kCheckboxSize) / 2,
+                        checkboxWidth, kCheckboxSize},
+                };
+            }
+            return FieldLayout
+            {
+                .Label = {},
+                .Value = {content.X + textOffset, content.Y, content.Width - textOffset, content.Height},
+            };
+        }
         auto value = row.GetField(index.Column, fields.size());
         SlateRect label;
         const auto& fieldLabel = GetFieldLabel(fields[index.Column]);
@@ -384,6 +440,15 @@ namespace libe
             label = row.Label;
         }
         return FieldLayout{label, value};
+    }
+
+    std::optional<bool> PropertiesEditor::GetCheckboxValue(FieldIndex index) const
+    {
+        if (const auto* checkbox = std::get_if<ValueBinding<bool>>(&m_rows[index.Row].Fields[index.Column]))
+        {
+            return checkbox->Read();
+        }
+        return std::nullopt;
     }
 
     std::optional<PropertiesEditor::FieldHit> PropertiesEditor::GetFieldAt(
@@ -455,11 +520,9 @@ namespace libe
                     const bool hasInput = m_textEdit && m_textEdit->Index == FieldIndex{row, column} && m_textEdit->HasTyped;
                     region.SetRow(textIndex++, hasInput ? String(m_textEdit->Buffer) : textBinding->Read());
                 }
-                else if (const auto* toggleBinding = std::get_if<ValueBinding<bool>>(&field))
+                else if (std::holds_alternative<ValueBinding<bool>>(field))
                 {
-                    static const String kOn(u"On");
-                    static const String kOff(u"Off");
-                    region.SetRow(textIndex++, toggleBinding->Read() ? kOn : kOff);
+                    region.SetRow(textIndex++, String());
                 }
                 else
                 {

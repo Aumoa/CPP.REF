@@ -8,8 +8,6 @@ internal static class ActorProperties
 {
     // Matches the native ActorInspector property definitions.
     public static readonly ActorProperty<Transformf> Transform = new(0);
-    public static readonly ActorProperty<string> Name = new(1);
-    public static readonly ActorProperty<bool> Active = new(2);
 }
 
 internal enum ActorSelectionKind

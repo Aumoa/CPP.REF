@@ -50,8 +50,16 @@ namespace libe
             bool operator==(const FieldIndex&) const noexcept = default;
         };
 
+        enum class RowKind
+        {
+            Fields,
+            Inline,
+            Section,
+        };
+
         struct RowLayout
         {
+            RowKind Kind;
             SlateRect Label;
             SlateRect Content;
 
@@ -71,9 +79,9 @@ namespace libe
         };
 
         void AddHeading(String label);
+        void AddSection(String title);
         void AddRow(String label, std::vector<NumberField> fields);
-        void AddText(String label, ValueBinding<String> binding);
-        void AddToggle(String label, ValueBinding<bool> binding);
+        void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
         void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
@@ -87,6 +95,7 @@ namespace libe
         std::size_t GetFieldCount(std::size_t row) const noexcept;
         RowLayout GetRowLayout(const SlateRect& bounds, std::size_t row) const noexcept;
         FieldLayout GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept;
+        std::optional<bool> GetCheckboxValue(FieldIndex index) const;
         std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
         std::optional<FieldIndex> GetEditedField() const noexcept;
         bool Refresh(EditorRegion& region);
@@ -98,8 +107,11 @@ namespace libe
 
         struct Row
         {
+            RowKind Kind;
             String Label;
             std::vector<Field> Fields;
+            float Top;
+            float StackedOffset;
         };
 
         struct Edit
@@ -122,13 +134,15 @@ namespace libe
             bool HasTyped = false;
         };
 
-        void AddFields(String label, std::vector<Field> fields);
+        void AddFields(RowKind kind, String label, std::vector<Field> fields);
         const NumberField& GetNumberField(FieldIndex index) const;
         void ApplyNumber();
         void WriteNumber(const Number& number);
 
         std::vector<Row> m_rows;
         std::size_t m_maxFieldCount = 0;
+        float m_contentHeight = 0.0f;
+        float m_stackedOffset = 0.0f;
         std::vector<std::function<bool()>> m_observers;
         std::optional<Edit> m_edit;
         std::optional<TextEdit> m_textEdit;

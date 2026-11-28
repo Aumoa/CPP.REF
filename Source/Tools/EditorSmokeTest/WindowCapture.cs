@@ -154,6 +154,39 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return width;
     }
 
+    public bool HasActorInspector(bool isActive)
+    {
+        if (Height < 126 || !TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        var panelLeft = handles.Right + 8;
+        var checkboxBorder = (45 * Width + panelLeft + 12) * 3;
+        if ((Pixels[checkboxBorder + 2] > 170) != isActive)
+        {
+            return false;
+        }
+
+        bool HasText(int left, int top, int bottom)
+        {
+            for (var y = top; y < bottom; ++y)
+            {
+                for (var x = left; x < Math.Min(left + 96, Width - 8); ++x)
+                {
+                    if (Pixels[(y * Width + x) * 3] > 155)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        return HasText(panelLeft + 36, 44, 64) && HasText(panelLeft + 16, 78, 98) &&
+            HasText(panelLeft + 12, 107, 123);
+    }
+
     public bool TryGetGroundOrigin(out int originX)
     {
         originX = 0;

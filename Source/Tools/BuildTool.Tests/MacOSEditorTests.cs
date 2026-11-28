@@ -61,7 +61,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         output.WriteLine(result);
         Assert.Contains("MACOS_EDITOR_PASS", result);
         Assert.Contains("Opened game project 'Chess'", result);
-        Assert.Equal(9, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
+        Assert.Equal(11, result.Split("EDITOR_PIXELS_PASS:", StringSplitOptions.None).Length - 1);
         Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
         var handles = new Dictionary<string, (int Left, int Right)>();
@@ -71,6 +71,7 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
         {
             "initial", "resized-small", "resized-large", "restored", "left-splitter-dragged", "right-splitter-dragged",
             "scene-view", "scene-view-strafed", "scene-view-look",
+            "actor-inspector", "actor-inactive",
         })
         {
             var bytes = await File.ReadAllBytesAsync(Path.Combine(captures, name + ".rgb"), timeout.Token);
@@ -83,8 +84,13 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
                 Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
             }
             var sceneView = name.StartsWith("scene-view", StringComparison.Ordinal);
-            Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView),
+            var isActive = name != "actor-inactive";
+            Assert.True(frame.HasCameraWorkspace(hasCameraActor: true, sceneView, hasActiveCamera: isActive),
                 $"Editor workspace pixels did not match in {name} ({width}x{height}).");
+            if (name.StartsWith("actor-", StringComparison.Ordinal))
+            {
+                Assert.True(frame.HasActorInspector(isActive), $"Actor Inspector pixels did not match in {name}.");
+            }
             if (name == "scene-view")
             {
                 sceneBrightness = frame.GetViewportBrightness(0.5, 0.18);

@@ -45,8 +45,6 @@ public static class EditorStartup
 
         using var workspace = new EditorWorkspace();
         var inspector = new ActorInspectorConfiguration(workspace);
-        inspector.AddProperty(ActorProperties.Name);
-        inspector.AddProperty(ActorProperties.Active);
         inspector.AddProperty(ActorProperties.Transform);
         workspace.Install(body, outliner, viewport, properties, CurrentProject is not null);
     }

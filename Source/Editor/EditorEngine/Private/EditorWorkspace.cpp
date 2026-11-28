@@ -34,6 +34,14 @@ namespace libe
         {
             0.052f, 0.057f, 0.070f, 1,
         };
+        constexpr std::array<float, 4> kInspectorHeaderColor
+        {
+            0.037f, 0.041f, 0.053f, 1,
+        };
+        constexpr std::array<float, 4> kInspectorSectionColor
+        {
+            0.066f, 0.073f, 0.088f, 1,
+        };
         constexpr std::array<float, 4> kTabBarColor
         {
             0.018f, 0.020f, 0.027f, 1,
@@ -146,6 +154,41 @@ namespace libe
                 std::lerp(uv[1], uv[3], static_cast<float>(bottom - draw.Y) / draw.Height),
             };
             draws.push_back(std::move(cropped));
+        }
+
+        void PaintCheckbox(std::vector<SlateColorRect>& draws, const SlateRect& rect, uint32_t bottom, bool isChecked)
+        {
+            auto box = ToPixels(rect);
+            if (box.IsEmpty() || box.Y >= bottom)
+            {
+                return;
+            }
+
+            box.Height = std::min(box.Height, bottom - box.Y);
+            Fill(draws, box, isChecked ? kActiveHandleColor : kHandleColor);
+            if (box.Width <= 2 || box.Height <= 2)
+            {
+                return;
+            }
+
+            Fill(draws, RhiViewport
+            {
+                box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2,
+            }, isChecked ? kRowHighlight : kFieldColor);
+            if (isChecked && box.Width == 16 && box.Height == 16)
+            {
+                constexpr std::array<uint32_t, 8> kCheckmark
+                {
+                    7, 8, 9, 8, 7, 6, 5, 4,
+                };
+                for (uint32_t column = 0; column < kCheckmark.size(); ++column)
+                {
+                    Fill(draws, RhiViewport
+                    {
+                        box.X + 4 + column, box.Y + kCheckmark[column], 2, 2,
+                    }, kTextColor);
+                }
+            }
         }
 
         void PaintLabel(std::vector<SlateColorRect>& draws, const TextBlock& text,
@@ -1003,7 +1046,9 @@ namespace libe
                     break;
                 }
                 check(textIndex < m_rows.size());
-                paintCell(layout.Label, *m_rows[textIndex++], nullptr);
+                const auto* headerColor = layout.Kind == PropertiesEditor::RowKind::Section ? &kInspectorSectionColor :
+                    (layout.Kind == PropertiesEditor::RowKind::Inline ? &kInspectorHeaderColor : nullptr);
+                paintCell(layout.Label, *m_rows[textIndex++], headerColor, headerColor ? 8 : 4);
                 const auto count = properties->GetFieldCount(row);
                 for (std::size_t column = 0; column < count; ++column)
                 {
@@ -1011,6 +1056,12 @@ namespace libe
                     const auto field = properties->GetFieldLayout(layout, index);
                     const auto& color = edited == index ? kRowHighlight : kFieldColor;
                     check(textIndex + 1 < m_rows.size());
+                    if (const auto isChecked = properties->GetCheckboxValue(index))
+                    {
+                        PaintCheckbox(draws, field.Value, bottom, *isChecked);
+                        textIndex += 2;
+                        continue;
+                    }
                     paintCell(field.Label, *m_rows[textIndex++], nullptr, 1);
                     paintCell(field.Value, *m_rows[textIndex++], &color);
                 }

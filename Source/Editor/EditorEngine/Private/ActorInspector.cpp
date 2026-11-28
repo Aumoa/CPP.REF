@@ -46,19 +46,10 @@ namespace libe
             };
         }
 
-        void BuildName(PropertiesEditor& view, const PropertyDrawerRegistry&, const WeakPtr<Actor>& target, std::span<const int>)
-        {
-            view.AddText(String(u"Name"), BindActorValue<String>(view, target, &Actor::GetName, &Actor::SetName));
-        }
-
-        void BuildActive(PropertiesEditor& view, const PropertyDrawerRegistry&, const WeakPtr<Actor>& target, std::span<const int>)
-        {
-            view.AddToggle(String(u"Active"), BindActorValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive));
-        }
-
         void BuildTransform(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
             const WeakPtr<Actor>& target, std::span<const int> fields)
         {
+            view.AddSection(String(u"Transform"));
             const TypedPropertyHandle<Transformf> property(
                 [target]() -> std::optional<Transformf>
                 {
@@ -100,16 +91,6 @@ namespace libe
                 .Build = &BuildTransform,
                 .SupportsField = &TransformDrawer::SupportsField,
             },
-            PropertyDefinition
-            {
-                .Build = &BuildName,
-                .SupportsField = nullptr,
-            },
-            PropertyDefinition
-            {
-                .Build = &BuildActive,
-                .SupportsField = nullptr,
-            },
         };
     }
 
@@ -149,7 +130,6 @@ namespace libe
             throw std::logic_error("Attach the Actor inspector property before overriding its drawer.");
         }
         if (selectionKind < 0 || static_cast<std::size_t>(selectionKind) >= entry->Drawers.size() || fields.empty() ||
-            kProperties[property].SupportsField == nullptr ||
             !std::ranges::all_of(fields, kProperties[property].SupportsField))
         {
             throw std::invalid_argument("Invalid Actor inspector drawer scope or field layout.");
@@ -161,6 +141,10 @@ namespace libe
     void ActorInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
         const WeakPtr<Actor>& target, bool isCamera) const
     {
+        auto active = BindActorValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);
+        auto name = BindActorValue<String>(view, target, &Actor::GetName, &Actor::SetName);
+        view.AddCheckboxAndText(std::move(active), std::move(name));
+
         for (const auto& property : m_properties)
         {
             const auto& fields = property.Drawers[isCamera ? 1 : 0];

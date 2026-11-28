@@ -128,7 +128,6 @@ internal static class Program
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(initial.Left + 8 + 115, 14);
             var scene = await CaptureFrame("scene-view", frame => frame.TryGetGroundOrigin(out _), sceneView: true);
-            var skyBrightness = scene.GetViewportBrightness(0.5, 0.18);
             scene.TryGetGroundOrigin(out var originX);
             var viewX = (initial.Left + initial.Right) / 2;
             var viewY = scene.Height / 2;
@@ -145,7 +144,11 @@ internal static class Program
                 frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 20, sceneView: true);
             probe.Look(viewX, viewY, -100);
             await CaptureFrame("scene-view-look", frame =>
-                Math.Abs(frame.GetViewportBrightness(0.5, 0.18) - skyBrightness) > 45, sceneView: true);
+                Enumerable.Range(1, 5).Count(column =>
+                {
+                    var x = column / 6.0;
+                    return Math.Abs(frame.GetViewportBrightness(x, 0.18) - scene.GetViewportBrightness(x, 0.18)) > 22;
+                }) >= 2, sceneView: true);
             probe.Click(initial.Left + 12, 14);
             await CaptureFrame("game-view", frame =>
                 frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
@@ -154,20 +157,23 @@ internal static class Program
             {
                 var nameWidth = initialFrame.GetActorNameWidth();
                 var fieldX = initialFrame.Width - 80;
+                var checkboxX = initial.Right + 8 + 20;
                 probe.Click(36, 46);
                 probe.Click(fieldX, 48);
                 probe.TypeText("inspection camera");
                 probe.FinishTextEdit(cancel: false);
-                var renamed = await CaptureFrame("actor-renamed", frame => frame.GetActorNameWidth() > nameWidth + 15);
+                var renamed = await CaptureFrame("actor-renamed", frame =>
+                    frame.HasActorInspector(isActive: true) && frame.GetActorNameWidth() > nameWidth + 15);
 
                 probe.Click(fieldX, 48);
                 probe.TypeText("x");
                 probe.FinishTextEdit(cancel: true);
-                probe.Click(fieldX, 74);
+                probe.Click(checkboxX, 53);
                 await CaptureFrame("actor-inactive",
-                    frame => frame.GetActorNameWidth() == renamed.GetActorNameWidth(), hasActiveCamera: false);
-                probe.Click(fieldX, 74);
-                await CaptureFrame("actor-active");
+                    frame => frame.HasActorInspector(isActive: false) && frame.GetActorNameWidth() == renamed.GetActorNameWidth(),
+                    hasActiveCamera: false);
+                probe.Click(checkboxX, 53);
+                await CaptureFrame("actor-active", frame => frame.HasActorInspector(isActive: true));
             }
 
             probe.DragPointer(initial.Left + 4, initialFrame.Height / 2, 64);

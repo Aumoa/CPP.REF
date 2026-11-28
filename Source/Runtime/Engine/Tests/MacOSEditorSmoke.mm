@@ -304,6 +304,25 @@ int main(int argc, char** argv)
                     }
 
                     ++stage;
+                    Click(window, handles[0] + 12, 14);
+                    Click(window, 36, 46);
+                    break;
+                case 10:
+                    if (!Validate(window, directory, @"actor-inspector.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
+                    Click(window, handles[1] + 8 + 20, 53);
+                    break;
+                case 11:
+                    if (!Validate(window, directory, @"actor-inactive.png", handles))
+                    {
+                        break;
+                    }
+
+                    ++stage;
                     [timer invalidate];
                     [window performClose:nil];
                     break;
@@ -330,7 +349,7 @@ int main(int argc, char** argv)
             }
             return 1;
         }
-        if (result != 0 || stage != 10)
+        if (result != 0 || stage != 12)
         {
             return 1;
         }
