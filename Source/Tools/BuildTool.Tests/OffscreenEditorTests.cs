@@ -66,6 +66,16 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
 
         await VerifyWorkspace(runDirectory, timeout.Token);
+
+        var saved = Path.Combine(runDirectory, "Assets", "Scenes", "RoundTrip.libeasset");
+        var renamed = Path.Combine(runDirectory, "Assets", "Scenes", "RenamedScene.libeasset");
+        File.Move(saved, renamed);
+        File.Move(saved + ".meta", renamed + ".meta");
+        await new NativeCommand(binary, ["Game.libeproj", "restore"], runDirectory, environment).RunAsync(timeout.Token);
+
+        File.Delete(renamed);
+        File.Delete(renamed + ".meta");
+        await new NativeCommand(binary, ["Game.libeproj", "missing"], runDirectory, environment).RunAsync(timeout.Token);
     }
 
     private static async Task VerifyWorkspace(string directory, CancellationToken cancellationToken)
@@ -76,6 +86,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var before = await Read("before");
         Assert.True(before.HasDefaultPaneWidths(), "The default pane widths changed.");
         Assert.True(before.HasCameraWorkspace(hasCameraActor: true), "The Game View camera did not draw.");
+        Assert.True(before.HasOutlinerSceneHeader(), "The untitled scene heading was missing.");
         Assert.True(before.HasOutlinerActorAt(2) && before.HasStaticMeshBox(), "The added Box was missing from the workspace.");
 
         var scene = await Read("scene-view");
@@ -117,7 +128,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.False((await Read("box-inactive")).HasStaticMeshBox(), "The disabled Box was still visible.");
         Assert.True((await Read("box-active")).HasStaticMeshBox(), "Re-enabling the Box did not restore its mesh.");
 
-        Assert.True((await Read("menu")).HasOutlinerMenuAt(24, 70), "Right-clicking the Box did not open the Outliner menu.");
+        Assert.True((await Read("menu")).HasOutlinerMenuAt(24, 92), "Right-clicking the Box did not open the Outliner menu.");
         var after = await Read("after");
         Assert.True(after.HasCameraWorkspace(hasCameraActor: true), "Deleting the Box interfered with the Game View camera.");
         Assert.False(after.HasOutlinerActorAt(1), "The deleted Box was still in the Outliner.");

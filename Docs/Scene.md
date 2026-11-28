@@ -1,8 +1,8 @@
 # Scene ownership and Actor references
 
 Scene derives from Object and strongly owns MakeShared-created Actors through SharedPtr.
-It is noncopyable/nonmovable and supports type metadata and ticking. Actor hierarchy,
-serialization and general scene rendering remain separate work.
+It is noncopyable/nonmovable and supports type metadata and ticking. Actor membership is flat.
+Scene file I/O uses a separate API.
 
 ## Creation and removal
 
@@ -108,7 +108,8 @@ Registry operations pin MakeShared-owned Scenes through callbacks, construction 
 Legacy stack/unique-owned parents must outlive their operations. All access requires the
 owner thread; these pins are not synchronization. Engine owns its root Scene and explicitly
 destroys it on shutdown, failed initialization and destruction despite external owners.
-Engine.GetScene returns retained const/mutable views, and returns empty after shutdown.
+Engine.GetScene returns a retained view of the live simulation scene when one is set,
+or of the engine-owned scene otherwise. It returns empty after shutdown.
 
 During registry cleanup, creation/iteration throw std::logic_error, DestroyActor returns
 false and Clear is a no-op. Native destructors are cleanup rather than gameplay callbacks.
@@ -149,3 +150,36 @@ creation probe and real C# Scene/component calls. Actual EditorEngine Debug buil
 editing-project regeneration passed on both hosts. The focused Linux Scene probe passed
 AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, instrumenting Object,
 ObjectReferencer, Type, Actor, Scene and Component. These are CPU/hosting/build checks.
+
+## Scene files
+
+The Outliner shows the scene name above its Actors. A new scene appears as **Untitled** until
+its first save. Use **Ctrl+S** (**⌘S** on macOS) or **Save** in the Project panel. The first
+save opens the platform file picker in the current project folder. Later saves write to
+the active scene file. **Save As** or **Ctrl+Shift+S** (**⌘⇧S** on macOS) opens the picker for
+a new file. Choose a new path beneath the game's Assets directory. Linux loads the GTK 3 file picker on demand.
+After saving, the Project panel opens the containing folder and selects the scene.
+
+**Open** loads the scene selected in the Project panel. **New** starts an untitled scene
+with a Main Camera and a Directional Light. Stop Play In Editor before saving or changing scenes.
+If there are unsaved changes, repeat **New** or **Open** to confirm
+discarding them, or press Escape to cancel.
+
+The editor reopens the last successfully opened or saved scene for the project on startup.
+It records only the scene's GUID next to the dock layout under the ignored `Artifacts/Editor/`
+directory. The scene can be moved or renamed with its metadata file. If it cannot be loaded,
+the editor starts with an untitled scene. Unsaved edits are held in the current session.
+
+Track both the `.libeasset` YAML payload and its `.libeasset.meta` file with `type: Scene`.
+Overwriting a scene replaces its payload and preserves the metadata GUID. Save As creates
+a new scene GUID. Version 1 stores base Actor names, active and tick flags, position,
+quaternion rotation (X, Y, Z, W), scale and ordered components with tick flags. Camera,
+Static Mesh, Directional Light, Movement and Rotator have explicit codecs. Meshes use asset GUIDs
+resolved from the engine and game asset roots. Selection, docking and Scene View navigation
+remain editor state. Script subclasses and arbitrary reflected fields have no version 1 codec.
+
+`SaveScene` serializes before replacing the destination. `LoadScene` fully restores a
+detached Scene before returning. The editor installs it through `Engine::ReplaceScene`
+on the owner thread, invalidating old scene and actor handles. An invalid file or unresolved
+mesh GUID leaves the current scene and its edits intact. The version 1 reader rejects
+unknown fields, unsupported types and YAML aliases, anchors and explicit tags.

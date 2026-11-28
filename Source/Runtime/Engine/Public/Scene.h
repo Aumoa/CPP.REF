@@ -13,7 +13,7 @@
 
 namespace libe
 {
-    // Single-threaded native owner. No serialization or hierarchy yet.
+    // Single-threaded native owner of a flat actor list.
     LIBECLASS()
     class Scene final : public Object
     {

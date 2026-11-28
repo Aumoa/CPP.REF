@@ -327,6 +327,21 @@ namespace libe
         return m_scene;
     }
 
+    void Engine::ReplaceScene(const SharedRef<Scene>& scene) noexcept
+    {
+        check(scene);
+        auto previous = m_scene;
+        m_scene = scene;
+        if (previous != m_scene)
+        {
+            if (previous && m_simulationScene.Lock() == previous)
+            {
+                SetSimulationScene(m_scene);
+            }
+            previous.Destroy();
+        }
+    }
+
     void Engine::TickSimulation(float deltaTime)
     {
         if (const auto scene = m_simulationScene.Lock())
@@ -360,6 +375,11 @@ namespace libe
     const RoutedInput& Engine::GetRoutedInput() const noexcept
     {
         return m_routedInput;
+    }
+
+    void Engine::ResetFrameTimer() noexcept
+    {
+        m_frameTimer.Reset();
     }
 
     void Engine::Shutdown() noexcept
