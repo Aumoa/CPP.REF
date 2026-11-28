@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "RhiFrame.h"
 #include <cstring>
 #include <limits>
 #include <format>
@@ -44,9 +45,9 @@ namespace libe
             .Constants =
             {
                 .ShaderRegister = 0,
-                .Num32BitValues = 16,
+                .Num32BitValues = static_cast<UINT>(RhiDrawConstants().size()),
             },
-            .ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX,
+            .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
         const D3D12_DESCRIPTOR_RANGE range
         {
@@ -98,10 +99,14 @@ namespace libe
                 "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0,
             },
             {
-                "COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0,
+                "COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(RhiVertex, Color),
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0,
+            },
+            {
+                "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(RhiVertex, Normal),
+                D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0,
             },
         };
-        static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
         const D3D12_RENDER_TARGET_BLEND_DESC blend
         {
             .BlendEnable = desc.AlphaBlend ? TRUE : FALSE,
@@ -149,7 +154,7 @@ namespace libe
             .InputLayout =
             {
                 .pInputElementDescs = desc.Vertices.empty() ? nullptr : elements,
-                .NumElements = desc.Vertices.empty() ? 0u : 2u,
+                .NumElements = desc.Vertices.empty() ? 0u : (desc.UsesVertexNormal ? 3u : 2u),
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             .NumRenderTargets = 1,

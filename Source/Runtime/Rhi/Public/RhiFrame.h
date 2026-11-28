@@ -13,10 +13,13 @@ namespace libe
 {
     class RhiDevice;
 
+    // 128 bytes is the Vulkan minimum guaranteed push-constant capacity.
+    using RhiDrawConstants = std::array<float, 32>;
+
     struct RhiDrawCommand
     {
         std::shared_ptr<RhiPipeline> Pipeline;
-        std::array<float, 16> Constants;
+        RhiDrawConstants Constants;
         uint32_t ConstantCount;
         uint32_t FirstVertex = 0;
         uint32_t VertexCount;

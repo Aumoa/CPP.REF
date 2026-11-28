@@ -1,10 +1,36 @@
 #include "Engine.h"
+#include "DirectionalLightComponent.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <stdexcept>
 
 namespace libe
 {
+    namespace
+    {
+        DirectionalLight FindDirectionalLight(const Scene& scene)
+        {
+            std::optional<DirectionalLight> light;
+            scene.ForEachActor([&](const Actor& actor)
+            {
+                if (light || !actor.IsActive())
+                {
+                    return;
+                }
+                if (const auto component = actor.GetComponent<DirectionalLightComponent>())
+                {
+                    // The light shines along local -Z. Shading uses the direction toward its source.
+                    light = DirectionalLight
+                    {
+                        .TowardLight = actor.GetTransform().Rotation.RotateVector(Vector3f(0.0f, 0.0f, 1.0f)),
+                        .Radiance = component->GetColor() * component->GetIntensity(),
+                    };
+                }
+            });
+            return light.value_or(DirectionalLight());
+        }
+    }
+
     Engine::~Engine() noexcept
     {
         Shutdown();
@@ -185,6 +211,7 @@ namespace libe
                         view.GetViewMatrix(), view.GetProjectionMatrix(), view.GetPosition());
                 }
 
+                const auto light = FindDirectionalLight(*m_scene);
                 m_scene->ForEachActor([&](const Actor& actor)
                 {
                     if (!actor.IsActive())
@@ -198,8 +225,9 @@ namespace libe
                         {
                             if (const auto mesh = staticMesh->GetMesh())
                             {
+                                const auto& transform = actor.GetTransform();
                                 m_staticMeshRenderer.Record(m_renderContext.GetDevice(), target, view.GetViewport(),
-                                    *mesh, view.GetLocalToClip(actor.GetTransform().GetMatrix()));
+                                    *mesh, transform, view.GetLocalToClip(transform.GetMatrix()), light);
                             }
                         }
                     });

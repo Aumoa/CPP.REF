@@ -81,10 +81,12 @@ namespace libe
                     0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0,
                 },
                 {
-                    1, 0, VK_FORMAT_R32G32B32_SFLOAT, 12,
+                    1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Color),
+                },
+                {
+                    2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Normal),
                 },
             };
-            static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
             const VkPipelineVertexInputStateCreateInfo vertexInput
             {
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -92,7 +94,7 @@ namespace libe
                 .flags = 0,
                 .vertexBindingDescriptionCount = pipeline.HasVertices ? 1u : 0u,
                 .pVertexBindingDescriptions = pipeline.HasVertices ? &binding : nullptr,
-                .vertexAttributeDescriptionCount = pipeline.HasVertices ? 2u : 0u,
+                .vertexAttributeDescriptionCount = pipeline.HasVertices ? (pipeline.UsesVertexNormal ? 3u : 2u) : 0u,
                 .pVertexAttributeDescriptions = pipeline.HasVertices ? attributes : nullptr,
             };
             const VkPipelineInputAssemblyStateCreateInfo assembly
@@ -786,7 +788,7 @@ namespace libe
             }
             if (draw.ConstantCount != 0)
             {
-                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT,
+                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                     0, draw.ConstantCount * sizeof(float), draw.Constants.data());
             }
             vkCmdDraw(Commands, draw.VertexCount, 1, draw.FirstVertex, 0);

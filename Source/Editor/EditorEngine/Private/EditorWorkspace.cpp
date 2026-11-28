@@ -2,6 +2,7 @@
 #include "EditorSelection.h"
 #include "ScenePicking.h"
 #include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
 #include "PrimitiveMeshes.h"
 #include "StaticMeshComponent.h"
 #include "TranslationGizmo.h"
@@ -30,7 +31,7 @@ namespace libe
         constexpr uint32_t kTabBarHeight = 30;
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
-        constexpr uint32_t kMenuWidth = 160;
+        constexpr uint32_t kMenuWidth = 184;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
         {
@@ -46,7 +47,23 @@ namespace libe
             const char16_t* Label;
             SharedRef<StaticMeshAsset> (*CreateMesh)();
             float Height = 0.0f;
+            void (*Configure)(Actor&, const Transformf&) = nullptr;
         };
+
+        void ConfigureCamera(Actor& actor, const Transformf& scenePose)
+        {
+            actor.SetTransform(scenePose);
+            actor.AddComponent<CameraComponent>();
+        }
+
+        void ConfigureDirectionalLight(Actor& actor, const Transformf&)
+        {
+            actor.GetTransform().Rotation =
+                Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), 0.65f) *
+                Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.55f);
+            actor.AddComponent<DirectionalLightComponent>();
+        }
+
         constexpr ActorCreation kActorCreations[]
         {
             {
@@ -59,7 +76,10 @@ namespace libe
                 u"Plane", u"Create Plane", primitives::CreatePlane,
             },
             {
-                u"Camera", u"Create Camera", nullptr,
+                u"Camera", u"Create Camera", nullptr, 0.0f, ConfigureCamera,
+            },
+            {
+                u"Directional Light", u"Create Directional Light", nullptr, 0.0f, ConfigureDirectionalLight,
             },
         };
         constexpr auto kDeleteMenuRow = std::size(kActorCreations);
@@ -409,6 +429,10 @@ namespace libe
                 boxTransform.Position = Vector3f(1.0f, 0.5f, 0.0f);
                 boxTransform.Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
                 box->AddComponent<StaticMeshComponent>()->SetMesh(primitives::CreateBox());
+
+                const auto light = scene->CreateActor();
+                light->SetName(String(u"Directional Light"));
+                ConfigureDirectionalLight(*light, m_scenePose);
 
                 for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
@@ -958,8 +982,7 @@ namespace libe
                 }
                 else
                 {
-                    actor->SetTransform(m_scenePose);
-                    actor->AddComponent<CameraComponent>();
+                    item.Configure(*actor, m_scenePose);
                 }
                 scene->AddActor(actor);
                 RebuildOutliner(*scene);

@@ -1,4 +1,5 @@
 #include "CameraComponent.h"
+#include "DirectionalLightComponent.h"
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
@@ -216,6 +217,51 @@ namespace
         Capture(engine, "game-view", gameView);
     }
 
+    void VerifyLighting(Engine& engine, Actor& light)
+    {
+        const auto initialRotation = light.GetTransform().Rotation;
+        const auto rotated =
+            Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.8f) *
+            Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), 0.5f);
+
+        for (const auto tabOffset : {4, 115})
+        {
+            const auto initialPixels =
+                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+            const std::vector<uint8_t> initial(initialPixels.begin(), initialPixels.end());
+            light.GetTransform().Rotation = rotated;
+            const auto changedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const std::vector<uint8_t> changed(changedPixels.begin(), changedPixels.end());
+            light.SetActive(false);
+            const auto ambient = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+
+            // The unlit orange Box identifies stable mesh pixels independently of the grid and other overlays.
+            int brighter = 0;
+            int darker = 0;
+            for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    if (std::abs(ambient[offset] - 118) <= 2 && std::abs(ambient[offset + 1] - 66) <= 2 &&
+                        std::abs(ambient[offset + 2] - 31) <= 2)
+                    {
+                        const auto difference = changed[offset] - initial[offset];
+                        brighter += difference > 15 ? 1 : 0;
+                        darker += difference < -15 ? 1 : 0;
+                    }
+                }
+            }
+            Require(brighter > 30 && darker > 30, tabOffset == 4
+                ? "Directional Light rotation did not change the lit Box faces in Game View."
+                : "Directional Light rotation did not change the lit Box faces in Scene View.");
+
+            light.GetTransform().Rotation = initialRotation;
+            light.SetActive(true);
+        }
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
+    }
+
     void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
     {
         auto rename = EditName(U"inspection camera", Key::Enter);
@@ -255,7 +301,7 @@ namespace
     {
         Capture(engine, "menu", Click(MouseButton::Right, 24, 70));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
-        Capture(engine, "after", Click(MouseButton::Left, 44, 172));
+        Capture(engine, "after", Click(MouseButton::Left, 44, 194));
         Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
             "Delete Actor did not invalidate the Box and preserve the Main Camera.");
 
@@ -269,7 +315,7 @@ namespace
             }
         });
         Require(replacementBox && scene->GetActorCount() == 2, "The menu did not create a Box with a mesh.");
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(70, 172));
+        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
         Require(!replacementBox && scene->GetActorCount() == 1, "The scene still contains the replacement Box.");
 
         Capture(engine, "camera-added", MenuAction(120, 200));
@@ -282,9 +328,9 @@ namespace
             }
         });
         Require(replacement && scene->GetActorCount() == 2, "The menu did not create a camera.");
-        Capture(engine, "camera-fallback", MenuAction(46, 148));
+        Capture(engine, "camera-fallback", MenuAction(46, 170));
         Require(!camera && scene->ContainsActor(replacement) && scene->GetActorCount() == 1, "Camera replacement failed.");
-        Capture(engine, "no-camera", MenuAction(46, 148));
+        Capture(engine, "no-camera", MenuAction(46, 170));
         Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
     }
 
@@ -315,6 +361,7 @@ namespace
             const auto scene = engine.GetScene();
             SharedPtr<Actor> box;
             SharedPtr<Actor> camera;
+            SharedPtr<Actor> light;
             scene->ForEachActor([&](Actor& actor)
             {
                 if (actor.GetName() == String(u"Box"))
@@ -325,10 +372,17 @@ namespace
                 {
                     camera = actor.AsRef().AsPtr();
                 }
+                if (actor.GetComponent<DirectionalLightComponent>())
+                {
+                    light = actor.AsRef().AsPtr();
+                }
             });
-            Require(box && camera && scene->GetActorCount() == 2, "The editor did not create its default scene.");
+            Require(box && camera && light && scene->GetActorCount() == 3, "The editor did not create its default scene.");
+            VerifyLighting(engine, *light);
             VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
+            (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(90, 214));
+            Require(!light, "Delete Actor did not remove the default Directional Light.");
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
 

@@ -1,5 +1,6 @@
 #include "ActorInspector.h"
 #include "Actor.h"
+#include "DirectionalLightComponent.h"
 #include "PropertiesEditor.h"
 #include "TransformDrawer.h"
 #include "WeakPtr.h"
@@ -10,15 +11,15 @@ namespace libe
 {
     namespace
     {
-        template<class T, class Reader, class Writer>
-        PropertiesEditor::ValueBinding<T> BindActorValue(PropertiesEditor& view, const WeakPtr<Actor>& target,
+        template<class T, class Owner, class Reader, class Writer>
+        PropertiesEditor::ValueBinding<T> BindObjectValue(PropertiesEditor& view, const WeakPtr<Owner>& target,
             Reader reader, Writer writer)
         {
             auto read = [target, reader]() -> T
             {
-                if (auto actor = target.Lock())
+                if (auto object = target.Lock())
                 {
-                    return std::invoke(reader, *actor);
+                    return std::invoke(reader, *object);
                 }
                 return T();
             };
@@ -38,9 +39,9 @@ namespace libe
                 .Read = std::move(read),
                 .Write = [target, writer](T value)
                 {
-                    if (auto actor = target.Lock())
+                    if (auto object = target.Lock())
                     {
-                        std::invoke(writer, *actor, std::move(value));
+                        std::invoke(writer, *object, std::move(value));
                     }
                 },
             };
@@ -141,14 +142,37 @@ namespace libe
     void ActorInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
         const WeakPtr<Actor>& target, bool isCamera) const
     {
-        auto active = BindActorValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);
-        auto name = BindActorValue<String>(view, target, &Actor::GetName, &Actor::SetName);
+        auto active = BindObjectValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);
+        auto name = BindObjectValue<String>(view, target, &Actor::GetName, &Actor::SetName);
         view.AddCheckboxAndText(std::move(active), std::move(name));
 
         for (const auto& property : m_properties)
         {
             const auto& fields = property.Drawers[isCamera ? 1 : 0];
             kProperties[property.Id].Build(view, drawers, target, fields);
+        }
+
+        if (auto actor = target.Lock())
+        {
+            if (auto light = actor->GetComponent<DirectionalLightComponent>())
+            {
+                const WeakPtr<DirectionalLightComponent> weakLight(light);
+                auto intensity = BindObjectValue<float>(
+                    view, weakLight, &DirectionalLightComponent::GetIntensity,
+                    [](DirectionalLightComponent& component, float value)
+                    {
+                        component.SetIntensity(std::max(0.0f, value));
+                    });
+                view.AddSection(String(u"Directional Light"));
+                view.AddRow(String(u"Intensity"),
+                {
+                    PropertiesEditor::NumberField
+                    {
+                        .Label = String(),
+                        .Binding = std::move(intensity),
+                    },
+                });
+            }
         }
     }
 }

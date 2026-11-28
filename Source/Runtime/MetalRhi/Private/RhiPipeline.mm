@@ -98,7 +98,6 @@ namespace libe
             color.writeMask = MTLColorWriteMaskAll;
             if (!desc.Vertices.empty())
             {
-                static_assert(sizeof(RhiVertex) == 24 && offsetof(RhiVertex, Color) == 12);
                 MTLVertexDescriptor* layout = [MTLVertexDescriptor vertexDescriptor];
                 layout.attributes[0].format = MTLVertexFormatFloat3;
                 layout.attributes[0].offset = offsetof(RhiVertex, Position);
@@ -106,6 +105,12 @@ namespace libe
                 layout.attributes[1].format = MTLVertexFormatFloat3;
                 layout.attributes[1].offset = offsetof(RhiVertex, Color);
                 layout.attributes[1].bufferIndex = 0;
+                if (desc.UsesVertexNormal)
+                {
+                    layout.attributes[2].format = MTLVertexFormatFloat3;
+                    layout.attributes[2].offset = offsetof(RhiVertex, Normal);
+                    layout.attributes[2].bufferIndex = 0;
+                }
                 layout.layouts[0].stride = sizeof(RhiVertex);
                 layout.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
                 pipeline.vertexDescriptor = layout;

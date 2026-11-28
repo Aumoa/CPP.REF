@@ -73,16 +73,13 @@ namespace libe
                     .width = draw.Viewport.Width,
                     .height = draw.Viewport.Height,
                 };
-                std::array<float, 16> constants
-                {
-                };
-                std::copy_n(draw.Constants.begin(), draw.ConstantCount, constants.begin());
                 [encoder setRenderPipelineState:pipeline.Pipeline];
                 [encoder setDepthStencilState:pipeline.DepthState];
                 [encoder setViewport:viewport];
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
-                [encoder setVertexBytes:constants.data() length:sizeof(constants) atIndex:1];
+                [encoder setVertexBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
                 [encoder setFragmentTexture:draw.Texture ? draw.Texture->m_state->Texture : nil atIndex:0];
                 [encoder setFragmentSamplerState:draw.Texture ? draw.Texture->m_state->Sampler : nil atIndex:0];
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.FirstVertex vertexCount:draw.VertexCount];

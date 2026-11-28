@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "RhiFrame.h"
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -41,6 +42,7 @@ namespace libe
         const auto native = result->Device->Device;
         auto& pipeline = *result;
         pipeline.HasVertices = !desc.Vertices.empty();
+        pipeline.UsesVertexNormal = desc.UsesVertexNormal;
         pipeline.AlphaBlend = desc.AlphaBlend;
         pipeline.DepthTest = desc.DepthTest;
         if (pipeline.HasVertices)
@@ -113,7 +115,7 @@ namespace libe
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
         {
-            VK_SHADER_STAGE_VERTEX_BIT, 0, 64,
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(RhiDrawConstants),
         };
         const VkDescriptorSetLayoutBinding bindings[]
         {

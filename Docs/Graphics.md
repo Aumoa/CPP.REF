@@ -2,11 +2,13 @@
 
 RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Engine clears the frame, records the sky, optional Scene View grid, and opaque static meshes for the selected RenderView, then records Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
 
-RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices and straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
+RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
 ## Static meshes
 
-`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and local-to-clip transforms to RenderCore. The editor creates a Box beside Main Camera when opening a new game scene. Both views draw the same Actor through their own camera. The renderer expands the asset's indices into the current RHI position/color layout on first use, shares the cached GPU data across instances, and releases it when the asset expires. The bootstrap uses a fixed color shaded from local normals.
+`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
+
+`DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The opaque mesh shader transforms normals by reciprocal scale and rotation, then evaluates Lambert diffuse lighting per pixel. The mesh retains a fixed ambient term even without an active light. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 
 Each frame target has one depth attachment cleared to 1.0 per frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
 
@@ -97,8 +99,9 @@ vertex buffer. It transactionally loads precompiled metallib spans and resolves 
 vertex/fragment functions, reusing the library when both spans refer to the same bytes.
 Empty shaders/entry points, wrong shader stages, repeated initialization and an
 uninitialized device fail explicitly. Resource state retains the native device. Shader
-inputs use float3 position/color at attributes 0/1 from vertex buffer 0 (24-byte stride),
-and up to 16 float vertex constants at buffer 1. The diagnostic MSL uses four float4 rows
+inputs use float3 position/color at attributes 0/1 and opt-in float3 normals at attribute 2
+from vertex buffer 0. Both stages can read up to 32 float constants at buffer 1.
+The diagnostic MSL uses four float4 rows
 to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
 No public RHI API or D3D12/Vulkan implementation changes are required.
 
@@ -183,7 +186,7 @@ When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instan
 
 ## Triangle data and RHI contract
 
-SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, one optional position/color vertex layout and up to 16 vertex constants, with optional single-texture sampling and depth testing.
+SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, optional position/color/normal vertices and up to 32 float constants visible to both shader stages, with optional single-texture sampling and depth testing.
 
 ## Shader build
 

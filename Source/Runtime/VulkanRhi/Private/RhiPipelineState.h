@@ -37,6 +37,7 @@ namespace libe
         std::string VertexEntry;
         std::string PixelEntry;
         bool HasVertices = false;
+        bool UsesVertexNormal = false;
         bool AlphaBlend = false;
         bool DepthTest = false;
     };

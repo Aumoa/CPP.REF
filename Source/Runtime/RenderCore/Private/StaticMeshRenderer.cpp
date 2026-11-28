@@ -23,7 +23,8 @@ namespace libe
     }
 
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, const RhiViewport& viewport,
-        const StaticMeshAsset& mesh, const Matrix4x4f& localToClip)
+        const StaticMeshAsset& mesh, const Transformf& transform, const Matrix4x4f& localToClip,
+        const DirectionalLight& light)
     {
         const auto* identity = mesh.GetReferencer();
         auto found = m_meshes.find(identity);
@@ -36,20 +37,20 @@ namespace libe
                 throw std::length_error("Static mesh exceeds the draw vertex limit.");
             }
 
-            // Expand triangles once for the current RHI's immutable position/color input.
+            // Expand triangles once for the current RHI's immutable vertex input.
             std::vector<RhiVertex> vertices;
             vertices.reserve(indices.size());
             for (const auto index : indices)
             {
                 const auto& vertex = source[index];
-                const float shade = 0.65f + 0.35f * Vector3f::Dot(vertex.Normal, Vector3f(0.4f, 0.75f, 0.5f));
                 vertices.push_back(
                 {
                     .Position = vertex.Position.Values,
                     .Color =
                     {
-                        0.72f * shade, 0.22f * shade, 0.055f * shade,
+                        0.72f, 0.22f, 0.055f,
                     },
+                    .Normal = vertex.Normal.Values,
                 });
             }
 
@@ -65,6 +66,7 @@ namespace libe
                 .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
 #endif
                 .DepthTest = true,
+                .UsesVertexNormal = true,
             });
             found = m_meshes.emplace(identity, MeshEntry
             {
@@ -74,16 +76,38 @@ namespace libe
             }).first;
         }
 
-        std::array<float, 16> rows;
+        // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
+        float scaleFactor = 1.0f;
+        for (const auto scale : transform.Scale.Values)
+        {
+            if (scale != 0.0f)
+            {
+                scaleFactor = std::min(scaleFactor, std::abs(scale));
+            }
+        }
+        const auto rotation = transform.Rotation.Normalized();
+        RhiDrawConstants constants
+        {
+        };
         for (std::size_t row = 0; row < 4; ++row)
         {
-            std::copy_n(localToClip[row].Values.begin(), 4, rows.begin() + row * 4);
+            std::copy_n(localToClip[row].Values.begin(), 4, constants.begin() + row * 4);
         }
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            constants[16 + axis] = rotation.Imaginary[axis];
+            const auto scale = transform.Scale[axis];
+            constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
+            constants[24 + axis] = light.TowardLight[axis];
+            constants[28 + axis] = light.Radiance[axis];
+        }
+        constants[19] = rotation.W;
+
         target.Draw(RhiDrawCommand
         {
             .Pipeline = found->second.Pipeline,
-            .Constants = rows,
-            .ConstantCount = 16,
+            .Constants = constants,
+            .ConstantCount = static_cast<uint32_t>(constants.size()),
             .VertexCount = found->second.VertexCount,
             .Viewport = viewport,
         });
