@@ -21,3 +21,9 @@ Persist the asset GUID as the reference. Use `AssetRegistry::FindPath(guid)` to 
 The registry scans its configured roots on `Refresh()` and returns diagnostics for entries that could not be indexed. Duplicate GUIDs across the roots are ambiguous and loads fail until the duplicates are resolved. Open the project or click **Refresh** in Project Browser after moving asset files on disk. The editor indexes the deployed engine assets and the open game's Assets directory, and loads both built-in primitives and meshes dropped from Project Browser by GUID.
 
 Scene serialization and filesystem watching are outside this scope. BuildTool still stages engine assets from explicitly declared build inputs. Update those inputs and clean the target if you relocate a staged engine asset in the source tree.
+
+## Project Browser
+
+Use the folder tree to navigate across folders and the contents pane to browse the selected folder. Each pane scrolls independently. The path above the panes shows the current folder. Use **Up** to return to the parent folder, including when a narrow dock shows only the contents pane.
+
+**Filter names** matches entries in the current folder. Press Escape to clear the filter and Enter to leave the field. Select an asset in the contents pane or drag a static mesh into Scene View to place it.

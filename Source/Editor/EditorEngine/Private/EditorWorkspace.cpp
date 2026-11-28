@@ -30,7 +30,7 @@ namespace libe
         constexpr uint32_t kTabBarHeight = 30;
         constexpr uint32_t kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
-        constexpr std::size_t kProjectHeaderRows = 3;
+
         struct ProjectAssetDrag
         {
             std::string Guid;
@@ -117,38 +117,6 @@ namespace libe
 
             const auto kind = actor.GetComponent<CameraComponent>() ? u"Camera" : u"Actor";
             return String::Format(u"{} {}", kind, row + 1);
-        }
-
-        String GetDisplayText(const String& text, const FontFace& font)
-        {
-            const auto units = text.View();
-            std::optional<std::u16string> display;
-            for (std::size_t index = 0; index < units.size();)
-            {
-                const auto first = index;
-                char32_t scalar = units[index++];
-                if (scalar >= 0xd800 && scalar <= 0xdbff && index < units.size() &&
-                    units[index] >= 0xdc00 && units[index] <= 0xdfff)
-                {
-                    scalar = 0x10000 + ((scalar - 0xd800) << 10) + (units[index++] - 0xdc00);
-                }
-                const bool isPrintableAscii = scalar >= 0x20 && scalar <= 0x7e;
-                const bool replace = !isPrintableAscii && (scalar < 0xa0 ||
-                    (scalar >= 0xd800 && scalar <= 0xdfff) || !font.HasGlyph(scalar));
-                if (replace)
-                {
-                    if (!display)
-                    {
-                        display.emplace(units.substr(0, first));
-                    }
-                    display->push_back(u'?');
-                }
-                else if (display)
-                {
-                    display->append(units.substr(first, index - first));
-                }
-            }
-            return display ? String(*display) : text;
         }
 
         RhiViewport ToPixels(const SlateRect& bounds) noexcept
@@ -355,7 +323,7 @@ namespace libe
                 m_root->Measure();
                 m_noCameraLabel = MakeShared<TextBlock>(String(u"No camera"), font, 16.0f, kTextColor);
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
-                m_projectBrowser.Refresh();
+                m_projectBrowser.Prepare(font);
 
                 if (m_projectBrowser.GetRoot().empty())
                 {
@@ -413,7 +381,8 @@ namespace libe
             {
                 InputCapture capture
                 {
-                    .Keyboard = m_isLooking || m_projectAssetDrag.has_value() || m_propertiesEditor.GetEditedField().has_value(),
+                    .Keyboard = m_isLooking || m_projectAssetDrag.has_value() || m_projectBrowser.HasFilterFocus() ||
+                        m_propertiesEditor.GetEditedField().has_value(),
                     .Mouse = m_isLooking || m_editorClick || m_projectAssetDrag.has_value() || !m_captured.IsExpired(),
                 };
                 for (const auto& event : events)
@@ -426,6 +395,10 @@ namespace libe
                     const auto* button = std::get_if<MouseButtonEvent>(&event);
                     if (button && button->Button == MouseButton::Right)
                     {
+                        if (button->IsDown)
+                        {
+                            m_paintDirty |= m_projectBrowser.Blur();
+                        }
                         const auto viewport = m_viewport.Lock();
                         const bool wasLooking = m_isLooking;
                         if (!button->IsDown)
@@ -464,6 +437,7 @@ namespace libe
                         {
                             const auto x = static_cast<float>(button->X);
                             const auto y = static_cast<float>(button->Y);
+                            m_paintDirty |= m_projectBrowser.Blur();
                             m_propertiesEditor.FinishEdit(false);
                             if (auto* splitter = FindSplitterHandle(*m_root, x, y); splitter && splitter->BeginDrag(x, y))
                             {
@@ -476,7 +450,8 @@ namespace libe
                             {
                                 m_editorClick = true;
                                 capture.Mouse = true;
-                                capture.Keyboard |= m_propertiesEditor.GetEditedField().has_value();
+                                capture.Keyboard |= m_projectBrowser.HasFilterFocus() ||
+                                    m_propertiesEditor.GetEditedField().has_value();
                             }
                         }
                     }
@@ -502,7 +477,9 @@ namespace libe
                         if (const auto region = m_projectRegion.Lock(); region &&
                             region->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
                         {
-                            ScrollProjectBrowser(wheel->Vertical, region->GetBounds());
+                            m_projectBrowser.Arrange(region->GetBounds());
+                            m_paintDirty |= m_projectBrowser.Scroll(static_cast<float>(m_pointer->X),
+                                static_cast<float>(m_pointer->Y), wheel->Vertical);
                             capture.Mouse = true;
                         }
                     }
@@ -511,6 +488,7 @@ namespace libe
                         FinishDrag(true);
                         m_gizmo.FinishDrag(true);
                         CloseMenu();
+                        m_paintDirty |= m_projectBrowser.Blur();
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
                         m_isLooking = false;
@@ -525,6 +503,11 @@ namespace libe
                                 m_isLooking = false;
                             }
                         }
+                        else if (m_projectBrowser.HasFilterFocus())
+                        {
+                            m_paintDirty |= m_projectBrowser.HandleKey(key->KeyCode);
+                            capture.Keyboard = true;
+                        }
                         else if (m_propertiesEditor.GetEditedField())
                         {
                             m_propertiesEditor.HandleKey(key->KeyCode);
@@ -535,9 +518,17 @@ namespace libe
                             capture.Keyboard = true;
                         }
                     }
-                    else if (const auto* text = std::get_if<TextInputEvent>(&event); text && m_propertiesEditor.GetEditedField())
+                    else if (const auto* text = std::get_if<TextInputEvent>(&event))
                     {
-                        m_propertiesEditor.HandleText(text->CodePoint);
+                        if (m_projectBrowser.HasFilterFocus())
+                        {
+                            m_paintDirty |= m_projectBrowser.HandleText(text->CodePoint);
+                            capture.Keyboard = true;
+                        }
+                        else if (m_propertiesEditor.GetEditedField())
+                        {
+                            m_propertiesEditor.HandleText(text->CodePoint);
+                        }
                     }
                 }
 
@@ -910,34 +901,6 @@ namespace libe
                 return true;
             }
 
-            static std::size_t GetProjectCapacity(const SlateRect& bounds) noexcept
-            {
-                const auto rows = static_cast<std::size_t>(std::max(0.0f, bounds.Height - kFirstRowTop)) / kRowHeight;
-                return rows > kProjectHeaderRows ? rows - kProjectHeaderRows : 0;
-            }
-
-            void ScrollProjectBrowser(float delta, const SlateRect& bounds)
-            {
-                const auto count = m_projectBrowser.GetEntries().size();
-                const auto capacity = GetProjectCapacity(bounds);
-                if (delta == 0.0f || capacity == 0 || count <= capacity)
-                {
-                    return;
-                }
-
-                const auto distance = static_cast<std::size_t>(std::clamp(std::ceil(std::abs(delta) * 3.0f), 1.0f, 32.0f));
-                if (delta > 0.0f)
-                {
-                    m_projectScroll -= std::min(distance, m_projectScroll);
-                }
-                else
-                {
-                    m_projectScroll = std::min(m_projectScroll + distance, count - capacity);
-                }
-                m_projectRowsDirty = true;
-                m_paintDirty = true;
-            }
-
             void RefreshAssets()
             {
                 for (const auto& issue : m_assets.Refresh())
@@ -953,40 +916,31 @@ namespace libe
                 {
                     return false;
                 }
-                const auto& entries = m_projectBrowser.GetEntries();
-                const auto capacity = GetProjectCapacity(region->GetBounds());
-                const auto row = region->GetRowAt(x, y, kProjectHeaderRows + capacity);
-                if (!row || m_projectBrowser.GetRoot().empty())
+                if (region->GetBounds().Height < 58)
                 {
                     return true;
                 }
 
-                if (*row == 1 && m_projectBrowser.GetDirectory() != m_projectBrowser.GetRoot())
+                m_projectBrowser.Arrange(region->GetBounds());
+                const auto action = m_projectBrowser.Click(x, y);
+                if (action == ProjectBrowser::ClickResult::Refresh)
                 {
-                    m_projectBrowser.OpenParent();
-                    m_projectScroll = 0;
-                    m_projectRowsDirty = true;
-                }
-                else if (*row == 2)
-                {
-                    m_projectBrowser.Refresh();
                     RefreshAssets();
-                    m_projectRowsDirty = true;
                 }
-                else if (*row >= kProjectHeaderRows && *row - kProjectHeaderRows + m_projectScroll < entries.size())
+                else if (action == ProjectBrowser::ClickResult::File)
                 {
-                    const auto& entry = entries[*row - kProjectHeaderRows + m_projectScroll];
-                    if (!entry.IsDirectory && entry.Path.extension() == ".libeasset")
+                    const auto& path = m_projectBrowser.GetSelectedFile();
+                    if (path.extension() == ".libeasset")
                     {
                         try
                         {
-                            auto metadata = LoadAssetMetadata(entry.Path);
+                            auto metadata = LoadAssetMetadata(path);
                             if (metadata.Type == kStaticMeshAssetType)
                             {
                                 m_projectAssetDrag = ProjectAssetDrag
                                 {
                                     .Guid = std::move(metadata.Guid),
-                                    .Name = String(entry.Path.stem().u16string()),
+                                    .Name = String(path.stem().u16string()),
                                     .Start =
                                     {
                                         static_cast<int32_t>(x), static_cast<int32_t>(y),
@@ -998,13 +952,6 @@ namespace libe
                         {
                             PlatformProcess::WriteError(error.what());
                         }
-                    }
-                    const auto directory = m_projectBrowser.GetDirectory();
-                    m_projectRowsDirty |= entry.IsDirectory;
-                    m_projectBrowser.Activate(entry);
-                    if (directory != m_projectBrowser.GetDirectory())
-                    {
-                        m_projectScroll = 0;
                     }
                 }
 
@@ -1107,65 +1054,91 @@ namespace libe
                 SelectActor(actor);
             }
 
-            void PaintProjectBrowser(EditorRegion& region)
+            void PaintBrowserList(ListView& list)
             {
-                const auto capacity = GetProjectCapacity(region.GetBounds());
-                const auto& entries = m_projectBrowser.GetEntries();
-                if (m_projectRowsDirty || capacity != m_projectCapacity)
+                const auto first = list.GetFirstVisibleRow();
+                const auto visible = list.GetVisibleRowCount();
+                for (std::size_t row = first; row < first + visible; ++row)
                 {
-                    m_projectCapacity = capacity;
-                    m_projectRowsDirty = false;
-                    region.ClearRows();
-                    const auto& root = m_projectBrowser.GetRoot();
-                    if (root.empty())
+                    auto rect = ToPixels(list.GetRowBounds(row));
+                    if (list.GetSelectedRow() == row)
                     {
-                        region.SetRow(0, String(u"Open a game project to browse assets"));
+                        Fill(m_draws, rect, kRowHighlight);
+                        Fill(m_draws, RhiViewport
+                        {
+                            rect.X, rect.Y, 2, rect.Height,
+                        }, kActiveHandleColor);
                     }
-                    else
+                    const auto inset = static_cast<uint32_t>(list.GetTextInset(row));
+                    if (rect.Width > inset + 4)
                     {
-                        const auto& directory = m_projectBrowser.GetDirectory();
-                        const bool atRoot = directory == root;
-                        const auto breadcrumb = directory.lexically_relative(root.parent_path()).generic_u16string();
-                        region.SetRow(0, String(breadcrumb));
-                        region.SetRow(1, String(atRoot ? u"" : u"< Up one folder"));
-                        region.SetRow(2, String(u"Refresh"));
-                        m_projectScroll = std::min(m_projectScroll, entries.size() - std::min(entries.size(), capacity));
-                        if (m_projectBrowser.HasReadError())
-                        {
-                            region.SetRow(kProjectHeaderRows, String(u"Unable to read folder"));
-                        }
-                        else if (entries.empty())
-                        {
-                            region.SetRow(kProjectHeaderRows, String(u"Folder is empty"));
-                        }
-                        else
-                        {
-                            for (std::size_t row = 0; row < capacity && m_projectScroll + row < entries.size(); ++row)
-                            {
-                                const auto& entry = entries[m_projectScroll + row];
-                                auto name = entry.Path.filename().u16string();
-                                if (entry.IsDirectory)
-                                {
-                                    name = u"[Folder] " + name;
-                                }
-                                region.SetRow(kProjectHeaderRows + row, String(name));
-                            }
-                        }
+                        rect.Width -= 4;
+                        PaintLabel(m_draws, list.GetLabel(row), rect, rect.Y + 3, inset);
                     }
                 }
 
-                std::optional<std::size_t> highlight;
-                if (const auto& selected = m_projectBrowser.GetSelectedFile(); !selected.empty())
+                const auto total = list.GetRowCount();
+                const auto bounds = ToPixels(list.GetBounds());
+                if (visible && visible < total && bounds.Width >= 3)
                 {
-                    const auto first = entries.begin() + static_cast<std::ptrdiff_t>(m_projectScroll);
-                    const auto last = first + static_cast<std::ptrdiff_t>(std::min(capacity, entries.size() - m_projectScroll));
-                    const auto row = std::ranges::find(first, last, selected, &ProjectBrowser::Entry::Path);
-                    if (row != last)
+                    const auto height = std::max(4u, static_cast<uint32_t>(bounds.Height * visible / total));
+                    const auto offset = static_cast<uint32_t>((bounds.Height - height) * first / (total - visible));
+                    Fill(m_draws, RhiViewport
                     {
-                        highlight = kProjectHeaderRows + static_cast<std::size_t>(row - first);
-                    }
+                        bounds.X + bounds.Width - 3, bounds.Y + offset, 3, height,
+                    }, kHandleColor);
                 }
-                region.Paint(m_draws, highlight, nullptr);
+            }
+
+            void PaintProjectBrowser(const EditorRegion& region)
+            {
+                const auto bounds = region.GetBounds();
+                constexpr std::array<float, 4> kBrowserBackground
+                {
+                    0.026f, 0.034f, 0.048f, 1.0f,
+                };
+                constexpr std::array<float, 4> kTreeBackground
+                {
+                    0.028f, 0.034f, 0.046f, 1.0f,
+                };
+                Fill(m_draws, ToPixels(bounds), kBrowserBackground);
+                if (bounds.Height < 58)
+                {
+                    return;
+                }
+                m_projectBrowser.Arrange(bounds);
+                const auto& layout = m_projectBrowser.GetLayout();
+                if (m_projectBrowser.GetRoot().empty())
+                {
+                    const auto clip = ToPixels(bounds);
+                    PaintLabel(m_draws, m_projectBrowser.GetStatusLabel(), clip, clip.Y + 8);
+                    return;
+                }
+
+                const auto paintField = [&](const SlateRect& rect, const TextBlock& label, const std::array<float, 4>& color)
+                {
+                    const auto clip = ToPixels(rect);
+                    Fill(m_draws, clip, color);
+                    PaintLabel(m_draws, label, clip, clip.Y + 3, 5);
+                };
+                paintField(layout.Up, m_projectBrowser.GetUpLabel(),
+                    m_projectBrowser.CanGoUp() ? kTabColor : kTabBarColor);
+                paintField(layout.Refresh, m_projectBrowser.GetRefreshLabel(), kTabColor);
+                paintField(layout.Search, m_projectBrowser.GetFilterLabel(),
+                    m_projectBrowser.HasFilterFocus() ? kRowHighlight : kFieldColor);
+
+                const auto path = ToPixels(layout.Path);
+                PaintLabel(m_draws, m_projectBrowser.GetPathLabel(), path, path.Y + 1, 3);
+                Fill(m_draws, ToPixels(layout.Tree), kTreeBackground);
+                Fill(m_draws, ToPixels(layout.Contents), kTabBarColor);
+                PaintBrowserList(m_projectBrowser.GetTree());
+                auto& contents = m_projectBrowser.GetContents();
+                PaintBrowserList(contents);
+                if (!contents.GetRowCount())
+                {
+                    const auto clip = ToPixels(layout.Contents);
+                    PaintLabel(m_draws, m_projectBrowser.GetStatusLabel(), clip, clip.Y + 3, 6);
+                }
             }
 
             SharedPtr<const CameraComponent> FindGameCamera()
@@ -1465,9 +1438,6 @@ namespace libe
             ProjectBrowser m_projectBrowser;
             AssetRegistry m_assets;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
-            std::size_t m_projectScroll = 0;
-            std::size_t m_projectCapacity = 0;
-            bool m_projectRowsDirty = true;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             EditorSelection m_selection;
@@ -1661,7 +1631,7 @@ namespace libe
 
     void EditorRegion::SetRow(std::size_t index, String text)
     {
-        text = GetDisplayText(text, *m_font);
+        text = TextBlock::ReplaceUnsupportedGlyphs(text, *m_font);
         check(index <= m_rows.size());
         if (index == m_rows.size())
         {

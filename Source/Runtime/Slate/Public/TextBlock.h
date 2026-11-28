@@ -23,6 +23,7 @@ namespace libe
         TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color);
         void SetText(String text);
         const String& GetText() const noexcept;
+        static String ReplaceUnsupportedGlyphs(const String& text, const FontFace& font);
         // Logical advance width (including spaces) and line-box height; ink may overhang.
         std::array<float, 2> GetSize() const noexcept;
         // Origin is the top-left line box. Negative ink/origins are clipped at target zero.
