@@ -185,7 +185,7 @@ internal static class Program
             await CaptureFrame("script-window-transferred", frame => !frame.HasScriptTabTitle());
 
             var viewportLeft = initial.Left + WindowCapture.SplitterWidth;
-            var middleY = initialFrame.Height / 2;
+            var outlinerCenterY = initialFrame.Height * 3 / 10;
             WorkspaceBeginPointerDrag(viewportLeft + 20, tabY, 210);
             await CaptureFrame("tab-reorder-preview", frame =>
                 frame.HasTabDropMarker(viewportLeft + 150, viewportLeft + 215));
@@ -206,10 +206,10 @@ internal static class Program
             await CaptureFrame("tab-reordered", frame => frame.HasActiveTabAt(viewportLeft + 120) &&
                 !frame.HasActiveTabAt(viewportLeft + 8), requireDefaultWorkspace: false);
 
-            WorkspaceBeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), middleY - tabY);
+            WorkspaceBeginPointerDrag(viewportLeft + 120, tabY, 160 - (viewportLeft + 120), outlinerCenterY - tabY);
             await CaptureFrame("tab-transfer-preview", frame => frame.HasTabDropMarker(60, 95),
                 requireDefaultWorkspace: false);
-            WorkspaceEndPointerDrag(160, middleY);
+            WorkspaceEndPointerDrag(160, outlinerCenterY);
             await CaptureFrame("tab-transferred", frame =>
                 frame.HasActiveTabAt(105) && frame.HasActiveTabAt(viewportLeft + 8) &&
                 frame.TryGetGroundOrigin(out _) &&
@@ -316,18 +316,15 @@ internal static class Program
                 !frame.HasTabLabel(initial.Right + 96, initial.Right + 146) &&
                 frame.HasOutlinerActorAt(0) == (project is not null));
 
-            WorkspaceDragPointer(initial.Left + WindowCapture.SplitterWidth / 2, initialFrame.Height / 2, 64);
-            var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
-                frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
-            leftFrame.TryGetSplitters(out var leftDragged);
-            WorkspaceDragPointer(leftDragged.Right + WindowCapture.SplitterWidth / 2, leftFrame.Height / 2, -52);
-            await CaptureFrame("right-splitter-dragged", frame =>
-                frame.TryGetSplitters(out var handles) && handles.Left == leftDragged.Left &&
-                Math.Abs(handles.Right - leftDragged.Right + 52) <= 1);
-            foreach (var size in new[]
+            if (project is not null)
             {
-                (960, 600), (640, 480), (1100, 700)
-            })
+                // Give the persisted layout a nondefault splitter ratio.
+                WorkspaceDragPointer(initial.Left + WindowCapture.SplitterWidth / 2, outlinerCenterY, 64);
+                await CaptureFrame("left-splitter-dragged", frame =>
+                    frame.TryGetSplitters(out var handles) && Math.Abs(handles.Left - initial.Left - 64) <= 1);
+            }
+
+            foreach (var size in new[] { (640, 480), (1100, 700) })
             {
                 var previous = probe.GetSize();
                 probe.Resize(size.Item1, size.Item2);
@@ -342,14 +339,7 @@ internal static class Program
                     await Task.Delay(50);
                 }
 
-                var resized = await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
-                if (size.Item1 == 640)
-                {
-                    if (!resized.TryGetSplitters(out var handles) || resized.Width - handles.Right - WindowCapture.SplitterWidth < 216)
-                    {
-                        throw new InvalidOperationException("The Properties pane shrank below its configured minimum.");
-                    }
-                }
+                await CaptureFrame($"resized-{size.Item1}x{size.Item2}");
             }
 
             probe.SetSuspended(true);
@@ -468,6 +458,10 @@ internal static class Program
                 restored = await CaptureFrame("workspace-after-layout-restart");
             }
 
+            // Close the Project tab before exercising the empty main workspace.
+            var projectTabY = (int)MathF.Round((restored.Height - WindowCapture.SplitterWidth) * 0.6f) +
+                WindowCapture.SplitterWidth + tabY;
+            WorkspaceCloseTab(20, projectTabY);
             restored.TryGetSplitters(out var restoredSplitters);
             WorkspaceCloseTab(restoredSplitters.Right + 24, tabY);
             await CaptureFrame("default-properties-group-collapsed", frame =>

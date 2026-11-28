@@ -30,8 +30,8 @@ internal sealed class MacOSFactAttribute : FactAttribute
 
 internal sealed class MacOSTheoryAttribute : TheoryAttribute
 {
-    public MacOSTheoryAttribute(bool requireGui = false)
+    public MacOSTheoryAttribute()
     {
-        Skip = MacOSTestEnvironment.SkipReason(requireGui);
+        Skip = MacOSTestEnvironment.SkipReason(requireGui: false);
     }
 }

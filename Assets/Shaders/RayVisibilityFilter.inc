@@ -1,0 +1,47 @@
+float2 FilterRayVisibility(VisibilityTexture rays, GeometryTexture geometry, int2 pixel, float4 viewport,
+    float depth, float3 normal, float4 world, float4 rowX, float4 rowY, float4 rowZ)
+{
+    // Start with the center sample and never read outside the current view.
+    float2 visibility = ReadVisibility(rays, pixel) * 9.0;
+    float weightSum = 9.0;
+    const int2 lo = int2(viewport.xy);
+    const int2 hi = lo + int2(viewport.zw) - 1;
+    const float3 position = world.xyz / world.w;
+    const float4 stepX = rowX * (2.0 / viewport.z);
+    const float4 stepY = rowY * (-2.0 / viewport.w);
+
+    for (int y = -2; y <= 2; ++y)
+    {
+        for (int x = -2; x <= 2; ++x)
+        {
+            const int2 tap = pixel + int2(x, y);
+            if ((x == 0 && y == 0) || any(tap < lo) || any(tap > hi))
+            {
+                continue;
+            }
+
+            const float4 surface = ReadGeometry(geometry, tap);
+            if (surface.w < 0.0)
+            {
+                continue;
+            }
+
+            const float normalWeight = saturate((dot(normal, UnpackNormal(surface.xy)) - 0.95) * 20.0);
+            if (normalWeight <= 0.0)
+            {
+                continue;
+            }
+
+            // Compare to the center tangent plane so a sloping surface can still be filtered.
+            const float4 neighbor = world + stepX * float(x) + stepY * float(y) + rowZ * (surface.w - depth);
+            const float3 delta = neighbor.xyz / neighbor.w - position;
+            const float planeGap = abs(dot(normal, delta));
+            const float depthWeight = saturate(1.0 - planeGap * 25.0);
+            const float weight = float((3 - abs(x)) * (3 - abs(y))) * normalWeight * depthWeight;
+            visibility += ReadVisibility(rays, tap) * weight;
+            weightSum += weight;
+        }
+    }
+
+    return visibility / weightSum;
+}

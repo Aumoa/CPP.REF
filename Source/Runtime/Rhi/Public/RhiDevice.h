@@ -18,6 +18,7 @@ namespace libe
         GraphicsApi Api = GraphicsApi::Direct3D12;
         std::string AdapterName;
         bool IsSoftwareAdapter = false;
+        bool SupportsRayQuery = false;
     };
 
     // One backend supplies device construction through link-time selection.

@@ -11,6 +11,6 @@ namespace libe
         GENERATED_BODY()
 
     protected:
-        MeshAsset() noexcept = default;
+        using Asset::Asset;
     };
 }

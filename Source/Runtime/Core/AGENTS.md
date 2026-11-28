@@ -1,0 +1,5 @@
+# Core
+
+- Keep Core independent of CoreObject and reflection. Core owns the immutable UTF-16 String facility. Read the [String contract](../../../Docs/String.md) before changing storage, conversions or formatting.
+- Build Core from `Core.Module.cs` through the [Core target](../../../Targets/Core.Target.json). Keep the evaluated module rules authoritative for source membership.
+- Keep `String::Format` on vendored {fmt} 11.2.0, compiled from `format.cc`. Preserve UTF-16 formatting through its public headers and keep `FMT_HEADER_ONLY` disabled. See the [build contract](../../../Docs/AgentGuides/Build.md#thirdparty-dependencies) when changing the dependency.

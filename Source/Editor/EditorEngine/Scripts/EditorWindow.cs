@@ -69,6 +69,15 @@ public partial class EditorTabGroup
 
 public partial class EditorWorkspace
 {
+    public unsafe void SetProjectRoot(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        fixed (char* data = path)
+        {
+            SetProjectRoot(new EditorText(data, path.Length));
+        }
+    }
+
     public unsafe void SetLayoutPath(string path)
     {
         ArgumentNullException.ThrowIfNull(path);

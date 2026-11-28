@@ -4,6 +4,7 @@
 #include "EditorTabGroup.h"
 #include "Panel.h"
 #include "PropertiesEditor.h"
+#include "ProjectBrowser.h"
 #include "TextBlock.h"
 #include <filesystem>
 #include <optional>
@@ -12,6 +13,25 @@
 namespace libe
 {
     class Engine;
+
+    LIBECLASS()
+    class ProjectBrowserWindow final : public EditorWindow
+    {
+        GENERATED_BODY()
+
+    public:
+        explicit ProjectBrowserWindow(const std::filesystem::path& projectRoot);
+        ProjectBrowser& GetBrowser() noexcept;
+        const ProjectBrowser& GetBrowser() const noexcept;
+        virtual void OnDeactivate() override;
+        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+
+    protected:
+        virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
+
+    private:
+        mutable ProjectBrowser m_browser;
+    };
 
     LIBECLASS()
     class EditorRowsWindow : public EditorWindow
@@ -77,14 +97,18 @@ namespace libe
         LIBEFUNCTION()
         void SetLayoutPath(const EditorText& path);
         LIBEFUNCTION()
+        void SetProjectRoot(const EditorText& path);
+        LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
-            const SharedRef<EditorTabGroup>& viewport, const SharedRef<EditorTabGroup>& properties, bool openNewScene);
+            const SharedRef<EditorTabGroup>& viewport, const SharedRef<EditorTabGroup>& properties,
+            const SharedRef<EditorTabGroup>& project, bool openNewScene);
 
     private:
         ActorInspector m_inspector;
         std::filesystem::path m_layoutPath;
+        std::filesystem::path m_projectRoot;
     };
 
     void ConfigureEditorWorkspace(Engine& engine);

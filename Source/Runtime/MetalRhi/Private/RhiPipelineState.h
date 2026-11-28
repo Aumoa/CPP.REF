@@ -11,10 +11,12 @@ namespace libe
         id<MTLRenderPipelineState> Pipeline = nil;
         id<MTLDepthStencilState> DepthState = nil;
         id<MTLBuffer> VertexBuffer = nil;
+        id<MTLAccelerationStructure> RayGeometry = nil;
 
         ~State() noexcept
         {
             // Present waits for completion; recorded draws retain their pipeline until then.
+            [RayGeometry release];
             [VertexBuffer release];
             [DepthState release];
             [Pipeline release];

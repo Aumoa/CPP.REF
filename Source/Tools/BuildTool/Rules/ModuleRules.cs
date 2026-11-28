@@ -62,7 +62,7 @@ public abstract class ModuleRules
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
-// DXC: vs_6_0/ps_6_0 with an entry point. Metal: metal-library with an empty entry point (all functions).
+// DXC: vs_6_0, ps_6_0 or ps_6_5 with an entry point. Metal: metal-library with an empty entry point.
 public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name);
 
 public abstract record NativeDefinition
@@ -180,6 +180,14 @@ public sealed record ModuleDefinition : NativeDefinition
     } = [];
 
     public ImmutableArray<ShaderDefinition> Shaders
+    {
+        get;
+        init;
+    } = [];
+
+    // Paths relative to the rule file, beneath the owning project's Assets directory.
+    // Executables that include this module receive the files at their project-relative paths.
+    public ImmutableArray<string> RuntimeAssets
     {
         get;
         init;

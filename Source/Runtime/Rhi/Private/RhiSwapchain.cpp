@@ -7,7 +7,7 @@ namespace libe
         EndRecording();
         try
         {
-            PresentNative(m_width, m_height, m_clearColor, m_commands, m_depthMap);
+            PresentNative(m_width, m_height, m_clearColor, m_commands, m_scenePasses);
         }
         catch (...)
         {

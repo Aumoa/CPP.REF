@@ -8,19 +8,27 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 `StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
 
-`DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The opaque mesh shader transforms normals by reciprocal scale and rotation, then evaluates Lambert diffuse lighting per pixel. The mesh retains a fixed ambient term even without an active light. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
+`DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 
-The color pass has its own depth attachment, cleared to 1.0 each frame. Mesh pipelines use forward depth with a less test and depth writes. Sky, the editor grid, and Slate keep depth disabled. The grid is a background overlay drawn before the opaque mesh pass.
+The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame target. The texel stores a world normal in octahedral form, packed linear RGB8 albedo, and device depth. The pass clears depth to a negative sentinel in the G-buffer and uses a separate forward depth attachment for visibility. Each view records meshes into its own viewport rectangle. Deferred Lighting draws one screen triangle per view, discards uncovered pixels, and evaluates Lambert diffuse lighting and ambient light. Sky and the editor grid appear behind the resolved opaque pixels. Slate draws after the resolve. Window and offscreen targets share the same pass encoder in each backend.
 
 ### Directional shadows
 
-Before the color pass, RenderCore renders active static meshes from the first active Directional Light into one 2048 × 2048 depth map. It fits an orthographic projection to the mesh bounds in light space, independently of the camera. Each frame target lazily allocates and reuses its sampleable depth attachment. The depth pass uses a position-only vertex shader and forward depth.
+The renderer selects ray shadows when `RhiDeviceInfo::SupportsRayQuery` is set and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
 
-The opaque pass uses percentage-closer soft shadows (PCSS). It projects receivers into the light's clip space and searches the existing map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and a fixed 3-degree light angular radius, then filters using 16 depth comparisons. Both the search and filter radii are capped at 16 texels. The receiver's local depth gradient adjusts comparisons across the kernel to reduce self-shadowing on slopes. The resulting visibility modulates direct lighting and preserves the ambient term. Both Game View and Scene View share this pipeline. A Plane mesh can receive shadows, while the editor grid remains a background overlay.
+The fallback uses percentage-closer soft shadows (PCSS). RenderCore fits one 2048 × 2048 depth map to the scene from the light's direction. Each deferred lighting draw projects receivers into the light's clip space and searches the map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and the same light angular radius, then filters using 16 depth comparisons. Both radii are capped at 16 texels. A Plane mesh can receive shadows. The editor grid remains a background overlay.
 
-This implementation uses a single scene-wide map. Widely separated meshes share its texels, so shadow edges lose resolution as the fitted bounds grow. Cascades and per-object cast/receive settings are future work.
+Widely separated meshes share the fallback depth map's texels, so its edges lose resolution as the fitted bounds grow. Ray shadows currently cover opaque static meshes and the first Directional Light. Temporal sampling, denoising and per-object cast/receive settings are future work.
 
-Each window or offscreen target records the map once per frame and binds a separate clip-to-shadow transform for each viewport. Docking Game View and Scene View side by side shares the map, and a floating native window renders with its own device and frame target.
+Docking Game View and Scene View side by side shares the acceleration structure or fallback depth map, with a separate clip transform for each view. A floating native window renders with its own device and frame target.
+
+### Ray-traced ambient occlusion
+
+The ray visibility pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
+
+Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light.
+
+Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
 ## Image decoding and texture upload
 
@@ -32,7 +40,7 @@ RhiTexture also supports single-mip RGBA32Float numeric data (16 bytes per texel
 
 RhiDrawCommand optionally retains one texture; SamplesTexture pipelines require it and reject missing bindings or textures from another device. D3D12 binds a shader-visible SRV heap and static point/clamp sampler; Vulkan binds sampled-image and sampler descriptors. Both retain textures through command execution (Vulkan texture destruction waits for the device). SlateRhiRenderer owns the image shader and independently composes textured and solid rectangles in submission order. ImageWidget in Slate emits a fixed-size image rectangle; viewport clipping also clips UVs instead of stretching the surviving area. Null rendering performs the same CPU preparation. The editor displays a 2x2 RGBA diagnostic image enlarged to 96x96, checked at four texel centers by the GUI smoke test. Filtering is currently nearest/clamp with a single mip. Image textures decode sRGB RGB before modulation/blending; linear UNORM and float-data textures remain explicit alternatives. General sampler settings, asynchronous streaming and GPU readback remain future work.
 
-Initialize creates a device and one graphics queue, rejects double initialization, and commits state only after success. Local RAII state releases partial initialization on exceptions. Shutdown is idempotent, and a device can be initialized again afterward. GetInfo requires an initialized device and reports the API, UTF-8 adapter name and software-device flag. Initialization, shutdown and access are main-thread operations, not a concurrent device service. These infrastructure objects use native RAII independently of the future managed Object/bindings lifetime model.
+Initialize creates a device and one graphics queue, rejects double initialization, and commits state only after success. Local RAII state releases partial initialization on exceptions. Shutdown is idempotent, and a device can be initialized again afterward. GetInfo requires an initialized device and reports the API, UTF-8 adapter name, software-device flag and fragment ray query support. Initialization, shutdown and access are main-thread operations. These infrastructure objects use native RAII.
 
 Engine opens its window, obtains a borrowed WindowSurface through PlatformApplication, then initializes RenderContext with the window surface. SlateRhiRenderer creates and owns its pipelines on the device. WindowSurface contains a window-system tag, opaque native handles and the current drawable extent; no Win32/Xlib header is exposed in RHI contracts. Zero extent suspends presentation. Initialization failure releases the swapchain/device and closes the window. Explicit shutdown and reverse member destruction release swapchain GPU resources before the device, surface and window.
 
@@ -94,7 +102,7 @@ Run the standalone window test in a graphical macOS session:
 LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalSwapchainClearsResizesAndRestores
 ```
 
-The C# runner enables Metal API Validation and builds/runs Debug and Release native probes. They exercise clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
+The C# runner enables Metal API Validation and runs one Debug native probe. It exercises clear/present, resize, minimize/restore, CancelFrame, duplicate/headless rejection, native-device retention after RhiDevice.Shutdown, explicit shutdown and RAII layer restoration. No stub pipeline or editor fallback is used. These submission/lifecycle checks do not attempt screenshots.
 
 Enable compositor pixel checks on the same test with screen-capture access:
 
@@ -146,49 +154,21 @@ SlateGlyph.metal reads numeric float texels with integer coordinates and applies
 Bezier scanline integration and sixteen Y samples as SlateGlyph.hlsl. Both fill rules,
 thin strips, hinting comparisons and clipped outlines use the existing shared GPU cache.
 
-Run the standalone native triangle probe, built and launched through C# tests:
+Run the headless Metal triangle probe on macOS:
 
 ```sh
-LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
+dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
 ```
 
-The Debug/Release probe draws an RGB-interpolated triangle with scale/translation and
-nonzero FirstVertex, plus a separate bufferless half-alpha overlay in a smaller viewport.
-It checks failed initialization/retry, wrong stages, duplicate creation,
-draw bounds, device identity, recorded pipeline retention through Present/CancelFrame,
-resize, minimize/restore, swapchain recreation, and retained native-device lifetime. Metal API Validation is enabled and diagnostics are treated as failures.
-
-The textured overlay verifies a 2x2 linear RGBA8 upload followed by a bottom-right
-1x1 Update after Draw and before Present. Three unchanged texels and the new texel
-are checked in actual window pixels on initial/resize/restore captures. Caller buffers
-are overwritten immediately after Initialize/Update, and updates also run after the
-device wrapper is shut down, validating synchronous input consumption and retained-device use.
-
-For independent screenshot sampling of background, alpha overlay, three RGB-weighted
-points and the interpolated center, enable capture in the same probe:
-
-```sh
-LIBE_MACOS_GUI_TEST=1 LIBE_MACOS_PIXEL_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MetalPipelineTests.TriangleDrawsAndRetainsResources
-```
-
-This test requires screen-capture authorization and fails on capture errors. It writes
-initial/resized/restored PNGs beneath
-`Artifacts/Bin/Tools/BuildTool.Tests/Debug/net11.0/MetalTriangleCaptures/<Configuration>/`.
-On liberty-MacBookPro, screen-capture authorization was granted for the SSH launch path
-and `CGPreflightScreenCaptureAccess()` subsequently returned true. On 2026-11-21,
-Debug/Release triangle and clear-frame pixel tests all passed (four tests), including
-initial display, resize and minimize/restore with Metal API Validation enabled. These are
-actual captured window pixels, not an offscreen substitute. Local evidence copies are
-under `Artifacts/Tests/MetalTriangleCaptures/Debug/` and `Release/` (initial/resized/restored
-PNGs); `validation.log` records the run. Current editor workspace coverage uses the
-[windowless editor regression](#windowless-editor-regression).
-
-Screenshot probes convert the entire bitmap from its embedded ICC profile to sRGB
-before reading channel values. This matters for Display P3 screenshots: converting a
-legacy calibrated NSColor returned by colorAtX:y: separately can produce incorrect
-reference comparisons. For example, one expected (0.8, 0.1, 0.1) triangle sample measured
-(0.800, 0.098, 0.102) after bitmap conversion. The fix changes only test-side color
-interpretation; shader output and existing comparison tolerances are unchanged.
+One Debug build draws an interpolated triangle, a procedural half-alpha overlay,
+and a textured quad into an offscreen target. Pixel readback checks the
+row-vector transform, nonzero FirstVertex, RGB interpolation, alpha blending,
+and a one-texel update made after recording the draw. The probe also checks invalid
+shader and draw input, retry after failed initialization, foreign-device
+rejection, recorded pipeline retention through submission and cancellation, and
+use of GPU resources after the device wrapper shuts down. Metal API Validation
+is enabled. Use the separate Metal swapchain probe for Cocoa presentation and
+compositor pixel checks.
 
 D3d12Rhi links Windows SDK d3d12.lib and dxgi.lib. It enables the D3D12 debug layer in Debug when installed, enumerates hardware adapters in DXGI high-performance order, and creates a feature-level 11_0 device and direct command queue. If no compatible hardware device can be created, it tries WARP and marks the adapter as software. Initialization failures retain HRESULT diagnostics. Feature level 11_0 is a bootstrap minimum, not a declaration of advanced rendering features.
 
@@ -216,13 +196,17 @@ needs a DXC distribution built with SPIR-V support. DXC is required only when th
 selected module closure declares shaders. Runtime execution needs no compiler or
 source asset path: generated byte arrays are compiled into the executable.
 
-Windows produces DXIL (`vs_6_0`/`ps_6_0`); Linux produces Vulkan 1.1 SPIR-V with
+Windows produces DXIL. Linux produces Vulkan 1.1 SPIR-V for `vs_6_0` and `ps_6_0`, with
 `-fvk-invert-y` on the vertex shader. This makes the same common NDC coordinates
 appear with the same screen orientation under positive-height viewports. Both
 use row-major matrix declarations and full-precision 32-bit shader values. The
 vertex constant buffer declaration uses `LIBE_PUSH_CONSTANT` from the shared `ShaderPlatform.hlsli`; individual shaders contain no backend preprocessor blocks.
 D3D12 rendering now requires Shader Model 6.0 support in addition to the existing
 device feature-level minimum.
+
+The `ps_6_5` profile enables `LIBE_SHADER_RAY_QUERY` and targets Vulkan 1.2
+with `SPV_KHR_ray_query` on Linux. BuildTool embeds both lighting variants.
+The renderer creates the ray variant only on devices that report support.
 
 BuildTool passes `-D LIBE_SHADER_D3D12=1 -D LIBE_SHADER_VULKAN=0` for Windows and the inverse values for Linux, based on the requested target rather than the host OS. Other shader backends are explicitly unsupported. Both compile and dependency collection receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute include paths); local quoted includes retain precedence. `ShaderPlatform.hlsli` rejects missing/ambiguous backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)` and `LIBE_BINDING(Binding, Set)` to root-constant/CBV registers or Vulkan push-constant/binding attributes. Texture/sampler declarations retain their HLSL registers, with explicit Vulkan binding numbers where needed. This is a narrow declaration abstraction, not a complete shader-language portability layer.
 
