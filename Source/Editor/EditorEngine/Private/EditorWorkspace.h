@@ -36,10 +36,15 @@ namespace libe
 
     public:
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
+        bool ScrollRows(int rows) noexcept;
+        bool RevealRow(std::size_t row) noexcept;
         void SetHighlightedRow(std::optional<std::size_t> row) noexcept;
         virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 
     private:
+        std::size_t GetVisibleRowCount() const noexcept;
+
+        std::size_t m_firstVisibleRow = 0;
         std::optional<std::size_t> m_highlighted;
     };
 
@@ -49,12 +54,16 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        void Prepare();
         PropertiesEditor& GetEditor() noexcept;
+        std::size_t FindTextCaret(std::u16string_view text, float fieldX, float clickX, bool alreadyFocused) const;
         virtual void OnDeactivate() override;
         virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 
     private:
         PropertiesEditor m_editor;
+        SharedPtr<TextBlock> m_caretPrefix;
+        mutable int32_t m_textScroll = 0;
     };
 
     LIBECLASS()

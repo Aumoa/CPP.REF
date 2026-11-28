@@ -16,7 +16,7 @@ namespace libe
         void Shutdown() noexcept override;
         // Pending draws retain their resources; clearing only releases the cache's ownership.
         void ClearGlyphCache() noexcept;
-        void Record(RhiSwapchain* target, uint32_t width, uint32_t height,
+        void Record(RhiFrame* target, uint32_t width, uint32_t height,
             std::span<const SlateColorRect> rectangles) override;
 
     private:

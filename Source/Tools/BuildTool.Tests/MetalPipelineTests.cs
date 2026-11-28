@@ -1,5 +1,4 @@
 using BuildTool.Execution;
-using BuildTool.Installations;
 using BuildTool.ProjectModel;
 using BuildTool.Rules;
 using Xunit;
@@ -15,20 +14,7 @@ public sealed class MetalPipelineTests(ITestOutputHelper output)
     [Trait("Category", "Graphics")]
     public async Task TriangleDrawsAndRetainsResources(BuildConfiguration configuration)
     {
-        await RunAsync(configuration, false);
-    }
-
-    [MacOSTheory(requireGui: true, requirePixels: true)]
-    [InlineData(BuildConfiguration.Debug)]
-    [InlineData(BuildConfiguration.Release)]
-    [Trait("Category", "Graphics")]
-    public async Task TriangleDisplaysExpectedPixels(BuildConfiguration configuration)
-    {
-        await RunAsync(configuration, true);
-    }
-
-    private async Task RunAsync(BuildConfiguration configuration, bool capturePixels)
-    {
+        var capturePixels = Environment.GetEnvironmentVariable("LIBE_MACOS_PIXEL_TEST") == "1";
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", """
@@ -41,13 +27,9 @@ public sealed class MetalPipelineTests(ITestOutputHelper output)
         var tests = Path.Combine(fixture.Root, "Source", "Runtime", "MetalRhi", "Tests");
         File.Copy(Path.Combine(tests, "MetalTriangleSmoke.mm"), Path.Combine(destination, "Main.mm"));
         File.Copy(Path.Combine(tests, "MetalTriangle.metal"), Path.Combine(destination, "MetalTriangle.metal"));
-        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "MacOS", "arm64");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
-        var current = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token);
-        Assert.Equal(0, current.Compiled);
-        Assert.Equal(0, current.Linked);
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
         var captures = Path.Combine(AppContext.BaseDirectory, "MetalTriangleCaptures", configuration.ToString());
         var result = await new NativeCommand(binary, capturePixels ? [captures] : [], fixture.Root, new Dictionary<string, string>

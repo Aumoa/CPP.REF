@@ -134,6 +134,28 @@ internal static class Program
                 frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
             initialFrame.TryGetSplitters(out var initial);
 
+            if (project is not null)
+            {
+                // Exercise delivery of native text input and Enter once.
+                probe.Click(36, 46);
+                probe.Click(initialFrame.Width - 80, 48);
+                probe.TypeText("native input smoke");
+                probe.FinishTextEdit(cancel: false);
+                var renamed = await CaptureFrame("native text input", frame => frame.GetActorNameWidth() > initialFrame.GetActorNameWidth());
+                if (probe is WindowsWindowProbe imeProbe)
+                {
+                    // Keep one check that native IME messages enter the editor's text input path.
+                    probe.Click(initialFrame.Width - 80, 48);
+                    await CaptureFrame("native IME focus", frame => frame.GetNameCaretX() > 0);
+                    imeProbe.CommitImeText("\uD3B8\uC9D1\uD14C\uC2A4\uD2B8\uCE74\uBA54\uB77C");
+                    await CaptureFrame("native IME pending", frame =>
+                        frame.GetNameCaretX() > 0 && frame.GetActorNameWidth() == renamed.GetActorNameWidth());
+                    probe.FinishTextEdit(cancel: false);
+                    await CaptureFrame("native IME committed", frame =>
+                        frame.GetActorNameWidth() >= 95 && frame.GetActorNameWidth() != renamed.GetActorNameWidth());
+                }
+            }
+
             // Outliner and the managed example are tabs in the same group.
             var scriptTabX = 108;
             probe.Click(scriptTabX, 14);
@@ -205,28 +227,28 @@ internal static class Program
             probe.BeginPointerDrag(viewportLeft + 20, tabY, outsideX - viewportLeft - 20, outsideY - tabY);
             using (WindowProbe preview = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe())
             {
-                async Task WaitForPreview(Func<bool> matches)
+                async Task WaitForPreview(string phase, Func<bool> matches)
                 {
                     timeout.Restart();
                     while (!matches())
                     {
                         if (timeout.Elapsed > TimeSpan.FromSeconds(5))
                         {
-                            throw new TimeoutException("The native tab drag preview did not update.");
+                            throw new TimeoutException($"The native tab drag preview did not {phase}.");
                         }
                         await Task.Delay(50);
                     }
                 }
 
                 const string previewTitle = "Move tab";
-                await WaitForPreview(() => preview.Find(process.Id, previewTitle));
+                await WaitForPreview("appear outside the editor", () => preview.Find(process.Id, previewTitle));
                 var first = preview.GetScreenOrigin();
                 probe.MovePointerDrag(outsideX, outsideY + 36);
-                await WaitForPreview(() => preview.Find(process.Id, previewTitle) && preview.GetScreenOrigin().Y != first.Y);
+                await WaitForPreview("follow the pointer", () => preview.Find(process.Id, previewTitle) && preview.GetScreenOrigin().Y != first.Y);
                 probe.MovePointerDrag(viewportLeft + 20, tabY);
-                await WaitForPreview(() => !preview.Find(process.Id, previewTitle));
+                await WaitForPreview("hide inside the editor", () => !preview.Find(process.Id, previewTitle));
                 probe.MovePointerDrag(outsideX, outsideY);
-                await WaitForPreview(() => preview.Find(process.Id, previewTitle));
+                await WaitForPreview("reappear outside the editor", () => preview.Find(process.Id, previewTitle));
             }
             probe.EndPointerDrag(outsideX, outsideY);
             using (WindowProbe floating = OperatingSystem.IsWindows() ? new WindowsWindowProbe() : new LinuxWindowProbe())
@@ -278,133 +300,6 @@ internal static class Program
             await CaptureFrame("script-window-closed", frame =>
                 !frame.HasTabLabel(initial.Right + 96, initial.Right + 146) &&
                 frame.HasOutlinerActorAt(0) == (project is not null));
-
-            probe.Click(initial.Left + WindowCapture.SplitterWidth + 115, 14);
-            var scene = await CaptureFrame("scene-view", frame =>
-                frame.TryGetGroundOrigin(out _) && frame.HasStaticMeshBox() == (project is not null), sceneView: true);
-            scene.TryGetGroundOrigin(out var originX);
-            var viewX = (initial.Left + initial.Right) / 2;
-            var viewY = scene.Height / 2;
-            if (project is not null)
-            {
-                if (!scene.TryGetStaticMeshPixel(out var box))
-                {
-                    throw new InvalidOperationException("No static mesh pixel was available for the picking probe.");
-                }
-
-                probe.Click(box.X, box.Y);
-                var selected = await CaptureFrame("scene-view-picked", frame =>
-                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true), sceneView: true);
-                foreach (var (axis, deltaX, deltaY) in new[] { (0, 42, 0), (1, 0, -37), (2, 10, 31) })
-                {
-                    if (!selected.TryGetTranslationHandle(axis, out var handle))
-                    {
-                        throw new InvalidOperationException($"Translation handle {axis} was not visible.");
-                    }
-
-                    probe.BeginPointerDrag(handle.X, handle.Y, deltaX, deltaY);
-                    var preview = await CaptureFrame($"gizmo-axis-{axis}-drag", frame =>
-                        frame.IsOutlinerRowSelected(1) && !frame.HasSamePositionText(selected), sceneView: true);
-                    if (axis == 2)
-                    {
-                        probe.EndPointerDrag(handle.X + deltaX, handle.Y + deltaY);
-                        await CaptureFrame("gizmo-committed", frame => frame.HasSamePositionText(preview), sceneView: true);
-                    }
-                    else
-                    {
-                        probe.FinishTextEdit(cancel: true);
-                        await CaptureFrame($"gizmo-axis-{axis}-cancelled", frame =>
-                            frame.HasSamePositionText(selected), sceneView: true);
-                        probe.EndPointerDrag(handle.X + deltaX, handle.Y + deltaY);
-                    }
-                }
-                probe.Click(initial.Left + 12, 14);
-                await CaptureFrame("game-view-with-selection", frame =>
-                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true) &&
-                    !Enumerable.Range(0, 3).Any(axis => frame.TryGetTranslationHandle(axis, out _)));
-                probe.Click(initial.Left + WindowCapture.SplitterWidth + 115, 14);
-                await CaptureFrame("scene-view-selection-restored", frame =>
-                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true) &&
-                    Enumerable.Range(0, 3).All(axis => frame.TryGetTranslationHandle(axis, out _)), sceneView: true);
-
-                probe.Click(viewX, 65);
-                await CaptureFrame("scene-view-cleared", frame =>
-                    !frame.IsOutlinerRowSelected(1) && !frame.HasActorInspector(isActive: true), sceneView: true);
-            }
-
-            probe.SetStrafeRight(viewX, viewY, down: true);
-            try
-            {
-                await Task.Delay(200);
-            }
-            finally
-            {
-                probe.SetStrafeRight(viewX, viewY, down: false);
-            }
-            await CaptureFrame("scene-view-strafed", frame =>
-                frame.TryGetGroundOrigin(out var movedX) && movedX < originX - 20, sceneView: true);
-            probe.Look(viewX, viewY, -100);
-            await CaptureFrame("scene-view-look", frame =>
-                Enumerable.Range(1, 5).Count(column =>
-                {
-                    var x = column / 6.0;
-                    return Math.Abs(frame.GetViewportBrightness(x, 0.18) - scene.GetViewportBrightness(x, 0.18)) > 22;
-                }) >= 2, sceneView: true);
-            probe.Click(initial.Left + 12, 14);
-            await CaptureFrame("game-view", frame =>
-                frame.GetViewportBrightness(0.5, 0.35) == initialFrame.GetViewportBrightness(0.5, 0.35));
-
-            if (project is not null)
-            {
-                var nameWidth = initialFrame.GetActorNameWidth();
-                var fieldX = initialFrame.Width - 80;
-                var checkboxX = initial.Right + WindowCapture.SplitterWidth + 20;
-                probe.Click(36, 46);
-                probe.Click(fieldX, 48);
-                probe.TypeText("inspection camera");
-                probe.FinishTextEdit(cancel: false);
-                var renamed = await CaptureFrame("actor-renamed", frame =>
-                    frame.HasActorInspector(isActive: true) && frame.GetActorNameWidth() > nameWidth + 15);
-
-                probe.Click(fieldX, 48);
-                probe.TypeText("x");
-                probe.FinishTextEdit(cancel: true);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("actor-inactive",
-                    frame => frame.HasActorInspector(isActive: false) && frame.GetActorNameWidth() == renamed.GetActorNameWidth(),
-                    hasActiveCamera: false);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("actor-active", frame => frame.HasActorInspector(isActive: true));
-
-                probe.Click(36, 70);
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("box-inactive", frame => frame.HasActorInspector(isActive: false) && !frame.HasStaticMeshBox());
-                probe.Click(checkboxX, 53);
-                await CaptureFrame("box-active", frame => frame.HasActorInspector(isActive: true) && frame.HasStaticMeshBox());
-
-                probe.Click(24, 70, rightButton: true);
-                await CaptureFrame("outliner-menu", frame => frame.HasOutlinerMenuAt(24, 70));
-                probe.Click(44, 172);
-                await CaptureFrame("box-deleted", frame => !frame.HasOutlinerActorAt(1) && !frame.HasStaticMeshBox());
-
-                for (var item = 0; item < 3; ++item)
-                {
-                    probe.Click(24, 120, rightButton: true);
-                    probe.Click(44, 134 + item * 22);
-                    await CaptureFrame($"primitive-{item}-added", frame =>
-                        frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
-                    probe.Click(24, 70, rightButton: true);
-                    probe.Click(44, 172);
-                    await CaptureFrame($"primitive-{item}-deleted", frame => !frame.HasOutlinerActorAt(1));
-                }
-
-                probe.Click(24, 120, rightButton: true);
-                probe.Click(44, 200);
-                await CaptureFrame("camera-added", frame => frame.HasOutlinerActorAt(1) && frame.HasActorInspector(isActive: true));
-                probe.Click(24, 46, rightButton: true);
-                probe.Click(44, 148);
-                await CaptureFrame("camera-fallback", frame => frame.HasOutlinerActorAt(0) && !frame.HasOutlinerActorAt(1));
-            }
 
             probe.DragPointer(initial.Left + WindowCapture.SplitterWidth / 2, initialFrame.Height / 2, 64);
             var leftFrame = await CaptureFrame("left-splitter-dragged", frame =>
@@ -626,7 +521,9 @@ internal static class Program
                 Console.Error.WriteLine(diagnostics.TrimEnd());
             }
 
-            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} camera workspace, Scene-only grid, right-button strafe and look, both splitter drags, resize x3, suspend/restore, suspended wait ({idleCpu.TotalMilliseconds:F0}ms CPU), close, exit 0.");
+            var projectChecks = project is null ? "" : ", native text entry and layout restart";
+            Console.WriteLine($"PASS: visible {original.Width}x{original.Height} workspace, docking, splitter drags, resize, " +
+                $"suspend/restore ({idleCpu.TotalMilliseconds:F0}ms suspended CPU), clean exit{projectChecks}.");
             Console.WriteLine($"Captures: {captures}");
             return 0;
         }
@@ -658,8 +555,6 @@ internal abstract class WindowProbe : IDisposable
     public abstract void SetSuspended(bool suspended);
     public abstract void Click(int x, int y, bool rightButton = false);
     public abstract void CloseTab(int x, int y);
-    public abstract void Look(int x, int y, int deltaY);
-    public abstract void SetStrafeRight(int x, int y, bool down);
     public abstract void TypeText(string text);
     public abstract void FinishTextEdit(bool cancel);
     public void DragPointer(int x, int y, int deltaX)

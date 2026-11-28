@@ -19,6 +19,7 @@ namespace
         libe::MouseCursor Cursor = libe::MouseCursor::Arrow;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
+        std::optional<libe::TextInputArea> InputArea;
         std::exception_ptr Error;
 
         template<typename T>
@@ -228,6 +229,8 @@ namespace
 @public
     WindowState* State;
     NSMutableAttributedString* MarkedText;
+    NSRange MarkedSelection;
+    BOOL ReceivedCommand;
 }
 @end
 
@@ -253,12 +256,20 @@ namespace
 - (void)keyDown:(NSEvent*)event
 {
     const libe::Key key = TranslateKey(event);
-    if (key != libe::Key::Count)
+    const BOOL wasComposing = [self hasMarkedText];
+    ReceivedCommand = NO;
+    [self interpretKeyEvents:@[event]];
+    if (key != libe::Key::Count && (ReceivedCommand || (!wasComposing && ![self hasMarkedText])))
     {
         State->Keyboard.SetDown(key, true);
-        State->Push(libe::KeyEvent{key, true, static_cast<bool>([event isARepeat])});
+        State->Push(libe::KeyEvent
+        {
+            .KeyCode = key,
+            .IsDown = true,
+            .IsRepeat = static_cast<bool>([event isARepeat]),
+            .HasShortcutModifier = ([event modifierFlags] & NSEventModifierFlagCommand) != 0,
+        });
     }
-    [self interpretKeyEvents:@[event]];
 }
 - (void)keyUp:(NSEvent*)event
 {
@@ -289,11 +300,11 @@ namespace
     (void)range;
     NSString* string = [text isKindOfClass:[NSAttributedString class]] ? [text string] : text;
     AppendText(State, string);
-    [MarkedText setAttributedString:[[[NSAttributedString alloc] initWithString:@""] autorelease]];
+    [self unmarkText];
 }
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement
 {
-    (void)selection;
+    MarkedSelection = selection;
     (void)replacement;
     NSAttributedString* value = [text isKindOfClass:[NSAttributedString class]] ? text :
         [[[NSAttributedString alloc] initWithString:text] autorelease];
@@ -302,10 +313,29 @@ namespace
         MarkedText = [[NSMutableAttributedString alloc] init];
     }
     [MarkedText setAttributedString:value];
+    try
+    {
+        NSString* string = [value string];
+        std::u16string preview;
+        preview.reserve([string length]);
+        for (NSUInteger index = 0; index < [string length]; ++index)
+        {
+            preview.push_back([string characterAtIndex:index]);
+        }
+        State->Push(libe::TextCompositionEvent{std::move(preview)});
+    }
+    catch (...)
+    {
+        State->Error = std::current_exception();
+    }
 }
 - (void)unmarkText
 {
-    [MarkedText deleteCharactersInRange:NSMakeRange(0, [MarkedText length])];
+    if ([self hasMarkedText])
+    {
+        [MarkedText deleteCharactersInRange:NSMakeRange(0, [MarkedText length])];
+        State->Push(libe::TextCompositionEvent{});
+    }
 }
 - (BOOL)hasMarkedText
 {
@@ -317,7 +347,7 @@ namespace
 }
 - (NSRange)selectedRange
 {
-    return NSMakeRange(NSNotFound, 0);
+    return [self hasMarkedText] ? MarkedSelection : NSMakeRange(NSNotFound, 0);
 }
 - (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
 {
@@ -344,11 +374,14 @@ namespace
     {
         *actual = NSMakeRange(NSNotFound, 0);
     }
-    return [[self window] convertRectToScreen:[self convertRect:[self bounds] toView:nil]];
+    const auto area = State->InputArea.value_or(libe::TextInputArea{0, 0});
+    const auto rect = [self convertRectFromBacking:NSMakeRect(area.X, area.Y, 1, 1)];
+    return [[self window] convertRectToScreen:[self convertRect:rect toView:nil]];
 }
 - (void)doCommandBySelector:(SEL)selector
 {
     (void)selector;
+    ReceivedCommand = YES;
 }
 - (void)mouseMoved:(NSEvent*)event
 {
@@ -605,6 +638,23 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        m_state->InputArea = area;
+        auto* view = (LibeWindowView*)m_state->View;
+        if (!area)
+        {
+            [[view inputContext] discardMarkedText];
+            [view unmarkText];
+        }
+        [[view inputContext] invalidateCharacterCoordinates];
     }
 
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept

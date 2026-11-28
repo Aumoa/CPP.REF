@@ -1,6 +1,6 @@
 #include "PlatformDefines.h"
 #include "SlateRhiRenderer.h"
-#include "RhiSwapchain.h"
+#include "RhiFrame.h"
 #include "RhiTexture.h"
 #include "GlyphOutline.h"
 #include "GlyphCurveData.h"
@@ -87,7 +87,7 @@ namespace libe
         m_device = nullptr;
     }
 
-    void SlateRhiRenderer::Record(RhiSwapchain* target, uint32_t width, uint32_t height,
+    void SlateRhiRenderer::Record(RhiFrame* target, uint32_t width, uint32_t height,
         std::span<const SlateColorRect> rectangles)
     {
         if (target == nullptr || !m_pipeline)

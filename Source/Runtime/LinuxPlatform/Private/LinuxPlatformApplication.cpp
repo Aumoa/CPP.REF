@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <clocale>
 #include <poll.h>
 #include <limits>
 #include <stdexcept>
@@ -82,6 +83,7 @@ namespace libe
                 return Key::Enter;
             case XK_Escape:
                 return Key::Escape;
+            case XK_ISO_Left_Tab:
             case XK_Tab:
                 return Key::Tab;
             case XK_BackSpace:
@@ -193,6 +195,7 @@ namespace libe
         KeyboardState Keyboard;
         XIM InputMethod = nullptr;
         XIC InputContext = nullptr;
+        std::optional<TextInputArea> InputArea;
 
         void RequestPosition(WindowPoint position)
         {
@@ -280,6 +283,7 @@ namespace libe
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
+        std::setlocale(LC_CTYPE, "");
         XSetLocaleModifiers("");
         state->InputMethod = XOpenIM(state->DisplayHandle, nullptr, nullptr, nullptr);
         if (state->InputMethod != nullptr)
@@ -291,8 +295,13 @@ namespace libe
 
         Bool detectableRepeat = False;
         XkbSetDetectableAutoRepeat(state->DisplayHandle, True, &detectableRepeat);
+        long inputMask = 0;
+        if (state->InputContext != nullptr)
+        {
+            XGetICValues(state->InputContext, XNFilterEvents, &inputMask, nullptr);
+        }
         XSelectInput(state->DisplayHandle, state->WindowHandle,
-            StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
+            inputMask | StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
             PointerMotionMask | ButtonPressMask | ButtonReleaseMask);
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
@@ -411,6 +420,24 @@ namespace libe
         m_state.reset();
     }
 
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        if (!area && m_state->InputContext != nullptr)
+        {
+            // Leave the XIM active for ordinary text input but discard unfinished preedit.
+            if (auto* discarded = Xutf8ResetIC(m_state->InputContext))
+            {
+                XFree(discarded);
+            }
+        }
+        m_state->InputArea = area;
+    }
+
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
     {
         if (!m_state || m_state->WindowHandle == 0 || m_state->DesiredMouseCursor == cursor)
@@ -485,7 +512,7 @@ namespace libe
         {
             XEvent event;
             XNextEvent(m_state->DisplayHandle, &event);
-            if (event.xany.window != m_state->WindowHandle)
+            if (XFilterEvent(&event, 0) || event.xany.window != m_state->WindowHandle)
             {
                 continue;
             }
@@ -540,18 +567,8 @@ namespace libe
                 }
 
                 const bool down = event.type == KeyPress;
-                const Key key = TranslateKey(XLookupKeysym(&event.xkey, 0));
-                if (key != Key::Count)
-                {
-                    const bool repeat = down && m_state->Keyboard.IsDown(key);
-                    m_state->Keyboard.SetDown(key, down);
-                    m_state->Events.emplace_back(KeyEvent
-                    {
-                        key, down, repeat,
-                    });
-                }
-
-                if (down && !XFilterEvent(&event, m_state->WindowHandle))
+                bool inputMethodHandledKey = false;
+                if (down)
                 {
                     if (m_state->InputContext != nullptr)
                     {
@@ -574,6 +591,7 @@ namespace libe
                         {
                             AppendUtf8(m_state->Events, buffer, length);
                         }
+                        inputMethodHandledKey = status == XLookupChars;
                     }
                     else
                     {
@@ -581,6 +599,21 @@ namespace libe
                         const int length = XLookupString(&event.xkey, buffer, sizeof(buffer), nullptr, nullptr);
                         AppendUtf8(m_state->Events, buffer, length);
                     }
+                }
+
+                const Key key = TranslateKey(XLookupKeysym(&event.xkey, 0));
+                if (key != Key::Count && !inputMethodHandledKey)
+                {
+                    const bool repeat = down && m_state->Keyboard.IsDown(key);
+                    m_state->Keyboard.SetDown(key, down);
+                    m_state->Events.emplace_back(KeyEvent
+                    {
+                        .KeyCode = key,
+                        .IsDown = down,
+                        .IsRepeat = repeat,
+                        .HasShortcutModifier = (event.xkey.state & ControlMask) != 0 &&
+                            (event.xkey.state & Mod1Mask) == 0,
+                    });
                 }
             }
             else if (event.type == MotionNotify)

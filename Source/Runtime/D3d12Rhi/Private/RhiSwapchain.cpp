@@ -1,12 +1,12 @@
 #include "BuildConfig.h"
 #include "RhiSwapchain.h"
+#include "RhiOffscreenTarget.h"
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
 
 #include <array>
 #include <cstring>
-#include <limits>
 #include <d3d12sdklayers.h>
 #include <vector>
 #include <format>
@@ -29,13 +29,18 @@ namespace libe
         }
     }
 
-    struct RhiSwapchain::State
+    class D3d12FrameTarget
     {
+    public:
         std::shared_ptr<RhiDevice::State> Device;
         ComPtr<IDXGISwapChain3> Swapchain;
         ComPtr<ID3D12DescriptorHeap> RtvHeap;
         ComPtr<ID3D12DescriptorHeap> DsvHeap;
         ComPtr<ID3D12Resource> Depth;
+        ComPtr<ID3D12Resource> OffscreenColor;
+        ComPtr<ID3D12Resource> Readback;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT ReadbackLayout;
+        UINT64 ReadbackSize = 0;
         std::array<ComPtr<ID3D12Resource>, 2> Buffers;
         ComPtr<ID3D12CommandAllocator> Allocator;
         ComPtr<ID3D12GraphicsCommandList> Commands;
@@ -46,6 +51,17 @@ namespace libe
         uint32_t Height = 0;
         UINT RtvStride = 0;
         bool AllowsTearing = false;
+
+        bool IsOffscreen() const noexcept
+        {
+            return Device->Surface.System == WindowSystem::Unknown;
+        }
+
+        void Initialize();
+        void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
+            std::span<const RhiDrawCommand> commands);
+        std::vector<uint8_t> ReadPixels();
+
         void WaitIdle()
         {
             const auto value = ++FenceValue;
@@ -55,7 +71,7 @@ namespace libe
                 Check(Fence->SetEventOnCompletion(value, Event), "SetEventOnCompletion");
                 if (WaitForSingleObject(Event, 10000) != WAIT_OBJECT_0)
                 {
-                    throw std::runtime_error("Timed out waiting for Direct3D 12 presentation work.");
+                    throw std::runtime_error("Timed out waiting for Direct3D 12 frame work.");
                 }
             }
 
@@ -90,7 +106,7 @@ namespace libe
 #endif
         }
 
-        ~State() noexcept
+        ~D3d12FrameTarget() noexcept
         {
             if (Fence && Event != nullptr)
             {
@@ -100,7 +116,7 @@ namespace libe
                 }
                 catch (...)
                 {
-                    // Device-loss diagnostics are reported by the throwing presentation operation.
+                    // Device-loss diagnostics are reported by the throwing submission operation.
                 }
             }
 
@@ -110,9 +126,8 @@ namespace libe
             }
         }
 
-        void Resize(uint32_t width, uint32_t height)
+        void ResizeWindow(uint32_t width, uint32_t height)
         {
-            WaitIdle();
             for (auto& buffer : Buffers)
             {
                 buffer.Reset();
@@ -151,18 +166,82 @@ namespace libe
             for (UINT index = 0; index < static_cast<UINT>(Buffers.size()); ++index)
             {
                 Check(Swapchain->GetBuffer(index, IID_PPV_ARGS(&Buffers[index])), "Get swapchain buffer");
-                const D3D12_RENDER_TARGET_VIEW_DESC view
-                {
-                    .Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
-                    .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D,
-                    .Texture2D =
-                    {
-                        .MipSlice = 0,
-                        .PlaneSlice = 0,
-                    },
-                };
-                Device->Device->CreateRenderTargetView(Buffers[index].Get(), &view, handle);
+                CreateColorView(Buffers[index].Get(), handle);
                 handle.ptr += RtvStride;
+            }
+        }
+
+        void CreateColorView(ID3D12Resource* color, D3D12_CPU_DESCRIPTOR_HANDLE handle)
+        {
+            const D3D12_RENDER_TARGET_VIEW_DESC view
+            {
+                .Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D,
+            };
+            Device->Device->CreateRenderTargetView(color, &view, handle);
+        }
+
+        void ResizeOffscreen(uint32_t width, uint32_t height)
+        {
+            const D3D12_HEAP_PROPERTIES gpuHeap
+            {
+                .Type = D3D12_HEAP_TYPE_DEFAULT,
+            };
+            const D3D12_RESOURCE_DESC colorDesc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                .Width = width,
+                .Height = height,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            };
+            Check(Device->Device->CreateCommittedResource(&gpuHeap, D3D12_HEAP_FLAG_NONE, &colorDesc,
+                D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_PPV_ARGS(OffscreenColor.ReleaseAndGetAddressOf())),
+                "Create offscreen color texture");
+            CreateColorView(OffscreenColor.Get(), RtvHeap->GetCPUDescriptorHandleForHeapStart());
+
+            Device->Device->GetCopyableFootprints(&colorDesc, 0, 1, 0, &ReadbackLayout, nullptr, nullptr, &ReadbackSize);
+
+            const D3D12_HEAP_PROPERTIES cpuHeap
+            {
+                .Type = D3D12_HEAP_TYPE_READBACK,
+            };
+            const D3D12_RESOURCE_DESC readbackDesc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                .Width = ReadbackSize,
+                .Height = 1,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            };
+            Check(Device->Device->CreateCommittedResource(&cpuHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(Readback.ReleaseAndGetAddressOf())),
+                "Create offscreen readback buffer");
+        }
+
+        void Resize(uint32_t width, uint32_t height)
+        {
+            WaitIdle();
+            Width = 0;
+            Height = 0;
+            if (IsOffscreen())
+            {
+                ResizeOffscreen(width, height);
+            }
+            else
+            {
+                ResizeWindow(width, height);
             }
 
             const D3D12_HEAP_PROPERTIES heap
@@ -193,7 +272,7 @@ namespace libe
             };
             Check(Device->Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &depthDesc,
                 D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(Depth.ReleaseAndGetAddressOf())),
-                "Create swapchain depth buffer");
+                "Create frame depth buffer");
             Device->Device->CreateDepthStencilView(Depth.Get(), nullptr,
                 DsvHeap->GetCPUDescriptorHandleForHeapStart());
 
@@ -202,31 +281,24 @@ namespace libe
         }
     };
 
-    RhiSwapchain::RhiSwapchain() noexcept = default;
-    RhiSwapchain::~RhiSwapchain() noexcept = default;
-
-    void RhiSwapchain::Initialize(RhiDevice& device)
+    void D3d12FrameTarget::Initialize()
     {
-        if (m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Win32)
+        if (!IsOffscreen())
         {
-            throw std::logic_error("A fresh swapchain and a window-backed device are required.");
+            BOOL allowTearing = FALSE;
+            const auto support = Device->Factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                &allowTearing, sizeof(allowTearing));
+            AllowsTearing = SUCCEEDED(support) && allowTearing;
         }
 
-        auto state = std::make_unique<State>();
-        state->Device = device.m_state;
-        BOOL allowTearing = FALSE;
-        const auto support = state->Device->Factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-            &allowTearing, sizeof(allowTearing));
-        state->AllowsTearing = SUCCEEDED(support) && allowTearing;
-
-        auto* native = state->Device->Device.Get();
-        Check(native->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&state->Allocator)), "CreateCommandAllocator");
-        Check(native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, state->Allocator.Get(),
-            nullptr, IID_PPV_ARGS(&state->Commands)), "CreateCommandList");
-        Check(state->Commands->Close(), "Close initial command list");
-        Check(native->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&state->Fence)), "CreateFence");
-        state->Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (state->Event == nullptr)
+        auto* native = Device->Device.Get();
+        Check(native->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&Allocator)), "CreateCommandAllocator");
+        Check(native->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, Allocator.Get(),
+            nullptr, IID_PPV_ARGS(&Commands)), "CreateCommandList");
+        Check(Commands->Close(), "Close initial command list");
+        Check(native->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)), "CreateFence");
+        Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (Event == nullptr)
         {
             throw std::runtime_error("Cannot create Direct3D 12 fence event.");
         }
@@ -234,56 +306,47 @@ namespace libe
         const D3D12_DESCRIPTOR_HEAP_DESC heap
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            .NumDescriptors = static_cast<UINT>(state->Buffers.size()),
+            .NumDescriptors = IsOffscreen() ? 1u : static_cast<UINT>(Buffers.size()),
         };
-        Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&state->RtvHeap)), "Create RTV heap");
+        Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&RtvHeap)), "Create RTV heap");
         const D3D12_DESCRIPTOR_HEAP_DESC depthHeap
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
             .NumDescriptors = 1,
         };
-        Check(native->CreateDescriptorHeap(&depthHeap, IID_PPV_ARGS(&state->DsvHeap)), "Create DSV heap");
-        state->RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        m_deviceIdentity = device.m_state.get();
-        m_state = std::move(state);
+        Check(native->CreateDescriptorHeap(&depthHeap, IID_PPV_ARGS(&DsvHeap)), "Create DSV heap");
+        RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
 
-    void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
+    void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
     {
-        check(m_state);
-
-        if (width == 0 || height == 0)
+        if (width != Width || height != Height)
         {
-            return;
+            Resize(width, height);
         }
 
-        auto& state = *m_state;
-        if (width != state.Width || height != state.Height)
-        {
-            state.Resize(width, height);
-        }
-
-        Check(state.Allocator->Reset(), "Reset command allocator");
-        Check(state.Commands->Reset(state.Allocator.Get(), nullptr), "Reset command list");
-        const auto index = state.Swapchain->GetCurrentBackBufferIndex();
+        const bool offscreen = IsOffscreen();
+        Check(Allocator->Reset(), "Reset command allocator");
+        Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
+        const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
         {
             .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
             .Transition =
             {
-                .pResource = state.Buffers[index].Get(),
+                .pResource = offscreen ? OffscreenColor.Get() : Buffers[index].Get(),
                 .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                .StateBefore = D3D12_RESOURCE_STATE_PRESENT,
+                .StateBefore = offscreen ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_PRESENT,
                 .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
             },
         };
-        state.Commands->ResourceBarrier(1, &barrier);
-        auto target = state.RtvHeap->GetCPUDescriptorHandleForHeapStart();
-        target.ptr += static_cast<SIZE_T>(index) * state.RtvStride;
-        state.Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
-        const auto depth = state.DsvHeap->GetCPUDescriptorHandleForHeapStart();
-        state.Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        Commands->ResourceBarrier(1, &barrier);
+        auto target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
+        target.ptr += static_cast<SIZE_T>(index) * RtvStride;
+        Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+        const auto depth = DsvHeap->GetCPUDescriptorHandleForHeapStart();
+        Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         for (const auto& draw : commands)
         {
             const auto& pipeline = *draw.Pipeline->m_state;
@@ -298,19 +361,19 @@ namespace libe
                 static_cast<LONG>(draw.Viewport.X + draw.Viewport.Width),
                 static_cast<LONG>(draw.Viewport.Y + draw.Viewport.Height),
             };
-            state.Commands->SetPipelineState(pipeline.Pipeline.Get());
-            state.Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
+            Commands->SetPipelineState(pipeline.Pipeline.Get());
+            Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
             if (draw.ConstantCount != 0)
             {
-                state.Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
+                Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
             }
-            state.Commands->RSSetViewports(1, &viewport);
-            state.Commands->RSSetScissorRects(1, &scissor);
-            state.Commands->OMSetRenderTargets(1, &target, FALSE, pipeline.DepthTest ? &depth : nullptr);
-            state.Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            Commands->RSSetViewports(1, &viewport);
+            Commands->RSSetScissorRects(1, &scissor);
+            Commands->OMSetRenderTargets(1, &target, FALSE, pipeline.DepthTest ? &depth : nullptr);
+            Commands->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             if (pipeline.VertexBuffer)
             {
-                state.Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
+                Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
             }
             if (draw.Texture)
             {
@@ -319,26 +382,146 @@ namespace libe
                 {
                     texture.Heap.Get(),
                 };
-                state.Commands->SetDescriptorHeaps(1, heaps);
-                state.Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
+                Commands->SetDescriptorHeaps(1, heaps);
+                Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
             }
-            state.Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
+            Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-        state.Commands->ResourceBarrier(1, &barrier);
-        Check(state.Commands->Close(), "Close presentation command list");
+        Commands->ResourceBarrier(1, &barrier);
+        if (offscreen)
+        {
+            const D3D12_TEXTURE_COPY_LOCATION source
+            {
+                .pResource = OffscreenColor.Get(),
+                .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                .SubresourceIndex = 0,
+            };
+            const D3D12_TEXTURE_COPY_LOCATION destination
+            {
+                .pResource = Readback.Get(),
+                .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                .PlacedFootprint = ReadbackLayout,
+            };
+            Commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+        }
+
+        Check(Commands->Close(), "Close frame command list");
         ID3D12CommandList* commandLists[]
         {
-            state.Commands.Get(),
+            Commands.Get(),
         };
-        state.Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
-        // Windowed VSync-off requires matching creation, resize and present flags when supported.
-        const UINT presentFlags = state.AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
-        const auto result = state.Swapchain->Present(0, presentFlags);
+        Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
+        HRESULT result = S_OK;
+        if (!offscreen)
+        {
+            // Windowed VSync-off requires matching creation, resize and present flags when supported.
+            const UINT presentFlags = AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+            result = Swapchain->Present(0, presentFlags);
+        }
+
         // Serialize this bootstrap's single allocator/list before reuse or resize.
-        state.WaitIdle();
+        WaitIdle();
         Check(result, "Present");
+    }
+
+    std::vector<uint8_t> D3d12FrameTarget::ReadPixels()
+    {
+        const auto rowSize = static_cast<size_t>(Width) * 4;
+        std::vector<uint8_t> pixels(rowSize * Height);
+        const D3D12_RANGE readRange
+        {
+            .Begin = static_cast<SIZE_T>(ReadbackLayout.Offset),
+            .End = static_cast<SIZE_T>(ReadbackLayout.Offset + (Height - 1ull) * ReadbackLayout.Footprint.RowPitch + rowSize),
+        };
+        void* mapped = nullptr;
+        Check(Readback->Map(0, &readRange, &mapped), "Map offscreen readback");
+        const auto* source = static_cast<const uint8_t*>(mapped) + ReadbackLayout.Offset;
+        for (uint32_t y = 0; y < Height; ++y)
+        {
+            std::memcpy(pixels.data() + y * rowSize, source + static_cast<size_t>(y) * ReadbackLayout.Footprint.RowPitch,
+                rowSize);
+        }
+
+        const D3D12_RANGE writtenRange
+        {
+            .Begin = 0,
+            .End = 0,
+        };
+        Readback->Unmap(0, &writtenRange);
+        return pixels;
+    }
+
+    struct RhiSwapchain::State final : D3d12FrameTarget
+    {
+    };
+
+    RhiSwapchain::RhiSwapchain() noexcept = default;
+    RhiSwapchain::~RhiSwapchain() noexcept = default;
+
+    void RhiSwapchain::Initialize(RhiDevice& device)
+    {
+        if (m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Win32)
+        {
+            throw std::logic_error("A fresh swapchain and a window-backed device are required.");
+        }
+
+        auto state = std::make_unique<State>();
+        state->Device = device.m_state;
+        state->Initialize();
+        m_deviceIdentity = device.m_state.get();
+        m_state = std::move(state);
+    }
+
+    void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
+        const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands)
+    {
+        m_state->Submit(width, height, color, commands);
+    }
+
+    struct RhiOffscreenTarget::State final : D3d12FrameTarget
+    {
+    };
+
+    RhiOffscreenTarget::RhiOffscreenTarget() noexcept = default;
+    RhiOffscreenTarget::~RhiOffscreenTarget() noexcept = default;
+
+    void RhiOffscreenTarget::Initialize(RhiDevice& device)
+    {
+        if (m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Unknown)
+        {
+            throw std::logic_error("A fresh offscreen target and a headless device are required.");
+        }
+
+        auto state = std::make_unique<State>();
+        state->Device = device.m_state;
+        state->Initialize();
+        m_deviceIdentity = device.m_state.get();
+        m_state = std::move(state);
+    }
+
+    std::vector<uint8_t> RhiOffscreenTarget::ReadPixels()
+    {
+        EndRecording();
+        try
+        {
+            m_state->Submit(m_width, m_height, m_clearColor, m_commands);
+            m_commands.clear();
+            return m_state->ReadPixels();
+        }
+        catch (...)
+        {
+            m_commands.clear();
+            throw;
+        }
+    }
+
+    void RhiOffscreenTarget::Shutdown() noexcept
+    {
+        CancelFrame();
+        m_state.reset();
+        m_deviceIdentity = nullptr;
     }
 
     void RhiSwapchain::Shutdown() noexcept

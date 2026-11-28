@@ -295,6 +295,34 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
+    public int GetNameCaretX()
+    {
+        return TryGetSplitters(out var handles) ? FindCaret(handles.Right + 40, 45) : 0;
+    }
+
+    private int FindCaret(int left, int top)
+    {
+        const int height = 15;
+        if (Height < top + height)
+        {
+            return 0;
+        }
+
+        for (var x = left; x < Width - 8; ++x)
+        {
+            var y = top;
+            while (y < top + height && Pixels[(y * Width + x) * 3] > 200)
+            {
+                ++y;
+            }
+            if (y == top + height)
+            {
+                return x;
+            }
+        }
+        return 0;
+    }
+
     public bool IsOutlinerRowSelected(int row)
     {
         var offset = ((48 + row * 22) * Width + 95) * 3;

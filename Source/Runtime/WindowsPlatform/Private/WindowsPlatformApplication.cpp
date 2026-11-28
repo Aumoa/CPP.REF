@@ -2,11 +2,13 @@
 
 #include <Windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #include <exception>
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace libe
 {
@@ -137,6 +139,107 @@ namespace libe
         std::vector<PlatformEvent> Events;
         std::exception_ptr EventError;
         char16_t HighSurrogate = 0;
+        std::optional<TextInputArea> InputArea;
+        bool IsComposing = false;
+
+        void PushTextUnit(char16_t value) noexcept
+        {
+            if (value >= 0xd800 && value <= 0xdbff)
+            {
+                HighSurrogate = value;
+            }
+            else if (value >= 0xdc00 && value <= 0xdfff)
+            {
+                if (HighSurrogate != 0)
+                {
+                    const char32_t codePoint = 0x10000 + ((HighSurrogate - 0xd800) << 10) + (value - 0xdc00);
+                    Push(TextInputEvent
+                    {
+                        codePoint,
+                    });
+                }
+
+                HighSurrogate = 0;
+            }
+            else
+            {
+                HighSurrogate = 0;
+                if (value >= 0x20 && value != 0x7f)
+                {
+                    Push(TextInputEvent
+                    {
+                        value,
+                    });
+                }
+            }
+        }
+
+        void PositionIme() const noexcept
+        {
+            if (!InputArea)
+            {
+                return;
+            }
+
+            if (const HIMC context = ImmGetContext(WindowHandle))
+            {
+                CANDIDATEFORM form
+                {
+                    .dwIndex = 0,
+                    .dwStyle = CFS_CANDIDATEPOS,
+                    .ptCurrentPos =
+                    {
+                        InputArea->X, InputArea->Y,
+                    },
+                };
+                ImmSetCandidateWindow(context, &form);
+                ImmReleaseContext(WindowHandle, context);
+            }
+        }
+
+        static std::u16string ReadImeString(HIMC context, DWORD index)
+        {
+            const auto bytes = ImmGetCompositionStringW(context, index, nullptr, 0);
+            if (bytes <= 0)
+            {
+                return {};
+            }
+
+            std::u16string result(static_cast<std::size_t>(bytes) / sizeof(char16_t), u'\0');
+            const auto read = ImmGetCompositionStringW(context, index, result.data(), bytes);
+            result.resize(read > 0 ? static_cast<std::size_t>(read) / sizeof(char16_t) : 0);
+            return result;
+        }
+
+        void UpdateIme(LPARAM flags) noexcept
+        {
+            if (const HIMC context = ImmGetContext(WindowHandle))
+            {
+                try
+                {
+                    if ((flags & GCS_RESULTSTR) != 0)
+                    {
+                        HighSurrogate = 0;
+                        for (const auto unit : ReadImeString(context, GCS_RESULTSTR))
+                        {
+                            PushTextUnit(unit);
+                        }
+                        HighSurrogate = 0;
+                    }
+
+                    auto preview = (flags & GCS_COMPSTR) != 0 ? ReadImeString(context, GCS_COMPSTR) : std::u16string();
+                    if ((flags & (GCS_COMPSTR | GCS_RESULTSTR)) != 0 || flags == 0)
+                    {
+                        Push(TextCompositionEvent{std::move(preview)});
+                    }
+                }
+                catch (...)
+                {
+                    EventError = std::current_exception();
+                }
+                ImmReleaseContext(WindowHandle, context);
+            }
+        }
         std::array<bool, static_cast<std::size_t>(MouseButton::Count)> MouseButtons =
         {
         };
@@ -146,7 +249,7 @@ namespace libe
         {
             try
             {
-                Events.emplace_back(event);
+                Events.emplace_back(std::move(event));
             }
             catch (...)
             {
@@ -206,6 +309,7 @@ namespace libe
                     });
                     if (message == WM_KILLFOCUS)
                     {
+                        state->IsComposing = false;
                         state->MouseButtons.fill(false);
                         if (GetCapture() == window)
                         {
@@ -213,50 +317,56 @@ namespace libe
                         }
                     }
                 }
+                else if (message == WM_IME_SETCONTEXT)
+                {
+                    // Slate draws the preedit. Leave native candidate and mode UI available.
+                    return DefWindowProcW(window, message, wParam, lParam & ~static_cast<LPARAM>(ISC_SHOWUICOMPOSITIONWINDOW));
+                }
+                else if (message == WM_IME_STARTCOMPOSITION)
+                {
+                    state->IsComposing = true;
+                    if (state->InputArea)
+                    {
+                        state->PositionIme();
+                        return 0;
+                    }
+                }
+                else if (message == WM_IME_COMPOSITION && state->InputArea)
+                {
+                    state->UpdateIme(lParam);
+                    return 0;
+                }
+                else if (message == WM_IME_ENDCOMPOSITION)
+                {
+                    state->IsComposing = false;
+                    if (state->InputArea)
+                    {
+                        state->Push(TextCompositionEvent{});
+                        return 0;
+                    }
+                }
                 else if (message == WM_KEYDOWN || message == WM_KEYUP ||
                     message == WM_SYSKEYDOWN || message == WM_SYSKEYUP)
                 {
                     const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
                     const Key key = TranslateKey(wParam, lParam);
-                    if (key != Key::Count)
+                    if (key != Key::Count && (!down || !state->IsComposing || !state->InputArea))
                     {
                         state->Push(KeyEvent
                         {
-                            key, down, down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                            .KeyCode = key,
+                            .IsDown = down,
+                            .IsRepeat = down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                            .HasShortcutModifier = (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
+                                (GetKeyState(VK_MENU) & 0x8000) == 0,
                         });
                     }
                 }
-                else if (message == WM_CHAR)
+                else if (message == WM_CHAR || message == WM_IME_CHAR)
                 {
-                    const auto value = static_cast<char16_t>(wParam);
-                    if (value >= 0xd800 && value <= 0xdbff)
-                    {
-                        state->HighSurrogate = value;
-                    }
-                    else if (value >= 0xdc00 && value <= 0xdfff)
-                    {
-                        if (state->HighSurrogate != 0)
-                        {
-                            const char32_t codePoint = 0x10000 + ((state->HighSurrogate - 0xd800) << 10) + (value - 0xdc00);
-                            state->Push(TextInputEvent
-                            {
-                                codePoint,
-                            });
-                        }
-
-                        state->HighSurrogate = 0;
-                    }
-                    else
-                    {
-                        state->HighSurrogate = 0;
-                        if (value >= 0x20 && value != 0x7f)
-                        {
-                            state->Push(TextInputEvent
-                            {
-                                value,
-                            });
-                        }
-                    }
+                    state->PushTextUnit(static_cast<char16_t>(wParam));
+                    // The Unicode window receives one UTF-16 unit per committed IME character.
+                    return 0;
                 }
                 else if (message == WM_MOUSEMOVE)
                 {
@@ -495,6 +605,25 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
+    {
+        if (!m_state || m_state->InputArea == area)
+        {
+            return;
+        }
+
+        m_state->InputArea = area;
+        if (!area && m_state->IsComposing)
+        {
+            if (const HIMC context = ImmGetContext(m_state->WindowHandle))
+            {
+                ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                ImmReleaseContext(m_state->WindowHandle, context);
+            }
+        }
+        m_state->PositionIme();
     }
 
     void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept

@@ -29,8 +29,10 @@ namespace libe
         }
     }
 
-    TextBlock::TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color)
+    TextBlock::TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight,
+        const std::array<float, 4>& color, std::span<const std::shared_ptr<FontFace>> fallbackFonts)
         : m_font(std::move(font)), m_lineHeight(0), m_ascender(0),
+          m_fallbackFonts(fallbackFonts.begin(), fallbackFonts.end()),
           m_pixelHeight(pixelHeight), m_color(color)
     {
         if (!m_font)
@@ -55,16 +57,26 @@ namespace libe
         SetText(std::move(text));
     }
 
-    std::shared_ptr<const GlyphOutline> TextBlock::GetOutline(char32_t scalar)
+    const TextBlock::ResolvedGlyph& TextBlock::GetGlyph(char32_t scalar)
     {
         const auto found = m_outlines.find(scalar);
         if (found != m_outlines.end())
         {
             return found->second;
         }
-        auto outline = m_font->GetOutline(scalar);
-        m_outlines.emplace(scalar, outline);
-        return outline;
+        auto* face = m_font.get();
+        if (!m_fallbackFonts.empty() && !face->HasGlyph(scalar))
+        {
+            const auto fallback = std::ranges::find_if(m_fallbackFonts, [scalar](const auto& candidate)
+            {
+                return candidate->HasGlyph(scalar);
+            });
+            if (fallback != m_fallbackFonts.end())
+            {
+                face = fallback->get();
+            }
+        }
+        return m_outlines.emplace(scalar, ResolvedGlyph{face->GetOutline(scalar), face}).first->second;
     }
 
     double TextBlock::GetKerning(uint32_t left, uint32_t right)
@@ -112,7 +124,7 @@ namespace libe
             }
             else if (scalar == U'\t')
             {
-                const double tabWidth = GetOutline(U' ')->AdvanceX * static_cast<double>(m_pixelHeight) * 4;
+                const double tabWidth = GetGlyph(U' ').Outline->AdvanceX * static_cast<double>(m_pixelHeight) * 4;
                 if (tabWidth <= 0)
                 {
                     throw std::invalid_argument("Tab layout requires a positive space advance.");
@@ -122,8 +134,10 @@ namespace libe
             }
             else
             {
-                const auto outline = GetOutline(scalar);
-                if (previousGlyph != 0)
+                const auto& glyph = GetGlyph(scalar);
+                const auto& outline = glyph.Outline;
+                const bool isPrimary = glyph.Face == m_font.get();
+                if (isPrimary && previousGlyph != 0)
                 {
                     penX += GetKerning(previousGlyph, outline->GlyphIndex);
                 }
@@ -137,7 +151,7 @@ namespace libe
                     });
                 }
                 penX += outline->AdvanceX * static_cast<double>(m_pixelHeight);
-                previousGlyph = outline->GlyphIndex;
+                previousGlyph = isPrimary ? outline->GlyphIndex : 0;
             }
 
             constexpr double kMaxExtent = std::numeric_limits<int32_t>::max();

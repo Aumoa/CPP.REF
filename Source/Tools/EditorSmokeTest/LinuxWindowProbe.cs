@@ -236,21 +236,6 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
-    public override void Look(int x, int y, int deltaY)
-    {
-        SendPointer(4, 1 << 2, x, y, 3, 0);
-        SendPointer(6, 1 << 6, x, y + deltaY, 0, 1 << 10);
-        SendPointer(5, 1 << 3, x, y + deltaY, 3, 1 << 10);
-        XSync(display, false);
-    }
-
-    public override void SetStrafeRight(int x, int y, bool down)
-    {
-        SendKey('d', down);
-        SendPointer(down ? 4 : 5, down ? 1 << 2 : 1 << 3, x, y, 3, down ? 0u : 1u << 10);
-        XSync(display, false);
-    }
-
     public override void TypeText(string text)
     {
         foreach (var character in text)

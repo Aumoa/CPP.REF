@@ -6,7 +6,6 @@ namespace EditorSmokeTest;
 internal sealed class WindowsWindowProbe : WindowProbe
 {
     private nint window;
-    private Point? cursorBeforeStrafe;
 
     public override bool Find(int processId, string? title = null)
     {
@@ -151,41 +150,6 @@ internal sealed class WindowsWindowProbe : WindowProbe
         PostPointer(0x0208, x, y, 0);
     }
 
-    public override void Look(int x, int y, int deltaY)
-    {
-        PostPointer(0x0204, x, y, 2);
-        PostPointer(0x0200, x, y + deltaY, 2);
-        PostPointer(0x0205, x, y + deltaY, 0);
-    }
-
-    public override void SetStrafeRight(int x, int y, bool down)
-    {
-        if (down)
-        {
-            // SetCapture can generate a real mouse move. Start it at the synthetic press position.
-            var press = new Point
-            {
-                X = x,
-                Y = y,
-            };
-            if (!GetCursorPos(out var cursor) || !ClientToScreen(window, ref press) || !SetCursorPos(press.X, press.Y))
-            {
-                throw new InvalidOperationException("Positioning the cursor for editor strafe failed.");
-            }
-            cursorBeforeStrafe = cursor;
-        }
-        if (!PostMessageW(window, down ? 0x0100u : 0x0101u, 'D', down ? 1 : unchecked((int)0xc0000001)))
-        {
-            throw new InvalidOperationException("Posting editor keyboard event failed.");
-        }
-        PostPointer(down ? 0x0204u : 0x0205u, x, y, down ? 2u : 0u);
-        if (!down && cursorBeforeStrafe is { } previous)
-        {
-            cursorBeforeStrafe = null;
-            SetCursorPos(previous.X, previous.Y);
-        }
-    }
-
     public override void TypeText(string text)
     {
         foreach (var codeUnit in text)
@@ -197,24 +161,59 @@ internal sealed class WindowsWindowProbe : WindowProbe
         }
     }
 
-    public override void FinishTextEdit(bool cancel)
+    public override void FinishTextEdit(bool cancel) => TapKey(cancel ? 0x1bu : 0x0du);
+
+    public void CommitImeText(string text)
     {
-        if (!PostMessageW(window, 0x0100, cancel ? 0x1bu : 0x0du, 1) ||
-            !PostMessageW(window, 0x0101, cancel ? 0x1bu : 0x0du, unchecked((int)0xc0000001)))
+        // Drive the default composition message path without changing the user's input language.
+        PostKeyboard(0x010d, 0, 0);
+        TapKey(0x0d);
+        foreach (var codeUnit in text)
         {
-            throw new InvalidOperationException("Posting editor edit completion failed.");
+            PostKeyboard(0x0286, codeUnit, 1);
+        }
+        PostKeyboard(0x010e, 0, 0);
+    }
+
+    private void TapKey(uint key)
+    {
+        PostKeyboard(0x0100, key, 1);
+        PostKeyboard(0x0101, key, unchecked((int)0xc0000001));
+    }
+
+    private void PostKeyboard(uint message, uint value, int flags)
+    {
+        if (!PostMessageW(window, message, value, flags))
+        {
+            throw new InvalidOperationException("Posting editor keyboard event failed.");
         }
     }
 
     public override void BeginPointerDrag(int x, int y, int deltaX, int deltaY = 0)
     {
+        PositionCursor(x, y);
         PostPointer(0x0201, x, y, 1);
         MovePointerDrag(x + deltaX, y + deltaY);
     }
 
     public override void MovePointerDrag(int x, int y)
     {
+        PositionCursor(x, y);
         PostPointer(0x0200, x, y, 1);
+    }
+
+    private void PositionCursor(int x, int y)
+    {
+        // Win32 capture can generate a move at the real cursor position.
+        var point = new Point
+        {
+            X = x,
+            Y = y,
+        };
+        if (ClientToScreen(window, ref point) && MonitorFromPoint(point, 0) != 0)
+        {
+            SetCursorPos(point.X, point.Y);
+        }
     }
 
     public override void EndPointerDrag(int x, int y)
@@ -279,7 +278,7 @@ internal sealed class WindowsWindowProbe : WindowProbe
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(nint window, ref Point point);
     [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out Point point);
+    private static extern nint MonitorFromPoint(Point point, uint flags);
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
