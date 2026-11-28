@@ -14,6 +14,7 @@ namespace libe
         Microsoft::WRL::ComPtr<IDXGIFactory6> Factory;
         Microsoft::WRL::ComPtr<IDXGIAdapter1> Adapter;
         Microsoft::WRL::ComPtr<ID3D12Device> Device;
+        Microsoft::WRL::ComPtr<ID3D12Device5> RayDevice;
         Microsoft::WRL::ComPtr<ID3D12CommandQueue> GraphicsQueue;
     };
 }

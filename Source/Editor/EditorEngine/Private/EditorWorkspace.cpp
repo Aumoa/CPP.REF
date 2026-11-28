@@ -687,7 +687,8 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (BeginTabPress(x, y) || ClickProjectBrowser(x, y) || ClickRegion(button->X, button->Y) ||
+                            else if (BeginTabPress(x, y) || ClickProjectBrowser(x, y) ||
+                                ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
                                 m_editorClick = true;

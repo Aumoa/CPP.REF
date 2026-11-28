@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RhiDevice.h"
+#include "VulkanRayAcceleration.h"
 #include <vulkan/vulkan.h>
 
 namespace libe
@@ -13,6 +14,8 @@ namespace libe
         VkDevice Device = VK_NULL_HANDLE;
         VkQueue GraphicsQueue = VK_NULL_HANDLE;
         uint32_t GraphicsFamily = 0;
+        VulkanRayFunctions Ray;
+        bool SupportsRayQuery = false;
 
         ~State() noexcept
         {

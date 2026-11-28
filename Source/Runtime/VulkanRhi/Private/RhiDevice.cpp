@@ -117,7 +117,7 @@ namespace libe
             .applicationVersion = 0,
             .pEngineName = "libeEngine",
             .engineVersion = 0,
-            .apiVersion = VK_API_VERSION_1_1,
+            .apiVersion = std::min(version, VK_API_VERSION_1_2),
         };
         const VkInstanceCreateInfo instanceDesc
         {
@@ -155,6 +155,7 @@ namespace libe
         VkPhysicalDeviceProperties selectedProperties
         {
         };
+        bool graphicsQueueSupportsCompute = false;
         for (auto device : devices)
         {
             VkPhysicalDeviceProperties properties;
@@ -207,6 +208,7 @@ namespace libe
                     state->PhysicalDevice = device;
                     state->GraphicsFamily = index;
                     selectedProperties = properties;
+                    graphicsQueueSupportsCompute = (families[index].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
                 }
 
                 break;
@@ -233,6 +235,69 @@ namespace libe
             enabledExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         }
 
+        constexpr const char* kRayExtensions[]
+        {
+            VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+            VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+            VK_KHR_RAY_QUERY_EXTENSION_NAME,
+        };
+        VkPhysicalDeviceRayQueryFeaturesKHR query
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
+            .pNext = nullptr,
+            .rayQuery = VK_FALSE,
+        };
+        VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
+            .pNext = &query,
+            .accelerationStructure = VK_FALSE,
+            .accelerationStructureCaptureReplay = VK_FALSE,
+            .accelerationStructureIndirectBuild = VK_FALSE,
+            .accelerationStructureHostCommands = VK_FALSE,
+            .descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE,
+        };
+        VkPhysicalDeviceBufferDeviceAddressFeatures address
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,
+            .pNext = &acceleration,
+            .bufferDeviceAddress = VK_FALSE,
+            .bufferDeviceAddressCaptureReplay = VK_FALSE,
+            .bufferDeviceAddressMultiDevice = VK_FALSE,
+        };
+        const bool hasRayExtensions = application.apiVersion >= VK_API_VERSION_1_2 &&
+            selectedProperties.apiVersion >= VK_API_VERSION_1_2 && graphicsQueueSupportsCompute &&
+            std::ranges::all_of(kRayExtensions, [&](const char* extension)
+            {
+                return HasExtension(deviceExtensions, extension);
+            });
+        if (hasRayExtensions)
+        {
+            VkPhysicalDeviceFeatures2 features
+            {
+                .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+                .pNext = &address,
+                .features =
+                {
+                },
+            };
+            vkGetPhysicalDeviceFeatures2(state->PhysicalDevice, &features);
+            VkFormatProperties format;
+            vkGetPhysicalDeviceFormatProperties(state->PhysicalDevice, VK_FORMAT_R32G32B32_SFLOAT, &format);
+            state->SupportsRayQuery = query.rayQuery && acceleration.accelerationStructure && address.bufferDeviceAddress &&
+                (format.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) != 0;
+        }
+        if (state->SupportsRayQuery)
+        {
+            enabledExtensions.insert(enabledExtensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
+            address.bufferDeviceAddressCaptureReplay = VK_FALSE;
+            address.bufferDeviceAddressMultiDevice = VK_FALSE;
+            acceleration.accelerationStructureCaptureReplay = VK_FALSE;
+            acceleration.accelerationStructureIndirectBuild = VK_FALSE;
+            acceleration.accelerationStructureHostCommands = VK_FALSE;
+            acceleration.descriptorBindingAccelerationStructureUpdateAfterBind = VK_FALSE;
+        }
+
         const float priority = 1.0f;
         const VkDeviceQueueCreateInfo queueDesc
         {
@@ -246,7 +311,7 @@ namespace libe
         const VkDeviceCreateInfo deviceDesc
         {
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = nullptr,
+            .pNext = state->SupportsRayQuery ? &address : nullptr,
             .flags = 0,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &queueDesc,
@@ -258,11 +323,16 @@ namespace libe
         };
         Check(vkCreateDevice(state->PhysicalDevice, &deviceDesc, nullptr, &state->Device), "vkCreateDevice");
         vkGetDeviceQueue(state->Device, state->GraphicsFamily, 0, &state->GraphicsQueue);
+        if (state->SupportsRayQuery)
+        {
+            state->Ray.Initialize(state->PhysicalDevice, state->Device);
+        }
         m_info = RhiDeviceInfo
         {
             .Api = GraphicsApi::Vulkan,
             .AdapterName = selectedProperties.deviceName,
             .IsSoftwareAdapter = selectedProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
+            .SupportsRayQuery = state->SupportsRayQuery,
         };
         m_state = std::move(state);
     }

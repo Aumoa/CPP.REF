@@ -69,13 +69,25 @@ internal static class ShaderCompiler
                 {
                     arguments.AddRange(["-D", define]);
                 }
+                if (shader.Profile == "ps_6_5")
+                {
+                    arguments.AddRange(["-D", "LIBE_SHADER_RAY_QUERY=1"]);
+                }
 
                 arguments.AddRange(module.Configuration == BuildConfiguration.Debug
                     ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
                     : new[] { "-O3" });
                 if (project.Platform == "Linux")
                 {
-                    arguments.AddRange(["-spirv", "-fspv-target-env=vulkan1.1"]);
+                    arguments.Add("-spirv");
+                    if (shader.Profile == "ps_6_5")
+                    {
+                        arguments.AddRange(["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]);
+                    }
+                    else
+                    {
+                        arguments.Add("-fspv-target-env=vulkan1.1");
+                    }
                     if (shader.Profile.StartsWith("vs_", StringComparison.Ordinal))
                     {
                         arguments.Add("-fvk-invert-y");

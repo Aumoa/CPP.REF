@@ -1,0 +1,46 @@
+#pragma once
+
+#include <vulkan/vulkan.h>
+#include <memory>
+
+namespace libe
+{
+    struct VulkanRayFunctions
+    {
+        PFN_vkGetAccelerationStructureBuildSizesKHR GetSizes = nullptr;
+        PFN_vkCreateAccelerationStructureKHR Create = nullptr;
+        PFN_vkDestroyAccelerationStructureKHR Destroy = nullptr;
+        PFN_vkCmdBuildAccelerationStructuresKHR Build = nullptr;
+        PFN_vkGetAccelerationStructureDeviceAddressKHR GetAddress = nullptr;
+        VkDeviceSize ScratchAlignment = 1;
+
+        void Initialize(VkPhysicalDevice physicalDevice, VkDevice device);
+    };
+
+    struct VulkanRayBuffer
+    {
+        VkDevice Device = VK_NULL_HANDLE;
+        VkBuffer Buffer = VK_NULL_HANDLE;
+        VkDeviceMemory Memory = VK_NULL_HANDLE;
+        VkDeviceAddress Address = 0;
+        ~VulkanRayBuffer() noexcept;
+    };
+
+    struct VulkanRayAcceleration
+    {
+        std::unique_ptr<VulkanRayBuffer> Storage;
+        PFN_vkDestroyAccelerationStructureKHR Destroy = nullptr;
+        VkAccelerationStructureKHR Handle = VK_NULL_HANDLE;
+        VkDeviceAddress Address = 0;
+        ~VulkanRayAcceleration() noexcept;
+    };
+
+    VkDeviceAddress GetVulkanBufferAddress(VkDevice device, VkBuffer buffer);
+    std::unique_ptr<VulkanRayBuffer> CreateVulkanRayBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
+        VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
+
+    std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
+        VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,
+        const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
+        std::unique_ptr<VulkanRayBuffer>& scratch);
+}

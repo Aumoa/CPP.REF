@@ -56,5 +56,8 @@ namespace libe
         const MeshEntry& GetMesh(RhiDevice& device, const StaticMeshAsset& mesh);
 
         std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
+        std::shared_ptr<RhiPipeline> m_lighting;
+        std::shared_ptr<RhiPipeline> m_rayLighting;
+        std::shared_ptr<RhiPipeline> m_rayVisibility;
     };
 }

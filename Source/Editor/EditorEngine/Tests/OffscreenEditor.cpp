@@ -1,12 +1,13 @@
+#include "AssetRegistry.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
-#include "AssetRegistry.h"
 #include "PlatformProcess.h"
-#include "StaticMeshComponent.h"
+#include "RhiDevice.h"
 #include "Splitter.h"
+#include "StaticMeshComponent.h"
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -325,6 +326,48 @@ namespace
         receiver->AddComponent<StaticMeshComponent>()->SetMesh(
             assets.LoadStaticMesh("4eefa7e1-241d-4041-9933-1c2694855894"));
 
+        // Measure ambient light with the Directional Light disabled and the same camera and receiver.
+        light.SetActive(false);
+        box.SetActive(false);
+        const auto open = engine.TickOffscreen(kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kViewLeft + 4, 14));
+        box.SetActive(true);
+        const auto contact = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        receiver->SetActive(false);
+        const auto withoutPlane = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        receiver->SetActive(true);
+        boxPosition[1] = 2.3f;
+        const auto separated = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        light.SetActive(true);
+        boxPosition[1] = 0.5f;
+
+        RhiDevice probe;
+        probe.Initialize();
+        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        probe.Shutdown();
+
+        int ambientOccluded = 0;
+        int distantOccluded = 0;
+        for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
+        {
+            for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+            {
+                const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                if (std::abs(open[offset] - 118) > 2 || std::abs(open[offset + 1] - 66) > 2 ||
+                    withoutPlane[offset] > withoutPlane[offset + 2])
+                {
+                    continue;
+                }
+                ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
+                distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
+            }
+        }
+        std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
+            << ", separated " << distantOccluded << '\n';
+        Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
+            "Ambient occlusion did not match the device's ray query capability.");
+        Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
+
         for (const auto tabOffset : {4, 115})
         {
             box.SetActive(false);
@@ -355,7 +398,7 @@ namespace
                             continue;
                         }
 
-                        occluded += std::abs(shaded[offset] - kAmbientRed) <= 2 ? 1 : 0;
+                        occluded += shaded[offset] <= kAmbientRed + 2 ? 1 : 0;
                         penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
                     }
                 }
@@ -375,7 +418,7 @@ namespace
                 : "Lifting the Box did not widen the penumbra in Scene View.");
         }
 
-        // Dock Scene View next to Game View so both cameras sample one depth map in the same frame.
+        // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
         const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
         const auto docked = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, dock);
         constexpr auto kDockMiddle = (kViewLeft + kRightHandle) / 2;

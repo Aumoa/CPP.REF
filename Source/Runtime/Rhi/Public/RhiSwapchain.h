@@ -25,7 +25,7 @@ namespace libe
 
     private:
         void PresentNative(uint32_t width, uint32_t height, const std::array<float, 4>& color,
-            std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap);
+            std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
 
         struct State;
         std::unique_ptr<State> m_state;
