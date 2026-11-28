@@ -1,7 +1,9 @@
 #pragma once
 
 #include "ActorInspector.h"
+#include "EditorTabGroup.h"
 #include "Panel.h"
+#include "PropertiesEditor.h"
 #include "TextBlock.h"
 #include <optional>
 #include "EditorWorkspace.generated.h"
@@ -9,64 +11,49 @@
 namespace libe
 {
     class Engine;
-    class PropertiesEditor;
 
-    // A docked pane with a shared content rectangle and up to two tabs.
     LIBECLASS()
-    class EditorDockWindow final : public Panel
+    class EditorRowsWindow : public EditorWindow
     {
         GENERATED_BODY()
 
     public:
-        EditorDockWindow() noexcept;
-
-        LIBEFUNCTION()
-        void Configure(int tab);
-        void Prepare(const std::shared_ptr<FontFace>& font);
-        bool HitsTabBar(float x, float y) const noexcept;
-        bool SelectTab(float x, float y) noexcept;
-        bool IsSecondTabSelected() const noexcept;
-        void Paint(std::vector<SlateColorRect>& draws) const;
+        void SetRow(std::size_t index, String text);
+        void ClearRows() noexcept;
 
     protected:
-        virtual SlateSize MeasureContent() noexcept override;
-        virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
+        const std::vector<SharedPtr<TextBlock>>& GetRows() const noexcept;
 
     private:
-        std::array<String, 2> m_titles;
-        std::array<SharedPtr<TextBlock>, 2> m_labels;
-        SlateRect m_tabBar;
-        std::array<SlateRect, 2> m_tabButtons;
-        std::size_t m_activeTab = 0;
+        std::vector<SharedPtr<TextBlock>> m_rows;
     };
 
     LIBECLASS()
-    class EditorRegion final : public Widget
+    class OutlinerWindow final : public EditorRowsWindow
     {
         GENERATED_BODY()
 
     public:
-        enum class Kind
-        {
-            Outliner,
-            Viewport,
-            Properties,
-        };
-
-        LIBEFUNCTION()
-        void Configure(int kind);
-        Kind GetKind() const noexcept;
-        void Prepare(const std::shared_ptr<FontFace>& font);
-        void SetRow(std::size_t index, String text);
-        void ClearRows() noexcept;
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
-        void Paint(std::vector<SlateColorRect>& draws, std::optional<std::size_t> highlighted,
-            const PropertiesEditor* properties) const;
+        void SetHighlightedRow(std::optional<std::size_t> row) noexcept;
+        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 
     private:
-        Kind m_kind = Kind::Viewport;
-        std::shared_ptr<FontFace> m_font;
-        std::vector<SharedPtr<TextBlock>> m_rows;
+        std::optional<std::size_t> m_highlighted;
+    };
+
+    LIBECLASS()
+    class PropertiesWindow final : public EditorRowsWindow
+    {
+        GENERATED_BODY()
+
+    public:
+        PropertiesEditor& GetEditor() noexcept;
+        virtual void OnDeactivate() override;
+        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+
+    private:
+        PropertiesEditor m_editor;
     };
 
     LIBECLASS()
@@ -80,8 +67,8 @@ namespace libe
         LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
-        void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
-            const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties, bool openNewScene);
+        void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
+            const SharedRef<EditorTabGroup>& viewport, const SharedRef<EditorTabGroup>& properties, bool openNewScene);
 
     private:
         ActorInspector m_inspector;

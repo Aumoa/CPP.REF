@@ -128,6 +128,12 @@ internal sealed class WindowsWindowProbe : WindowProbe
         PostPointer(rightButton ? 0x0205u : 0x0202u, x, y, 0);
     }
 
+    public override void CloseTab(int x, int y)
+    {
+        PostPointer(0x0207, x, y, 0x0010);
+        PostPointer(0x0208, x, y, 0);
+    }
+
     public override void Look(int x, int y, int deltaY)
     {
         PostPointer(0x0204, x, y, 2);

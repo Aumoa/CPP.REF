@@ -231,6 +231,27 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return Pixels[offset] is >= 80 and <= 95 && Pixels[offset + 1] is >= 85 and <= 100;
     }
 
+    public bool HasScriptTabTitle() => HasBrightText(96, 5, 129, 24);
+
+    public bool HasScriptWindowContent() =>
+        Pixels[(60 * Width + 4) * 3] < 16 && HasBrightText(3, 32, 118, 52);
+
+    private bool HasBrightText(int left, int top, int right, int bottom)
+    {
+        for (var y = top; y < bottom; ++y)
+        {
+            for (var x = left; x < right; ++x)
+            {
+                if (Pixels[(y * Width + x) * 3] > 150)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public bool HasOutlinerActorAt(int row)
     {
         var top = 38 + row * 22;

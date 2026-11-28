@@ -173,6 +173,13 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
+    public override void CloseTab(int x, int y)
+    {
+        SendPointer(4, 1 << 2, x, y, 2, 0);
+        SendPointer(5, 1 << 3, x, y, 2, 1 << 9);
+        XSync(display, false);
+    }
+
     public override void Look(int x, int y, int deltaY)
     {
         SendPointer(4, 1 << 2, x, y, 3, 0);

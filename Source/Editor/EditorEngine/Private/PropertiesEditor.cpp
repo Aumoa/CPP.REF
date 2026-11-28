@@ -489,7 +489,7 @@ namespace libe
         return m_edit ? std::optional(m_edit->Index) : std::nullopt;
     }
 
-    bool PropertiesEditor::Refresh(EditorRegion& region)
+    bool PropertiesEditor::Refresh(PropertiesWindow& region)
     {
         bool changed = m_dirty;
         for (const auto& updateSnapshot : m_observers)

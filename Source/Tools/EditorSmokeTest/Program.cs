@@ -96,7 +96,7 @@ internal static class Program
             }
 
             async Task<WindowCapture> CaptureFrame(string name, Func<WindowCapture, bool>? check = null,
-                bool sceneView = false, bool hasActiveCamera = true)
+                bool sceneView = false, bool hasActiveCamera = true, bool requireDefaultWorkspace = true)
             {
                 timeout.Restart();
                 while (true)
@@ -107,7 +107,7 @@ internal static class Program
                     }
 
                     var capture = probe.Capture();
-                    if (capture.HasCameraWorkspace(project is not null, sceneView, hasActiveCamera) &&
+                    if ((!requireDefaultWorkspace || capture.HasCameraWorkspace(project is not null, sceneView, hasActiveCamera)) &&
                         (check is null || check(capture)))
                     {
                         capture.Save(Path.Combine(captures, name + ".png"));
@@ -127,6 +127,14 @@ internal static class Program
             var initialFrame = await CaptureFrame("initial", frame =>
                 frame.HasDefaultPaneWidths() && frame.HasStaticMeshBox() == (project is not null));
             initialFrame.TryGetSplitters(out var initial);
+
+            // Outliner and the managed example are tabs in the same group.
+            var scriptTabX = 108;
+            probe.Click(scriptTabX, 14);
+            await CaptureFrame("script-window-open", frame => frame.HasScriptWindowContent(), requireDefaultWorkspace: false);
+            probe.CloseTab(scriptTabX, 14);
+            await CaptureFrame("script-window-closed", frame => !frame.HasScriptWindowContent() &&
+                !frame.HasScriptTabTitle() && frame.HasOutlinerActorAt(0) == (project is not null));
             probe.Click(initial.Left + 8 + 115, 14);
             var scene = await CaptureFrame("scene-view", frame =>
                 frame.TryGetGroundOrigin(out _) && frame.HasStaticMeshBox() == (project is not null), sceneView: true);
@@ -166,6 +174,15 @@ internal static class Program
                         probe.EndPointerDrag(handle.X + deltaX, handle.Y + deltaY);
                     }
                 }
+                probe.Click(initial.Left + 12, 14);
+                await CaptureFrame("game-view-with-selection", frame =>
+                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true) &&
+                    !Enumerable.Range(0, 3).Any(axis => frame.TryGetTranslationHandle(axis, out _)));
+                probe.Click(initial.Left + 8 + 115, 14);
+                await CaptureFrame("scene-view-selection-restored", frame =>
+                    frame.IsOutlinerRowSelected(1) && frame.HasActorInspector(isActive: true) &&
+                    Enumerable.Range(0, 3).All(axis => frame.TryGetTranslationHandle(axis, out _)), sceneView: true);
+
                 probe.Click(viewX, 65);
                 await CaptureFrame("scene-view-cleared", frame =>
                     !frame.IsOutlinerRowSelected(1) && !frame.HasActorInspector(isActive: true), sceneView: true);
@@ -375,6 +392,7 @@ internal abstract class WindowProbe : IDisposable
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
     public abstract void Click(int x, int y, bool rightButton = false);
+    public abstract void CloseTab(int x, int y);
     public abstract void Look(int x, int y, int deltaY);
     public abstract void SetStrafeRight(int x, int y, bool down);
     public abstract void TypeText(string text);
