@@ -22,8 +22,11 @@ namespace libe
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
         std::vector<uint8_t> TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
             std::span<const PlatformEvent> events = std::span<const PlatformEvent>());
+        // Returns the live simulation scene when it is set, otherwise the engine-owned edit/default scene.
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
+        // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
+        void SetSimulationScene(const SharedPtr<Scene>& scene) noexcept;
         const PlatformApplication& GetApplication() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
@@ -35,11 +38,14 @@ namespace libe
 
     private:
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed);
+        void TickSimulation(float deltaTime);
+        SharedPtr<Scene> GetPresentedScene() const noexcept;
 
         PlatformApplication m_application;
         WindowRenderer m_renderer;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
+        WeakPtr<Scene> m_simulationScene = m_scene;
         FrameTimer m_frameTimer;
         InputState m_inputState;
         InputRouter m_inputRouter;

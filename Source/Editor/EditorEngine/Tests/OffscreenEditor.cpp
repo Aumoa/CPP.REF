@@ -27,6 +27,7 @@ namespace
     // Exercise readback with a width that requires padded GPU rows on D3D12 and Metal.
     constexpr uint32_t kWidth = 1281;
     constexpr uint32_t kHeight = 720;
+    constexpr int32_t kToolbarHeight = 36;
     constexpr float kDeltaTime = 1.0f / 60.0f;
     constexpr int32_t kHandleWidth = Splitter::kHandleSize;
     constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
@@ -43,10 +44,31 @@ namespace
         }
     }
 
+    std::vector<uint8_t> TickWorkspace(Engine& engine, uint32_t width, uint32_t height, float deltaTime,
+        std::span<const PlatformEvent> events = std::span<const PlatformEvent>())
+    {
+        auto windowEvents = std::vector<PlatformEvent>(events.begin(), events.end());
+        for (auto& event : windowEvents)
+        {
+            if (auto* button = std::get_if<MouseButtonEvent>(&event))
+            {
+                button->Y += kToolbarHeight;
+            }
+            else if (auto* move = std::get_if<MouseMoveEvent>(&event))
+            {
+                move->Y += kToolbarHeight;
+            }
+        }
+
+        auto pixels = engine.TickOffscreen(width, height + kToolbarHeight, deltaTime, windowEvents);
+        pixels.erase(pixels.begin(), pixels.begin() + width * kToolbarHeight * 4);
+        return pixels;
+    }
+
     void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
         uint32_t width = kWidth, uint32_t height = kHeight, float deltaTime = kDeltaTime)
     {
-        const auto pixels = engine.TickOffscreen(width, height, deltaTime, events);
+        const auto pixels = TickWorkspace(engine, width, height, deltaTime, events);
         Require(pixels.size() == width * height * 4, "Offscreen readback returned an unexpected pixel count.");
 
         std::ofstream file(std::string(fileName) + ".rgba", std::ios::binary);
@@ -142,12 +164,12 @@ namespace
 
     void VerifyPickingAndGizmo(Engine& engine, Actor& box)
     {
-        const auto viewport = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+        const auto viewport = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         const auto mesh = FindViewportPixel(viewport, [](int red, int green, int blue)
         {
             return red >= 160 && red <= 225 && red - green > 65 && green - blue > 40 && blue >= 40 && blue <= 85;
         });
-        const auto selected = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, mesh.X, mesh.Y));
+        const auto selected = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, mesh.X, mesh.Y));
         const auto handle = FindViewportPixel(selected, [](int red, int green, int blue)
         {
             return red >= 252 && std::abs(green - 66) <= 3 && std::abs(blue - 77) <= 3;
@@ -180,7 +202,7 @@ namespace
         Capture(engine, "gizmo-committed", drag);
         Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
         box.GetTransform().Position = start;
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
     }
 
     void VerifyViews(Engine& engine, Actor& box)
@@ -230,13 +252,13 @@ namespace
         for (const auto tabOffset : {4, 115})
         {
             const auto initialPixels =
-                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+                TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
             const std::vector<uint8_t> initial(initialPixels.begin(), initialPixels.end());
             light.GetTransform().Rotation = rotated;
-            const auto changedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const auto changedPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
             const std::vector<uint8_t> changed(changedPixels.begin(), changedPixels.end());
             light.SetActive(false);
-            const auto ambient = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const auto ambient = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
 
             // The unlit orange Box identifies stable mesh pixels independently of the grid and other overlays.
             int brighter = 0;
@@ -272,7 +294,7 @@ namespace
                 light.GetTransform().Rotation =
                     Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> + yaw) *
                     Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.24f);
-                const auto sky = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                const auto sky = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
                 int leftPixels = 0;
                 int rightPixels = 0;
                 for (int32_t y = 60; y < kMiddleY; ++y)
@@ -292,14 +314,14 @@ namespace
             }
             light.GetTransform().Rotation =
                 Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float>);
-            const auto dusk = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+            const auto dusk = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
             const auto horizonY = tabOffset == 4 ? kMiddleY : kMiddleY - 100;
             const auto duskOffset = (static_cast<std::size_t>(horizonY) * kWidth + kViewX - 100) * 4;
             Require(dusk[duskOffset] - dusk[duskOffset + 2] > 35,
                 "A light at the horizon did not produce a warm sunset.");
             light.GetTransform().Rotation = initialRotation;
         }
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
     }
 
     void VerifyShadows(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
@@ -322,7 +344,7 @@ namespace
         {
             box.SetActive(false);
             const auto litPixels =
-                engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+                TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
             const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
             box.SetActive(true);
 
@@ -330,10 +352,10 @@ namespace
             const auto measureShadow = [&](float boxHeight)
             {
                 boxPosition[1] = boxHeight;
-                const auto shadedPixels = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                const auto shadedPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
                 const std::vector<uint8_t> shaded(shadedPixels.begin(), shadedPixels.end());
                 receiver->SetActive(false);
-                const auto withoutReceiver = engine.TickOffscreen(kWidth, kHeight, kDeltaTime);
+                const auto withoutReceiver = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
 
                 constexpr int kAmbientRed = 118;
                 int occluded = 0;
@@ -370,7 +392,7 @@ namespace
 
         // Dock Scene View next to Game View so both cameras sample one depth map in the same frame.
         const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
-        const auto docked = engine.TickOffscreen(kWidth, kHeight, kDeltaTime, dock);
+        const auto docked = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, dock);
         constexpr auto kDockMiddle = (kViewLeft + kRightHandle) / 2;
         const auto countPlanePixels = [&](int32_t left, int32_t right)
         {
@@ -390,7 +412,7 @@ namespace
             countPlanePixels(kDockMiddle + 10, kRightHandle - 10) > 300,
             "Side-by-side scene and game cameras did not both render the shadow receiver.");
         const auto redock = Drag(MouseButton::Left, kViewLeft + 15, 14, kRightHandle - kViewLeft - 35, 0);
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, redock);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, redock);
 
         scene.DestroyActor(receiver);
         camera.GetTransform() = originalCamera;
@@ -420,7 +442,7 @@ namespace
                 .Y = kFovRowY,
             },
         };
-        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, previewFov);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, previewFov);
         const auto preview = optics->GetCamera().VerticalFovRadians;
         Require(std::abs((preview - originalFov) - std::numbers::pi_v<float> / 36.0f) < 0.00001f,
             "The camera FOV did not use the custom angle drag sensitivity.");
@@ -434,7 +456,7 @@ namespace
             },
             Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
         };
-        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, cancelFov);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancelFov);
         Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
             "Cancelling the FOV edit did not restore the original value.");
 
@@ -442,7 +464,7 @@ namespace
         std::vector<PlatformEvent> addCamera;
         AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
         AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345);
-        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, addCamera);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, addCamera);
         Require(camera.GetComponentCount() == 2, "Add Component did not attach a second camera.");
         SharedPtr<Component> added;
         camera.ForEachComponent([&](Component& component)
@@ -458,7 +480,7 @@ namespace
         const auto sectionMenuX = static_cast<int32_t>(kWidth) - 20;
         AppendClick(removeCamera, MouseButton::Left, sectionMenuX, 332);
         AppendClick(removeCamera, MouseButton::Left, sectionMenuX - 20, 347);
-        engine.TickOffscreen(kWidth, kHeight, kDeltaTime, removeCamera);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, removeCamera);
         Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
             "Remove Component did not invalidate only the selected duplicate.");
 
@@ -505,7 +527,7 @@ namespace
             }
         });
         Require(replacementBox && scene->GetActorCount() == 2, "The menu did not create a Box with a mesh.");
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
         Require(!replacementBox && scene->GetActorCount() == 1, "The scene still contains the replacement Box.");
 
         Capture(engine, "camera-added", MenuAction(120, 200));
@@ -524,10 +546,75 @@ namespace
         Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
     }
 
+    class PlayTickProbe final : public Actor
+    {
+    public:
+        explicit PlayTickProbe(const SharedPtr<Actor>& box) : m_box(box)
+        {
+            SetTickEnabled(true);
+        }
+
+        virtual void Tick(float deltaTime) override
+        {
+            Require(deltaTime > 0.0f, "Play received no simulation delta.");
+            if (const auto box = m_box.Lock())
+            {
+                box->SetActive(false);
+            }
+        }
+
+    private:
+        WeakPtr<Actor> m_box;
+    };
+
+    void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
+    {
+        // TickWorkspace adds the toolbar height to pointer coordinates.
+        constexpr auto toolbarY = -kToolbarHeight / 2;
+        const auto play = Click(MouseButton::Left, kWidth / 2 - 34, toolbarY);
+        const auto stop = Click(MouseButton::Left, kWidth / 2 + 34, toolbarY);
+        const auto unsupported = editorScene.CreateActor<PlayTickProbe>(editorBox);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        Require(engine.GetScene().Get() == &editorScene && editorBox->IsActive(),
+            "An unsupported actor started Play, or the editor scene ticked.");
+        Require(editorScene.DestroyActor(unsupported), "Cannot remove the unsupported probe actor.");
+
+        const auto started = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        const auto playScene = engine.GetScene();
+        Require(playScene && playScene.Get() != &editorScene &&
+            playScene->GetActorCount() == editorScene.GetActorCount(), "Play did not create an independent scene.");
+        SharedPtr<Actor> playBox;
+        playScene->ForEachActor([&](Actor& actor)
+        {
+            if (actor.GetName() == editorBox->GetName())
+            {
+                playBox = actor.AsRef();
+            }
+        });
+        Require(playBox && playBox != editorBox && playBox->GetTransform().Position == editorBox->GetTransform().Position,
+            "Play did not recreate the Box with its authored position.");
+        Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
+            "Play did not retain the authored mesh asset.");
+
+        const auto mesh = FindViewportPixel(started, [](int red, int green, int blue)
+        {
+            return red > 110 && red > green + 24 && green > blue + 16;
+        });
+        const auto offset = (static_cast<std::size_t>(mesh.Y) * kWidth + mesh.X) * 4;
+        playScene->CreateActor<PlayTickProbe>(playBox);
+        const auto running = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        Require(editorBox->IsActive() && !playBox->IsActive() &&
+            started[offset] != running[offset], "Gameplay did not tick and render exclusively in the play scene.");
+
+        const auto stopped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, stop);
+        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && editorBox->IsActive() &&
+            stopped[offset] == started[offset], "Stop did not discard the play scene and restore the editor preview.");
+    }
+
     void VerifySplitters(Engine& engine)
     {
         Capture(engine, "tab-reordered", Drag(MouseButton::Left, kViewLeft + 20, 14, 210, 0));
-        (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kViewLeft + 120, 14, -112, 0));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kViewLeft + 120, 14, -112, 0));
         Capture(engine, "left-splitter", Drag(MouseButton::Left, kLeftHandle + kHandleWidth / 2, kMiddleY, 64, 0));
         // The nested splitter keeps its ratio as its parent shrinks.
         constexpr auto movedRight = kRightHandle + 22;
@@ -570,11 +657,12 @@ namespace
                 }
             });
             Require(box && camera && light && scene->GetActorCount() == 3, "The editor did not create its default scene.");
+            VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
-            (void)engine.TickOffscreen(kWidth, kHeight, kDeltaTime, MenuAction(90, 214));
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(90, 214));
             Require(!light, "Delete Actor did not remove the default Directional Light.");
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
