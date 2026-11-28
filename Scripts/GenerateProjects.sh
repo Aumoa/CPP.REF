@@ -24,7 +24,7 @@ fi
 
 target=EditorEngine
 ide=vscode
-configuration=Debug
+configuration=Development
 compiler=default
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -42,7 +42,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --help|-h)
-            printf '%s\n' 'Usage: GenerateProjects.sh [--target EditorEngine] [--ide vscode|plan] [--configuration Debug|Release] [--compiler default|clang|gcc]'
+            printf '%s\n' 'Usage: GenerateProjects.sh [--target EditorEngine] [--ide vscode|plan] [--configuration Debug|DebugGame|Development|Release] [--compiler default|clang|gcc]'
             exit 0
             ;;
         *)
@@ -55,7 +55,7 @@ done
 args=(generate --project "$project_root" --target "$target" --ide "$ide")
 if [[ "$ide" == vscode ]]; then
     args+=(--configuration "$configuration" --compiler "$compiler")
-elif [[ "$configuration" != Debug || "$compiler" != default ]]; then
+elif [[ "$configuration" != Development || "$compiler" != default ]]; then
     printf '%s\n' '--configuration and --compiler require --ide vscode.' >&2
     exit 1
 fi

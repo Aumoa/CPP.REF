@@ -107,7 +107,7 @@ internal sealed class VisualStudioInstallation : Installation
             };
         return new(Compiler,
             ["/nologo", "/c", .. language, "/utf-8", "/W4", "/Z7", "/DUNICODE", "/D_UNICODE",
-                debug ? "/Od" : "/O2", debug ? "/MDd" : "/MD", debug ? "/D_DEBUG" : "/DNDEBUG",
+                settings.Optimize ? "/O2" : "/Od", debug ? "/MDd" : "/MD", debug ? "/D_DEBUG" : "/DNDEBUG",
                 "/Fo" + output, "/sourceDependencies", dependencies,
                 .. settings.Includes.Select(path => "/I" + path),
                 .. settings.Definitions.Select(value => "/D" + value),

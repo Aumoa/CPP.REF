@@ -35,8 +35,8 @@ internal static class Program
             output.WriteLine("BuildTool init --project <empty directory> [--name <game name>]");
             output.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|*.libeproj|libe.project.json> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
             output.WriteLine("External game options: --engine <engine directory|libe.project.json>");
-            output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration Debug|Release and --compiler.");
-            output.WriteLine("Build options: --configuration Debug|Release --compiler default|clang|gcc --jobs <count> --module <id>");
+            output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
+            output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -98,10 +98,10 @@ internal static class Program
                 platform,
                 options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
                 cancellationToken, options.TryGetValue("--engine", out var engine) ? Manifest.ResolvePath(engine) : null);
-            var name = options.GetValueOrDefault("--configuration", "Debug");
+            var name = options.GetValueOrDefault("--configuration", nameof(BuildConfiguration.Development));
             if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
             {
-                throw new InvalidOperationException("--configuration must be Debug or Release.");
+                throw new InvalidOperationException("--configuration must be Debug, DebugGame, Development, or Release.");
             }
 
             if (args[0] != "generate")

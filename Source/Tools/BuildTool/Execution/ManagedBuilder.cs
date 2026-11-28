@@ -93,8 +93,8 @@ internal static class ManagedBuilder
                 Compiler = "Roslyn managed v1",
                 compilerIdentity,
                 pair.AssemblyName,
-                configuration.Name,
-                Symbols = ManagedCompiler.Symbols(configuration.Name),
+                Configuration = pair.Module.Configuration,
+                Symbols = ManagedCompiler.Symbols(pair.Module.Configuration),
                 Inputs = inputs,
                 dependencies,
                 runtimeConfiguration,
@@ -103,7 +103,7 @@ internal static class ManagedBuilder
             if (pair.References.Any(pending.Contains) || !await ActionCache.IsCurrentAsync(state, signature, inputs, outputs, cancellationToken))
             {
                 pending.Add(id);
-                actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, configuration.Name,
+                actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, pair.Module.Configuration,
                     sources, references, framework, dependencies, manualTypes, runtimeConfiguration));
             }
         }

@@ -17,6 +17,7 @@ internal static class BuildDescriptionGenerator
             var modules = configuration.Modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).Select(module => new
             {
                 module.Id,
+                Configuration = module.Configuration.ToString(),
                 module.Definition.Role,
                 module.Definition.ThirdPartyVersion,
                 Sources = module.Sources.Select(Relative),

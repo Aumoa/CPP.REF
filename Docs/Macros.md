@@ -12,13 +12,16 @@ are 0. Apple SDK target detection distinguishes iOS from macOS; Android is not L
 These values support both #if and C++ if constexpr. Compiler/SDK detection stays in this
 adapter; compiler attributes and SIMD feature detection remain in their portability code.
 
-"BuildConfig.h" provides LIBE_BUILD_DEBUG, LIBE_BUILD_RELEASE, LIBE_EDITOR and DO_CHECK.
+"BuildConfig.h" provides LIBE_BUILD_DEBUG, LIBE_BUILD_DEVELOPMENT, LIBE_BUILD_RELEASE,
+LIBE_BUILD_DEBUG_GAME, LIBE_EDITOR and DO_CHECK. DEBUG, DEVELOPMENT and RELEASE describe
+the effective module configuration. DEBUG_GAME describes the whole target and can coexist
+with DEBUG on game modules or DEVELOPMENT on engine and third-party modules.
 BuildTool supplies configuration flags and target-wide LIBE_EDITOR=1 when the selected
 module graph contains an Editor module, including when building one module of that target.
 Native compilation and IDE definitions share ModuleSettings. NDEBUG/_DEBUG remain compiler
 arguments for CRT and third-party compatibility. Standalone header users have a centralized
-NDEBUG fallback; LIBE_EDITOR defaults to 0. DO_CHECK defaults to LIBE_BUILD_DEBUG, but may
-be explicitly overridden for a future configuration. Configuration decisions should use
+NDEBUG fallback. LIBE_EDITOR defaults to 0. DO_CHECK defaults to the effective Debug or
+Development setting. Configuration decisions should use
 these engine flags rather than testing the standard/CRT flags throughout engine code.
 
 Use check(expression) and ensure(expression) directly in C++ modules covered by
@@ -30,7 +33,7 @@ the forced include. Standalone C++ consumers can include "AssertionMacros.h".
 - ensure always evaluates its expression once and returns its bool result. When DO_CHECK
   is enabled, false results report once per call site using an atomic flag. It does not
   terminate. With diagnostics disabled, it only evaluates and returns the expression.
-- Debug defaults DO_CHECK to 1 and Release to 0. Normal invalidation, disposal and other
+- Debug, DebugGame and Development enable DO_CHECK. Release disables it. Normal invalidation, disposal and other
   supported runtime error handling must remain ordinary code, independent of this flag.
 
 Game code formats text through String::Format in "String_.h". Core owns the fmt

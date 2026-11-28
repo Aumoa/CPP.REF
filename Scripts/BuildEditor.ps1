@@ -3,8 +3,8 @@ param(
     [ValidateSet('Windows', 'Linux')]
     [string]$Platform = 'Windows',
 
-    [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Debug',
+    [ValidateSet('Debug', 'DebugGame', 'Development', 'Release')]
+    [string]$Configuration = 'Development',
 
     [string]$LinuxCompiler = 'clang++',
     [switch]$SmokeTest,
@@ -29,6 +29,7 @@ function Invoke-Checked
 }
 
 $engineRoot = Split-Path -Parent $PSScriptRoot
+$toolConfiguration = if ($Configuration -eq 'Debug') { 'Debug' } else { 'Release' }
 Push-Location $engineRoot
 try
 {
@@ -37,14 +38,14 @@ try
     if ($Platform -eq 'Windows')
     {
         Invoke-Checked -Command 'dotnet' -Arguments @(
-            'run', '--project', 'Source/Tools/BuildTool/BuildTool.csproj', '--',
+            'run', '--project', 'Source/Tools/BuildTool/BuildTool.csproj', '--configuration', $toolConfiguration, '--',
             'build', '--project', '.', '--target', 'EditorEngine', '--platform', 'Windows', '--configuration', $Configuration
         )
         $binary = Join-Path $engineRoot ($binary + '.exe')
         if ($SmokeTest)
         {
             Invoke-Checked -Command 'dotnet' -Arguments @(
-                'run', '--project', 'Source/Tools/EditorSmokeTest/EditorSmokeTest.csproj', '--configuration', $Configuration,
+                'run', '--project', 'Source/Tools/EditorSmokeTest/EditorSmokeTest.csproj', '--configuration', $toolConfiguration,
                 '--', $binary, (Join-Path $engineRoot $captures)
             )
         }
@@ -65,7 +66,7 @@ try
         $builder = "Artifacts/Bin/Tools/BuildTool/Linux/x64/$Configuration"
         Invoke-Checked -Command 'dotnet' -Arguments @(
             'publish', 'Source/Tools/BuildTool/BuildTool.csproj', '-r', 'linux-x64',
-            '--self-contained', '-c', $Configuration, '-o', $builder, '--nologo', '--verbosity', 'minimal'
+            '--self-contained', '-c', $toolConfiguration, '-o', $builder, '--nologo', '--verbosity', 'minimal'
         )
         Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', 'chmod', '+x', "$builder/BuildTool")
         Invoke-Checked -Command 'wsl' -Arguments @(
@@ -77,7 +78,7 @@ try
             $probe = "Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/$Configuration"
             Invoke-Checked -Command 'dotnet' -Arguments @(
                 'publish', 'Source/Tools/EditorSmokeTest/EditorSmokeTest.csproj', '-r', 'linux-x64',
-                '--self-contained', '-c', $Configuration, '-o', $probe, '--nologo', '--verbosity', 'minimal'
+                '--self-contained', '-c', $toolConfiguration, '-o', $probe, '--nologo', '--verbosity', 'minimal'
             )
             Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', 'chmod', '+x', "$probe/EditorSmokeTest")
             Invoke-Checked -Command 'wsl' -Arguments @('--cd', $linuxRoot, '--exec', "$probe/EditorSmokeTest", $binary, "$linuxRoot/$captures")

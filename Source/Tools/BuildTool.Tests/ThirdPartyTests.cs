@@ -84,7 +84,7 @@ public sealed class ThirdPartyTests
         var ns = GenerationFixture.Ns;
         var browsingSource = native.Descendants(ns + "ClCompile").Single(value =>
             ((string?)value.Attribute("Include"))?.EndsWith(@"src\base\ftobjs.c", StringComparison.Ordinal) == true);
-        Assert.Equal(2, browsingSource.Elements(ns + "ExcludedFromBuild").Count());
+        Assert.Equal(4, browsingSource.Elements(ns + "ExcludedFromBuild").Count());
         Assert.All(browsingSource.Elements(ns + "ExcludedFromBuild"), value => Assert.Equal("true", value.Value));
         var compiledSource = native.Descendants(ns + "ClCompile").Single(value =>
             ((string?)value.Attribute("Include"))?.EndsWith(@"src\base\ftbase.c", StringComparison.Ordinal) == true);

@@ -36,7 +36,7 @@ public sealed class PlatformGenerationTests
         Assert.Equal("Solution", solution.Root!.Name.LocalName);
         Assert.Equal(new[]
         {
-            "Debug", "Release"
+            "Development", "Debug", "DebugGame", "Release"
         }, solution.Root.Element("Configurations")!.Elements("BuildType").Select(element => (string)element.Attribute("Name")!));
         Assert.Equal("x64", (string?)Assert.Single(solution.Root.Element("Configurations")!.Elements("Platform")).Attribute("Name"));
         var nativeEntries = solution.Descendants("Project")

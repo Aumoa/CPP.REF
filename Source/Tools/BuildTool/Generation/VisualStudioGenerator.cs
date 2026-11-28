@@ -168,6 +168,9 @@ internal static class VisualStudioGenerator
                 E("RootNamespace", project.Manifest.Name),
                 E("BuildProjectReferences", "false"),
                 E("WindowsTargetPlatformVersion", "10.0")),
+            E("PropertyGroup",
+                E("Configuration", A("Condition", "'$(Configuration)' == ''"), "Development"),
+                E("Platform", A("Condition", "'$(Platform)' == ''"), "x64")),
             E("Import", A("Project", @"$(VCTargetsPath)\Microsoft.Cpp.Default.props")));
 
         foreach (var configuration in project.Configurations)
@@ -203,8 +206,9 @@ internal static class VisualStudioGenerator
                         project.Platform, project.Architecture, configuration.Name.ToString(), id)) + "\\"),
                 E("TargetName", id)));
             var toolProject = Path.Combine(project.EngineRoot ?? project.Root, "Source", "Tools", "BuildTool", "BuildTool.csproj");
+            var toolConfiguration = debug ? "Debug" : "Release";
             var tool = File.Exists(toolProject)
-                ? $"dotnet run --project \"{toolProject}\" --configuration $(Configuration) --no-launch-profile --"
+                ? $"dotnet run --project \"{toolProject}\" --configuration {toolConfiguration} --no-launch-profile --"
                 : $"dotnet \"{typeof(VisualStudioGenerator).Assembly.Location}\"";
             var isStartup = IsStartup(project, id);
             var isExecutable = IsExecutable(project, id);
@@ -247,9 +251,9 @@ internal static class VisualStudioGenerator
                     E("WarningLevel", "Level4"),
                     E("ExceptionHandling", "Sync"),
                     E("PrecompiledHeader", "NotUsing"),
-                    E("Optimization", debug ? "Disabled" : "MaxSpeed"),
+                    E("Optimization", compile.Optimize ? "MaxSpeed" : "Disabled"),
                     E("RuntimeLibrary", debug ? "MultiThreadedDebugDLL" : "MultiThreadedDLL"),
-                    E("DebugInformationFormat", debug ? "ProgramDatabase" : "None"),
+                    E("DebugInformationFormat", "OldStyle"),
                     E("AdditionalOptions", "/utf-8 /Zc:__cplusplus %(AdditionalOptions)")));
             xml.Add(settings);
         }
@@ -399,12 +403,15 @@ internal static class VisualStudioGenerator
         foreach (var tool in project.Tools.Order(StringComparer.Ordinal))
         {
             Folder("Tools").Add(new XElement("Project", new XAttribute("Path", SolutionPath(tool)),
-                new XElement("Platform", new XAttribute("Project", "Any CPU"))));
+                new XElement("Platform", new XAttribute("Project", "Any CPU")),
+                new[] { "DebugGame", "Development" }.Select(configuration => new XElement("BuildType",
+                    new XAttribute("Solution", configuration + "|*"), new XAttribute("Project", "Release")))));
         }
 
         return new XElement("Solution",
             new XElement("Configurations",
-                project.Configurations.Select(configuration => new XElement("BuildType", new XAttribute("Name", configuration.Name))),
+                project.Configurations.OrderBy(configuration => configuration.Name != BuildConfiguration.Development)
+                    .Select(configuration => new XElement("BuildType", new XAttribute("Name", configuration.Name))),
                 new XElement("Platform", new XAttribute("Name", "x64"))),
             folders.Values).ToString() + "\n";
     }

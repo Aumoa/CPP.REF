@@ -117,7 +117,7 @@ internal abstract class UnixInstallation : Installation
                     _ => "c++",
                 },
                 Path.GetExtension(source).Equals(".c", StringComparison.OrdinalIgnoreCase) ? "-std=c17" : "-std=c++23",
-                "-Wall", "-Wextra", "-Wpedantic", "-g", configuration == BuildConfiguration.Debug ? "-O0" : "-O2",
+                "-Wall", "-Wextra", "-Wpedantic", "-g", settings.Optimize ? "-O2" : "-O0",
                 configuration == BuildConfiguration.Debug ? "-D_DEBUG" : "-DNDEBUG",
                 "-MD", "-MF", dependencies, "-MT", "dependency_target", "-c", source, "-o", output,
                 .. settings.Includes.SelectMany(path => new[]

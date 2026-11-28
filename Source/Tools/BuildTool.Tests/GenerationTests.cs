@@ -139,10 +139,12 @@ public sealed class GenerationTests
             var directory = Path.GetDirectoryName(fixture.ProjectPath(module))! + Path.DirectorySeparatorChar;
             var groups = fixture.Project(module).Descendants(Ns + "PropertyGroup")
                 .Where(group => group.Element(Ns + "IntDir") is not null).ToArray();
-            Assert.Equal(2, groups.Length);
+            var configurations = Enum.GetNames<BuildTool.Rules.BuildConfiguration>();
+            Assert.Equal(configurations.Length, groups.Length);
             foreach (var group in groups)
             {
-                var configuration = group.Attribute("Condition")!.Value.Contains("Debug|x64", StringComparison.Ordinal) ? "Debug" : "Release";
+                var configuration = configurations.Single(name =>
+                    group.Attribute("Condition")!.Value.Contains($"'{name}|x64'", StringComparison.Ordinal));
                 string Resolve(string name) => Path.GetFullPath(group.Element(Ns + name)!.Value
                     .Replace("$(MSBuildThisFileDirectory)", directory).Replace('\\', Path.DirectorySeparatorChar));
                 var intermediate = Resolve("IntDir");
@@ -202,9 +204,13 @@ public sealed class GenerationTests
         Assert.DoesNotContain(Items(filters, "Filter"), item => (string?)item.Attribute("Include") == "Build");
 
         var debugSource = Items(project, "ClCompile").Single(item => ((string)item.Attribute("Include")!).EndsWith("Debug.cpp"));
-        var exclusion = Assert.Single(debugSource.Elements(Ns + "ExcludedFromBuild"));
-        Assert.Contains("Release|x64", (string)exclusion.Attribute("Condition")!);
-        Assert.Equal("true", exclusion.Value);
+        var exclusions = debugSource.Elements(Ns + "ExcludedFromBuild").ToArray();
+        Assert.Equal(3, exclusions.Length);
+        Assert.All(exclusions, exclusion =>
+        {
+            Assert.DoesNotContain("'Debug|x64'", (string)exclusion.Attribute("Condition")!);
+            Assert.Equal("true", exclusion.Value);
+        });
     }
 
     [Fact]
@@ -239,7 +245,7 @@ public sealed class GenerationTests
         var project = fixture.Project("Entry");
         var test = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith("Check.cpp"));
         var exclusions = test.Elements(Ns + "ExcludedFromBuild").ToArray();
-        Assert.Equal(2, exclusions.Length);
+        Assert.Equal(4, exclusions.Length);
         Assert.All(exclusions, exclusion => Assert.Equal("true", exclusion.Value));
         Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Helper.h"));
         Assert.DoesNotContain("Vertex.h", beforeProject);
@@ -272,7 +278,7 @@ public sealed class GenerationTests
         })
         {
             var item = Assert.Single(Items(project, "ClCompile"), item => ((string)item.Attribute("Include")!).EndsWith(name));
-            Assert.Equal(2, item.Elements(Ns + "ExcludedFromBuild").Count());
+            Assert.Equal(4, item.Elements(Ns + "ExcludedFromBuild").Count());
         }
         Assert.Contains("Api", CompileSetting(project, "AdditionalIncludeDirectories"));
     }
@@ -418,17 +424,17 @@ public sealed class GenerationTests
             Assert.Equal("false", (string?)editor.Element("Build")?.Attribute("Project"));
         }
         var commands = startProject.Descendants(Ns + "NMakeBuildCommandLine").ToArray();
-        Assert.Equal(2, commands.Length);
+        Assert.Equal(4, commands.Length);
         Assert.All(commands, command =>
         {
             Assert.Contains($"--engine \"{engineManifest}\"", command.Value);
             Assert.DoesNotContain("--module", command.Value);
         });
         var debuggerArguments = startProject.Descendants(Ns + "LocalDebuggerCommandArguments").ToArray();
-        Assert.Equal(2, debuggerArguments.Length);
+        Assert.Equal(4, debuggerArguments.Length);
         Assert.All(debuggerArguments, value => Assert.Equal($"--project \"{gameManifest}\"", value.Value));
         var executables = startProject.Descendants(Ns + "LocalDebuggerCommand").Select(value => value.Value).ToArray();
-        Assert.Equal(2, executables.Length);
+        Assert.Equal(4, executables.Length);
         Assert.All(executables, executable => Assert.EndsWith("test.Entry.exe", executable));
         Assert.Equal(executables, startProject.Descendants(Ns + "NMakeOutput").Select(value => value.Value));
     }

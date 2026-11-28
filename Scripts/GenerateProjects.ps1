@@ -46,8 +46,8 @@ param(
         }
     ),
 
-    [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Debug',
+    [ValidateSet('Debug', 'DebugGame', 'Development', 'Release')]
+    [string]$Configuration = 'Development',
 
     [string]$Compiler = 'default'
 )
@@ -67,7 +67,7 @@ if ($Ide -eq 'vscode')
 {
     $arguments += @('--configuration', $Configuration, '--compiler', $Compiler)
 }
-elseif ($Configuration -ne 'Debug' -or $Compiler -ne 'default')
+elseif ($Configuration -ne 'Development' -or $Compiler -ne 'default')
 {
     throw '-Configuration and -Compiler require -Ide vscode.'
 }

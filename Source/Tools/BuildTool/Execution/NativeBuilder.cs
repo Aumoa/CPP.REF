@@ -87,7 +87,7 @@ internal static class NativeBuilder
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
-        var shaders = await ShaderCompiler.PlanAsync(project, modules, configurationName, objectRoot, cancellationToken);
+        var shaders = await ShaderCompiler.PlanAsync(project, modules, objectRoot, cancellationToken);
         var shaderModules = shaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
         var sharedSearchIdentity = ActionCache.SearchIdentity(installation.SystemIncludes.Append(Path.Combine(project.Root, "Source")), cancellationToken);
         var searchIdentities = modules.ToDictionary(module => module.Id, module => ActionCache.Hash(sharedSearchIdentity +

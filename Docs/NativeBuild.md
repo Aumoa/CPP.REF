@@ -24,7 +24,18 @@ BuildTool clean --project . --target EditorEngine --configuration Debug
 
 Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
 
-`--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry closure. A clean removes the entire target/platform/architecture/configuration output partition; module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Debug and Release outputs and state are independent. Compiler selection within a configuration uses the same output paths; changing installation invalidates actions instead of creating separate compiler-specific products.
+`--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. A clean removes the entire target/platform/architecture/configuration output partition. Module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
+
+| Configuration | Engine and ThirdParty | Game | Engine checks |
+| --- | --- | --- | --- |
+| Debug | Unoptimized | Unoptimized | On |
+| DebugGame | Optimized | Unoptimized | On |
+| Development (default) | Optimized | Optimized | On |
+| Release | Optimized | Optimized | Off |
+
+DebugGame keeps one release CRT and standard-library ABI for the entire target. MSVC uses `/MD` for every DebugGame module, with `/Od` for game modules and `/O2` elsewhere. Debug uses `/MDd` and `/Od`. Development, Release and DebugGame define `NDEBUG` for native standard-library and third-party assertions. Engine diagnostics are controlled by `DO_CHECK`. Native debug symbols and managed portable PDBs remain available in all configurations.
+
+`BuildContext.Configuration` is the effective configuration for the module. In DebugGame, it is Debug for game-owned modules and Development for engine and third-party modules. `BuildContext.TargetConfiguration` is the requested configuration, used in output paths. Native and managed compilers and shader generation use the effective settings. Managed `DEBUG` is defined for modules built with Debug semantics.
 
 ## Installations
 

@@ -1,8 +1,9 @@
 using BuildTool.ProjectModel;
+using BuildTool.Rules;
 
 namespace BuildTool.Execution;
 
-internal sealed record ModuleSettings(string[] Includes, string[] Definitions, string[] DisabledWarnings)
+internal sealed record ModuleSettings(string[] Includes, string[] Definitions, string[] DisabledWarnings, bool Optimize)
 {
     public string? ForcedInclude { get; init; }
 
@@ -44,12 +45,15 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
             module.Definition.PublicDefinitions.Concat(module.Definition.PrivateDefinitions)
                 .Concat(new[]
                 {
-                    "LIBE_BUILD_DEBUG=" + (configuration.Name == BuildTool.Rules.BuildConfiguration.Debug ? "1" : "0"),
-                    "LIBE_BUILD_RELEASE=" + (configuration.Name == BuildTool.Rules.BuildConfiguration.Release ? "1" : "0"),
-                    "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == BuildTool.Rules.ModuleRole.Editor) ? "1" : "0"),
+                    "LIBE_BUILD_DEBUG=" + (module.Configuration == BuildConfiguration.Debug ? "1" : "0"),
+                    "LIBE_BUILD_DEBUG_GAME=" + (configuration.Name == BuildConfiguration.DebugGame ? "1" : "0"),
+                    "LIBE_BUILD_DEVELOPMENT=" + (module.Configuration == BuildConfiguration.Development ? "1" : "0"),
+                    "LIBE_BUILD_RELEASE=" + (module.Configuration == BuildConfiguration.Release ? "1" : "0"),
+                    "DO_CHECK=" + (module.Configuration != BuildConfiguration.Release ? "1" : "0"),
+                    "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == ModuleRole.Editor) ? "1" : "0"),
                 })
                 .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray(),
-            module.Definition.DisabledWarnings.ToArray())
+            module.Definition.DisabledWarnings.ToArray(), module.Configuration != BuildConfiguration.Debug)
         {
             ForcedInclude = FindCoreBuildHeader(configuration, module),
         };

@@ -28,14 +28,15 @@ internal static class ManagedProjectGenerator
                 "$(Configuration)", "Managed", pair.Module.Id).Replace('\\', '/') + "/";
             var xml = new XElement("Project",
                 new XElement("PropertyGroup",
-                    new XElement("Configuration", new XAttribute("Condition", "'$(Configuration)' == ''"), "Debug"),
+                    new XElement("Configuration", new XAttribute("Condition", "'$(Configuration)' == ''"), "Development"),
                     E("ImportDirectoryBuildProps", "false"), E("ImportDirectoryBuildTargets", "false"),
                     E("BaseIntermediateOutputPath", obj), E("MSBuildProjectExtensionsPath", obj)),
                 new XElement("Import", new XAttribute("Project", "Sdk.props"), new XAttribute("Sdk", "Microsoft.NET.Sdk")),
                 new XElement("PropertyGroup",
                     E("TargetFramework", "net11.0"), E("LangVersion", "13.0"),
                     E("OutputType", "Library"), E("AssemblyName", pair.AssemblyName), E("RootNamespace", "libe"),
-                    E("Configurations", "Debug;Release"), E("Platforms", "AnyCPU"),
+                    E("Configurations", string.Join(';', Enum.GetNames<BuildConfiguration>())), E("Platforms", "AnyCPU"),
+                    E("DisableImplicitConfigurationDefines", "true"),
                     E("ImplicitUsings", "disable"), E("Nullable", "enable"),
                     E("AllowUnsafeBlocks", "true"), E("EnableDefaultItems", "false"),
                     E("GenerateAssemblyInfo", "false"), E("GenerateTargetFrameworkAttribute", "false"), E("Deterministic", "true"),
@@ -45,8 +46,12 @@ internal static class ManagedProjectGenerator
             foreach (var configuration in project.Configurations)
             {
                 var current = models[configuration.Name].Single(item => item.Module.Id == pair.Module.Id);
-                var condition = new XAttribute("Condition", $"'$(Configuration)' == '{configuration.Name}'");
-                var items = new XElement("ItemGroup", condition);
+                var condition = $"'$(Configuration)' == '{configuration.Name}'";
+                var debug = current.Module.Configuration == BuildConfiguration.Debug;
+                xml.Add(new XElement("PropertyGroup", new XAttribute("Condition", condition),
+                    E("Optimize", debug ? "false" : "true"),
+                    E("DefineConstants", debug ? "TRACE;DEBUG" : "TRACE")));
+                var items = new XElement("ItemGroup", new XAttribute("Condition", condition));
                 foreach (var source in current.Sources)
                 {
                     items.Add(new XElement("Compile", new XAttribute("Include", Relative(source)),

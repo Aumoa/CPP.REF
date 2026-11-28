@@ -18,6 +18,8 @@ public enum ModuleRole
 public enum BuildConfiguration
 {
     Debug,
+    DebugGame,
+    Development,
     Release
 }
 
@@ -35,7 +37,14 @@ public sealed record BuildContext(
     string Platform,
     string Architecture,
     BuildConfiguration Configuration,
-    TargetOutputKind OutputKind = TargetOutputKind.StaticLibrary);
+    TargetOutputKind OutputKind = TargetOutputKind.StaticLibrary)
+{
+    public BuildConfiguration TargetConfiguration
+    {
+        get;
+        init;
+    } = Configuration;
+}
 
 // Rules return data only. No compilation or generation during evaluation.
 public abstract class ModuleRules

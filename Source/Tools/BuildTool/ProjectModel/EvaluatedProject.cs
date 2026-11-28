@@ -6,6 +6,7 @@ namespace BuildTool.ProjectModel;
 
 internal sealed record EvaluatedModule(
     ModuleDefinition Definition, string Directory, string RulesPath, string ProjectRoot, ProjectOwner Owner,
+    BuildConfiguration Configuration,
     ImmutableArray<string> Sources, ImmutableArray<string> Headers,
     ImmutableArray<string> PublicIncludes, ImmutableArray<string> PrivateIncludes, ImmutableArray<string> TestDirectories, ImmutableArray<string> SolutionFiles)
 {
@@ -79,7 +80,13 @@ internal sealed record EvaluatedProject(
                     }
                     continue;
                 }
-                var definition = rule.Evaluate(new(ownerRoot, directory, target.Name, platform, architecture, configuration, target.OutputKind))
+                var moduleConfiguration = configuration == BuildConfiguration.DebugGame
+                    ? owner == ProjectOwner.Game && rule is not ThirdPartyRules ? BuildConfiguration.Debug : BuildConfiguration.Development
+                    : configuration;
+                var definition = rule.Evaluate(new(ownerRoot, directory, target.Name, platform, architecture, moduleConfiguration, target.OutputKind)
+                    {
+                        TargetConfiguration = configuration,
+                    })
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 definition = definition with
                 {
@@ -211,7 +218,7 @@ internal sealed record EvaluatedProject(
 
                 if (!all.TryAdd(
                     definition.Id,
-                    new(definition, directory, compiled.FilePath, ownerRoot, owner,
+                    new(definition, directory, compiled.FilePath, ownerRoot, owner, moduleConfiguration,
                         sources, headers, publicIncludes, privateIncludes, testDirectories, solutionFiles)))
                 {
                     throw new InvalidOperationException($"Duplicate module ID: {definition.Id}");
@@ -410,7 +417,7 @@ internal sealed record EvaluatedProject(
                 first.Any(pair => configuration.Modules[pair.Key].Definition.Role != pair.Value.Definition.Role ||
                     configuration.Modules[pair.Key].Sources.IsEmpty != pair.Value.Sources.IsEmpty))
             {
-                throw new InvalidOperationException("Selected module IDs, roles, and header-only status must remain stable across Debug and Release.");
+                throw new InvalidOperationException("Selected module IDs, roles, and header-only status must remain stable across configurations.");
             }
         }
 
@@ -431,7 +438,7 @@ internal sealed record EvaluatedProject(
         if (project.Configurations.Skip(1).Any(configuration =>
             !managedIds.SequenceEqual(ManagedProjectModel.Create(project, configuration).Select(pair => pair.Module.Id))))
         {
-            throw new InvalidOperationException("Managed pair eligibility must remain stable across Debug and Release.");
+            throw new InvalidOperationException("Managed pair eligibility must remain stable across configurations.");
         }
 
         return project;

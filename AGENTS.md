@@ -74,7 +74,7 @@ When source files are added, removed, renamed, or moved, or another change affec
 
 ## Validation and Runtime Cost
 
-- Do not add runtime checks merely to defend against clear violations of an explicit API precondition or internal invariant. Debug-only assertions and diagnostics are optional; Development and Release must not spend resources solely detecting such misuse. This policy does not add a new build configuration.
+- Do not add runtime checks merely to defend against clear violations of an explicit API precondition or internal invariant. Use check for useful invariant diagnostics without side effects. Debug, DebugGame and Development enable check, while Release omits it.
 - Validate likely accidental misuse when API behavior, documentation or ownership rules leave room for misunderstanding. Weigh the likelihood of the mistake, its consequences, check frequency and cost: use minimal validation for unlikely mistakes, and favor useful checks for reasonably likely mistakes. Clarify the contract where possible rather than accumulating defensive checks.
 - Distinguish build configurations deliberately. Debug may run more extensive diagnostics; Development and Release retain checks needed for likely mistakes and required behavior without unnecessary performance cost. Do not assume that a useful Debug diagnostic must also run in optimized builds.
 - Preserve checks that implement supported behavior or handle normal runtime state, such as object invalidation, repeated destruction/disposal, session shutdown and supported concurrency. These are not redundant misuse checks. Avoid repeating validation once an internal call path has already established the same precondition and it cannot change before use.
@@ -168,8 +168,8 @@ namespace libe::render
 
 ## Build and diagnostic macros
 
-- Include "PlatformDefines.h" for PLATFORM_WINDOWS, PLATFORM_LINUX, PLATFORM_MACOS, PLATFORM_ANDROID and PLATFORM_IOS; each is always 0 or 1. Include "BuildConfig.h" for LIBE_BUILD_DEBUG, LIBE_BUILD_RELEASE, LIBE_EDITOR and DO_CHECK. Use #if or if constexpr for boolean flags, not defined/ifdef.
+- Include "PlatformDefines.h" for PLATFORM_WINDOWS, PLATFORM_LINUX, PLATFORM_MACOS, PLATFORM_ANDROID and PLATFORM_IOS; each is always 0 or 1. Include "BuildConfig.h" for LIBE_BUILD_DEBUG, LIBE_BUILD_DEBUG_GAME, LIBE_BUILD_DEVELOPMENT, LIBE_BUILD_RELEASE, LIBE_EDITOR and DO_CHECK. Use #if or if constexpr for boolean flags, not defined/ifdef.
 - Keep compiler/SDK detection in portability adapters. Compiler attributes, intrinsic feature detection, SDK-required macros and generated identifiers may still use compiler facilities when necessary.
-- Use check for invariants without side effects: disabled check does not evaluate its expression. ensure always evaluates once and returns bool; enabled diagnostics report failures once per call site, without terminating. Debug defaults DO_CHECK to 1, Release to 0. Neither replaces required validation or supported error handling. BuildTool sets configuration flags and target-wide LIBE_EDITOR from the selected module graph.
+- Use check for invariants without side effects: disabled check does not evaluate its expression. ensure always evaluates once and returns bool; enabled diagnostics report failures once per call site, without terminating. Debug, DebugGame and Development set DO_CHECK to 1. Release sets it to 0. Neither replaces required validation or supported error handling. BuildTool sets configuration flags and target-wide LIBE_EDITOR from the selected module graph.
 
 - See [native macro contracts](Docs/Macros.md) for configuration defaults, include boundaries and diagnostic semantics.

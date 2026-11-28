@@ -8,7 +8,7 @@ namespace BuildTool.Execution;
 internal static class MetalShaderCompiler
 {
     public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedModule[] modules,
-        BuildConfiguration configuration, string objectRoot, CancellationToken cancellationToken)
+        string objectRoot, CancellationToken cancellationToken)
     {
         var environment = new Dictionary<string, string>();
         async Task<string> Xcrun(params string[] arguments) =>
@@ -39,7 +39,7 @@ internal static class MetalShaderCompiler
                 [
                     "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(source), "-o", Relative(air),
                     "-MD", "-MF", Relative(dependencies), "-MT", "dependency_target",
-                    .. configuration == BuildConfiguration.Debug ? new[] { "-O0", "-gline-tables-only" } : ["-O3"],
+                    .. module.Configuration == BuildConfiguration.Debug ? new[] { "-O0", "-gline-tables-only" } : ["-O3"],
                 ], project.Root, environment);
                 var libraryCommand = new NativeCommand(linker, [Relative(air), "-o", Relative(binary)], project.Root, environment);
                 var search = ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);

@@ -252,6 +252,8 @@ public sealed class ManagedProjectTests
 
     [Theory]
     [InlineData(BuildConfiguration.Debug, true)]
+    [InlineData(BuildConfiguration.DebugGame, false)]
+    [InlineData(BuildConfiguration.Development, false)]
     [InlineData(BuildConfiguration.Release, false)]
     public async Task DirectCompilationPreservesFrameworkSymbolsDefaultsAndConfiguration(BuildConfiguration name, bool debug)
     {

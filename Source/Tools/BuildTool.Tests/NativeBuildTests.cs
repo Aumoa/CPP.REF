@@ -11,6 +11,68 @@ namespace BuildTool.Tests;
 public sealed class NativeBuildTests
 {
     [Fact]
+    public async Task DebugGameUsesOneNativeAbiAcrossEngineAndGame()
+    {
+        using var engine = new GenerationFixture();
+        var engineRule = engine.Module("Engine", """
+            PrivateDefinitions = [$"RULE_{context.Configuration}", $"TARGET_{context.TargetConfiguration}"],
+            """);
+        engine.Targets["Targets/Test.Target.json"]["entryModule"] = "test.Engine";
+        var engineManifest = engine.WriteDefinitions();
+        var engineModule = Path.GetDirectoryName(engineRule)!;
+        File.WriteAllText(Path.Combine(engineModule, "Public", "Engine.h"), """
+            #pragma once
+            #include <vector>
+            std::vector<int> MakeValues();
+            """);
+        File.WriteAllText(Path.Combine(engineModule, "Private", "Engine.cpp"), """
+            #include "Engine.h"
+            #if !LIBE_BUILD_DEVELOPMENT || !LIBE_BUILD_DEBUG_GAME || !DO_CHECK || LIBE_BUILD_DEBUG || LIBE_BUILD_RELEASE
+            #error Expected Development engine diagnostics
+            #endif
+            #if !RULE_Development || !TARGET_DebugGame || !defined(NDEBUG)
+            #error Expected effective and target rule configurations and release STL
+            #endif
+            std::vector<int> MakeValues()
+            {
+                return { 41, 42 };
+            }
+            """);
+        using var game = new GenerationFixture();
+        game.Manifest["owner"] = "Game";
+        var gameRule = game.Module("Entry", """
+            PrivateDependencies = ["test.Engine"],
+            PrivateDefinitions = [$"RULE_{context.Configuration}", $"TARGET_{context.TargetConfiguration}"],
+            """);
+        game.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(gameRule)!, "Private", "Entry.cpp"), """
+            #include "Engine.h"
+            #if !LIBE_BUILD_DEBUG || !LIBE_BUILD_DEBUG_GAME || !DO_CHECK || LIBE_BUILD_DEVELOPMENT || LIBE_BUILD_RELEASE
+            #error Expected Debug game diagnostics
+            #endif
+            #if !RULE_Debug || !TARGET_DebugGame || !defined(NDEBUG)
+            #error Expected effective and target rule configurations and release STL
+            #endif
+            int main()
+            {
+                const auto values = MakeValues();
+                return values.size() == 2 && values[1] == 42 ? 0 : 1;
+            }
+            """);
+
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
+        var project = await EvaluatedProject.LoadAsync(game.WriteDefinitions(), "Test", platform, architecture,
+            enginePath: engineManifest);
+        var result = await NativeBuilder.ExecuteAsync(project, BuildConfiguration.DebugGame, "build", "default", null,
+            2, default, TextWriter.Null);
+        Assert.Equal(new BuildResult(2, 1, 1), result);
+        var executable = Path.Combine(game.Root, "Artifacts", "Bin", "Test", platform, architecture,
+            "DebugGame", "test.Entry", OperatingSystem.IsWindows() ? "test.Entry.exe" : "test.Entry");
+        await new NativeCommand(executable, [], game.Root, new Dictionary<string, string>()).RunAsync(default);
+    }
+
+    [Fact]
     public void ParsesEscapedMakeDependenciesAndMsvcJson()
     {
         Assert.Equal(new[]

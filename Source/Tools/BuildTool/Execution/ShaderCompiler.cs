@@ -12,7 +12,7 @@ internal sealed record ShaderAction(string Module, string Source, string Binary,
 internal static class ShaderCompiler
 {
     public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedModule[] modules,
-        BuildConfiguration configuration, string objectRoot, CancellationToken cancellationToken)
+        string objectRoot, CancellationToken cancellationToken)
     {
         if (modules.All(module => module.Definition.Shaders.IsEmpty))
         {
@@ -21,7 +21,7 @@ internal static class ShaderCompiler
 
         if (project.Platform == "MacOS")
         {
-            return await MetalShaderCompiler.PlanAsync(project, modules, configuration, objectRoot, cancellationToken);
+            return await MetalShaderCompiler.PlanAsync(project, modules, objectRoot, cancellationToken);
         }
 
         string[] backendDefines = project.Platform switch
@@ -70,7 +70,7 @@ internal static class ShaderCompiler
                     arguments.AddRange(["-D", define]);
                 }
 
-                arguments.AddRange(configuration == BuildConfiguration.Debug
+                arguments.AddRange(module.Configuration == BuildConfiguration.Debug
                     ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
                     : new[] { "-O3" });
                 if (project.Platform == "Linux")
