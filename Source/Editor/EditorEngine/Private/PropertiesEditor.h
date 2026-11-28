@@ -71,6 +71,7 @@ namespace libe
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
         void BeginEdit(FieldIndex index, std::optional<int32_t> dragX = std::nullopt);
+        bool IsFieldWritable(FieldIndex index) const;
         bool IsDragging() const noexcept;
         void DragTo(int32_t x);
         void FinishEdit(bool cancel);

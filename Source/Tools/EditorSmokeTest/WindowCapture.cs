@@ -40,6 +40,20 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
+    public bool HasDefaultPaneWidths()
+    {
+        if (!TryGetSplitters(out var handles))
+        {
+            return false;
+        }
+
+        const int handleWidth = 8;
+        var outlinerWidth = (Width - handleWidth) * 0.26;
+        var propertiesWidth = (Width - 2 * handleWidth - outlinerWidth) * 0.35;
+        return Math.Abs(handles.Left - outlinerWidth) <= 1 &&
+            Math.Abs(Width - handles.Right - handleWidth - propertiesWidth) <= 1;
+    }
+
     public (int X, int Y) GetPropertyFieldPoint(int row, int column, bool label = false)
     {
         var paneLeft = GetPropertiesLeft();

@@ -15,6 +15,7 @@ namespace
         id Delegate = nil;
         bool Closing = false;
         bool WaitingForEvent = false;
+        libe::MouseCursor Cursor = libe::MouseCursor::Arrow;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
         std::exception_ptr Error;
@@ -54,6 +55,21 @@ namespace
             }
         }
     };
+
+    NSCursor* GetCocoaCursor(libe::MouseCursor cursor) noexcept
+    {
+        if (cursor == libe::MouseCursor::Arrow)
+        {
+            return [NSCursor arrowCursor];
+        }
+
+        const bool horizontal = cursor == libe::MouseCursor::ResizeHorizontal;
+        if (@available(macOS 15.0, *))
+        {
+            return horizontal ? [NSCursor columnResizeCursor] : [NSCursor rowResizeCursor];
+        }
+        return horizontal ? [NSCursor resizeLeftRightCursor] : [NSCursor resizeUpDownCursor];
+    }
 
     libe::Key TranslateKey(NSEvent* event)
     {
@@ -215,6 +231,11 @@ namespace
 @end
 
 @implementation LibeWindowView
+- (void)resetCursorRects
+{
+    [super resetCursorRects];
+    [self addCursorRect:[self visibleRect] cursor:GetCocoaCursor(State->Cursor)];
+}
 - (BOOL)acceptsFirstResponder
 {
     return YES;
@@ -480,6 +501,27 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
+    {
+        if (!m_state || m_state->Cursor == cursor)
+        {
+            return;
+        }
+
+        @autoreleasepool
+        {
+            m_state->Cursor = cursor;
+            NSWindow* window = m_state->Window;
+            NSView* view = m_state->View;
+            [window invalidateCursorRectsForView:view];
+            const NSPoint point = [view convertPoint:[window mouseLocationOutsideOfEventStream] fromView:nil];
+            if ([window isKeyWindow] && NSMouseInRect(point, [view visibleRect], [view isFlipped]))
+            {
+                [GetCocoaCursor(cursor) set];
+            }
+        }
     }
 
     WindowSurface PlatformApplication::GetWindowSurface() const

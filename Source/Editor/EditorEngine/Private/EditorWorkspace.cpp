@@ -154,7 +154,7 @@ namespace libe
             }
         }
 
-        Splitter* BeginSplitterDrag(Widget& widget, float x, float y) noexcept
+        Splitter* FindSplitterHandle(Widget& widget, float x, float y) noexcept
         {
             if (!widget.GetBounds().Contains(x, y))
             {
@@ -165,12 +165,12 @@ namespace libe
             {
                 for (auto index = panel->GetChildCount(); index > 0; --index)
                 {
-                    if (auto* captured = BeginSplitterDrag(*panel->GetChild(index - 1), x, y))
+                    if (auto* splitter = FindSplitterHandle(*panel->GetChild(index - 1), x, y))
                     {
-                        return captured;
+                        return splitter;
                     }
                 }
-                if (auto* splitter = dynamic_cast<Splitter*>(panel); splitter && splitter->BeginDrag(x, y))
+                if (auto* splitter = dynamic_cast<Splitter*>(panel); splitter && splitter->GetHandleBounds().Contains(x, y))
                 {
                     return splitter;
                 }
@@ -182,11 +182,11 @@ namespace libe
         class WorkspaceOverlay final : public EngineOverlay
         {
         public:
-            WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
+            WorkspaceOverlay(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
                 const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties,
                 const ActorInspector& inspector)
                 : m_root(root)
-                , m_sceneRegion(scene)
+                , m_outlinerRegion(outliner)
                 , m_viewport(viewport)
                 , m_properties(properties)
                 , m_inspector(inspector)
@@ -205,11 +205,11 @@ namespace libe
                 m_root->Measure();
                 m_propertiesEditor.AddHeading(String(u"No Actor selected"));
 
-                const auto sceneRegion = m_sceneRegion.Lock();
+                const auto outlinerRegion = m_outlinerRegion.Lock();
                 engine.GetScene()->ForEachActor([&](Actor& actor)
                 {
                     const auto row = m_actors.size();
-                    sceneRegion->SetRow(row, String::Format(u"{} {}", actor.GetComponent<CameraComponent>()
+                    outlinerRegion->SetRow(row, String::Format(u"{} {}", actor.GetComponent<CameraComponent>()
                         ? u"Camera" : u"Actor", row + 1));
                     m_actors.emplace_back(actor.AsRef());
                 });
@@ -227,6 +227,7 @@ namespace libe
                     FinishDrag(true);
                     m_root->Arrange(bounds);
                     m_paintDirty = true;
+                    m_cursorDirty = true;
                 }
             }
 
@@ -241,6 +242,7 @@ namespace libe
                 {
                     if (const auto* button = std::get_if<MouseButtonEvent>(&event); button && button->Button == MouseButton::Left)
                     {
+                        m_pointer = MouseMoveEvent{button->X, button->Y};
                         if (!button->IsDown)
                         {
                             if (m_propertiesEditor.IsDragging())
@@ -255,7 +257,7 @@ namespace libe
                             const auto x = static_cast<float>(button->X);
                             const auto y = static_cast<float>(button->Y);
                             m_propertiesEditor.FinishEdit(false);
-                            if (auto* splitter = BeginSplitterDrag(*m_root, x, y))
+                            if (auto* splitter = FindSplitterHandle(*m_root, x, y); splitter && splitter->BeginDrag(x, y))
                             {
                                 m_captured = splitter->AsRef().AsPtr();
                                 capture.Mouse = true;
@@ -271,6 +273,7 @@ namespace libe
                     }
                     else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                     {
+                        m_pointer = *move;
                         if (auto splitter = m_captured.Lock())
                         {
                             m_paintDirty |= splitter->DragTo(static_cast<float>(move->X), static_cast<float>(move->Y));
@@ -285,6 +288,7 @@ namespace libe
                         FinishDrag(true);
                         m_propertiesEditor.FinishEdit(m_propertiesEditor.IsDragging());
                         m_editorClick = false;
+                        m_pointer.reset();
                     }
                     else if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown)
                     {
@@ -304,7 +308,17 @@ namespace libe
                     }
                 }
 
+                if (m_cursorDirty || !events.empty())
+                {
+                    m_cursor = ResolveMouseCursor();
+                    m_cursorDirty = false;
+                }
                 return capture;
+            }
+
+            virtual MouseCursor GetMouseCursor() const noexcept override
+            {
+                return m_cursor;
             }
 
             virtual RhiViewport GetSceneViewport() const noexcept override
@@ -336,9 +350,42 @@ namespace libe
             }
 
         private:
+            MouseCursor ResolveMouseCursor()
+            {
+                if (auto splitter = m_captured.Lock())
+                {
+                    return splitter->IsHorizontal() ? MouseCursor::ResizeHorizontal : MouseCursor::ResizeVertical;
+                }
+                if (m_propertiesEditor.IsDragging())
+                {
+                    return MouseCursor::ResizeHorizontal;
+                }
+                if (!m_pointer || !m_root)
+                {
+                    return MouseCursor::Arrow;
+                }
+
+                const auto x = static_cast<float>(m_pointer->X);
+                const auto y = static_cast<float>(m_pointer->Y);
+                if (const auto* splitter = FindSplitterHandle(*m_root, x, y))
+                {
+                    return splitter->IsHorizontal() ? MouseCursor::ResizeHorizontal : MouseCursor::ResizeVertical;
+                }
+                if (const auto properties = m_properties.Lock())
+                {
+                    const auto field = m_propertiesEditor.GetFieldAt(properties->GetBounds(), x, y);
+                    if (field && field->IsLabel && m_propertiesEditor.IsFieldWritable(field->Index))
+                    {
+                        return MouseCursor::ResizeHorizontal;
+                    }
+                }
+                return MouseCursor::Arrow;
+            }
+
             void SelectActor(std::optional<std::size_t> row)
             {
                 m_selected = row;
+                m_cursorDirty = true;
                 m_propertiesEditor.Clear();
                 if (auto properties = m_properties.Lock())
                 {
@@ -363,9 +410,9 @@ namespace libe
             {
                 const auto x = static_cast<float>(mouseX);
                 const auto y = static_cast<float>(mouseY);
-                if (const auto scene = m_sceneRegion.Lock(); scene && scene->GetBounds().Contains(x, y))
+                if (const auto outliner = m_outlinerRegion.Lock(); outliner && outliner->GetBounds().Contains(x, y))
                 {
-                    auto row = scene->GetRowAt(x, y, m_actors.size());
+                    auto row = outliner->GetRowAt(x, y, m_actors.size());
                     if (row && m_actors[*row].IsExpired())
                     {
                         row.reset();
@@ -426,7 +473,7 @@ namespace libe
                 if (const auto* region = dynamic_cast<const EditorRegion*>(&widget))
                 {
                     std::optional<std::size_t> highlighted;
-                    if (region->GetKind() == EditorRegion::Kind::Scene)
+                    if (region->GetKind() == EditorRegion::Kind::Outliner)
                     {
                         highlighted = m_selected;
                     }
@@ -452,7 +499,7 @@ namespace libe
             }
 
             SharedPtr<Widget> m_root;
-            WeakPtr<EditorRegion> m_sceneRegion;
+            WeakPtr<EditorRegion> m_outlinerRegion;
             WeakPtr<EditorRegion> m_viewport;
             WeakPtr<EditorRegion> m_properties;
             WeakPtr<Splitter> m_captured;
@@ -462,6 +509,9 @@ namespace libe
             PropertyDrawerRegistry m_drawers;
             PropertiesEditor m_propertiesEditor;
             std::vector<SlateColorRect> m_draws;
+            std::optional<MouseMoveEvent> m_pointer;
+            MouseCursor m_cursor = MouseCursor::Arrow;
+            bool m_cursorDirty = true;
             bool m_editorClick = false;
             bool m_paintDirty = true;
         };
@@ -479,8 +529,8 @@ namespace libe
     {
         switch (tab)
         {
-        case static_cast<int>(EditorRegion::Kind::Scene):
-            m_title = String(u"Scene");
+        case static_cast<int>(EditorRegion::Kind::Outliner):
+            m_title = String(u"Outliner");
             break;
         case static_cast<int>(EditorRegion::Kind::Viewport):
             m_title = String(u"Viewport");
@@ -714,7 +764,7 @@ namespace libe
         m_inspector.SetDrawer(property, selectionKind, layout->GetFields());
     }
 
-    void EditorWorkspace::Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
+    void EditorWorkspace::Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
         const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties)
     {
         const auto containsRegion = [&](const EditorRegion& region, EditorRegion::Kind kind)
@@ -729,14 +779,14 @@ namespace libe
         };
 
         if (root->GetParent() != nullptr || s_pendingWorkspace ||
-            !containsRegion(*scene, EditorRegion::Kind::Scene) ||
+            !containsRegion(*outliner, EditorRegion::Kind::Outliner) ||
             !containsRegion(*viewport, EditorRegion::Kind::Viewport) ||
             !containsRegion(*properties, EditorRegion::Kind::Properties))
         {
-            throw std::logic_error("The editor requires one detached layout containing its scene, viewport and properties.");
+            throw std::logic_error("The editor requires one detached layout containing its outliner, viewport and properties.");
         }
 
-        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, scene, viewport, properties, m_inspector);
+        s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root, outliner, viewport, properties, m_inspector);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

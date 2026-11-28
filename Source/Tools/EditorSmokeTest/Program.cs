@@ -94,7 +94,7 @@ internal static class Program
                 }
             }
 
-            var initialFrame = await CaptureFrame("initial");
+            var initialFrame = await CaptureFrame("initial", frame => frame.HasDefaultPaneWidths());
             initialFrame.TryGetSplitters(out var initial);
             probe.Click(24, 82);
             var actorFrame = await CaptureFrame("actor-selected", frame => frame.HasActorProperties());
@@ -176,10 +176,14 @@ internal static class Program
                     frame => frame.HasActorProperties(cameraSelected: true));
                 if (size.Item1 == 640)
                 {
+                    if (!resized.TryGetSplitters(out var handles) || resized.Width - handles.Right - 8 < 216)
+                    {
+                        throw new InvalidOperationException("The Properties pane shrank below its configured minimum.");
+                    }
                     ClickField(resized, 1, 0);
-                    probe.TypeNumber("-0.2");
+                    probe.TypeNumber("0");
                     await CaptureFrame("camera-narrow-inspector-preview",
-                        frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: -0.2);
+                        frame => frame.HasActorProperties(editing: (1, 0), cameraSelected: true), cameraX: 0);
                     probe.FinishPropertyEdit(cancel: true);
                     await CaptureFrame("camera-narrow-inspector-canceled",
                         frame => frame.HasActorProperties(cameraSelected: true));

@@ -89,17 +89,23 @@ namespace libe
         m_dirty = true;
     }
 
-    void PropertiesEditor::BeginEdit(FieldIndex index, std::optional<int32_t> dragX)
+    bool PropertiesEditor::IsFieldWritable(FieldIndex index) const
     {
         const auto& field = m_rows[index.Row].Fields[index.Column];
-        if (!std::visit([](const auto& binding)
+        return std::visit([](const auto& binding)
         {
             return static_cast<bool>(binding.Write);
-        }, field.Binding))
+        }, field.Binding);
+    }
+
+    void PropertiesEditor::BeginEdit(FieldIndex index, std::optional<int32_t> dragX)
+    {
+        if (!IsFieldWritable(index))
         {
             return;
         }
 
+        const auto& field = m_rows[index.Row].Fields[index.Column];
         m_edit = Edit
         {
             .Index = index,

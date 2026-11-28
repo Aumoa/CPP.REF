@@ -294,7 +294,7 @@ int main(int argc, char** argv)
                     ++stage;
                     Click(window, 24, 104);
                     ClickPropertyField(window, handles[1], 1, 0);
-                    [(id<NSTextInputClient>)window.contentView insertText:@"-0.2"
+                    [(id<NSTextInputClient>)window.contentView insertText:@"-0.1"
                         replacementRange:NSMakeRange(NSNotFound, 0)];
                     break;
                 case 7:
@@ -325,7 +325,7 @@ int main(int argc, char** argv)
                     {
                         const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
                         SendMouse(window, NSEventTypeLeftMouseDown, x, y);
-                        SendMouse(window, NSEventTypeLeftMouseDragged, x + 40, y);
+                        SendMouse(window, NSEventTypeLeftMouseDragged, x + 30, y);
                     }
                     break;
                 case 10:
@@ -338,7 +338,7 @@ int main(int argc, char** argv)
                     CancelPositionEdit(window);
                     {
                         const auto [x, y] = GetPropertyFieldPoint(window, handles[1], 0, 0, true);
-                        SendMouse(window, NSEventTypeLeftMouseUp, x + 40, y);
+                        SendMouse(window, NSEventTypeLeftMouseUp, x + 30, y);
                     }
                     break;
                 case 11:

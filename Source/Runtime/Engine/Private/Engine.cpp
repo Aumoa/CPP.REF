@@ -120,6 +120,10 @@ namespace libe
         m_inputState.BeginFrame();
         m_inputState.Apply(events);
         InputCapture capture = m_overlay ? m_overlay->HandleInput(events) : InputCapture();
+        if (m_overlay)
+        {
+            m_application.SetMouseCursor(m_overlay->GetMouseCursor());
+        }
         if (m_inputHandler)
         {
             const auto applicationCapture = m_inputHandler(events, m_inputState);
@@ -235,6 +239,7 @@ namespace libe
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
     {
+        m_application.SetMouseCursor(MouseCursor::Arrow);
         m_overlay = std::move(overlay);
     }
 

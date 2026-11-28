@@ -73,6 +73,10 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
             var height = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(4));
             Assert.Equal(8 + checked(width * height * 3), bytes.Length);
             var frame = new EditorSmokeTest.WindowCapture(width, height, bytes[8..]);
+            if (name == "initial")
+            {
+                Assert.True(frame.HasDefaultPaneWidths(), "The default Outliner and Properties widths did not match.");
+            }
             (int Row, int Column)? editing = name switch
             {
                 "actor-position-preview" => (0, 0),
@@ -82,9 +86,9 @@ public sealed class MacOSEditorTests(ITestOutputHelper output)
                 _ => null,
             };
             var cameraSelected = name.StartsWith("camera-", StringComparison.Ordinal);
-            Assert.True(frame.HasExpectedFrame(triangleX: editing == (0, 0) ? 0.5 : 0.1,
+            Assert.True(frame.HasExpectedFrame(triangleX: editing == (0, 0) ? 0.4 : 0.1,
                     rotationDegrees: editing is (1, 2) or (2, 0) ? 25 : 0, scaleX: editing == (2, 0) ? 0.45 : 0.8,
-                    cameraX: editing == (1, 0) ? -0.2 : 0.2),
+                    cameraX: editing == (1, 0) ? -0.1 : 0.2),
                 $"Editor layout, scene and FPS pixels did not match in {name} ({width}x{height}).");
             if (name.StartsWith("actor-", StringComparison.Ordinal) || cameraSelected)
             {

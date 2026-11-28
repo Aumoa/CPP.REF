@@ -8,6 +8,13 @@
 
 namespace libe
 {
+    enum class MouseCursor
+    {
+        Arrow,
+        ResizeHorizontal,
+        ResizeVertical,
+    };
+
     // Main-thread-only single-window bootstrap. The selected backend supplies these symbols.
     // No virtual dispatch; opaque state is allocated once when the window is created.
     class PlatformApplication final
@@ -23,6 +30,7 @@ namespace libe
 
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
+        void SetMouseCursor(MouseCursor cursor) noexcept;
         WindowSurface GetWindowSurface() const;
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();

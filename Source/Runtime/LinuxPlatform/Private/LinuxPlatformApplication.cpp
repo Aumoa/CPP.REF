@@ -4,6 +4,7 @@
 #include <X11/Xlib.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
+#include <X11/cursorfont.h>
 #include <X11/Xutil.h>
 #include <string>
 #include <cerrno>
@@ -168,6 +169,9 @@ namespace libe
     {
         Display* DisplayHandle = nullptr;
         Window WindowHandle = 0;
+        MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
+        Cursor HorizontalCursor = 0;
+        Cursor VerticalCursor = 0;
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
@@ -270,6 +274,33 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
+    {
+        if (!m_state || m_state->WindowHandle == 0 || m_state->DesiredMouseCursor == cursor)
+        {
+            return;
+        }
+
+        auto* display = m_state->DisplayHandle;
+        const auto window = m_state->WindowHandle;
+        m_state->DesiredMouseCursor = cursor;
+        if (cursor == MouseCursor::Arrow)
+        {
+            XUndefineCursor(display, window);
+        }
+        else
+        {
+            const bool horizontal = cursor == MouseCursor::ResizeHorizontal;
+            auto& shape = horizontal ? m_state->HorizontalCursor : m_state->VerticalCursor;
+            if (shape == 0)
+            {
+                shape = XCreateFontCursor(display, horizontal ? XC_sb_h_double_arrow : XC_sb_v_double_arrow);
+            }
+            XDefineCursor(display, window, shape);
+        }
+        XFlush(display);
     }
 
     WindowSurface PlatformApplication::GetWindowSurface() const

@@ -46,7 +46,7 @@ namespace libe
         enum class Kind
         {
             Toolbar,
-            Scene,
+            Outliner,
             Viewport,
             Properties,
         };
@@ -83,7 +83,7 @@ namespace libe
         LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
-        void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& scene,
+        void Install(const SharedRef<Widget>& root, const SharedRef<EditorRegion>& outliner,
             const SharedRef<EditorRegion>& viewport, const SharedRef<EditorRegion>& properties);
 
     private:

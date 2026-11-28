@@ -129,6 +129,8 @@ namespace libe
     struct PlatformApplication::State
     {
         HWND WindowHandle = nullptr;
+        HCURSOR ClientCursor = nullptr;
+        MouseCursor CursorShape = MouseCursor::Arrow;
         bool IsClosing = false;
         std::vector<PlatformEvent> Events;
         std::exception_ptr EventError;
@@ -169,6 +171,11 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT && state->ClientCursor != nullptr)
+                {
+                    ::SetCursor(state->ClientCursor);
+                    return TRUE;
+                }
                 if (message == WM_SETFOCUS || message == WM_KILLFOCUS)
                 {
                     state->HighSurrogate = 0;
@@ -397,6 +404,32 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::SetMouseCursor(MouseCursor cursor) noexcept
+    {
+        if (!m_state || m_state->WindowHandle == nullptr || m_state->CursorShape == cursor)
+        {
+            return;
+        }
+
+        m_state->CursorShape = cursor;
+        switch (cursor)
+        {
+        case MouseCursor::Arrow: m_state->ClientCursor = LoadCursorW(nullptr, IDC_ARROW); break;
+        case MouseCursor::ResizeHorizontal: m_state->ClientCursor = LoadCursorW(nullptr, IDC_SIZEWE); break;
+        case MouseCursor::ResizeVertical: m_state->ClientCursor = LoadCursorW(nullptr, IDC_SIZENS); break;
+        }
+
+        const auto window = m_state->WindowHandle;
+        POINT point{};
+        RECT client{};
+        if (GetCapture() == window ||
+            (GetCursorPos(&point) && WindowFromPoint(point) == window && ScreenToClient(window, &point) &&
+                GetClientRect(window, &client) && PtInRect(&client, point)))
+        {
+            ::SetCursor(m_state->ClientCursor);
+        }
     }
 
     WindowSurface PlatformApplication::GetWindowSurface() const
