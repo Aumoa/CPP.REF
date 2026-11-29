@@ -1,12 +1,15 @@
 #include "AssetRegistry.h"
+#include "AssetMetadata.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "Engine.h"
 #include "Launch.h"
 #include "ManagedHost.h"
+#include "MovementComponent.h"
 #include "PlatformProcess.h"
 #include "RhiDevice.h"
 #include "RotatorComponent.h"
+#include "SceneFile.h"
 #include "Splitter.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
@@ -14,8 +17,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <numbers>
 #include <stdexcept>
 #include <string>
@@ -475,7 +480,7 @@ namespace
     void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
     {
         auto rename = EditName(U"inspection camera", Key::Enter);
-        const auto select = Click(MouseButton::Left, 36, 46);
+        const auto select = Click(MouseButton::Left, 36, 68);
         rename.insert(rename.begin(), select.begin(), select.end());
         Capture(engine, "actor-renamed", rename);
         const auto name = camera.GetName();
@@ -544,7 +549,7 @@ namespace
         Require(camera.IsActive(), "The camera was not reactivated.");
 
         std::vector<PlatformEvent> deactivateBox;
-        AppendClick(deactivateBox, MouseButton::Left, 36, 90);
+        AppendClick(deactivateBox, MouseButton::Left, 36, 112);
         AppendClick(deactivateBox, MouseButton::Left, checkboxX, 53);
         Capture(engine, "box-inactive", deactivateBox);
         Require(!box.IsActive(), "The Box was not deactivated.");
@@ -563,13 +568,13 @@ namespace
     void VerifyOutliner(Engine& engine, const SharedPtr<Scene>& scene,
         const SharedPtr<Actor>& camera, const SharedPtr<Actor>& box)
     {
-        Capture(engine, "menu", Click(MouseButton::Right, 24, 70));
+        Capture(engine, "menu", Click(MouseButton::Right, 24, 92));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
-        Capture(engine, "after", Click(MouseButton::Left, 44, 194));
+        Capture(engine, "after", Click(MouseButton::Left, 44, 216));
         Require(!box && scene->GetActorCount() == 1 && scene->ContainsActor(camera),
             "Delete Actor did not invalidate the Box and preserve the Main Camera.");
 
-        Capture(engine, "box-added", MenuAction(120, 134));
+        Capture(engine, "box-added", MenuAction(142, 156));
         SharedPtr<Actor> replacementBox;
         scene->ForEachActor([&](Actor& actor)
         {
@@ -579,10 +584,10 @@ namespace
             }
         });
         Require(replacementBox && scene->GetActorCount() == 2, "The menu did not create a Box with a mesh.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(92, 216));
         Require(!replacementBox && scene->GetActorCount() == 1, "The scene still contains the replacement Box.");
 
-        Capture(engine, "camera-added", MenuAction(120, 200));
+        Capture(engine, "camera-added", MenuAction(142, 222));
         SharedPtr<Actor> replacement;
         scene->ForEachActor([&](Actor& actor)
         {
@@ -592,9 +597,9 @@ namespace
             }
         });
         Require(replacement && scene->GetActorCount() == 2, "The menu did not create a camera.");
-        Capture(engine, "camera-fallback", MenuAction(46, 170));
+        Capture(engine, "camera-fallback", MenuAction(68, 192));
         Require(!camera && scene->ContainsActor(replacement) && scene->GetActorCount() == 1, "Camera replacement failed.");
-        Capture(engine, "no-camera", MenuAction(46, 170));
+        Capture(engine, "no-camera", MenuAction(68, 192));
         Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
     }
 
@@ -665,10 +670,172 @@ namespace
         Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 
+    void VerifySceneFiles(Engine& engine)
+    {
+        namespace fs = std::filesystem;
+
+        const auto projectAssets = fs::current_path() / "Assets";
+        fs::create_directories(projectAssets);
+        const auto originalMesh = projectAssets / "SourceMesh.libeasset";
+        if (!fs::exists(originalMesh))
+        {
+            const auto source = PlatformProcess::GetExecutablePath().parent_path() /
+                "Assets" / "Meshes" / "Primitives" / "Box.libeasset";
+            fs::copy_file(source, originalMesh);
+            std::ofstream(GetAssetMetadataPath(originalMesh)) <<
+                "version: 1\nguid: 422f64eb-548a-4888-90c1-c1cdc81a749a\ntype: StaticMesh\n";
+        }
+
+        const auto guid = LoadAssetMetadata(originalMesh).Guid;
+        AssetRegistry assets({projectAssets});
+        Require(assets.Refresh().empty(), "Could not index the project test mesh.");
+
+        const auto initial = engine.GetScene();
+        const auto actor = initial->CreateActor();
+        actor->SetName(String(u"\uc7a5\uba74 \"Test\" \U0001f3b2"));
+        actor->SetTickEnabled(true);
+        actor->GetTransform().Position = Vector3f(1.5f, 2.25f, -3.75f);
+        actor->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(0.f, 1.f, 0.f), 0.35f);
+        actor->GetTransform().Scale = Vector3f(1.f, 2.f, 3.f);
+        const auto removed = actor->AddComponent<CameraComponent>();
+        actor->AddComponent<StaticMeshComponent>()->SetMesh(assets.LoadStaticMesh(guid));
+        actor->AddComponent<MovementComponent>()->SetTickEnabled(true);
+        actor->AddComponent<RotatorComponent>()->SetTickEnabled(true);
+        Require(actor->RemoveComponent(removed), "Could not set up a reused component slot.");
+        actor->AddComponent<StaticMeshComponent>();
+        actor->SetActive(false);
+        auto& camera = initial->CreateActor()->AddComponent<CameraComponent>()->GetCamera();
+        camera.Projection = CameraProjection::Orthographic;
+        camera.OrthographicHeight = 11.f;
+        camera.NearPlane = 0.2f;
+        camera.FarPlane = 320.f;
+        const auto light = initial->CreateActor()->AddComponent<DirectionalLightComponent>();
+        light->SetColor(Vector3f(0.25f, 0.5f, 0.75f));
+        light->SetIntensity(2.5f);
+        const auto expected = SerializeScene(*initial);
+
+        // Restore full size after the splitter checks. The left column was widened there.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        constexpr int32_t kProjectY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 30;
+        constexpr int32_t kProjectWidth = kLeftHandle + 64;
+        constexpr int32_t kCommandY = kProjectY + 60;
+        constexpr int32_t kSearchY = kProjectY + 17;
+        constexpr int32_t kFirstFileY = kProjectY + 83;
+        constexpr int32_t kContentsX = kProjectWidth - 19;
+        const auto click = [&](int32_t x, int32_t y)
+        {
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, x, y));
+        };
+        const auto enter = [&](std::u32string_view text)
+        {
+            std::vector<PlatformEvent> events;
+            for (const auto scalar : text)
+            {
+                events.emplace_back(TextInputEvent
+                {
+                    .CodePoint = scalar,
+                });
+            }
+            events.emplace_back(KeyEvent
+            {
+                .KeyCode = Key::Enter,
+                .IsDown = true,
+            });
+            events.emplace_back(KeyEvent
+            {
+                .KeyCode = Key::Enter,
+                .IsDown = false,
+            });
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+
+        const auto scenes = projectAssets / "Scenes";
+        fs::create_directory(scenes);
+        const auto scenePath = scenes / "RoundTrip.libeasset";
+        SaveScene(scenePath, *initial);
+        const auto savedGuid = LoadAssetMetadata(scenePath).Guid;
+        Require(LoadAssetMetadata(scenePath).Type == kSceneAssetType, "Project Browser did not save as a Scene asset.");
+
+        const auto relocated = projectAssets / "RelocatedMesh.libeasset";
+        fs::rename(originalMesh, relocated);
+        fs::rename(GetAssetMetadataPath(originalMesh), GetAssetMetadataPath(relocated));
+        click(55, kSearchY);
+        click(kProjectWidth / 8, kCommandY);
+        click(kProjectWidth / 8, kCommandY);
+        const auto open = [&]
+        {
+            click(kProjectWidth * 3 / 8, kCommandY);
+        };
+        const auto fresh = engine.GetScene();
+        Require(!initial && !actor && fresh->GetActorCount() == 2, "Confirmed New did not replace the dirty scene.");
+
+        click(kContentsX, kFirstFileY);
+        click(kContentsX, kSearchY);
+        enter(U"RoundTrip");
+        click(kContentsX, kFirstFileY);
+        open();
+        const auto loaded = engine.GetScene();
+        Require(!fresh && SerializeScene(*loaded) == expected, "Project Browser did not round-trip the saved scene.");
+        SharedPtr<Actor> restored;
+        loaded->ForEachActor([&](Actor& candidate)
+        {
+            if (candidate.GetName() == String(u"\uc7a5\uba74 \"Test\" \U0001f3b2"))
+            {
+                restored = candidate.AsRef().AsPtr();
+            }
+        });
+        Require(restored != nullptr, "The Unicode Actor name did not round-trip.");
+        const auto mesh = restored->GetComponent<StaticMeshComponent>()->GetMesh();
+        Require(mesh && mesh->GetGuid() == guid, "The moved mesh or component attachment order did not round-trip.");
+
+        const auto editedPosition = Vector3f(-4.f, 5.f, 6.f);
+        restored->GetTransform().Position = editedPosition;
+        const auto edited = SerializeScene(*loaded);
+        const auto badScenePath = scenes / "RoundTripBad.libeasset";
+        {
+            std::ofstream payload(badScenePath);
+            payload << expected << "  - damaged\n";
+            std::ofstream metadata(GetAssetMetadataPath(badScenePath));
+            metadata << "version: 1\nguid: faf91112-148d-463c-8783-69a954034516\ntype: Scene\n";
+        }
+        click(55, kSearchY);
+        click(kContentsX, kFirstFileY + 22);
+        open();
+        Require(engine.GetScene() == loaded && restored && SerializeScene(*loaded) == edited,
+            "Opening a malformed scene changed the active scene or discarded its edits.");
+
+        // Save from another folder with a filter that hides the scene's name.
+        click(16, kSearchY);
+        click(kContentsX, kSearchY);
+        enter(U"hidden");
+        const std::array<PlatformEvent, 2> save
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::S,
+                .IsDown = true,
+                .HasShortcutModifier = true,
+            },
+            KeyEvent
+            {
+                .KeyCode = Key::S,
+                .IsDown = false,
+            },
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, save);
+        Require(LoadAssetMetadata(scenePath).Guid == savedGuid, "Saving again changed the scene GUID.");
+        Require(assets.Refresh().empty() && SerializeScene(*LoadScene(scenePath, assets)) == edited,
+            "Saving again did not write the edited scene.");
+        open();
+        Require(!loaded && SerializeScene(*engine.GetScene()) == edited,
+            "Saving should reveal and select the scene in its folder so Open can load it again.");
+    }
+
     struct Probe
     {
         Engine Instance;
         std::exception_ptr Failure;
+        std::string_view Mode;
     };
 
     int32_t RunProbe(void* context, const char*) noexcept
@@ -681,6 +848,15 @@ namespace
             GetApplicationDesc().Configure(engine);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "restore")
+            {
+                std::ifstream saved("Assets/Scenes/RenamedScene.libeasset", std::ios::binary);
+                Require(saved.is_open(), "Could not read the relocated scene fixture.");
+                const std::string expected(std::istreambuf_iterator<char>{saved}, std::istreambuf_iterator<char>{});
+                Require(SerializeScene(*scene) == expected, "Editor startup did not restore the renamed scene by GUID.");
+                return 0;
+            }
+
             SharedPtr<Actor> camera;
             SharedPtr<Actor> light;
             scene->ForEachActor([&](Actor& actor)
@@ -697,8 +873,13 @@ namespace
             Require(camera && light && scene->GetActorCount() == 2,
                 "A new editor scene should contain only the main camera and directional light.");
 
-            auto createBox = MenuAction(120, 134);
-            AppendClick(createBox, MouseButton::Left, 36, 120);
+            if (probe.Mode == "missing")
+            {
+                return 0;
+            }
+
+            auto createBox = MenuAction(142, 156);
+            AppendClick(createBox, MouseButton::Left, 36, 142);
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, createBox);
             SharedPtr<Actor> box;
             scene->ForEachActor([&](Actor& actor)
@@ -717,10 +898,11 @@ namespace
             VerifyLighting(engine, *light);
             VerifyViews(engine, *box);
             VerifyInspector(engine, *camera, *box);
-            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(70, 194));
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(92, 216));
             Require(!light, "Delete Actor did not remove the default Directional Light.");
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
+            VerifySceneFiles(engine);
 
             return 0;
         }
@@ -732,16 +914,20 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
         Probe probe;
+        if (argc > 2)
+        {
+            probe.Mode = argv[2];
+        }
         const auto* objects = LibeGetObjectBindingApi();
         Require(objects != nullptr, "Cannot initialize the editor binding API.");
         const std::array arguments
         {
-            "--project", "Game.libeproj",
+            "--project", argc > 1 ? argv[1] : "Game.libeproj",
         };
         const auto result = libe::RunManagedApplication(libe::GetManagedApplicationDesc(), *objects,
             RunProbe, &probe, arguments);

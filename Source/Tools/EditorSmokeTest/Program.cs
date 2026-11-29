@@ -152,7 +152,7 @@ internal static class Program
                 await CaptureFrame("toolbar-stopped", isPlaying: false);
 
                 // Exercise delivery of native text input and Enter once.
-                WorkspaceClick(36, 46);
+                WorkspaceClick(36, 68);
                 WorkspaceClick(initialFrame.Width - 80, 48);
                 probe.TypeText("native input smoke");
                 probe.FinishTextEdit(cancel: false);

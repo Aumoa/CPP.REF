@@ -29,6 +29,19 @@ namespace libe
         m_first = 0;
     }
 
+    void ListView::RevealRow(std::size_t row) noexcept
+    {
+        const auto capacity = std::max<std::size_t>(1, GetCapacity());
+        if (row < m_first)
+        {
+            m_first = row;
+        }
+        else if (row - m_first >= capacity)
+        {
+            m_first = row - capacity + 1;
+        }
+    }
+
     bool ListView::Scroll(float vertical) noexcept
     {
         if (vertical == 0.0f || GetCapacity() == 0)

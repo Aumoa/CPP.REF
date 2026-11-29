@@ -25,6 +25,8 @@ namespace libe
         // Returns the live simulation scene when it is set, otherwise the engine-owned edit/default scene.
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
+        // Installs an already loaded scene on the owner thread and invalidates the old scene.
+        void ReplaceScene(const SharedRef<Scene>& scene) noexcept;
         // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
         void SetSimulationScene(const SharedPtr<Scene>& scene) noexcept;
         const PlatformApplication& GetApplication() const noexcept;
@@ -34,6 +36,7 @@ namespace libe
         void SetInputHandler(InputHandler handler);
         const InputState& GetInputState() const noexcept;
         const RoutedInput& GetRoutedInput() const noexcept;
+        void ResetFrameTimer() noexcept;
         void Shutdown() noexcept;
 
     private:

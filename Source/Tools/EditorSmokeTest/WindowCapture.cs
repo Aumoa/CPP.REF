@@ -163,13 +163,13 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
     public int GetActorNameWidth()
     {
-        if (Height < 60 || !TryGetSplitters(out var handles))
+        if (Height < 82 || !TryGetSplitters(out var handles))
         {
             return 0;
         }
 
         var width = 0;
-        for (var y = 38; y < 60; ++y)
+        for (var y = 60; y < 82; ++y)
         {
             for (var x = 12; x < handles.Left - 8; ++x)
             {
@@ -304,9 +304,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
         return false;
     }
 
-    public bool HasOutlinerActorAt(int row)
+    public bool HasOutlinerSceneHeader() => HasOutlinerText(38);
+
+    public bool HasOutlinerActorAt(int row) => HasOutlinerText(60 + row * 22);
+
+    private bool HasOutlinerText(int top)
     {
-        var top = 38 + row * 22;
         for (var y = top; y < top + 22; ++y)
         {
             for (var x = 10; x < 85; ++x)
@@ -351,7 +354,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
 
     public bool IsOutlinerRowSelected(int row)
     {
-        var offset = ((48 + row * 22) * Width + 95) * 3;
+        var offset = ((70 + row * 22) * Width + 95) * 3;
         return Pixels[offset + 2] > 105 && Pixels[offset + 2] - Pixels[offset] > 55;
     }
 

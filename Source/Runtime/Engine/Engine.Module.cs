@@ -15,9 +15,9 @@ public sealed class Engine : ModuleRules
         PublicDependencies = ["libe.Assets", "libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore", "libe.SlateRhiRenderer"],
         PrivateDependencies = context.Platform switch
         {
-            "Windows" => ["libe.WindowsPlatform"],
-            "Linux" => ["libe.LinuxPlatform"],
-            "MacOS" => ["libe.MacOSPlatform"],
+            "Windows" => ["libe.WindowsPlatform", "ThirdParty.LibYaml"],
+            "Linux" => ["libe.LinuxPlatform", "ThirdParty.LibYaml"],
+            "MacOS" => ["libe.MacOSPlatform", "ThirdParty.LibYaml"],
             _ => throw new NotSupportedException($"Unsupported engine platform: {context.Platform}"),
         },
     };

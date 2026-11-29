@@ -3,6 +3,7 @@
 #include "PlatformEvent.h"
 #include "WindowDesc.h"
 #include "WindowSurface.h"
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -53,6 +54,8 @@ namespace libe
         WindowGeometry GetWindowGeometry() const noexcept;
         WindowPoint ToScreen(WindowPoint client) const noexcept;
         WindowPoint FromScreen(WindowPoint screen) const noexcept;
+        // Shows a modal desktop save picker. Returns no path if the user cancels.
+        std::optional<std::filesystem::path> ShowSaveFileDialog(const std::filesystem::path& suggestedPath) const;
         // Native, non-activating feedback for a pointer drag, with no render surface.
         void ShowDragPreview(WindowPoint screen) const noexcept;
         void HideDragPreview() const noexcept;
