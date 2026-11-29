@@ -520,13 +520,15 @@ namespace libe
                 const SharedRef<OutlinerWindow>& outliner, const SharedRef<PropertiesWindow>& properties,
                 const SharedRef<SceneViewWindow>& sceneView, const SharedRef<GameViewWindow>& gameView,
                 const SharedRef<ProjectBrowserWindow>& project,
-                const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene)
+                const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene,
+                const SharedPtr<EditorBuildService>& buildService)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_properties(properties)
                 , m_sceneView(sceneView)
                 , m_gameView(gameView)
                 , m_project(project)
+                , m_buildService(buildService)
                 , m_assets(
                 {
                     PlatformProcess::GetExecutablePath().parent_path() / "Assets", project->GetBrowser().GetRoot(),
@@ -1190,6 +1192,10 @@ namespace libe
                 if (!m_floatingWindows.empty())
                 {
                     RefreshProperties();
+                }
+                if (m_buildSettings)
+                {
+                    m_buildSettings->PollBuild();
                 }
                 const auto windowCount = m_floatingWindows.size();
                 for (std::size_t index = 0; index < windowCount; ++index)
@@ -2231,7 +2237,7 @@ namespace libe
                     return false;
                 }
 
-                m_buildSettings->Click(x, y, m_scenePath, m_project->GetBrowser().GetSelectedFile());
+                m_buildSettings->Click(x, y, m_scenePath, m_project->GetBrowser().GetSelectedFile(), m_inputApplication);
                 m_paintDirty = true;
                 return true;
             }
@@ -2758,7 +2764,8 @@ namespace libe
 
                 try
                 {
-                    const auto settings = MakeShared<BuildSettingsWindow>(m_project->GetBrowser().GetRoot().parent_path());
+                    const auto settings = MakeShared<BuildSettingsWindow>(
+                        m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
                     settings->OnOpen();
                     const auto main = m_mainApplication->GetWindowGeometry();
                     auto window = CreateFloatingWindow(settings, WindowGeometry
@@ -3623,6 +3630,7 @@ namespace libe
             SharedRef<SceneViewWindow> m_sceneView;
             SharedRef<GameViewWindow> m_gameView;
             SharedRef<ProjectBrowserWindow> m_project;
+            SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
             AssetRegistry m_assets;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
@@ -3967,8 +3975,10 @@ namespace libe
         }
     }
 
-    BuildSettingsWindow::BuildSettingsWindow(const std::filesystem::path& projectRoot)
-        : m_assetRoot(projectRoot / "Assets")
+    BuildSettingsWindow::BuildSettingsWindow(const std::filesystem::path& projectRoot,
+        const SharedPtr<EditorBuildService>& buildService)
+        : m_projectRoot(projectRoot)
+        , m_assetRoot(projectRoot / "Assets")
         , m_settingsPath(projectRoot / "ProjectSettings" / "BuildSettings.yaml")
         , m_legacySettingsPath(projectRoot / "Build" / "Scenes.yaml")
         , m_assets(std::vector
@@ -3977,10 +3987,11 @@ namespace libe
         })
         , m_list(MakeShared<ListView>(GetEditorFont(), GetEditorFallbackFonts()))
         , m_status(CreateLabel(EditorText()))
+        , m_buildService(buildService)
     {
         constexpr std::array names
         {
-            u"Add Open Scene", u"Add Selected Scene", u"Up", u"Down", u"Remove",
+            u"Add Open Scene", u"Add Selected Scene", u"Up", u"Down", u"Remove", u"Build", u"Build and Run",
         };
         static_assert(names.size() == kActionCount);
         for (std::size_t index = 0; index < names.size(); ++index)
@@ -4043,8 +4054,13 @@ namespace libe
         const auto addY = top + kLineHeight + kGap;
         arrangeButtons(0, 2, addY, 148.0f);
         const auto listY = addY + kLineHeight + kGap;
-        const auto editY = std::max(listY, bottom - kLineHeight);
+        const auto buildY = std::max(listY, bottom - kLineHeight);
+        const auto editY = m_buildService ? std::max(listY, buildY - kLineHeight - kGap) : buildY;
         arrangeButtons(2, 3, editY, 80.0f);
+        if (m_buildService)
+        {
+            arrangeButtons(5, 2, std::max(buildY, editY + kLineHeight + kGap), 120.0f);
+        }
         m_list->Arrange(SlateRect
         {
             x, listY, width, std::max(0.0f, editY - listY - kGap),
@@ -4973,6 +4989,11 @@ namespace libe
         m_projectRoot = static_cast<std::filesystem::path>(path.Value);
     }
 
+    void EditorWorkspace::SetBuildService(const SharedRef<EditorBuildService>& service)
+    {
+        m_buildService = service;
+    }
+
     void EditorWorkspace::AddActorProperty(int property)
     {
         m_inspector.AddProperty(property);
@@ -5025,7 +5046,7 @@ namespace libe
         projectGroup->Open(kProjectId);
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
-            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene);
+            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene, m_buildService);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

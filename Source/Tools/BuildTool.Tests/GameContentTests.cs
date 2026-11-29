@@ -79,6 +79,14 @@ public sealed class GameContentTests
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset.meta")));
         Assert.True(File.Exists(Path.Combine(player, "Shaders", shader + ".bin")));
 
+        var selected = Path.Combine(fixture.Root, "Chosen output");
+        Directory.CreateDirectory(selected);
+        var existing = Path.Combine(selected, "keep.txt");
+        await File.WriteAllTextAsync(existing, "user file");
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            GamePackage.WriteAsync(binary, selected, [executable], CancellationToken.None, replaceExisting: false));
+        Assert.Equal("user file", await File.ReadAllTextAsync(existing));
+
         await File.WriteAllTextAsync(settings, $"version: 1\nscenes:\n  - {first}\n");
         await StageAsync();
         Assert.Equal(new[] { first }, await File.ReadAllLinesAsync(index));

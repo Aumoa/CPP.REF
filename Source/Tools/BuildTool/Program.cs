@@ -2,6 +2,7 @@ using BuildTool.Execution;
 using BuildTool.Rules;
 using BuildTool.Generation;
 using BuildTool.ProjectModel;
+using System.Text;
 
 namespace BuildTool;
 
@@ -9,6 +10,10 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (Console.IsOutputRedirected)
+        {
+            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        }
         using var cancellation = new CancellationTokenSource();
         ConsoleCancelEventHandler cancelHandler = (_, eventArgs) =>
         {
@@ -37,7 +42,8 @@ internal static class Program
             output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
             output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
-            output.WriteLine("Package options: --configuration Development|Release (default Release) --compiler default|clang|gcc --jobs <count>");
+            output.WriteLine("Package options: --output <empty directory> --configuration Development|Release (default Release) --compiler default|clang|gcc --jobs <count>");
+            output.WriteLine("package may omit --target to use the game's player target.");
             return args.Length == 0 ? 1 : 0;
         }
 
@@ -51,7 +57,7 @@ internal static class Program
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 1; i < args.Length; i += 2)
             {
-                if (args[i] is not ("--project" or "--engine" or "--name" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module" or "--ide") ||
+                if (args[i] is not ("--project" or "--engine" or "--name" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module" or "--ide" or "--output") ||
                     i + 1 == args.Length || args[i + 1].StartsWith("--") || !options.TryAdd(args[i], args[i + 1]))
                 {
                     throw new InvalidOperationException($"Unknown, duplicate, or incomplete option: {args[i]}");
@@ -94,8 +100,15 @@ internal static class Program
                 throw new InvalidOperationException("Invalid generate options. Use --ide visualstudio|vscode|plan; only vscode accepts --configuration and --compiler.");
             }
 
+            if (args[0] != "package" && options.ContainsKey("--output"))
+            {
+                throw new InvalidOperationException("--output is only accepted by package.");
+            }
+
             var path = Manifest.ResolvePath(Required("--project"));
-            var project = await EvaluatedProject.LoadAsync(path, Required("--target"),
+            var target = args[0] == "package" && !options.ContainsKey("--target")
+                ? ResolvePlayerTarget(path) : Required("--target");
+            var project = await EvaluatedProject.LoadAsync(path, target,
                 platform,
                 options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
                 cancellationToken, options.TryGetValue("--engine", out var engine) ? Manifest.ResolvePath(engine) : null);
@@ -114,7 +127,7 @@ internal static class Program
                 }
 
                 await NativeBuilder.ExecuteAsync(project, configuration, args[0], options.GetValueOrDefault("--compiler", "default"),
-                    options.GetValueOrDefault("--module"), jobs, cancellationToken, output);
+                    options.GetValueOrDefault("--module"), jobs, cancellationToken, output, options.GetValueOrDefault("--output"));
                 return 0;
             }
 
@@ -140,5 +153,19 @@ internal static class Program
             error.WriteLine($"BuildTool: {exception.GetBaseException().Message}");
             return 1;
         }
+    }
+
+    private static string ResolvePlayerTarget(string path)
+    {
+        var manifest = Manifest.Load(path);
+        if (manifest.PlayerTarget is { } target)
+        {
+            return target;
+        }
+        var executables = ProjectDiscovery.Scan(Path.GetDirectoryName(path)!).Targets
+            .Where(definition => definition.OutputKind != TargetOutputKind.StaticLibrary).ToArray();
+        return executables.FirstOrDefault(definition => definition.Name == manifest.Name + "Player")?.Name
+            ?? (executables.Length == 1 ? executables[0].Name : throw new InvalidOperationException(
+                "Set playerTarget in the game manifest or pass --target to identify its standalone executable."));
     }
 }

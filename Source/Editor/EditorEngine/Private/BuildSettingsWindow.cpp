@@ -2,6 +2,7 @@
 
 #include "AssetMetadata.h"
 #include "AssetYaml.h"
+#include "PlatformApplication.h"
 #include "PlatformProcess.h"
 #include "SceneFile.h"
 #include <algorithm>
@@ -13,6 +14,16 @@
 
 namespace libe
 {
+    bool EditorBuildService::StartPackage(const EditorText&, bool)
+    {
+        return false;
+    }
+
+    int EditorBuildService::GetBuildState()
+    {
+        return 0;
+    }
+
     namespace
     {
         namespace fs = std::filesystem;
@@ -132,6 +143,10 @@ namespace libe
             RefreshScenePaths();
             m_status->SetText(String(u"Scenes in Build"));
             m_canEdit = true;
+            if (m_buildService)
+            {
+                UpdateBuildState();
+            }
         }
         catch (const std::exception& error)
         {
@@ -152,17 +167,29 @@ namespace libe
         m_list->SetSelectedRow(selected);
     }
 
-    void BuildSettingsWindow::Click(float x, float y, const fs::path& openScene, const fs::path& selectedAsset)
+    void BuildSettingsWindow::Click(float x, float y, const fs::path& openScene, const fs::path& selectedAsset,
+        const PlatformApplication* owner)
     {
         for (std::size_t index = 0; index < m_buttons.size(); ++index)
         {
             if (m_buttons[index].Contains(x, y))
             {
-                Apply(static_cast<Action>(index), openScene, selectedAsset);
+                const auto action = static_cast<Action>(index);
+                if (action == Action::Build || action == Action::BuildAndRun)
+                {
+                    if (owner && CanEdit(action))
+                    {
+                        StartBuild(*owner, action == Action::BuildAndRun);
+                    }
+                }
+                else
+                {
+                    Apply(action, openScene, selectedAsset);
+                }
                 return;
             }
         }
-        if (const auto row = m_list->HitTest(x, y))
+        if (const auto row = m_list->HitTest(x, y); row && m_buildState != BuildState::Running)
         {
             m_list->SetSelectedRow(row);
             m_status->SetText(String(u"Scenes in Build"));
@@ -176,9 +203,13 @@ namespace libe
 
     bool BuildSettingsWindow::CanEdit(Action action) const noexcept
     {
-        if (!m_canEdit)
+        if (!m_canEdit || m_buildState == BuildState::Running)
         {
             return false;
+        }
+        if (action == Action::Build || action == Action::BuildAndRun)
+        {
+            return static_cast<bool>(m_buildService);
         }
         if (action == Action::AddOpenScene || action == Action::AddSelectedScene)
         {
@@ -187,6 +218,66 @@ namespace libe
         const auto row = m_list->GetSelectedRow();
         return row && (action != Action::MoveUp || *row > 0) &&
             (action != Action::MoveDown || *row + 1 < m_scenes.size());
+    }
+
+    void BuildSettingsWindow::StartBuild(const PlatformApplication& owner, bool run)
+    {
+        try
+        {
+            const auto destination = owner.ShowBuildFolderDialog(m_projectRoot);
+            if (destination && m_buildService->StartPackage(EditorText
+            {
+                .Value = String(destination->u16string()),
+            }, run))
+            {
+                UpdateBuildState();
+            }
+        }
+        catch (const std::exception& error)
+        {
+            PlatformProcess::WriteError(error.what());
+            m_status->SetText(String(u"Could not start the build. See the editor log."));
+        }
+    }
+
+    void BuildSettingsWindow::PollBuild()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_buildState == BuildState::Running && now >= m_nextBuildPoll)
+        {
+            m_nextBuildPoll = now + std::chrono::milliseconds(100);
+            UpdateBuildState();
+        }
+    }
+
+    void BuildSettingsWindow::UpdateBuildState()
+    {
+        const auto state = static_cast<BuildState>(m_buildService->GetBuildState());
+        if (state == m_buildState)
+        {
+            return;
+        }
+        m_buildState = state;
+        switch (state)
+        {
+        case BuildState::Idle:
+            break;
+        case BuildState::Running:
+            m_status->SetText(String(u"Building game..."));
+            break;
+        case BuildState::Succeeded:
+            m_status->SetText(String(u"Build completed."));
+            break;
+        case BuildState::Launched:
+            m_status->SetText(String(u"Build completed. Game launched."));
+            break;
+        case BuildState::Failed:
+            m_status->SetText(String(u"Build failed. See Artifacts/Editor/PlayerBuild.log."));
+            break;
+        case BuildState::LaunchFailed:
+            m_status->SetText(String(u"Build completed, but launch failed. See PlayerBuild.log."));
+            break;
+        }
     }
 
     void BuildSettingsWindow::Apply(Action action, const fs::path& openScene, const fs::path& selectedAsset)

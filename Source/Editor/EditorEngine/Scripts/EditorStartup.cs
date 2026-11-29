@@ -56,6 +56,7 @@ public static class EditorStartup
             var name = Path.GetFileNameWithoutExtension(layoutProject.ManifestPath);
             workspace.SetLayoutPath(Path.Combine(layoutProject.Root, "Artifacts", "Editor", $"{name}.{platform}.layout"));
             workspace.SetProjectRoot(layoutProject.Root);
+            workspace.SetBuildService(new PlayerBuildService(layoutProject));
         }
 
         var inspector = new ActorInspectorConfiguration(workspace);

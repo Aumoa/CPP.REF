@@ -46,6 +46,11 @@ runtime configuration and dependency manifest, and the host library. The
 target machine still needs the matching .NET runtime for such a game. Each
 successful package replaces the previous generated folder for that partition.
 
+Use `--output <directory>` to publish directly into a new or empty folder.
+When `--target` is omitted, BuildTool uses the Game manifest's optional
+`playerTarget`, a matching `<GameName>Player` target, or the only executable
+target if there is just one.
+
 | Configuration | Engine and ThirdParty | Game | Engine checks |
 | --- | --- | --- | --- |
 | Debug | Unoptimized | Unoptimized | On |

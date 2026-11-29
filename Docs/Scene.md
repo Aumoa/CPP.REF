@@ -187,6 +187,10 @@ unknown fields, unsupported types and YAML aliases, anchors and explicit tags.
 ## Scenes in Build
 
 Choose **File → Build Settings** in a game project to open a separate window.
+**Build** packages a Release player into an empty folder selected in the
+native directory picker. **Build and Run** starts the executable reported by
+BuildTool after packaging succeeds. The editor stays responsive during the
+build and writes its output to `Artifacts/Editor/PlayerBuild.log`.
 Selecting the command again activates that window. Use **Add Open Scene** for
 the current saved scene or **Add Selected Scene** for the scene selected in the
 Project panel. Select a row to move it up or down, or remove it from the build

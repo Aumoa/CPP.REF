@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActorInspector.h"
+#include "BuildSettingsWindow.h"
 #include "EditorTabGroup.h"
 #include "Panel.h"
 #include "PropertiesEditor.h"
@@ -101,6 +102,8 @@ namespace libe
         LIBEFUNCTION()
         void SetProjectRoot(const EditorText& path);
         LIBEFUNCTION()
+        void SetBuildService(const SharedRef<EditorBuildService>& service);
+        LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
@@ -111,6 +114,7 @@ namespace libe
         ActorInspector m_inspector;
         std::filesystem::path m_layoutPath;
         std::filesystem::path m_projectRoot;
+        SharedPtr<EditorBuildService> m_buildService;
     };
 
     void ConfigureEditorWorkspace(Engine& engine);

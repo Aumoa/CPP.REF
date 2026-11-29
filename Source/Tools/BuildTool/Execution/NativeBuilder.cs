@@ -12,7 +12,8 @@ internal sealed record BuildResult(int Compiled, int Archived, int Linked, int M
 internal static class NativeBuilder
 {
     public static async Task<BuildResult> ExecuteAsync(EvaluatedProject project, BuildConfiguration configurationName,
-        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken, TextWriter? output = null)
+        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken,
+        TextWriter? output = null, string? packageOutput = null)
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
@@ -47,6 +48,12 @@ internal static class NativeBuilder
         var partition = Path.Combine(project.Target.Name, project.Platform, project.Architecture, configurationName.ToString());
         var objectRoot = Path.Combine(project.Root, "Artifacts", "Obj", partition);
         var binaryRoot = Path.Combine(project.Root, "Artifacts", "Bin", partition);
+        var packageDestination = packageOutput is null ? Path.Combine(project.Root, "Artifacts", "Packages", partition)
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageOutput));
+        if (package && packageOutput is not null)
+        {
+            ValidateExplicitPackagePath(packageDestination);
+        }
         var lockPath = Path.Combine(project.Root, "Artifacts", "Obj", ".Locks", partition.Replace(Path.DirectorySeparatorChar, '_') + ".lock");
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
         await using var buildLock = await AcquireLockAsync(lockPath, cancellationToken);
@@ -353,10 +360,18 @@ internal static class NativeBuilder
         output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
         if (packageFiles is not null)
         {
-            var destination = Path.Combine(project.Root, "Artifacts", "Packages", partition);
-            ValidateOutputTree(project.Root, destination);
-            var count = await GamePackage.WriteAsync(binaryRoot, destination, packageFiles, cancellationToken);
-            output.WriteLine($"Packaged {count} files in {destination}.");
+            if (packageOutput is null)
+            {
+                ValidateOutputTree(project.Root, packageDestination);
+            }
+            else
+            {
+                ValidateExplicitPackagePath(packageDestination);
+            }
+            var count = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
+                replaceExisting: packageOutput is null);
+            output.WriteLine($"Packaged {count} files in {packageDestination}.");
+            output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
         }
         return new(compiled, archived, linked, managedCompiled);
     }
@@ -424,7 +439,21 @@ internal static class NativeBuilder
             throw new InvalidOperationException($"Output path escapes Artifacts: {full}");
         }
 
-        // Refuse redirected output trees, including redirected ancestors.
+        ValidateOutputAncestors(full);
+    }
+
+    private static void ValidateExplicitPackagePath(string path)
+    {
+        ValidateOutputAncestors(path);
+        if (path == Path.GetPathRoot(path) || File.Exists(path) ||
+            Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            throw new InvalidOperationException("Choose a new or empty output folder.");
+        }
+    }
+
+    private static void ValidateOutputAncestors(string full)
+    {
         for (var directory = new DirectoryInfo(full); directory is not null; directory = directory.Parent)
         {
             if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint))

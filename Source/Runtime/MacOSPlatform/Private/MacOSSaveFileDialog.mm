@@ -6,6 +6,31 @@
 
 namespace libe
 {
+    std::optional<std::filesystem::path> PlatformApplication::ShowBuildFolderDialog(
+        const std::filesystem::path& initialFolder) const
+    {
+        @autoreleasepool
+        {
+            NSOpenPanel* panel = [NSOpenPanel openPanel];
+            [panel setTitle:@"Choose an empty build folder"];
+            [panel setCanCreateDirectories:YES];
+            [panel setCanChooseDirectories:YES];
+            [panel setCanChooseFiles:NO];
+            [panel setDirectoryURL:[NSURL fileURLWithFileSystemRepresentation:initialFolder.c_str()
+                isDirectory:YES relativeToURL:nil]];
+            if ([panel runModal] != NSModalResponseOK)
+            {
+                return std::nullopt;
+            }
+            const auto* path = [[panel URL] fileSystemRepresentation];
+            if (!path)
+            {
+                throw std::runtime_error("macOS folder picker returned no path.");
+            }
+            return std::filesystem::path(path);
+        }
+    }
+
     std::optional<std::filesystem::path> PlatformApplication::ShowSaveFileDialog(
         const std::filesystem::path& suggestedPath) const
     {

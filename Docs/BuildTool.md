@@ -94,7 +94,7 @@ The engine's authored manifest contains only project-level metadata:
 }
 ```
 
-All fields are required. BuildTool rejects unknown properties and unsupported schema versions. Use `<Name>.libeproj` and set `owner` to `Engine` or `Game`. For a version 3 `libe.project.json`, rename the file to `<Name>.libeproj` and update any explicit command paths. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
+All shown fields are required. A Game manifest can also specify `playerTarget` to select its standalone executable for editor builds and for `package` without an explicit target. BuildTool rejects unknown properties and unsupported schema versions. Use `<Name>.libeproj` and set `owner` to `Engine` or `Game`. For a version 3 `libe.project.json`, rename the file to `<Name>.libeproj` and update any explicit command paths. The manifest is displayed once as a Solution Item under the owning Engine or Game solution folder. Future engine requirements and plugin/feature selection belong at project scope when those features are implemented.
 
 Version 3 replaces version 2's `modules`, `targets`, and `tools` registration arrays with convention-based discovery. Remove those arrays when migrating; do not keep duplicate lists of definitions in the manifest.
 
