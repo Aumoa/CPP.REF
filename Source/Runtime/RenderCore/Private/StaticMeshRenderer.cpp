@@ -3,13 +3,10 @@
 #include "RhiDevice.h"
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
-#include "DepthHierarchyPixel.h"
-#include "SceneColorPixel.h"
 #include "DeferredRayLightingPixel.h"
 #include "DeferredRayVisibilityPixel.h"
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
-#include "StaticMeshDepthVertex.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,18 +24,11 @@ namespace libe
             0.72f, 0.22f, 0.055f,
         };
 
-        struct LightProjection
-        {
-            Matrix4x4f WorldToShadow;
-            Vector2f PenumbraTexelsPerDepth;
-        };
-
         struct MeshDraw
         {
             Matrix4x4f LocalToWorld;
             const Transformf& Transform;
             const std::shared_ptr<RhiPipeline>& Pipeline;
-            const std::shared_ptr<RhiPipeline>& DepthPipeline;
             uint32_t VertexCount;
             const Material* MaterialAsset;
         };
@@ -51,64 +41,12 @@ namespace libe
             }
         }
 
-        Matrix4x4f MakeLightBasis(const Vector3f& towardLight)
-        {
-            const auto up = std::abs(towardLight[1]) < 0.95f
-                ? Vector3f(0.0f, 1.0f, 0.0f) : Vector3f(1.0f, 0.0f, 0.0f);
-            const auto x = Vector3f::Cross(up, towardLight).Normalized();
-            const auto y = Vector3f::Cross(towardLight, x);
-            return Matrix4x4f(
-                x[0], y[0], towardLight[0], 0.0f,
-                x[1], y[1], towardLight[1], 0.0f,
-                x[2], y[2], towardLight[2], 0.0f,
-                0.0f, 0.0f, 0.0f, 1.0f);
-        }
-
         bool HasInvertibleScale(const StaticMeshInstance& instance)
         {
             return std::ranges::all_of(instance.Transform.Scale.Values, [](float scale)
             {
                 return scale != 0.0f;
             });
-        }
-
-        void ExtendLightBounds(const Matrix4x4f& localToLight, const Vector3f& localMin, const Vector3f& localMax,
-            Vector3f& minimum, Vector3f& maximum)
-        {
-            // Transform the local AABB center and project its half-extents onto each light axis.
-            const auto halfExtent = (localMax - localMin) * 0.5f;
-            const auto center = localToLight.TransformPoint(localMin + halfExtent);
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                const float extent = std::abs(localToLight[0][axis]) * halfExtent[0] +
-                    std::abs(localToLight[1][axis]) * halfExtent[1] +
-                    std::abs(localToLight[2][axis]) * halfExtent[2];
-                minimum[axis] = std::min(minimum[axis], center[axis] - extent);
-                maximum[axis] = std::max(maximum[axis], center[axis] + extent);
-            }
-        }
-
-        LightProjection FitLightProjection(Matrix4x4f worldToLight, const Vector3f& minimum, const Vector3f& maximum)
-        {
-            // Reserve padding for the PCF kernel and degenerate bounds such as a single plane.
-            const auto span = maximum - minimum;
-            const auto middle = minimum + span * 0.5f;
-            const float width = std::max(1.0f, span[0] * 1.02f);
-            const float height = std::max(1.0f, span[1] * 1.02f);
-            const float depthPadding = std::max(0.1f, span[2] * 0.01f);
-            const float depthRange = span[2] + 2.0f * depthPadding;
-            worldToLight[3][0] = -middle[0];
-            worldToLight[3][1] = -middle[1];
-            worldToLight[3][2] = -(maximum[2] + depthPadding);
-
-            // Orthographic depth is linear. Convert a normalized depth gap to a penumbra radius in texels.
-            const float spread = depthRange * std::tan(kDirectionalLightAngularRadiusRadians) *
-                RhiDepthMapPass::kResolution;
-            return LightProjection
-            {
-                .WorldToShadow = worldToLight * Matrix4x4f::OrthographicRightHanded(width, height, 0.0f, depthRange),
-                .PenumbraTexelsPerDepth = Vector2f(spread / width, spread / height),
-            };
         }
 
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw)
@@ -192,8 +130,6 @@ namespace libe
         }
 
         // Expand triangles once for the current RHI's immutable vertex input.
-        auto minimum = positions[indices.front()];
-        auto maximum = minimum;
         std::vector<RhiVertex> vertices;
         vertices.reserve(indices.size());
         std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexNormals;
@@ -222,11 +158,6 @@ namespace libe
             {
                 const auto index = indices[triangle + corner];
                 const auto& position = positions[index];
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                {
-                    minimum[axis] = std::min(minimum[axis], position[axis]);
-                    maximum[axis] = std::max(maximum[axis], position[axis]);
-                }
                 const auto& normal = normals.empty() ? faceNormal : normals[index];
                 vertices.push_back(
                 {
@@ -254,27 +185,13 @@ namespace libe
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
         });
-        auto depthPipeline = std::make_shared<RhiPipeline>();
-        depthPipeline->Initialize(device, RhiPipelineDesc
-        {
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshDepthVertex)),
-            .PixelShader = std::span<const std::byte>(),
-            .DepthTest = true,
-            .DepthOnly = true,
-            .VertexEntryPoint = "DepthVertex",
-            .GeometrySource = pipeline,
-        });
-
         const auto vertexCount = static_cast<uint32_t>(vertices.size());
         return m_meshes.emplace(identity, MeshEntry
         {
             .Mesh = mesh.AsRef(),
             .Pipeline = std::move(pipeline),
-            .DepthPipeline = std::move(depthPipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
-            .BoundsMin = minimum,
-            .BoundsMax = maximum,
             .VertexCount = vertexCount,
         }).first->second;
     }
@@ -307,36 +224,24 @@ namespace libe
     }
 
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-        std::span<const StaticMeshInstance> instances, const DirectionalLight& light, bool allowRayTracing)
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
     {
         if (instances.empty() || views.empty())
         {
             return;
         }
 
-        const bool castsShadows = std::ranges::any_of(light.Radiance.Values, [](float channel)
-        {
-            return channel > 0.0f;
-        });
-        const bool useRayQueries = allowRayTracing && device.GetInfo().SupportsRayQuery &&
-            std::ranges::all_of(instances, HasInvertibleScale);
-        const bool useDepthMap = castsShadows && !useRayQueries;
-        const auto worldToLight = useDepthMap ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();
-        Vector3f minimum(std::numeric_limits<float>::infinity());
-        Vector3f maximum(-std::numeric_limits<float>::infinity());
+        const bool useRayQueries = device.GetInfo().SupportsRayQuery &&
+            std::ranges::any_of(instances, HasInvertibleScale);
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
         for (const auto& instance : instances)
         {
             auto& mesh = GetMesh(device, *instance.Mesh);
             const auto localToWorld = instance.Transform.GetMatrix();
-            if (useDepthMap)
-            {
-                ExtendLightBounds(localToWorld * worldToLight, mesh.BoundsMin, mesh.BoundsMax, minimum, maximum);
-            }
             const auto* material = instance.MaterialAsset.Get();
             const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
-            if (useRayQueries)
+            if (useRayQueries && HasInvertibleScale(instance))
             {
                 const auto& color = shader ? material->GetReflectionTint() : kDefaultMeshColor;
                 RhiRayInstance ray
@@ -377,7 +282,6 @@ namespace libe
                 .LocalToWorld = localToWorld,
                 .Transform = instance.Transform,
                 .Pipeline = shader ? GetSurfacePipeline(device, mesh, *shader) : mesh.Pipeline,
-                .DepthPipeline = mesh.DepthPipeline,
                 .VertexCount = mesh.VertexCount,
                 .MaterialAsset = shader ? material : nullptr,
             });
@@ -400,37 +304,6 @@ namespace libe
             });
             m_rayVisibility = std::move(pipeline);
         }
-        if (!useRayQueries && !m_depthHierarchy)
-        {
-            auto pipeline = std::make_shared<RhiPipeline>();
-            pipeline->Initialize(device, RhiPipelineDesc
-            {
-                .Vertices = std::span<const RhiVertex>(),
-                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = std::as_bytes(std::span(shaders::kDepthHierarchyPixel)),
-                .SamplesGBuffer = true,
-                .WritesDepthHierarchy = true,
-                .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = "DepthHierarchyPixel",
-            });
-            m_depthHierarchy = std::move(pipeline);
-        }
-        if (!useRayQueries && !m_sceneColor)
-        {
-            auto pipeline = std::make_shared<RhiPipeline>();
-            pipeline->Initialize(device, RhiPipelineDesc
-            {
-                .Vertices = std::span<const RhiVertex>(),
-                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = std::as_bytes(std::span(shaders::kSceneColorPixel)),
-                .SamplesDepthMap = true,
-                .SamplesGBuffer = true,
-                .WritesSceneColor = true,
-                .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = "SceneColorPixel",
-            });
-            m_sceneColor = std::move(pipeline);
-        }
         if (!lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
@@ -443,33 +316,17 @@ namespace libe
                 .SamplesGBuffer = true,
                 .SamplesRayScene = useRayQueries,
                 .SamplesRayVisibility = useRayQueries,
-                .SamplesDepthHierarchy = !useRayQueries,
-                .SamplesSceneColor = !useRayQueries,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
             });
             lighting = std::move(pipeline);
         }
 
-        const auto projection = useDepthMap ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
-        bool recordHierarchy = !useRayQueries;
         for (const auto& view : views)
         {
             for (const auto& draw : draws)
             {
                 RecordGeometry(target, view, draw);
-            }
-            if (recordHierarchy)
-            {
-                target.Draw(RhiDrawCommand
-                {
-                    .Pipeline = m_depthHierarchy,
-                    .Constants = {},
-                    .ConstantCount = 0,
-                    .VertexCount = 3,
-                    .Viewport = target.GetDepthHierarchyViewport(),
-                });
-                recordHierarchy = false;
             }
 
             RhiDrawConstants constants
@@ -478,26 +335,11 @@ namespace libe
             const auto clipToWorld = view.WorldToClip.Inverse();
             WriteMatrix(clipToWorld, std::span(constants).first<16>());
 
-            uint32_t transformIndex = 0;
-            if (!useRayQueries)
-            {
-                RhiDepthMapTransform clipToShadow
-                {
-                };
-                if (useDepthMap)
-                {
-                    WriteMatrix(clipToWorld * projection.WorldToShadow, clipToShadow);
-                }
-                transformIndex = target.AddDepthMapTransform(clipToShadow);
-            }
             std::copy_n(light.TowardLight.Values.begin(), 3, constants.begin() + 16);
             std::copy_n(light.Radiance.Values.begin(), 3, constants.begin() + 20);
-            constants[19] = useRayQueries ? std::tan(kDirectionalLightAngularRadiusRadians)
-                : projection.PenumbraTexelsPerDepth[0];
-            constants[23] = projection.PenumbraTexelsPerDepth[1];
-
             if (useRayQueries)
             {
+                constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
                 target.Draw(RhiDrawCommand
                 {
                     .Pipeline = m_rayVisibility,
@@ -513,18 +355,6 @@ namespace libe
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
-            if (!useRayQueries)
-            {
-                target.Draw(RhiDrawCommand
-                {
-                    .Pipeline = m_sceneColor,
-                    .Constants = constants,
-                    .ConstantCount = 28,
-                    .VertexCount = 3,
-                    .Viewport = view.Viewport,
-                    .DepthMapTransformIndex = transformIndex,
-                });
-            }
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,
@@ -534,29 +364,6 @@ namespace libe
                 .Viewport = view.Viewport,
             });
         }
-
-        if (useDepthMap)
-        {
-            for (const auto& draw : draws)
-            {
-                RhiDrawConstants constants
-                {
-                };
-                WriteMatrix(draw.LocalToWorld * projection.WorldToShadow, std::span(constants).first<16>());
-                target.Draw(RhiDrawCommand
-                {
-                    .Pipeline = draw.DepthPipeline,
-                    .Constants = constants,
-                    .ConstantCount = 16,
-                    .VertexCount = draw.VertexCount,
-                    .Viewport =
-                    {
-                        .Width = RhiDepthMapPass::kResolution,
-                        .Height = RhiDepthMapPass::kResolution,
-                    },
-                });
-            }
-        }
     }
 
     void StaticMeshRenderer::Shutdown() noexcept
@@ -565,7 +372,5 @@ namespace libe
         m_lighting.reset();
         m_rayLighting.reset();
         m_rayVisibility.reset();
-        m_depthHierarchy.reset();
-        m_sceneColor.reset();
     }
 }

@@ -45,51 +45,13 @@ namespace libe
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
-        // The frame heap stores shadow, G-buffer, ray visibility, G-buffer, hierarchy, and scene color.
-        const UINT sampleOffset = desc.SamplesRayVisibility ? 2u : (desc.SamplesGBuffer && !desc.SamplesDepthMap ? 1u : 0u);
-        D3D12_DESCRIPTOR_RANGE ranges[]
+        // The frame heap stores G-buffer alone, then visibility and G-buffer together.
+        const D3D12_DESCRIPTOR_RANGE range
         {
-            {
-                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = ((desc.SamplesDepthMap && desc.SamplesGBuffer) || desc.SamplesRayVisibility) ? 2u : 1u,
-                .BaseShaderRegister = sampleOffset == 1 ? 1u : 0u,
-                .OffsetInDescriptorsFromTableStart = sampleOffset,
-            },
-            {
-                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = 1,
-                .BaseShaderRegister = 4,
-                .OffsetInDescriptorsFromTableStart = 4,
-            },
-            {},
-        };
-        if (desc.SamplesSceneColor)
-        {
-            ranges[desc.SamplesDepthHierarchy ? 2 : 1] = D3D12_DESCRIPTOR_RANGE
-            {
-                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = 1,
-                .BaseShaderRegister = 5,
-                .OffsetInDescriptorsFromTableStart = 5,
-            };
-        }
-        const D3D12_ROOT_PARAMETER extra = desc.SamplesRayScene ? D3D12_ROOT_PARAMETER
-        {
-            .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
-            .Descriptor =
-            {
-                .ShaderRegister = 2,
-            },
-            .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
-        } : D3D12_ROOT_PARAMETER
-        {
-            .ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-            .Constants =
-            {
-                .ShaderRegister = 1,
-                .Num32BitValues = 16,
-            },
-            .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
+            .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+            .NumDescriptors = desc.SamplesRayVisibility ? 2u : 1u,
+            .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesRayVisibility ? 1u : 0u,
+            .OffsetInDescriptorsFromTableStart = desc.SamplesRayVisibility ? 1u : 0u,
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -98,13 +60,19 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = 1u + static_cast<UINT>(desc.SamplesDepthHierarchy) +
-                        static_cast<UINT>(desc.SamplesSceneColor),
-                    .pDescriptorRanges = ranges,
+                    .NumDescriptorRanges = 1,
+                    .pDescriptorRanges = &range,
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
             },
-            extra,
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 2,
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
             {
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
                 .Descriptor =
@@ -126,7 +94,7 @@ namespace libe
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = desc.SamplesRayScene ? 4u : (desc.SamplesDepthMap ? 3u : 2u),
+            .NumParameters = desc.SamplesRayScene ? 4u : 2u,
             .pParameters = parameters,
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,
@@ -200,17 +168,14 @@ namespace libe
             .InputLayout =
             {
                 .pInputElementDescs = hasVertices ? elements : nullptr,
-                .NumElements = hasVertices ? (desc.DepthOnly ? 1u : (desc.UsesVertexNormal ? 3u : 2u)) : 0u,
+                .NumElements = hasVertices ? (desc.UsesVertexNormal ? 3u : 2u) : 0u,
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
-            .NumRenderTargets = desc.DepthOnly ? 0u : 1u,
+            .NumRenderTargets = 1,
             .RTVFormats =
             {
-                desc.DepthOnly ? DXGI_FORMAT_UNKNOWN :
-                    (desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-                        (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT :
-                            (desc.WritesDepthHierarchy ? DXGI_FORMAT_R32G32_FLOAT :
-                                (desc.WritesSceneColor ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)))),
+                desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+                    (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB),
             },
             .DSVFormat = desc.DepthTest ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN,
             .SampleDesc =

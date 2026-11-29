@@ -18,10 +18,6 @@ float4 TransformPosition(float4 position, float4 rows[4])
     return position.x * rows[0] + position.y * rows[1] + position.z * rows[2] + position.w * rows[3];
 }
 
-float4 DepthVertex(float3 position : POSITION) : SV_Position
-{
-    return TransformPosition(float4(position, 1.0), Pass.Rows);
-}
 
 VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3 normal : NORMAL)
 {
@@ -59,198 +55,32 @@ LightingVertexOutput LightingVertex(uint vertexId : SV_VertexID)
     return output;
 }
 
-struct DepthMapConstants
-{
-    float4 Rows[4];
-};
-
-LIBE_BINDING(2, 0) ConstantBuffer<DepthMapConstants> DepthMap : register(b1);
-LIBE_BINDING(0, 0) Texture2D<float> ShadowDepth : register(t0);
 LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
-LIBE_BINDING(0, 2) Texture2D<float2> DepthHierarchy : register(t4);
-LIBE_BINDING(0, 0) Texture2D<float4> SceneColor : register(t5);
-
-float2 DepthHierarchyPixel(LightingVertexOutput input) : SV_Target0
-{
-    uint width;
-    uint height;
-    Geometry.GetDimensions(width, height);
-    const int2 extent = int2(width, height);
-    const int fineWidth = (extent.x + 3) / 4;
-    const int2 pixel = int2(input.Position.xy);
-    const bool coarse = pixel.x >= fineWidth;
-    const int tileSize = coarse ? 16 : 4;
-    const int2 origin = (pixel - int2(coarse ? fineWidth : 0, 0)) * tileSize;
-    const int2 end = min(origin + tileSize, extent);
-
-    float2 bounds = float2(1.0, -1.0);
-    for (int y = origin.y; y < end.y; ++y)
-    {
-        for (int x = origin.x; x < end.x; ++x)
-        {
-            const float depth = Geometry.Load(int3(x, y, 0)).w;
-            bounds.x = min(bounds.x, depth >= 0.0 ? depth : 1.0);
-            bounds.y = max(bounds.y, depth);
-        }
-    }
-    return bounds;
-}
-
-typedef Texture2D<float> ShadowMapTexture;
-
-float ReadShadowDepth(ShadowMapTexture map, int2 texel)
-{
-    return map.Load(int3(texel, 0));
-}
-
-#include "ShadowFiltering.inc"
-
-float ScreenSpaceAmbientVisibility(int2 pixel, float4 clip, float3 normal)
-{
-    static const float kSsaoRadius = 1.0;
-    static const float kSsaoSurfaceBias = 0.01;
-    static const float kSsaoMaxRadiusPixels = 64.0;
-    static const uint kSsaoSampleCount = 12;
-    static const float2 kSsaoDisk[kSsaoSampleCount] =
-    {
-        float2(0.0, 0.30),
-        float2(0.26, 0.15),
-        float2(0.26, -0.15),
-        float2(0.0, -0.30),
-        float2(-0.26, -0.15),
-        float2(-0.26, 0.15),
-        float2(0.72, 0.0),
-        float2(0.36, -0.62),
-        float2(-0.36, -0.62),
-        float2(-0.72, 0.0),
-        float2(-0.36, 0.62),
-        float2(0.36, 0.62),
-    };
-
-    if (dot(normal, normal) == 0.0)
-    {
-        return 1.0;
-    }
-
-    const int2 viewMin = int2(Pass.Viewport.xy);
-    const int2 viewEnd = viewMin + int2(Pass.Viewport.zw);
-    const float4 world = TransformPosition(clip, Pass.Rows);
-    const float3 position = world.xyz / world.w;
-    const float4 stepX = Pass.Rows[0] * (2.0 / Pass.Viewport.z);
-    const float4 stepY = Pass.Rows[1] * (-2.0 / Pass.Viewport.w);
-    // At fixed depth, one pixel spans the inverse projection step divided by homogeneous W.
-    const float worldStep = max(length(stepX.xyz), length(stepY.xyz));
-    const float radiusPixels = min(kSsaoRadius * world.w / worldStep, kSsaoMaxRadiusPixels);
-    if (radiusPixels < 2.0)
-    {
-        return 1.0;
-    }
-
-    float occlusion = 0.0;
-    for (uint i = 0; i < kSsaoSampleCount; ++i)
-    {
-        const int2 offset = int2(round(kSsaoDisk[i] * radiusPixels));
-        const int2 tap = pixel + offset;
-        if (all(offset == 0) || any(tap < viewMin) || any(tap >= viewEnd))
-        {
-            continue;
-        }
-
-        const float depth = Geometry.Load(int3(tap, 0)).w;
-        if (depth < 0.0)
-        {
-            continue;
-        }
-
-        const float4 neighbor = world + stepX * float(offset.x) + stepY * float(offset.y) +
-            Pass.Rows[2] * (depth - clip.z);
-        const float3 delta = neighbor.xyz / neighbor.w - position;
-        const float distanceSquared = dot(delta, delta);
-        const float angle = saturate((dot(normal, delta) - kSsaoSurfaceBias) * rsqrt(max(distanceSquared, 1e-6)));
-        const float rangeWeight = saturate(1.0 - distanceSquared / (kSsaoRadius * kSsaoRadius));
-        occlusion += angle * rangeWeight;
-    }
-
-    return 1.0 - 0.8 * saturate(occlusion * (3.0 / float(kSsaoSampleCount)));
-}
-
-float3 ShadeRasterSurface(int2 pixel, float4 clip, float4 surface, float3 coordinate, float2 gradient)
-{
-    const float3 albedo = UnpackAlbedo(surface.z);
-    if (IsUnlitSurface(surface))
-    {
-        return albedo;
-    }
-
-    const float3 normal = UnpackNormal(surface.xy);
-    const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
-    float visibility = 1.0;
-    if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
-    {
-        uint width;
-        uint height;
-        ShadowDepth.GetDimensions(width, height);
-        const float2 spread = float2(Pass.RotationOrLight.w, Pass.InverseScaleOrRadiance.w);
-        visibility = ShadowVisibility(ShadowDepth, int2(width, height), coordinate, gradient, spread, diffuse);
-    }
-    const float ambient = 0.25 * ScreenSpaceAmbientVisibility(pixel, clip, normal);
-    return albedo * (1.0 - UnpackReflectance(surface.xy).y) *
-        (ambient + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz);
-}
-
-float4 SceneColorPixel(LightingVertexOutput input) : SV_Target0
-{
-    const int2 pixel = int2(input.Position.xy);
-    const float4 surface = Geometry.Load(int3(pixel, 0));
-    const float4 clip = float4(input.ClipXY, saturate(surface.w), 1.0);
-    const float3 coordinate = GetShadowCoordinate(TransformPosition(clip, DepthMap.Rows));
-    const float2 gradient = GetReceiverDepthGradient(ddx(coordinate), ddy(coordinate));
-    if (surface.w < 0.0)
-    {
-        discard;
-    }
-
-    return float4(ShadeRasterSurface(pixel, clip, surface, coordinate, gradient), 1.0);
-}
-
 #include "Reflections.inc"
-
-float3 SampleScreenReflection(float3 origin, float3 direction, int2 receiver)
-{
-    int2 hitPixel;
-    const float confidence = TraceScreenReflection(origin, direction, receiver, hitPixel);
-    if (confidence == 0.0)
-    {
-        return ReflectionSky(direction);
-    }
-
-    const float3 radiance = SceneColor.Load(int3(hitPixel, 0)).rgb;
-    if (confidence >= 1.0)
-    {
-        return radiance;
-    }
-    return lerp(ReflectionSky(direction), radiance, confidence);
-}
 
 float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 {
-    const int2 pixel = int2(input.Position.xy);
-    const float4 surface = Geometry.Load(int3(pixel, 0));
+    const float4 surface = Geometry.Load(int3(int2(input.Position.xy), 0));
     if (surface.w < 0.0)
     {
         discard;
     }
-
-    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
-    const float3 base = SceneColor.Load(int3(pixel, 0)).rgb;
-    const ReflectionSample reflection = PrepareReflection(surface, clip);
-    float3 radiance = 0.0;
-    for (uint sample = 0; sample < reflection.Count; ++sample)
+    const float3 albedo = UnpackAlbedo(surface.z);
+    if (IsUnlitSurface(surface))
     {
-        radiance += SampleScreenReflection(reflection.Origin, ReflectionDirection(reflection, sample), pixel);
+        return float4(albedo, 1.0);
     }
-    radiance /= float(max(reflection.Count, 1u));
-    return float4(base + ComposeReflection(reflection, radiance), 1.0);
+
+    const float diffuse = saturate(dot(UnpackNormal(surface.xy), Pass.RotationOrLight.xyz));
+    const float3 base = albedo * (1.0 - UnpackReflectance(surface.xy).y) *
+        (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
+    const ReflectionSample reflection = PrepareReflection(surface, float4(input.ClipXY, surface.w, 1.0));
+    if (!any(reflection.Weight > 0.0))
+    {
+        return float4(base, 1.0);
+    }
+    const float3 skyDirection = lerp(reflection.Direction, reflection.Normal, reflection.Roughness * reflection.Roughness);
+    return float4(base + reflection.Weight * ReflectionSky(skyDirection), 1.0);
 }
 
 #if LIBE_SHADER_RAY_QUERY

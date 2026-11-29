@@ -59,7 +59,7 @@ namespace libe
             .flags = 0,
             .vertexBindingDescriptionCount = HasVertices ? 1u : 0u,
             .pVertexBindingDescriptions = HasVertices ? &binding : nullptr,
-            .vertexAttributeDescriptionCount = HasVertices ? (DepthOnly ? 1u : (UsesVertexNormal ? 3u : 2u)) : 0u,
+            .vertexAttributeDescriptionCount = HasVertices ? (UsesVertexNormal ? 3u : 2u) : 0u,
             .pVertexAttributeDescriptions = HasVertices ? attributes : nullptr,
         };
         const VkPipelineInputAssemblyStateCreateInfo assembly
@@ -146,8 +146,8 @@ namespace libe
             .flags = 0,
             .logicOpEnable = 0,
             .logicOp = VK_LOGIC_OP_CLEAR,
-            .attachmentCount = DepthOnly ? 0u : 1u,
-            .pAttachments = DepthOnly ? nullptr : &attachment,
+            .attachmentCount = 1,
+            .pAttachments = &attachment,
             .blendConstants =
             {
             },
@@ -169,7 +169,7 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .stageCount = DepthOnly ? 1u : 2u,
+            .stageCount = 2,
             .pStages = stages,
             .pVertexInputState = &vertexInput,
             .pInputAssemblyState = &assembly,
@@ -228,7 +228,6 @@ namespace libe
         pipeline.UsesVertexNormal = desc.UsesVertexNormal;
         pipeline.AlphaBlend = desc.AlphaBlend;
         pipeline.DepthTest = desc.DepthTest;
-        pipeline.DepthOnly = desc.DepthOnly;
         if (geometry)
         {
             pipeline.GeometrySource = geometry;
@@ -309,10 +308,7 @@ namespace libe
             Check(vkCreateShaderModule(native, &info, nullptr, &shader), "Create shader module");
         };
         createShader(desc.VertexShader, pipeline.VertexShader);
-        if (!desc.DepthOnly)
-        {
-            createShader(desc.PixelShader, pipeline.PixelShader);
-        }
+        createShader(desc.PixelShader, pipeline.PixelShader);
         pipeline.VertexEntry = desc.VertexEntryPoint;
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
@@ -328,14 +324,14 @@ namespace libe
                 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
-        const bool hasScreenInput = desc.SamplesRayVisibility || desc.SamplesSceneColor;
+        const bool hasScreenInput = desc.SamplesRayVisibility;
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
             .bindingCount = hasScreenInput ? 1u : 2u,
-            .pBindings = hasScreenInput ? &kGBufferBinding : (desc.SamplesDepthMap ? kDepthMapBindings : bindings),
+            .pBindings = hasScreenInput ? &kGBufferBinding : bindings,
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
         if (desc.SamplesGBuffer)
@@ -352,13 +348,6 @@ namespace libe
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
                 "Create ray scene layout");
         }
-        if (desc.SamplesDepthHierarchy)
-        {
-            setInfo.bindingCount = 1;
-            setInfo.pBindings = &kGBufferBinding;
-            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
-                "Create depth hierarchy sample layout");
-        }
         const VkDescriptorSetLayout layouts[]
         {
             pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.SceneInputLayout,
@@ -368,7 +357,7 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = (desc.SamplesRayScene || desc.SamplesDepthHierarchy) ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
+            .setLayoutCount = desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

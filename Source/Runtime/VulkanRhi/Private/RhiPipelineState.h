@@ -7,15 +7,6 @@
 
 namespace libe
 {
-    inline constexpr VkDescriptorSetLayoutBinding kDepthMapBindings[]
-    {
-        {
-            0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
-        },
-        {
-            2, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
-        },
-    };
 
     inline constexpr VkDescriptorSetLayoutBinding kGBufferBinding
     {
@@ -31,8 +22,6 @@ namespace libe
         },
     };
     inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
-    inline constexpr VkFormat kSceneColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    inline constexpr VkFormat kDepthHierarchyFormat = VK_FORMAT_R32G32_SFLOAT;
     inline constexpr VkFormat kRayVisibilityFormat = VK_FORMAT_R16G16_SFLOAT;
 
     struct RhiPipeline::State
@@ -80,7 +69,6 @@ namespace libe
         bool UsesVertexNormal = false;
         bool AlphaBlend = false;
         bool DepthTest = false;
-        bool DepthOnly = false;
     };
 
 }

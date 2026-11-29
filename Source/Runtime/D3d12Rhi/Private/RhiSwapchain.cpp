@@ -70,15 +70,10 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> RtvHeap;
         ComPtr<ID3D12DescriptorHeap> DsvHeap;
         ComPtr<ID3D12Resource> Depth;
-        ComPtr<ID3D12Resource> DepthMap;
-        ComPtr<ID3D12DescriptorHeap> DepthMapDsv;
-        ComPtr<ID3D12DescriptorHeap> DepthMapSrv;
         ComPtr<ID3D12Resource> GBuffer;
         ComPtr<ID3D12DescriptorHeap> GBufferRtv;
         ComPtr<ID3D12DescriptorHeap> GBufferSrv;
         ComPtr<ID3D12Resource> RayVisibility;
-        ComPtr<ID3D12Resource> DepthHierarchy;
-        ComPtr<ID3D12Resource> SceneColor;
         struct RayScene
         {
             ComPtr<ID3D12Resource> Acceleration;
@@ -109,17 +104,14 @@ namespace libe
         void Initialize();
         void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
             std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
-        void CreateDepthMap();
         void CreateGBuffer();
         ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, uint32_t width, uint32_t height);
-        void RecordDepthHierarchy(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap);
-        void RecordSceneColor(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap);
         void RecordSampledColor(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE target,
-            std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap, const RayScene* rayScene = nullptr);
-        void RecordRayVisibility(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap,
+            std::span<const RhiDrawCommand> draws, const RayScene* rayScene = nullptr);
+        void RecordRayVisibility(std::span<const RhiDrawCommand> draws,
             const RayScene* rayScene);
-        void RecordGeometry(std::span<const RhiDrawCommand> geometry, const RhiDepthMapPass& depthMap);
-        void EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
+        void RecordGeometry(std::span<const RhiDrawCommand> geometry);
+        void EncodeDraw(const RhiDrawCommand& draw,
             const RayScene* rayScene = nullptr);
         ComPtr<ID3D12Resource> BuildAcceleration(ID3D12GraphicsCommandList4* list,
             const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
@@ -302,8 +294,6 @@ namespace libe
             WaitIdle();
             GBuffer.Reset();
             RayVisibility.Reset();
-            DepthHierarchy.Reset();
-            SceneColor.Reset();
             Width = 0;
             Height = 0;
             if (IsOffscreen())
@@ -389,76 +379,6 @@ namespace libe
         RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
 
-    void D3d12FrameTarget::CreateDepthMap()
-    {
-        auto* native = Device->Device.Get();
-        const D3D12_HEAP_PROPERTIES heap
-        {
-            .Type = D3D12_HEAP_TYPE_DEFAULT,
-        };
-        const D3D12_RESOURCE_DESC resource
-        {
-            .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            .Width = RhiDepthMapPass::kResolution,
-            .Height = RhiDepthMapPass::kResolution,
-            .DepthOrArraySize = 1,
-            .MipLevels = 1,
-            .Format = DXGI_FORMAT_R32_TYPELESS,
-            .SampleDesc =
-            {
-                .Count = 1,
-            },
-            .Flags = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-        };
-        const D3D12_CLEAR_VALUE clear
-        {
-            .Format = DXGI_FORMAT_D32_FLOAT,
-            .DepthStencil =
-            {
-                .Depth = 1.0f,
-            },
-        };
-        const D3D12_DESCRIPTOR_HEAP_DESC dsvHeap
-        {
-            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV,
-            .NumDescriptors = 1,
-        };
-        const D3D12_DESCRIPTOR_HEAP_DESC srvHeap
-        {
-            .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = 1,
-            .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-        };
-        Check(native->CreateDescriptorHeap(&dsvHeap, IID_PPV_ARGS(DepthMapDsv.ReleaseAndGetAddressOf())),
-            "Create depth map DSV heap");
-        Check(native->CreateDescriptorHeap(&srvHeap, IID_PPV_ARGS(DepthMapSrv.ReleaseAndGetAddressOf())),
-            "Create depth map SRV heap");
-        Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &resource,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, &clear, IID_PPV_ARGS(&DepthMap)), "Create depth map");
-
-        const D3D12_DEPTH_STENCIL_VIEW_DESC dsv
-        {
-            .Format = DXGI_FORMAT_D32_FLOAT,
-            .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D,
-            .Texture2D =
-            {
-                .MipSlice = 0,
-            },
-        };
-        const D3D12_SHADER_RESOURCE_VIEW_DESC srv
-        {
-            .Format = DXGI_FORMAT_R32_FLOAT,
-            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
-            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            .Texture2D =
-            {
-                .MipLevels = 1,
-            },
-        };
-        native->CreateDepthStencilView(DepthMap.Get(), &dsv, DepthMapDsv->GetCPUDescriptorHandleForHeapStart());
-        native->CreateShaderResourceView(DepthMap.Get(), &srv, DepthMapSrv->GetCPUDescriptorHandleForHeapStart());
-    }
-
     ComPtr<ID3D12Resource> D3d12FrameTarget::CreateSampledColor(DXGI_FORMAT format, uint32_t width, uint32_t height)
     {
         auto* native = Device->Device.Get();
@@ -492,12 +412,12 @@ namespace libe
         const D3D12_DESCRIPTOR_HEAP_DESC rtv
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
-            .NumDescriptors = 4,
+            .NumDescriptors = 2,
         };
         const D3D12_DESCRIPTOR_HEAP_DESC srv
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = 6,
+            .NumDescriptors = 3,
             .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
         };
         Check(native->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(GBufferRtv.ReleaseAndGetAddressOf())),
@@ -506,23 +426,10 @@ namespace libe
             "Create G-buffer SRV heap");
         GBuffer = CreateSampledColor(DXGI_FORMAT_R32G32B32A32_FLOAT, Width, Height);
         native->CreateRenderTargetView(GBuffer.Get(), nullptr, GBufferRtv->GetCPUDescriptorHandleForHeapStart());
-        auto handle = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
-        const D3D12_SHADER_RESOURCE_VIEW_DESC shadow
-        {
-            .Format = DXGI_FORMAT_R32_FLOAT,
-            .ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D,
-            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-            .Texture2D =
-            {
-                .MipLevels = 1,
-            },
-        };
-        native->CreateShaderResourceView(DepthMap.Get(), &shadow, handle);
-        handle.ptr += native->GetDescriptorHandleIncrementSize(srv.Type);
-        native->CreateShaderResourceView(GBuffer.Get(), nullptr, handle);
+        native->CreateShaderResourceView(GBuffer.Get(), nullptr, GBufferSrv->GetCPUDescriptorHandleForHeapStart());
     }
 
-    void D3d12FrameTarget::RecordRayVisibility(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap,
+    void D3d12FrameTarget::RecordRayVisibility(std::span<const RhiDrawCommand> draws,
         const RayScene* rayScene)
     {
         auto* native = Device->Device.Get();
@@ -534,55 +441,17 @@ namespace libe
             native->CreateRenderTargetView(RayVisibility.Get(), nullptr, target);
             const auto stride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             auto srv = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
-            srv.ptr += 2 * stride;
+            srv.ptr += stride;
             native->CreateShaderResourceView(RayVisibility.Get(), nullptr, srv);
             srv.ptr += stride;
             native->CreateShaderResourceView(GBuffer.Get(), nullptr, srv);
         }
 
-        RecordSampledColor(RayVisibility.Get(), target, draws, depthMap, rayScene);
-    }
-
-    void D3d12FrameTarget::RecordDepthHierarchy(std::span<const RhiDrawCommand> draws,
-        const RhiDepthMapPass& depthMap)
-    {
-        auto* native = Device->Device.Get();
-        auto target = GBufferRtv->GetCPUDescriptorHandleForHeapStart();
-        target.ptr += 2 * native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        if (!DepthHierarchy)
-        {
-            const auto extent = RhiDepthHierarchyPass::GetViewport(Width, Height);
-            DepthHierarchy = CreateSampledColor(DXGI_FORMAT_R32G32_FLOAT, extent.Width, extent.Height);
-            native->CreateRenderTargetView(DepthHierarchy.Get(), nullptr, target);
-
-            auto srv = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
-            srv.ptr += 4 * native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            native->CreateShaderResourceView(DepthHierarchy.Get(), nullptr, srv);
-        }
-
-        RecordSampledColor(DepthHierarchy.Get(), target, draws, depthMap);
-    }
-
-    void D3d12FrameTarget::RecordSceneColor(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap)
-    {
-        auto* native = Device->Device.Get();
-        auto target = GBufferRtv->GetCPUDescriptorHandleForHeapStart();
-        target.ptr += 3 * native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-        if (!SceneColor)
-        {
-            SceneColor = CreateSampledColor(DXGI_FORMAT_R16G16B16A16_FLOAT, Width, Height);
-            native->CreateRenderTargetView(SceneColor.Get(), nullptr, target);
-
-            auto srv = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
-            srv.ptr += 5 * native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            native->CreateShaderResourceView(SceneColor.Get(), nullptr, srv);
-        }
-
-        RecordSampledColor(SceneColor.Get(), target, draws, depthMap);
+        RecordSampledColor(RayVisibility.Get(), target, draws, rayScene);
     }
 
     void D3d12FrameTarget::RecordSampledColor(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE target,
-        std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap, const RayScene* rayScene)
+        std::span<const RhiDrawCommand> draws, const RayScene* rayScene)
     {
         D3D12_RESOURCE_BARRIER barrier
         {
@@ -599,13 +468,13 @@ namespace libe
         Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
         for (const auto& draw : draws)
         {
-            EncodeDraw(draw, depthMap, rayScene);
+            EncodeDraw(draw, rayScene);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         Commands->ResourceBarrier(1, &barrier);
     }
 
-    void D3d12FrameTarget::RecordGeometry(std::span<const RhiDrawCommand> geometry, const RhiDepthMapPass& depthMap)
+    void D3d12FrameTarget::RecordGeometry(std::span<const RhiDrawCommand> geometry)
     {
         D3D12_RESOURCE_BARRIER barrier
         {
@@ -630,7 +499,7 @@ namespace libe
         Commands->OMSetRenderTargets(1, &target, FALSE, &depth);
         for (const auto& draw : geometry)
         {
-            EncodeDraw(draw, depthMap);
+            EncodeDraw(draw);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         Commands->ResourceBarrier(1, &barrier);
@@ -766,7 +635,7 @@ namespace libe
         return result;
     }
 
-    void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
+    void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw,
         const RayScene* rayScene)
     {
         const auto& pipeline = *draw.Pipeline->m_state;
@@ -804,19 +673,14 @@ namespace libe
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
         }
-        if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_samplesDepthMap)
+        if (draw.Pipeline->m_samplesGBuffer)
         {
             ID3D12DescriptorHeap* heaps[]
             {
-                draw.Pipeline->m_samplesGBuffer ? GBufferSrv.Get() : DepthMapSrv.Get(),
+                GBufferSrv.Get(),
             };
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
-        }
-        if (draw.Pipeline->m_samplesDepthMap)
-        {
-            const auto& transform = depthMap.SampleTransforms[draw.DepthMapTransformIndex];
-            Commands->SetGraphicsRoot32BitConstants(2, static_cast<UINT>(transform.size()), transform.data(), 0);
         }
         if (draw.Pipeline->m_samplesRayScene)
         {
@@ -829,19 +693,9 @@ namespace libe
     void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene)
     {
-        const auto& depthMap = scene.DepthMap;
         if (width != Width || height != Height)
         {
             Resize(width, height);
-        }
-
-        if (depthMap.IsEnabled() && !DepthMap)
-        {
-            CreateDepthMap();
-            GBuffer.Reset();
-            RayVisibility.Reset();
-            DepthHierarchy.Reset();
-            SceneColor.Reset();
         }
 
         if (!scene.Geometry.empty() && !GBuffer)
@@ -855,49 +709,14 @@ namespace libe
         std::vector<ComPtr<ID3D12Resource>> rayTemporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
-        if (depthMap.IsEnabled())
-        {
-            D3D12_RESOURCE_BARRIER depthBarrier
-            {
-                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-                .Transition =
-                {
-                    .pResource = DepthMap.Get(),
-                    .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-                    .StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    .StateAfter = D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                },
-            };
-            Commands->ResourceBarrier(1, &depthBarrier);
-            const auto depthTarget = DepthMapDsv->GetCPUDescriptorHandleForHeapStart();
-            Commands->ClearDepthStencilView(depthTarget, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-            Commands->OMSetRenderTargets(0, nullptr, FALSE, &depthTarget);
-            for (const auto& draw : depthMap.Commands)
-            {
-                EncodeDraw(draw, depthMap);
-            }
-
-            std::swap(depthBarrier.Transition.StateBefore, depthBarrier.Transition.StateAfter);
-            Commands->ResourceBarrier(1, &depthBarrier);
-        }
 
         if (!scene.Geometry.empty())
         {
-            RecordGeometry(scene.Geometry, depthMap);
+            RecordGeometry(scene.Geometry);
         }
         if (!scene.RayVisibility.empty())
         {
-            RecordRayVisibility(scene.RayVisibility, depthMap, rayScene.get());
-        }
-
-        if (!scene.DepthHierarchy.empty())
-        {
-            RecordDepthHierarchy(scene.DepthHierarchy, depthMap);
-        }
-
-        if (!scene.SceneColor.empty())
-        {
-            RecordSceneColor(scene.SceneColor, depthMap);
+            RecordRayVisibility(scene.RayVisibility, rayScene.get());
         }
 
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
@@ -921,7 +740,7 @@ namespace libe
         for (const auto& draw : commands)
         {
             Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
-            EncodeDraw(draw, depthMap, rayScene.get());
+            EncodeDraw(draw, rayScene.get());
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
