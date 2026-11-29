@@ -19,6 +19,8 @@ namespace libe
             const std::array<float, 4>& color);
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
+        virtual void AppendDraws(std::vector<SlateColorRect>& draws) const override;
+
     protected:
         virtual SlateSize MeasureContent() noexcept override;
 

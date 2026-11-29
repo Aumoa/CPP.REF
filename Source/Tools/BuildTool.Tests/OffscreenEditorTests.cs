@@ -37,6 +37,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         File.Copy(Path.Combine(editor, "Tests", "ExternalPlaySession.cpp"),
             Path.Combine(Path.GetDirectoryName(probeRule)!, "Private", "PlayProbe.cpp"), overwrite: true);
 
+        File.Copy(Path.Combine(editor, "Tests", "GameViewportProbe.cs"),
+            Path.Combine(editor, "Scripts", "GameViewportProbe.cs"));
+        var startup = Path.Combine(editor, "Scripts", "EditorStartup.cs");
+        var startupText = await File.ReadAllTextAsync(startup);
+        await File.WriteAllTextAsync(startup, startupText.Replace(
+            "        CurrentProject = OpenProject",
+            "        new SceneActorFactory().RegisterForPlayerStartup();\n        CurrentProject = OpenProject",
+            StringComparison.Ordinal));
+
         // Supply a console driver in place of Launch's platform entry point.
         var launchRule = Path.Combine(fixture.Root, "Source", "Runtime", "Launch", "Launch.Module.cs");
         var rule = await File.ReadAllTextAsync(launchRule);

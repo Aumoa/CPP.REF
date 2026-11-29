@@ -1,3 +1,6 @@
+#include "ViewportWindows.h"
+#include "ScriptActorFactory.h"
+#include "ColorBlock.h"
 #include "BuildSettingsWindow.h"
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
@@ -55,6 +58,67 @@ namespace
         {
             throw std::runtime_error(message);
         }
+    }
+
+    void VerifyGameViewport()
+    {
+        Engine player;
+        player.InitializeOffscreen();
+        const auto scene = player.GetScene();
+        auto factory = ScriptActorFactory::TakePlayerStartupFactory();
+        Require(static_cast<bool>(factory), "Managed viewport factory missing.");
+        const auto actor = factory->Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
+        scene->AddActor(actor);
+        scene->BeginPlay();
+        const auto viewport = actor->GetGameViewport();
+        Require(viewport && scene->GetGameViewport() == viewport, "Actor viewport context mismatch.");
+        auto pixels = player.TickOffscreen(160, 90, kDeltaTime);
+        Require(pixels[1] == 255 && pixels[0] == 0, "Managed HUD did not render without a camera.");
+        const std::array<PlatformEvent, 1> press
+        {
+            MouseButtonEvent
+            {
+                MouseButton::Left, true, 10, 10,
+            },
+        };
+        pixels = player.TickOffscreen(160, 90, kDeltaTime, press);
+        Require(pixels[0] == 255 && pixels[1] == 0, "Managed HUD did not receive native pointer input.");
+        const auto block = MakeShared<ColorBlock>(20, 20, std::array<float, 4>
+        {
+            1, 1, 0, 1,
+        });
+        viewport->AddWidgetAtOrder(block, 1);
+        pixels = player.TickOffscreen(160, 90, kDeltaTime);
+        Require(pixels[0] == 255 && pixels[1] == 255, "Native HUD Z-order failed.");
+        viewport->RemoveWidget(block);
+        Require(static_cast<bool>(block) && !block->GetParent(), "Removing HUD must detach it alive.");
+
+        auto gameView = MakeShared<GameViewWindow>();
+        gameView->Arrange(SlateRect
+        {
+            30, 20, 50, 30,
+        });
+        bool dirty = false;
+        gameView->UpdateView(scene, dirty);
+        std::vector<SlateColorRect> draws;
+        gameView->PaintContent(draws);
+        Require(!draws.empty() && draws.front().X == 30 && draws.front().Width == 50 &&
+            draws.front().Y == 20 && draws.front().Height == 30, "Editor HUD was not clipped to Game View.");
+        Require(gameView->RouteUiInput(*scene, MouseButtonEvent
+        {
+            MouseButton::Left, true, 35, 25,
+        }),
+            "Editor Game View did not route HUD input.");
+        Require(gameView->RouteUiInput(*scene, KeyEvent
+        {
+            Key::Space, true,
+        }), "HUD keyboard focus failed.");
+        draws.clear();
+        gameView->PaintContent(draws);
+        Require(draws.front().Color[2] == 1, "Editor input did not reach the managed widget.");
+        scene->EndPlay();
+        player.SetSimulationScene(nullptr);
+        Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
     }
 
     void VerifySlateImage()
@@ -1215,6 +1279,7 @@ namespace
             }
 
             VerifySlateImage();
+            VerifyGameViewport();
 
             auto createBox = MainMenuAction(2, 0);
             AppendClick(createBox, MouseButton::Left, 36, 142);

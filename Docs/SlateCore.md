@@ -51,3 +51,38 @@ GlyphWidget can also consume a size-specific FontFace::GetHintedOutline result. 
 Validated on 2026-11-21: HeaderTool's 11 tests passed, and Windows MSVC plus WSL Linux Clang each passed all 11 selected Widget-tree, TextBlock, Scene/Engine-owner, Actor and reflection checks across Debug/Release where parameterized. The expanded widget probe covers retained const/mutable/weak views, live detach/reparent, cycle/parent rejection, direct raw Destroy of a solely tree-owned child, subtree invalidation, child borrows outliving parents, cleanup reentry and final parent release from a child destructor. The Scene probe also verifies retained root Scene invalidation after explicit Engine shutdown and implicit Engine destruction without initializing a window.
 
 During the diagnostic scene phase, GCC 14 ASan/UBSan with leak detection passed the widget probe with Object, ObjectReferencer, Widget, Panel and the probe instrumented. Both actual EditorEngine Debug builds passed visible-window pixel, FPS, resize x3, suspend/restore, camera movement, idle-wait and normal-close checks. Captures remain under ignored Artifacts/Tests/EditorSmokeTest/Windows/Debug and Linux/Debug. Windows Visual Studio and Linux VS Code editing projects were regenerated. These results describe the earlier native workspace.
+
+## Game viewport UI
+
+Engine owns a `GameViewport` for the active simulation scene and connects it before game
+startup callbacks. Scene, Actor and Component expose nullable `GetGameViewport()` queries.
+Detached actors and editor-only scenes have no game viewport. SlateCore stays independent
+of Engine. Switching simulation scenes or stopping PIE destroys the previous viewport and
+its remaining widget tree. Scene files do not serialize this runtime UI.
+
+C++ game startup can call `GetGameViewport()->AddWidget(MakeShared<MyHud>())`.
+C# game startup can call `GetGameViewport()!.AddWidget(new MyHud())`. `AddWidgetAtOrder`
+accepts an explicit integer Z order, with higher values painted last and hit-tested first.
+`RemoveWidget` detaches a live widget for reuse. Root widgets fill the viewport. Panels
+arrange descendants normally. Rendering clips texture and glyph source coordinates to the
+game surface. Editor Game View uses its content rectangle, including detached windows,
+and standalone uses the client screen. UI remains available without a camera.
+
+Widget supplies native `AppendDraws` and reflected scalar virtual input hooks
+`OnPointerButton`, `OnPointerMove`, `OnKey`, `OnText` and `OnInputCanceled`.
+C# subclasses can override the input hooks through existing proxy bindings. Pointer
+coordinates are local to the receiving widget in backing pixels. Buttons and keys use
+native MouseButton/Key ordinal values. A handled press captures pointer movement and
+release, and gives keyboard focus. Returning false lets unhandled input reach gameplay.
+Cancel input on focus loss, deactivation and removal. Text hooks receive Unicode scalars;
+IME composition and a complete game TextBox integration are future work.
+
+ColorBlock has a parameterless constructor and reflected SetSize/SetColor for lightweight
+C# controls. Its paint implementation, TextBlock, ImageWidget and GlyphWidget implement
+the common draw hook. Custom native widgets can emit draw data through AppendDraws.
+
+TextBlock exposes a parameterless runtime constructor using the embedded Abel font at
+24 backing pixels with white text. Its C# partial supplies `SetText(string)` through
+the public ScriptText value mapping. Native callers can still construct TextBlock with
+an explicit face, size and color. Slate owns the embedded default-font dependency so
+standalone games use the same text path as editor-hosted Game View.

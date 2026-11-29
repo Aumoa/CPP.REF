@@ -717,6 +717,20 @@ namespace libe
                 std::optional<bool> playRequested;
                 for (const auto& event : events)
                 {
+                    if (m_playScene && m_gameViewApplication == &application)
+                    {
+                        const auto* focus = std::get_if<FocusEvent>(&event);
+                        const auto* press = std::get_if<MouseButtonEvent>(&event);
+                        if ((focus && !focus->IsFocused) ||
+                            (press && press->IsDown && !m_gameView->GetBounds().Contains(
+                                static_cast<float>(press->X), static_cast<float>(press->Y))))
+                        {
+                            if (auto ui = m_playScene->GetGameViewport())
+                            {
+                                ui->CancelInput();
+                            }
+                        }
+                    }
                     if (const auto* menu = std::get_if<MenuCommandEvent>(&event); menu && &application == m_mainApplication)
                     {
                         CloseMenu();
@@ -789,7 +803,8 @@ namespace libe
                     }
                     if (playRequested != false && RouteGameViewPointer(event, *layout, application))
                     {
-                        capture.Mouse = true;
+                        capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
+                        capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
                         continue;
                     }
 
@@ -1119,6 +1134,7 @@ namespace libe
                 if (IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
                 {
                     const auto scene = m_playScene ? m_playScene : m_gameScene.Lock();
+                    m_gameViewApplication = &application;
                     if (auto view = m_gameView->UpdateView(scene, m_paintDirty))
                     {
                         m_gameViewApplication = &application;
@@ -1132,7 +1148,7 @@ namespace libe
             {
                 RefreshProperties();
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
-                if (m_paintDirty)
+                if (m_paintDirty || m_playScene)
                 {
                     PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
@@ -1402,6 +1418,14 @@ namespace libe
                     return false;
                 }
 
+                if (auto ui = m_playScene->GetGameViewport())
+                {
+                    if (m_gameView->RouteUiInput(*m_playScene, event))
+                    {
+                        m_paintDirty = true;
+                        return true;
+                    }
+                }
                 if (const auto* button = std::get_if<MouseButtonEvent>(&event))
                 {
                     m_pointer = MouseMoveEvent{button->X, button->Y};
@@ -1505,6 +1529,7 @@ namespace libe
                     {
                         group->Open(kGameViewId);
                     }
+                    m_engine->SetSimulationScene(scene);
                     if (s_playSessionFactory != nullptr)
                     {
                         m_playSession = s_playSessionFactory(*scene);
@@ -1522,6 +1547,7 @@ namespace libe
                         scene->EndPlay();
                     }
                     m_playSession.reset();
+                    m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -1533,6 +1559,7 @@ namespace libe
                         scene->EndPlay();
                     }
                     m_playSession.reset();
+                    m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -3816,7 +3843,21 @@ namespace libe
 
     void GameViewWindow::OnDeactivate()
     {
+        if (auto ui = m_gameUi.Lock())
+        {
+            ui->CancelInput();
+        }
         ClearInputView();
+    }
+
+    bool GameViewWindow::RouteUiInput(Scene& scene, const PlatformEvent& event)
+    {
+        if (auto ui = scene.GetGameViewport())
+        {
+            ui->Arrange(GetBounds());
+            return ui->RouteInput(event);
+        }
+        return false;
     }
 
     bool GameViewWindow::RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer)
@@ -3866,6 +3907,8 @@ namespace libe
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
         ClearInputView();
+        m_gameUi = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
+        paintDirty |= !m_gameUi.IsExpired();
         const auto viewport = ToPixels(GetBounds());
         if (viewport.IsEmpty())
         {
@@ -3890,7 +3933,12 @@ namespace libe
 
     void GameViewWindow::PaintContent(std::vector<SlateColorRect>& draws) const
     {
-        if (!m_hasCamera && m_noCameraLabel)
+        if (auto ui = m_gameUi.Lock())
+        {
+            ui->Arrange(GetBounds());
+            ui->AppendViewportDraws(draws);
+        }
+        if (!m_hasCamera && m_noCameraLabel && m_gameUi.IsExpired())
         {
             const auto bounds = ToPixels(GetBounds());
             PaintLabel(draws, *m_noCameraLabel, bounds, bounds.Y + kInset);

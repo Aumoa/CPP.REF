@@ -4,6 +4,34 @@
 
 namespace libe
 {
+    void Widget::AppendDraws(std::vector<SlateColorRect>&) const
+    {
+    }
+
+    bool Widget::OnPointerButton(int, float, float, bool)
+    {
+        return false;
+    }
+
+    bool Widget::OnPointerMove(float, float)
+    {
+        return false;
+    }
+
+    bool Widget::OnKey(int, bool)
+    {
+        return false;
+    }
+
+    bool Widget::OnText(int)
+    {
+        return false;
+    }
+
+    void Widget::OnInputCanceled()
+    {
+    }
+
     void Widget::OnDestroy() noexcept
     {
         if (m_parent != nullptr)

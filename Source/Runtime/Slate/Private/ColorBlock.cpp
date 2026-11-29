@@ -4,6 +4,37 @@
 
 namespace libe
 {
+    void ColorBlock::AppendDraws(std::vector<SlateColorRect>& draws) const
+    {
+        const auto bounds = GetBounds();
+        draws.push_back(Paint(static_cast<uint32_t>(bounds.X), static_cast<uint32_t>(bounds.Y)));
+    }
+
+    ColorBlock::ColorBlock() : ColorBlock(100, 40, std::array<float, 4>
+        {
+            1, 1, 1, 1,
+        })
+    {
+    }
+
+    void ColorBlock::SetColor(float red, float green, float blue, float alpha)
+    {
+        m_color =
+        {
+            red, green, blue, alpha,
+        };
+    }
+
+    void ColorBlock::SetSize(int width, int height)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            throw std::invalid_argument("ColorBlock size must be positive.");
+        }
+        m_width = static_cast<uint32_t>(width);
+        m_height = static_cast<uint32_t>(height);
+    }
+
     ColorBlock::ColorBlock(uint32_t width, uint32_t height, const std::array<float, 4>& color)
         : m_width(width)
         , m_height(height)
