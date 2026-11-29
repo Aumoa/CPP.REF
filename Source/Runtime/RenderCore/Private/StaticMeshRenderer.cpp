@@ -283,7 +283,7 @@ namespace libe
     }
 
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-        std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& light, bool allowRayTracing)
     {
         if (instances.empty() || views.empty())
         {
@@ -294,7 +294,7 @@ namespace libe
         {
             return channel > 0.0f;
         });
-        const bool useRayQueries = device.GetInfo().SupportsRayQuery &&
+        const bool useRayQueries = allowRayTracing && device.GetInfo().SupportsRayQuery &&
             std::ranges::all_of(instances, HasInvertibleScale);
         const bool useDepthMap = castsShadows && !useRayQueries;
         const auto worldToLight = useDepthMap ? MakeLightBasis(light.TowardLight) : Matrix4x4f::Identity();

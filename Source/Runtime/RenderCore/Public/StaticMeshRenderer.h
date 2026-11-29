@@ -41,7 +41,7 @@ namespace libe
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,
-            const DirectionalLight& light);
+            const DirectionalLight& light, bool allowRayTracing = true);
         virtual void Shutdown() noexcept override;
 
     private:

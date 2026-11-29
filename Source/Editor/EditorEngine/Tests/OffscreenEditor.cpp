@@ -421,7 +421,14 @@ namespace
         const auto open = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kViewLeft + 4, 14));
         box.SetActive(true);
-        const auto contact = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto contact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime);
+        constexpr int32_t kRayButtonX = kWidth / 2 - 150;
+        const auto rayToggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
+        const auto rasterContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
+        const auto restoredContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
+        constexpr auto kButtonPixel = (7 * kWidth + kRayButtonX) * 4;
+        Require(contact[kButtonPixel] != rasterContact[kButtonPixel] &&
+            contact[kButtonPixel] == restoredContact[kButtonPixel], "The Ray Tracing toolbar toggle did not repaint.");
         receiver->SetActive(false);
         const auto withoutPlane = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(true);
@@ -436,6 +443,8 @@ namespace
         probe.Shutdown();
 
         int ambientOccluded = 0;
+        int rasterOccluded = 0;
+        int restoredOccluded = 0;
         int distantOccluded = 0;
         for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
         {
@@ -447,7 +456,10 @@ namespace
                 {
                     continue;
                 }
-                ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
+                const auto windowOffset = offset + kToolbarHeight * kWidth * 4;
+                ambientOccluded += contact[windowOffset] + 5 < open[offset] ? 1 : 0;
+                rasterOccluded += rasterContact[windowOffset] + 5 < open[offset] ? 1 : 0;
+                restoredOccluded += restoredContact[windowOffset] + 5 < open[offset] ? 1 : 0;
                 distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
             }
         }
@@ -455,6 +467,8 @@ namespace
             << ", separated " << distantOccluded << '\n';
         Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
             "Ambient occlusion did not match the device's ray query capability.");
+        Require(rasterOccluded == 0 && restoredOccluded == ambientOccluded,
+            "The Ray Tracing toolbar toggle did not switch lighting off and back on.");
         Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
 
         for (const auto tabOffset : {4, 115})
