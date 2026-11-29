@@ -437,17 +437,7 @@ namespace
         const auto open = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kViewLeft + 4, 14));
         box.SetActive(true);
-        const auto contact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime);
-        constexpr int32_t kRayButtonX = kWidth / 2 - 150;
-        const auto rayToggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
-        const auto rasterContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
-        boxPosition[1] = 2.3f;
-        const auto rasterSeparated = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
-        boxPosition[1] = 0.5f;
-        const auto restoredContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
-        constexpr auto kButtonPixel = (7 * kWidth + kRayButtonX) * 4;
-        Require(contact[kButtonPixel] != rasterContact[kButtonPixel] &&
-            contact[kButtonPixel] == restoredContact[kButtonPixel], "The Ray Tracing toolbar toggle did not repaint.");
+        const auto contact = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(false);
         const auto withoutPlane = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(true);
@@ -458,15 +448,12 @@ namespace
 
         RhiDevice probe;
         probe.Initialize();
-        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        const auto& deviceInfo = probe.GetInfo();
+        const bool supportsRays = deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch;
         probe.Shutdown();
 
         int ambientOccluded = 0;
-        int rasterOccluded = 0;
-        int restoredOccluded = 0;
         int distantOccluded = 0;
-        int rasterDistantOccluded = 0;
-        bool differentAo = false;
         for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
         {
             for (int32_t x = kViewLeft; x < kRightHandle; ++x)
@@ -477,71 +464,71 @@ namespace
                 {
                     continue;
                 }
-                const auto windowOffset = offset + kToolbarHeight * kWidth * 4;
-                ambientOccluded += contact[windowOffset] + 5 < open[offset] ? 1 : 0;
-                rasterOccluded += rasterContact[windowOffset] + 5 < open[offset] ? 1 : 0;
-                restoredOccluded += restoredContact[windowOffset] + 5 < open[offset] ? 1 : 0;
+                ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
                 distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
-                rasterDistantOccluded += rasterSeparated[offset] + 5 < open[offset] ? 1 : 0;
-                differentAo |= std::abs(contact[windowOffset] - rasterContact[windowOffset]) > 5;
             }
         }
         std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
-            << ", separated " << distantOccluded << "; raster contact " << rasterOccluded
-            << ", raster separated " << rasterDistantOccluded << '\n';
-        Require(ambientOccluded > 60 && rasterOccluded > 60 && distantOccluded == 0 && rasterDistantOccluded == 0,
-            "Ambient occlusion did not darken only the nearby Plane with the Directional Light disabled.");
-        Require(restoredOccluded == ambientOccluded && differentAo == supportsRays,
-            "The Ray Tracing toolbar toggle did not select the expected ambient occlusion path.");
+            << ", separated " << distantOccluded << '\n';
+        Require(distantOccluded == 0 && (supportsRays ? ambientOccluded > 60 : ambientOccluded == 0),
+            "Contact occlusion did not match the ray-tracing capability.");
 
-        for (const auto tabOffset : {4, 115})
+        if (supportsRays)
         {
-            box.SetActive(false);
-            const auto litPixels =
-                TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
-            const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
-            box.SetActive(true);
-
-            const auto viewName = tabOffset == 4 ? "Game View" : "Scene View";
-            const auto measureShadow = [&](float boxHeight)
+            for (const auto tabOffset : {4, 115})
             {
-                boxPosition[1] = boxHeight;
-                const auto shadedPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
-                const std::vector<uint8_t> shaded(shadedPixels.begin(), shadedPixels.end());
-                receiver->SetActive(false);
-                const auto withoutReceiver = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+                box.SetActive(false);
+                const auto litPixels =
+                    TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + tabOffset, 14));
+                const std::vector<uint8_t> lit(litPixels.begin(), litPixels.end());
+                box.SetActive(true);
 
-                constexpr int kAmbientRed = 118;
-                int occluded = 0;
-                int penumbra = 0;
-                for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
+                const auto viewName = tabOffset == 4 ? "Game View" : "Scene View";
+                const auto measureShadow = [&](float boxHeight)
                 {
-                    for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                    boxPosition[1] = boxHeight;
+                    const auto shadedPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+                    const std::vector<uint8_t> shaded(shadedPixels.begin(), shadedPixels.end());
+                    receiver->SetActive(false);
+                    const auto withoutReceiver = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+
+                    constexpr int kAmbientRed = 118;
+                    int occluded = 0;
+                    int penumbra = 0;
+                    for (int32_t y = 60; y < static_cast<int32_t>(kHeight); ++y)
                     {
-                        const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
-                        if (lit[offset] <= 175 || withoutReceiver[offset] > withoutReceiver[offset + 2])
+                        for (int32_t x = kViewLeft; x < kRightHandle; ++x)
                         {
-                            continue;
+                            const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                            if (lit[offset] <= 175 || withoutReceiver[offset] > withoutReceiver[offset + 2])
+                            {
+                                continue;
+                            }
+
+                            occluded += shaded[offset] <= kAmbientRed + 2 ? 1 : 0;
+                            penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
                         }
-
-                        occluded += shaded[offset] <= kAmbientRed + 2 ? 1 : 0;
-                        penumbra += shaded[offset] > kAmbientRed + 12 && shaded[offset] < lit[offset] - 12 ? 1 : 0;
                     }
-                }
-                receiver->SetActive(true);
-                Require(occluded > 60, "The Box did not cast a visible shadow onto the Plane.");
+                    receiver->SetActive(true);
+                    Require(occluded > 60, "The Box did not cast a visible shadow onto the Plane.");
 
-                // Normalize the transition area by a length proportional to the projected shadow's perimeter.
-                return static_cast<float>(penumbra) / std::sqrt(static_cast<float>(occluded + penumbra));
-            };
+                    // Normalize the transition area by a length proportional to the projected shadow's perimeter.
+                    return static_cast<float>(penumbra) / std::sqrt(static_cast<float>(occluded + penumbra));
+                };
 
-            const auto contactEdgeWidth = measureShadow(0.5f);
-            const auto liftedEdgeWidth = measureShadow(2.3f);
-            std::cout << viewName << " shadow penumbra metric: contact " << contactEdgeWidth
-                << ", lifted " << liftedEdgeWidth << '\n';
-            Require(liftedEdgeWidth > contactEdgeWidth * 1.5f + 0.25f, tabOffset == 4
-                ? "Lifting the Box did not widen the penumbra in Game View."
-                : "Lifting the Box did not widen the penumbra in Scene View.");
+                const auto contactEdgeWidth = measureShadow(0.5f);
+                const auto liftedEdgeWidth = measureShadow(2.3f);
+                std::cout << viewName << " shadow penumbra metric: contact " << contactEdgeWidth
+                    << ", lifted " << liftedEdgeWidth << '\n';
+                Require(liftedEdgeWidth > contactEdgeWidth * 1.5f + 0.25f, tabOffset == 4
+                    ? "Lifting the Box did not widen the penumbra in Game View."
+                    : "Lifting the Box did not widen the penumbra in Scene View.");
+            }
+        }
+        else
+        {
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+                Click(MouseButton::Left, kViewLeft + 115, 14));
         }
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
@@ -631,43 +618,22 @@ namespace
             return count;
         };
 
-        constexpr int32_t kRayButtonX = kWidth / 2 - 150;
-        const auto toggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
-        constexpr int32_t kHeightWithToolbar = kHeight + kToolbarHeight;
-        const auto rasterVisible = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime, toggle);
-
-        // At this pitch the floor's reflection rays travel toward the camera in view depth.
-        const auto perspectiveCamera = camera.GetTransform();
-        optics.Projection = CameraProjection::Orthographic;
-        optics.OrthographicHeight = 6.0f;
-        camera.GetTransform().Position = Vector3f(0.0f, 3.5f, 2.8f);
-        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.95f);
-        const auto rasterTowardCamera = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
-        optics.Projection = CameraProjection::Perspective;
-        camera.GetTransform() = perspectiveCamera;
-
+        constexpr auto kHeightWithToolbar = kHeight + kToolbarHeight;
         box.GetTransform().Position[1] = 2.22f;
-        const auto rasterHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
-        const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime, toggle);
+        const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         floor->SetMaterial(assets.LoadMaterial("17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca"));
         const auto matte = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
 
         RhiDevice probe;
         probe.Initialize();
-        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
-        const auto rasterHit = countMagenta(rasterVisible, kMiddleY + 35, kHeight);
-        const auto towardCameraHit = countMagenta(rasterTowardCamera, kMiddleY + 36, kHeight);
-        const auto rasterMiss = countMagenta(rasterHidden, kMiddleY + 35, kHeight);
+        const auto& deviceInfo = probe.GetInfo();
+        const bool supportsRays = deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch;
         const auto rayHit = countMagenta(rayHidden, kMiddleY + 35, kHeight);
-        std::cout << "Reflection pixels: SSR visible " << rasterHit << ", camera-facing SSR " << towardCameraHit
-            << ", SSR offscreen " << rasterMiss
-            << ", ray offscreen " << rayHit << ", ray queries " << supportsRays << '\n';
-        Require(rasterHit > 64 && countMagenta(rasterVisible, 45, kMiddleY) > 64,
-            "SSR did not show a reflection of the visible source.");
-        Require(towardCameraHit > 64, "SSR missed intersections along rays traveling toward the camera.");
-        Require(countMagenta(rayHidden, 45, kMiddleY) == 0 && rasterMiss == 0 &&
+        std::cout << "Offscreen reflection pixels: " << rayHit << ", ray query " << deviceInfo.SupportsRayQuery
+            << ", ray dispatch " << deviceInfo.SupportsRayDispatch << '\n';
+        Require(countMagenta(rayHidden, 45, kMiddleY) == 0 &&
             countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
-            "The toolbar modes did not distinguish offscreen reflection or honor the matte material.");
+            "Offscreen reflection did not match the ray-tracing capability or the matte material.");
 
         scene.DestroyActor(plane);
         mesh->SetMaterial(originalMaterial);

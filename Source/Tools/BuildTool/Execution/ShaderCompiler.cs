@@ -107,35 +107,63 @@ internal static class ShaderCompiler
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var arguments = new List<string>
         {
-            Relative(source), "-E", shader.EntryPoint, "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
+            Relative(source),
+        };
+        if (shader.EntryPoint.Length != 0)
+        {
+            arguments.AddRange(["-E", shader.EntryPoint]);
+        }
+        arguments.AddRange([
+            "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
             "-Fo", Relative(output),
             // Older Linux DXC builds reject non-ASCII absolute include paths.
             "-I", Relative(Path.Combine(module.ProjectRoot, "Assets", "Shaders")),
             "-D", project.Platform == "Windows" ? "LIBE_SHADER_D3D12=1" : "LIBE_SHADER_D3D12=0",
             "-D", project.Platform == "Linux" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
             "-D", project.Platform == "MacOS" ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
-        };
-        var isRayProfile = shader.Profile == "ps_6_5";
+        ]);
+        var isRayLibrary = shader.Profile == "lib_6_3";
+        if (isRayLibrary)
+        {
+            arguments.AddRange(["-D", "LIBE_SHADER_RAY_DISPATCH=1"]);
+        }
+
+        var isRayCompute = shader.Profile == "cs_6_5";
+        if (isRayCompute)
+        {
+            arguments.AddRange(["-D", "LIBE_SHADER_RAY_COMPUTE=1"]);
+        }
+
+        var isRayProfile = shader.Profile == "ps_6_5" || isRayCompute;
         if (isRayProfile)
         {
             arguments.AddRange(["-D", "LIBE_SHADER_RAY_QUERY=1"]);
         }
 
         // The Metal ray path needs optimized SPIR-V even when the native target is Debug.
-        var useDebugFlags = configuration == BuildConfiguration.Debug &&
-            !(project.Platform == "MacOS" && isRayProfile);
-        arguments.AddRange(useDebugFlags
-            ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
-            : new[] { "-O3" });
+        var isDebug = configuration == BuildConfiguration.Debug;
+        var optimize = !isDebug || shader.OptimizeInDebug || (project.Platform == "MacOS" && isRayProfile);
+        arguments.Add(optimize ? "-O3" : "-Od");
+        if (isDebug && project.Platform == "Windows")
+        {
+            arguments.AddRange(["-Zi", "-Qembed_debug"]);
+        }
         switch (project.Platform)
         {
             case "Windows":
                 break;
             case "Linux":
                 arguments.Add("-spirv");
-                arguments.AddRange(isRayProfile
-                    ? ["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]
-                    : ["-fspv-target-env=vulkan1.1"]);
+                if (isRayLibrary)
+                {
+                    arguments.AddRange(["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_tracing"]);
+                }
+                else
+                {
+                    arguments.AddRange(isRayProfile
+                        ? ["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]
+                        : ["-fspv-target-env=vulkan1.1"]);
+                }
                 if (shader.Profile.StartsWith("vs_", StringComparison.Ordinal))
                 {
                     arguments.Add("-fvk-invert-y");
@@ -159,6 +187,12 @@ internal static class ShaderCompiler
                     "-fvk-bind-register", "t4", "0", "4", "1",
                     "-fvk-bind-register", "t5", "0", "5", "1",
                     "-fvk-bind-register", "s0", "0", "0", "2"]);
+                if (isRayCompute)
+                {
+                    arguments.AddRange([
+                        "-fvk-bind-register", "u0", "0", "4", "1",
+                        "-fvk-bind-register", "u1", "0", "5", "1"]);
+                }
                 break;
             default:
                 throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}.");

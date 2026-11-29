@@ -9,6 +9,7 @@ namespace libe
     {
         std::shared_ptr<RhiDevice::State> Device;
         id<MTLRenderPipelineState> Pipeline = nil;
+        id<MTLComputePipelineState> RayPipeline = nil;
         id<MTLDepthStencilState> DepthState = nil;
         id<MTLBuffer> VertexBuffer = nil;
         id<MTLAccelerationStructure> RayGeometry = nil;
@@ -20,6 +21,7 @@ namespace libe
             [VertexBuffer release];
             [DepthState release];
             [Pipeline release];
+            [RayPipeline release];
         }
     };
 }

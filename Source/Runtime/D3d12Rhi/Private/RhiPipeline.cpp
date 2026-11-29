@@ -3,6 +3,7 @@
 #include <cstring>
 #include <format>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace libe
@@ -19,6 +20,181 @@ namespace libe
         }
     }
 
+    void RhiPipeline::State::InitializeFence()
+    {
+        Check(Device->Device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&Fence)), "Create pipeline fence");
+        Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (Event == nullptr)
+        {
+            throw std::runtime_error("Cannot create pipeline fence event.");
+        }
+    }
+
+    void RhiPipeline::State::InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint)
+    {
+        const D3D12_DESCRIPTOR_RANGE ranges[]
+        {
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 1,
+                .OffsetInDescriptorsFromTableStart = d3d12::kGeometrySrv,
+            },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+                .NumDescriptors = 2,
+                .OffsetInDescriptorsFromTableStart = d3d12::kVisibilityUav,
+            },
+        };
+        const D3D12_ROOT_PARAMETER parameters[]
+        {
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                .Constants =
+                {
+                    .Num32BitValues = static_cast<UINT>(RhiDrawConstants().size()),
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                .DescriptorTable =
+                {
+                    .NumDescriptorRanges = static_cast<UINT>(std::size(ranges)),
+                    .pDescriptorRanges = ranges,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 2,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 3,
+                },
+            },
+        };
+        const D3D12_ROOT_SIGNATURE_DESC rootDesc
+        {
+            .NumParameters = static_cast<UINT>(std::size(parameters)),
+            .pParameters = parameters,
+        };
+        ComPtr<ID3DBlob> signature;
+        Check(D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, nullptr),
+            "Serialize DXR global root signature");
+        Check(Device->Device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+            IID_PPV_ARGS(&RootSignature)), "Create DXR global root signature");
+
+        const std::wstring raygen(entryPoint.begin(), entryPoint.end());
+        constexpr wchar_t kMiss[] = L"RayMiss";
+        constexpr wchar_t kHitGroup[] = L"OpaqueTriangle";
+        const D3D12_DXIL_LIBRARY_DESC shaderLibrary
+        {
+            .DXILLibrary =
+            {
+                .pShaderBytecode = library.data(),
+                .BytecodeLength = library.size_bytes(),
+            },
+        };
+        const D3D12_HIT_GROUP_DESC hitGroup
+        {
+            .HitGroupExport = kHitGroup,
+            .Type = D3D12_HIT_GROUP_TYPE_TRIANGLES,
+            .ClosestHitShaderImport = L"RayClosestHit",
+        };
+        const D3D12_RAYTRACING_SHADER_CONFIG shaderConfig
+        {
+            .MaxPayloadSizeInBytes = 20, // RayHit in StaticMesh.hlsl.
+            .MaxAttributeSizeInBytes = 2 * sizeof(float), // Triangle barycentrics.
+        };
+        const D3D12_GLOBAL_ROOT_SIGNATURE globalRoot
+        {
+            .pGlobalRootSignature = RootSignature.Get(),
+        };
+        const D3D12_RAYTRACING_PIPELINE_CONFIG pipelineConfig
+        {
+            // Reflection hits return to raygen before secondary shadow rays are dispatched.
+            .MaxTraceRecursionDepth = 1,
+        };
+        const D3D12_STATE_SUBOBJECT subobjects[]
+        {
+            {
+                D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY, &shaderLibrary,
+            },
+            {
+                D3D12_STATE_SUBOBJECT_TYPE_HIT_GROUP, &hitGroup,
+            },
+            {
+                D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG, &shaderConfig,
+            },
+            {
+                D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE, &globalRoot,
+            },
+            {
+                D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG, &pipelineConfig,
+            },
+        };
+        const D3D12_STATE_OBJECT_DESC stateDesc
+        {
+            .Type = D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE,
+            .NumSubobjects = static_cast<UINT>(std::size(subobjects)),
+            .pSubobjects = subobjects,
+        };
+        Check(Device->RayDevice->CreateStateObject(&stateDesc, IID_PPV_ARGS(&RayPipeline)), "Create DXR pipeline");
+
+        ComPtr<ID3D12StateObjectProperties> properties;
+        Check(RayPipeline.As(&properties), "Get DXR state object properties");
+        // Each table has one record and must begin at a table-aligned address.
+        const std::array<const wchar_t*, 3> exports
+        {
+            raygen.c_str(), kMiss, kHitGroup,
+        };
+        std::array<std::byte, exports.size() * d3d12::kShaderTableStride> records
+        {
+        };
+        for (std::size_t index = 0; index < exports.size(); ++index)
+        {
+            const auto* identifier = properties->GetShaderIdentifier(exports[index]);
+            if (identifier == nullptr)
+            {
+                throw std::runtime_error("Missing DXR shader identifier.");
+            }
+            std::memcpy(records.data() + index * d3d12::kShaderTableStride, identifier,
+                D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
+        }
+
+        const D3D12_HEAP_PROPERTIES heap
+        {
+            .Type = D3D12_HEAP_TYPE_UPLOAD,
+        };
+        const D3D12_RESOURCE_DESC tableDesc
+        {
+            .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+            .Width = records.size(),
+            .Height = 1,
+            .DepthOrArraySize = 1,
+            .MipLevels = 1,
+            .SampleDesc =
+            {
+                .Count = 1,
+            },
+            .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        };
+        Check(Device->Device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &tableDesc,
+            D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&ShaderTable)), "Create DXR shader table");
+        const D3D12_RANGE noReads
+        {
+        };
+        void* mapped = nullptr;
+        Check(ShaderTable->Map(0, &noReads, &mapped), "Map DXR shader table");
+        std::memcpy(mapped, records.data(), records.size());
+        ShaderTable->Unmap(0, nullptr);
+    }
+
     RhiPipeline::RhiPipeline() noexcept = default;
     RhiPipeline::~RhiPipeline() noexcept = default;
 
@@ -27,9 +203,21 @@ namespace libe
         ValidateDescription(device, desc);
 
         if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
-            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0)
+            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0 ||
+            desc.RayTracingLibrary.size_bytes() % sizeof(uint32_t) != 0)
         {
             throw std::invalid_argument("DXIL shader byte counts must be a multiple of four.");
+        }
+
+        if (!desc.RayTracingLibrary.empty())
+        {
+            auto result = std::make_unique<State>();
+            result->Device = device.m_state;
+            result->InitializeRayDispatch(desc.RayTracingLibrary, desc.RayEntryPoint);
+            result->InitializeFence();
+            SetDrawContract(device, desc);
+            m_state = std::move(result);
+            return;
         }
 
         const auto& geometry = desc.GeometrySource;
@@ -45,51 +233,20 @@ namespace libe
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
-        // The frame heap stores shadow, G-buffer, ray visibility, G-buffer, hierarchy, and scene color.
-        const UINT sampleOffset = desc.SamplesRayVisibility ? 2u : (desc.SamplesGBuffer && !desc.SamplesDepthMap ? 1u : 0u);
-        D3D12_DESCRIPTOR_RANGE ranges[]
+        const D3D12_DESCRIPTOR_RANGE ranges[]
         {
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = ((desc.SamplesDepthMap && desc.SamplesGBuffer) || desc.SamplesRayVisibility) ? 2u : 1u,
-                .BaseShaderRegister = sampleOffset == 1 ? 1u : 0u,
-                .OffsetInDescriptorsFromTableStart = sampleOffset,
+                .NumDescriptors = desc.SamplesRayVisibility ? 2u : 1u,
+                .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesRayVisibility ? 1u : 0u,
+                .OffsetInDescriptorsFromTableStart = desc.SamplesRayVisibility ? d3d12::kVisibilitySrv : 0u,
             },
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                 .NumDescriptors = 1,
                 .BaseShaderRegister = 4,
-                .OffsetInDescriptorsFromTableStart = 4,
+                .OffsetInDescriptorsFromTableStart = d3d12::kReflectionSrv,
             },
-            {},
-        };
-        if (desc.SamplesSceneColor)
-        {
-            ranges[desc.SamplesDepthHierarchy ? 2 : 1] = D3D12_DESCRIPTOR_RANGE
-            {
-                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = 1,
-                .BaseShaderRegister = 5,
-                .OffsetInDescriptorsFromTableStart = 5,
-            };
-        }
-        const D3D12_ROOT_PARAMETER extra = desc.SamplesRayScene ? D3D12_ROOT_PARAMETER
-        {
-            .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
-            .Descriptor =
-            {
-                .ShaderRegister = 2,
-            },
-            .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
-        } : D3D12_ROOT_PARAMETER
-        {
-            .ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-            .Constants =
-            {
-                .ShaderRegister = 1,
-                .Num32BitValues = 16,
-            },
-            .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -98,13 +255,19 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = 1u + static_cast<UINT>(desc.SamplesDepthHierarchy) +
-                        static_cast<UINT>(desc.SamplesSceneColor),
+                    .NumDescriptorRanges = desc.SamplesRayReflections ? 2u : 1u,
                     .pDescriptorRanges = ranges,
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
             },
-            extra,
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 2,
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
             {
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
                 .Descriptor =
@@ -126,7 +289,7 @@ namespace libe
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = desc.SamplesRayScene ? 4u : (desc.SamplesDepthMap ? 3u : 2u),
+            .NumParameters = desc.SamplesRayScene ? 4u : 2u,
             .pParameters = parameters,
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,
@@ -200,17 +363,14 @@ namespace libe
             .InputLayout =
             {
                 .pInputElementDescs = hasVertices ? elements : nullptr,
-                .NumElements = hasVertices ? (desc.DepthOnly ? 1u : (desc.UsesVertexNormal ? 3u : 2u)) : 0u,
+                .NumElements = hasVertices ? (desc.UsesVertexNormal ? 3u : 2u) : 0u,
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
-            .NumRenderTargets = desc.DepthOnly ? 0u : 1u,
+            .NumRenderTargets = 1,
             .RTVFormats =
             {
-                desc.DepthOnly ? DXGI_FORMAT_UNKNOWN :
-                    (desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-                        (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT :
-                            (desc.WritesDepthHierarchy ? DXGI_FORMAT_R32G32_FLOAT :
-                                (desc.WritesSceneColor ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)))),
+                desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+                    (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB),
             },
             .DSVFormat = desc.DepthTest ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN,
             .SampleDesc =
@@ -223,12 +383,7 @@ namespace libe
 
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
-        Check(native->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&result->Fence)), "Create pipeline fence");
-        result->Event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (result->Event == nullptr)
-        {
-            throw std::runtime_error("Cannot create pipeline fence event.");
-        }
+        result->InitializeFence();
         result->RootSignature = std::move(root);
         result->Pipeline = std::move(pipeline);
         result->DepthTest = desc.DepthTest;
