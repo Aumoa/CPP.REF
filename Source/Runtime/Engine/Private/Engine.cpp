@@ -292,6 +292,28 @@ namespace libe
         }
 
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        if (!m_overlay && !capture.Mouse)
+        {
+            const auto scene = m_simulationScene.Lock();
+            for (const auto& event : events)
+            {
+                const auto* button = std::get_if<MouseButtonEvent>(&event);
+                if (!scene || !button || !button->IsDown || button->Button != MouseButton::Left ||
+                    button->X < 0 || button->Y < 0 ||
+                    static_cast<uint32_t>(button->X) >= width || static_cast<uint32_t>(button->Y) >= height)
+                {
+                    continue;
+                }
+
+                std::optional<OverlayView> gameView;
+                if (!GetFrameViews(*scene, width, height, 0.0f, gameView).empty())
+                {
+                    const auto ray = gameView->View.UnprojectPixel(static_cast<float>(button->X),
+                        static_cast<float>(button->Y));
+                    scene->DispatchPointerPressed(ray.NearPoint, ray.FarPoint);
+                }
+            }
+        }
         return static_cast<bool>(m_scene);
     }
 

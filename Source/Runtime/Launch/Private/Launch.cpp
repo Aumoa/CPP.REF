@@ -6,9 +6,13 @@
 #include "ManagedHost.h"
 #include "PlatformProcess.h"
 #include "SceneFile.h"
+#include "ScriptActorFactory.h"
 #include <exception>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 extern "C" const libe::NativeObjectApi* LibeGetObjectBindingApi() noexcept;
 
@@ -16,7 +20,7 @@ namespace libe
 {
     namespace
     {
-        void LoadStartupScene(Engine& engine)
+        void LoadStartupScene(Engine& engine, const SharedPtr<ScriptActorFactory>& factory)
         {
             const auto executable = PlatformProcess::GetExecutablePath().parent_path();
             const auto content = executable / "GameContent";
@@ -42,21 +46,31 @@ namespace libe
                 throw std::runtime_error("Invalid startup scene GUID in GameContent/Scenes.txt.");
             }
 
-            AssetRegistry assets(
+            auto assets = std::make_shared<AssetRegistry>(std::vector<std::filesystem::path>
             {
                 content / "Assets",
             }, executable / "Shaders");
-            const auto issues = assets.Refresh();
+            const auto issues = assets->Refresh();
             if (!issues.empty())
             {
                 throw std::runtime_error(issues.front());
             }
-            const auto path = assets.FindPath(first);
+            const auto path = assets->FindPath(first);
             if (!path)
             {
                 throw std::runtime_error("Packaged startup scene GUID '" + std::string(first) + "' was not found.");
             }
-            engine.ReplaceScene(LoadScene(*path, assets));
+            ScriptActorConstructor constructor;
+            if (factory)
+            {
+                constructor = [&factory](const String& type)
+                {
+                    return factory->Construct(type);
+                };
+            }
+            const auto scene = LoadScene(*path, *assets, constructor);
+            scene->SetAssets(std::move(assets));
+            engine.ReplaceScene(scene);
         }
 
         struct Application
@@ -64,6 +78,25 @@ namespace libe
             Engine Instance;
             const NativeObjectApi* Objects = nullptr;
             std::exception_ptr Failure;
+
+            ~Application()
+            {
+                // A managed startup can fail before the native loop consumes the factory.
+                ScriptActorFactory::TakePlayerStartupFactory();
+            }
+        };
+
+        struct PlayerScene
+        {
+            SharedPtr<Scene> SceneToEnd;
+
+            ~PlayerScene()
+            {
+                if (SceneToEnd)
+                {
+                    SceneToEnd->EndPlay();
+                }
+            }
         };
 
         int32_t RunNative(void* context, const char* windowTitle) noexcept
@@ -71,6 +104,7 @@ namespace libe
             auto& application = *static_cast<Application*>(context);
             try
             {
+                const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
                 auto desc = GetApplicationDesc();
                 if (windowTitle != nullptr)
                 {
@@ -79,11 +113,22 @@ namespace libe
                 application.Instance.Initialize(desc.Window);
                 if constexpr (!LIBE_EDITOR)
                 {
-                    LoadStartupScene(application.Instance);
+                    LoadStartupScene(application.Instance, factory);
                 }
                 if (desc.Configure != nullptr)
                 {
                     desc.Configure(application.Instance);
+                }
+
+                PlayerScene player;
+                if constexpr (!LIBE_EDITOR)
+                {
+                    player.SceneToEnd = application.Instance.GetScene();
+                    if (player.SceneToEnd)
+                    {
+                        player.SceneToEnd->BeginPlay();
+                    }
+                    application.Instance.ResetFrameTimer();
                 }
 
                 while (application.Instance.Tick())
