@@ -1,4 +1,8 @@
-FreeType 2.14.3
+FreeType 2.15.0
 https://github.com/freetype/freetype
-Commit: 0a0221a1347e2f1e07c395263540026e9a0aa7c7
+Tag: VER-2-15-0
+Commit: 37515cf56ba3349656049edbed89ffc6f6466f2d
+Archive: https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.gz
+Archive SHA-256: 9186627467a616d9a9e3e574748ac0c45fa77398e6364edef3041a8ba8d92f64
 License: FreeType License (docs/FTL.TXT); optional GPLv2 alternative.
+Bundled dlg sources: Boost Software License 1.0 (docs/BSL-1.0.txt).

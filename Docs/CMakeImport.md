@@ -37,7 +37,7 @@ DisabledWarnings belongs only to the compiled module/dependency itself, never to
 
 ## FreeType adaptation
 
-FreeType's original pinned CMakeLists.txt supplies BASE_SRCS. The local rule filters out Windows resources (resource compilation is not implemented) and replaces platform ftsystem/ftdebug paths with upstream portable src/base implementations to avoid configure-time platform-header probes. It retains the authored outline-driver module/options headers and explicit include/definition settings. Source selection now follows the upstream list (42 C translation units); only the chosen module classes are registered. No C++ wrapper source files remain.
+FreeType's pinned CMakeLists.txt supplies BASE_SRCS. The local rule omits Windows resources and the optional Apple HVF driver. It replaces platform ftsystem/ftdebug paths with the portable upstream src/base implementations to avoid configure-time platform-header probes. The resulting selection retains the authored outline-driver registration, option headers and explicit include and definition settings.
 
 MSVC exclusions 4244 and 4267 cover upstream narrowing conversions; 4065 covers an empty switch under the reduced module configuration. These are FreeType-local. Linux needs no exclusions for this configuration. The copied CMakeLists.txt remains unmodified upstream source at the revision recorded in UPSTREAM.txt. Enabling additional drivers or optional libraries still requires reviewing module registration and feature configuration explicitly.
 

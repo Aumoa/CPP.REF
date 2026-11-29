@@ -47,7 +47,7 @@ int main()
         };
         libe::RhiDevice device;
         device.Initialize();
-        for (const auto* name : { "sample.png", "sample.jpg", "sample.tga" })
+        for (const auto* name : { "sample.png", "sample-adam7.png", "sample.jpg", "sample.tga" })
         {
             const auto path = fixtures / name;
             const auto image = libe::Image::Load(path);

@@ -209,13 +209,27 @@ namespace libe
             });
         }
 
-        int32_t GetInfo(void* handle, NativeObjectInfo* result, void** error) noexcept
+        int32_t GetInfo(void* handle, const char16_t* expectedName, uint32_t expectedLength,
+            NativeObjectInfo* result, void** error) noexcept
         {
             return Invoke(error, [&]
             {
                 const auto& object = static_cast<Lease*>(handle)->Value;
                 const auto borrow = object.Borrow();
-                const auto& name = borrow->GetType()->GetFullName();
+                const auto& type = *borrow->GetType();
+                const auto& name = type.GetFullName();
+                if (expectedLength != 0)
+                {
+                    const std::u16string_view expected(expectedName, expectedLength);
+                    if (name.View() != expected)
+                    {
+                        const auto* expectedFactory = State().Lookup(expected);
+                        if (expectedFactory == nullptr || !expectedFactory->GetType()->IsAssignableFrom(type))
+                        {
+                            throw std::invalid_argument("The native object is incompatible with its generated managed wrapper.");
+                        }
+                    }
+                }
                 const auto* factory = State().Lookup(name.View());
                 if (factory == nullptr || factory->ManagedName.empty())
                 {
@@ -437,7 +451,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 8, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
+                sizeof(NativeObjectApi), 9, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
             };
             return &api;
         }

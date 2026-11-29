@@ -1,18 +1,22 @@
 #include "Image.h"
 #include <stb_image.h>
 #include <fstream>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 
 namespace libe
 {
+    namespace
+    {
+        constexpr auto kMaxEncodedBytes = 64 * 1024 * 1024;
+    }
+
     Image Image::Decode(std::span<const std::byte> encoded)
     {
-        if (encoded.empty() || encoded.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+        if (encoded.empty() || encoded.size() > kMaxEncodedBytes)
         {
-            throw std::invalid_argument("Encoded image size is invalid.");
+            throw std::invalid_argument("Encoded image must be nonempty and at most 64 MiB.");
         }
 
         int width = 0;
@@ -45,9 +49,9 @@ namespace libe
         }
 
         const auto size = file.tellg();
-        if (size <= 0 || size > std::numeric_limits<int>::max())
+        if (size <= 0 || size > kMaxEncodedBytes)
         {
-            throw std::invalid_argument("Encoded image size is invalid.");
+            throw std::invalid_argument("Encoded image must be nonempty and at most 64 MiB.");
         }
 
         std::vector<std::byte> data(static_cast<size_t>(size));
