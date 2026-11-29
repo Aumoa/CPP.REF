@@ -399,16 +399,16 @@ namespace
 {
     if (State->MouseLook)
     {
-        const auto delta = [self convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
+        const auto scale = self.window.backingScaleFactor;
         State->Push(libe::MouseDeltaEvent
         {
-            static_cast<float>(delta.width), static_cast<float>(delta.height),
+            static_cast<float>([event deltaX] * scale), static_cast<float>([event deltaY] * scale),
         });
         return;
     }
-    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-    point = [self convertPointToBacking:point];
-    State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x), static_cast<int32_t>(point.y)});
+    const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    const auto scale = self.window.backingScaleFactor;
+    State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x * scale), static_cast<int32_t>(point.y * scale)});
 }
 - (void)mouseDragged:(NSEvent*)event
 {
@@ -446,10 +446,11 @@ namespace
     }
     if (button != libe::MouseButton::Count)
     {
-        const NSPoint point = [self convertPointToBacking:[self convertPoint:[event locationInWindow] fromView:nil]];
+        const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+        const auto scale = self.window.backingScaleFactor;
         State->Push(libe::MouseButtonEvent
         {
-            button, down, static_cast<int32_t>(point.x), static_cast<int32_t>(point.y),
+            button, down, static_cast<int32_t>(point.x * scale), static_cast<int32_t>(point.y * scale),
         });
     }
 }
@@ -623,7 +624,8 @@ namespace libe
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
     {
-        const auto point = [m_state->View convertPointFromBacking:NSMakePoint(client.X, client.Y)];
+        const auto scale = m_state->Window.backingScaleFactor;
+        const auto point = NSMakePoint(client.X / scale, client.Y / scale);
         const auto windowPoint = [m_state->View convertPoint:point toView:nil];
         const auto screen = [m_state->Window convertPointToScreen:windowPoint];
         return WindowPoint{screen.x, screen.y};
@@ -633,8 +635,8 @@ namespace libe
     {
         const auto windowPoint = [m_state->Window convertPointFromScreen:NSMakePoint(screen.X, screen.Y)];
         const auto point = [m_state->View convertPoint:windowPoint fromView:nil];
-        const auto client = [m_state->View convertPointToBacking:point];
-        return WindowPoint{client.x, client.y};
+        const auto scale = m_state->Window.backingScaleFactor;
+        return WindowPoint{point.x * scale, point.y * scale};
     }
 
     void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
