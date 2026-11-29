@@ -1295,7 +1295,8 @@ namespace libe
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
-                            window.Renderer.Render(surface, *scene, views, window.Draws);
+                            m_engine->SubmitWindowFrame(window.Renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene,
+                                views, window.Draws));
                             presented = true;
                         }
                     }
@@ -2862,10 +2863,11 @@ namespace libe
                 return group;
             }
 
-            static std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
+            std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
                 const WindowGeometry& bounds, std::string title = "libeEngine - Floating")
             {
                 auto window = std::make_unique<FloatingWindow>();
+                window->Owner = m_engine;
                 window->Root = root;
                 window->Application.OpenWindow(WindowDesc
                 {
@@ -3733,6 +3735,7 @@ namespace libe
             std::vector<OverlayView> m_views;
             struct FloatingWindow
             {
+                Engine* Owner = nullptr;
                 PlatformApplication Application;
                 WindowRenderer Renderer;
                 SharedPtr<Widget> Root;
@@ -3744,6 +3747,10 @@ namespace libe
 
                 ~FloatingWindow()
                 {
+                    if (Owner)
+                    {
+                        Owner->DetachWindowRenderer(Renderer);
+                    }
                     Renderer.Shutdown();
                     Root.Destroy();
                 }

@@ -5,6 +5,7 @@
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
+#include "WeakPtr.h"
 #include "WindowRenderer.h"
 #include <functional>
 #include <memory>
@@ -13,11 +14,13 @@
 
 namespace libe
 {
+    class RenderThread;
     class CameraComponent;
 
     class Engine final
     {
     public:
+        Engine();
         ~Engine() noexcept;
         void Initialize(const WindowDesc& desc);
         bool Tick();
@@ -40,6 +43,9 @@ namespace libe
         const InputState& GetInputState() const noexcept;
         const RoutedInput& GetRoutedInput() const noexcept;
         void ResetFrameTimer() noexcept;
+        // Capture inputs on the owner thread. A window renderer must detach before destruction.
+        void SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame);
+        void DetachWindowRenderer(WindowRenderer& renderer) noexcept;
         void Shutdown() noexcept;
 
     private:
@@ -51,6 +57,7 @@ namespace libe
 
         PlatformApplication m_application;
         WindowRenderer m_renderer;
+        std::unique_ptr<RenderThread> m_renderThread;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
         WeakPtr<Scene> m_simulationScene = m_scene;

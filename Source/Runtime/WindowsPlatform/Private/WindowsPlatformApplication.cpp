@@ -883,6 +883,12 @@ namespace libe
         return !m_state->IsClosing;
     }
 
+    void PlatformApplication::DispatchSentWindowMessages() noexcept
+    {
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+
     bool PlatformApplication::WaitForEvents()
     {
         if (!m_state || m_state->IsClosing)

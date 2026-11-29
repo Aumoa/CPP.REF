@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlatformEvent.h"
+#include "PlatformDefines.h"
 #include "WindowDesc.h"
 #include "WindowSurface.h"
 #include <filesystem>
@@ -79,6 +80,10 @@ namespace libe
         std::vector<PlatformEvent> TakeEvents();
         bool PollEvents();
         bool WaitForEvents();
+#if PLATFORM_WINDOWS
+        // Dispatch synchronous cross-thread calls without consuming queued input.
+        static void DispatchSentWindowMessages() noexcept;
+#endif
 
     private:
         struct State;

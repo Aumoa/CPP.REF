@@ -3,6 +3,7 @@
 #include "MeshAsset.h"
 #include "Vector.h"
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 #include "StaticMesh.generated.h"
@@ -34,8 +35,9 @@ namespace libe
         std::span<const Vector3f> GetNormals() const noexcept;
         std::span<const Vector2f> GetUv0() const noexcept;
         std::span<const Vector4f> GetColors0() const noexcept;
+        const std::shared_ptr<const StaticMeshData>& GetData() const noexcept;
 
     private:
-        StaticMeshData m_data;
+        std::shared_ptr<const StaticMeshData> m_data;
     };
 }

@@ -6,7 +6,8 @@
 #include "RhiViewport.h"
 #include "StaticMesh.h"
 #include "Transform.h"
-#include "WeakPtr.h"
+#include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -30,11 +31,20 @@ namespace libe
         Vector3f CameraPosition;
     };
 
+    struct StaticMeshSurface
+    {
+        std::shared_ptr<const std::vector<std::byte>> PixelShader;
+        SurfacePropertyValues Values;
+        SurfaceReflectance Reflectance;
+        std::array<float, 3> ReflectionTint;
+        bool IsUnlit;
+    };
+
     struct StaticMeshInstance
     {
-        SharedRef<const StaticMesh> Mesh;
+        std::shared_ptr<const StaticMeshData> Mesh;
         Transformf Transform;
-        SharedPtr<Material> MaterialAsset = nullptr;
+        std::optional<StaticMeshSurface> Surface;
     };
 
     class StaticMeshRenderer final : public Renderer
@@ -49,23 +59,24 @@ namespace libe
     private:
         struct SurfacePipeline
         {
-            WeakPtr<const Shader> ShaderAsset;
+            std::weak_ptr<const std::vector<std::byte>> PixelShader;
             std::shared_ptr<RhiPipeline> Pipeline;
         };
 
         struct MeshEntry
         {
-            WeakPtr<const StaticMesh> Mesh;
+            std::weak_ptr<const StaticMeshData> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
-            std::unordered_map<const ObjectReferencer*, SurfacePipeline> Surfaces;
+            std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
             uint32_t VertexCount;
         };
 
-        MeshEntry& GetMesh(RhiDevice& device, const StaticMesh& mesh);
-        static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh, const Shader& shader);
+        MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const StaticMeshData>& data);
+        static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
+            const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
 
-        std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
+        std::unordered_map<const StaticMeshData*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_rayLighting;
         std::shared_ptr<RhiPipeline> m_rayVisibility;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 #include "Shader.generated.h"
@@ -32,11 +33,12 @@ namespace libe
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
         std::span<const std::byte> GetPixelShader() const noexcept;
+        const std::shared_ptr<const std::vector<std::byte>>& GetPixelShaderData() const noexcept;
 
     private:
         std::string m_name;
         std::vector<SurfaceProperty> m_properties;
-        std::vector<std::byte> m_pixelShader;
+        std::shared_ptr<const std::vector<std::byte>> m_pixelShader;
         bool m_isUnlit;
     };
 }

@@ -464,33 +464,30 @@ namespace libe
         const RhiScenePasses& scene)
     {
         check(m_state);
-        if (![NSThread isMainThread])
-        {
-            throw std::logic_error("Metal presentation requires the main thread.");
-        }
-
         auto& state = *m_state;
-        if ([state.View layer] != state.Layer)
+        const bool isMainThread = [NSThread isMainThread];
+        if (isMainThread)
         {
-            throw std::logic_error("The view no longer owns this swapchain's Metal layer.");
-        }
+            // Synchronous callers may present without a recent PlatformApplication surface query.
+            if ([state.View layer] != state.Layer)
+            {
+                throw std::logic_error("The view no longer owns this swapchain's Metal layer.");
+            }
 
-        NSWindow* window = [state.View window];
-        if (window == nil)
-        {
-            throw std::logic_error("The Metal presentation view is no longer attached to a window.");
-        }
+            NSWindow* window = [state.View window];
+            if (window == nil)
+            {
+                throw std::logic_error("The Metal presentation view is no longer attached to a window.");
+            }
 
-        if (![window isVisible] ||
-            [window isMiniaturized] || [state.View isHiddenOrHasHiddenAncestor])
-        {
-            return;
+            if (![window isVisible] || [window isMiniaturized] || [state.View isHiddenOrHasHiddenAncestor])
+            {
+                return;
+            }
         }
 
         @autoreleasepool
         {
-            state.Layer.contentsScale = [window backingScaleFactor];
-            state.Layer.frame = [state.View bounds];
             const CGSize extent = CGSizeMake(width, height);
             if (!CGSizeEqualToSize(state.Layer.drawableSize, extent))
             {
@@ -500,21 +497,31 @@ namespace libe
             id<CAMetalDrawable> drawable = [state.Layer nextDrawable];
             if (drawable == nil)
             {
-                throw std::runtime_error("CAMetalLayer nextDrawable timed out or could not allocate a drawable.");
+                if (isMainThread)
+                {
+                    throw std::runtime_error("CAMetalLayer nextDrawable timed out or could not allocate a drawable.");
+                }
+
+                // The window can become hidden after its extent is captured on the main thread.
+                return;
             }
 
-            if (state.Depth == nil || state.Depth.width != drawable.texture.width ||
-                state.Depth.height != drawable.texture.height)
+            id<MTLTexture> drawableTexture = drawable.texture;
+            if (drawableTexture.width != width || drawableTexture.height != height)
             {
-                const auto depth = MetalFrameEncoder::CreateDepth(state.Device->Device,
-                    drawable.texture.width, drawable.texture.height);
+                return;
+            }
+
+            if (state.Depth == nil || state.Depth.width != width || state.Depth.height != height)
+            {
+                const auto depth = MetalFrameEncoder::CreateDepth(state.Device->Device, width, height);
                 [state.Depth release];
                 state.Depth = depth;
             }
 
             auto rayCache = state.RayCache;
             MetalFrameEncoder::PendingMeshes pending;
-            auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawable.texture,
+            auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawableTexture,
                 state.Depth, color, commands, scene, state.GBuffer, state.RayVisibility,
                 state.RayReflections, rayCache, pending);
             [buffer presentDrawable:drawable];
