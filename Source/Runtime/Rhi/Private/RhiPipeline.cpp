@@ -18,11 +18,27 @@ namespace libe
             throw std::invalid_argument("Invalid source for shared pipeline geometry.");
         }
         const bool hasVertices = geometry || !desc.Vertices.empty();
+        const bool dispatchesRays = !desc.RayTracingLibrary.empty();
+        if (dispatchesRays)
+        {
+            if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||
+                !desc.WritesRayVisibility || desc.WritesGBuffer || desc.SamplesRayVisibility || desc.SamplesRayReflections ||
+                hasVertices || !desc.VertexShader.empty() || !desc.PixelShader.empty() ||
+                desc.AlphaBlend || desc.SamplesTexture || desc.DepthTest ||
+                desc.RayEntryPoint.empty() || desc.RayEntryPoint.find('\0') != std::string_view::npos)
+            {
+                throw std::invalid_argument("Invalid ray dispatch pipeline description.");
+            }
+            return;
+        }
+
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() ||
             (desc.SamplesTexture && desc.SamplesGBuffer) ||
             (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
             (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.WritesRayVisibility)) ||
+            (desc.SamplesRayReflections &&
+                (!device.GetInfo().SupportsRayDispatch || !desc.SamplesRayVisibility || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthTest || hasVertices)) ||
@@ -46,5 +62,7 @@ namespace libe
         m_samplesRayScene = desc.SamplesRayScene;
         m_writesRayVisibility = desc.WritesRayVisibility;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
+        m_samplesRayReflections = desc.SamplesRayReflections;
+        m_dispatchesRays = !desc.RayTracingLibrary.empty();
     }
 }

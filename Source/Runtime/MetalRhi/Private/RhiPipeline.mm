@@ -63,6 +63,22 @@ namespace libe
             auto state = std::make_unique<State>();
             state->Device = device.m_state;
             id<MTLDevice> native = state->Device->Device;
+            if (!desc.RayTracingLibrary.empty())
+            {
+                id<MTLLibrary> library = LoadLibrary(native, desc.RayTracingLibrary);
+                id<MTLFunction> kernel = FindFunction(library, desc.RayEntryPoint, MTLFunctionTypeKernel);
+                NSError* error = nil;
+                state->RayPipeline = [native newComputePipelineStateWithFunction:kernel error:&error];
+                if (state->RayPipeline == nil)
+                {
+                    throw MetalError("Create Metal ray compute pipeline", error);
+                }
+
+                SetDrawContract(device, desc);
+                m_state = std::move(state);
+                return;
+            }
+
             if (desc.Vertices.size_bytes() > native.maxBufferLength)
             {
                 throw std::invalid_argument("Metal vertex buffer exceeds the device limit.");

@@ -432,7 +432,8 @@ namespace
 
         RhiDevice probe;
         probe.Initialize();
-        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        const auto& deviceInfo = probe.GetInfo();
+        const bool supportsRays = deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch;
         probe.Shutdown();
 
         int ambientOccluded = 0;
@@ -609,9 +610,11 @@ namespace
 
         RhiDevice probe;
         probe.Initialize();
-        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        const auto& deviceInfo = probe.GetInfo();
+        const bool supportsRays = deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch;
         const auto rayHit = countMagenta(rayHidden, kMiddleY + 35, kHeight);
-        std::cout << "Offscreen reflection pixels: " << rayHit << ", ray queries " << supportsRays << '\n';
+        std::cout << "Offscreen reflection pixels: " << rayHit << ", ray query " << deviceInfo.SupportsRayQuery
+            << ", ray dispatch " << deviceInfo.SupportsRayDispatch << '\n';
         Require(countMagenta(rayHidden, 45, kMiddleY) == 0 &&
             countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
             "Offscreen reflection did not match the ray-tracing capability or the matte material.");

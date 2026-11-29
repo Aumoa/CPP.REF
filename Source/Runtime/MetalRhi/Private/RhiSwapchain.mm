@@ -157,7 +157,7 @@ namespace libe
         }
 
         static void EnsureSampledColor(id<MTLDevice> device, id<MTLTexture>& texture, MTLPixelFormat format,
-            NSUInteger width, NSUInteger height)
+            NSUInteger width, NSUInteger height, MTLTextureUsage writeUsage = MTLTextureUsageRenderTarget)
         {
             if (texture != nil && texture.width == width && texture.height == height)
             {
@@ -166,7 +166,7 @@ namespace libe
 
             MTLTextureDescriptor* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:
                 format width:width height:height mipmapped:NO];
-            desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+            desc.usage = writeUsage | MTLTextureUsageShaderRead;
             desc.storageMode = MTLStorageModePrivate;
             auto replacement = [device newTextureWithDescriptor:desc];
             if (replacement == nil)
@@ -177,9 +177,42 @@ namespace libe
             texture = replacement;
         }
 
+        static void EncodeRayDispatch(id<MTLCommandBuffer> buffer, std::span<const RhiDrawCommand> draws,
+            id<MTLTexture> gBuffer, id<MTLTexture> visibility, id<MTLTexture> reflections, const MetalRayScene& rays)
+        {
+            id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoder];
+            if (encoder == nil)
+            {
+                throw std::runtime_error("Cannot create Metal ray compute encoder.");
+            }
+
+            [encoder setTexture:gBuffer atIndex:1];
+            [encoder setTexture:visibility atIndex:4];
+            [encoder setTexture:reflections atIndex:5];
+            [encoder setAccelerationStructure:rays.Acceleration atBufferIndex:2];
+            [encoder setBuffer:rays.Surfaces offset:0 atIndex:3];
+            for (id<MTLAccelerationStructure> mesh in rays.Meshes)
+            {
+                [encoder useResource:mesh usage:MTLResourceUsageRead];
+            }
+
+            // Matches the layout of DeferredRayCompute. The kernel guards partial groups.
+            constexpr NSUInteger kGroupSize = 8;
+            for (const auto& draw : draws)
+            {
+                [encoder setComputePipelineState:draw.Pipeline->m_state->RayPipeline];
+                [encoder setBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                const auto groups = MTLSizeMake((draw.Viewport.Width + kGroupSize - 1) / kGroupSize,
+                    (draw.Viewport.Height + kGroupSize - 1) / kGroupSize, 1);
+                [encoder dispatchThreadgroups:groups threadsPerThreadgroup:MTLSizeMake(kGroupSize, kGroupSize, 1)];
+            }
+            [encoder endEncoding];
+        }
+
         static id<MTLCommandBuffer> Encode(id<MTLCommandQueue> queue, id<MTLTexture> target, id<MTLTexture> depth,
             const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
             const RhiScenePasses& scene, id<MTLTexture>& gBuffer, id<MTLTexture>& rayVisibility,
+            id<MTLTexture>& rayReflections,
             std::shared_ptr<MetalRayScene>& rayCache, PendingMeshes& pending)
         {
             id<MTLCommandBuffer> buffer = [queue commandBuffer];
@@ -208,12 +241,23 @@ namespace libe
 
             if (!scene.RayVisibility.empty())
             {
-                EnsureSampledColor(queue.device, rayVisibility, MTLPixelFormatRG16Float, target.width, target.height);
-                MTLRenderPassDescriptor* visibility = [MTLRenderPassDescriptor renderPassDescriptor];
-                visibility.colorAttachments[0].texture = rayVisibility;
-                visibility.colorAttachments[0].loadAction = MTLLoadActionDontCare;
-                visibility.colorAttachments[0].storeAction = MTLStoreActionStore;
-                EncodeDraws(buffer, visibility, scene.RayVisibility, gBuffer, rayCache.get());
+                if (scene.RayVisibility.front().Pipeline->m_dispatchesRays)
+                {
+                    EnsureSampledColor(queue.device, rayVisibility, MTLPixelFormatRGBA16Float,
+                        target.width, target.height, MTLTextureUsageShaderWrite);
+                    EnsureSampledColor(queue.device, rayReflections, MTLPixelFormatRGBA16Float,
+                        target.width, target.height, MTLTextureUsageShaderWrite);
+                    EncodeRayDispatch(buffer, scene.RayVisibility, gBuffer, rayVisibility, rayReflections, *rayCache);
+                }
+                else
+                {
+                    EnsureSampledColor(queue.device, rayVisibility, MTLPixelFormatRG16Float, target.width, target.height);
+                    MTLRenderPassDescriptor* visibility = [MTLRenderPassDescriptor renderPassDescriptor];
+                    visibility.colorAttachments[0].texture = rayVisibility;
+                    visibility.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                    visibility.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    EncodeDraws(buffer, visibility, scene.RayVisibility, gBuffer, rayCache.get());
+                }
             }
 
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -225,13 +269,13 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
-            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayVisibility);
+            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayVisibility, rayReflections);
             return buffer;
         }
 
         static void EncodeDraws(id<MTLCommandBuffer> buffer, MTLRenderPassDescriptor* pass,
             std::span<const RhiDrawCommand> commands, id<MTLTexture> gBuffer,
-            const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil)
+            const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil, id<MTLTexture> rayReflections = nil)
         {
             id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
@@ -286,6 +330,10 @@ namespace libe
                 {
                     [encoder setFragmentTexture:rayVisibility atIndex:0];
                 }
+                if (draw.Pipeline->m_samplesRayReflections)
+                {
+                    [encoder setFragmentTexture:rayReflections atIndex:4];
+                }
                 if (draw.Pipeline->m_samplesRayScene)
                 {
                     [encoder setFragmentAccelerationStructure:rays->Acceleration atBufferIndex:2];
@@ -324,6 +372,7 @@ namespace libe
         id<MTLTexture> Depth = nil;
         id<MTLTexture> GBuffer = nil;
         id<MTLTexture> RayVisibility = nil;
+        id<MTLTexture> RayReflections = nil;
         std::shared_ptr<MetalRayScene> RayCache;
         CALayer* PreviousLayer = nil;
         bool PreviouslyWantedLayer = false;
@@ -339,6 +388,7 @@ namespace libe
             [PreviousLayer release];
             [GBuffer release];
             [RayVisibility release];
+            [RayReflections release];
             [Depth release];
             [Layer release];
         }
@@ -465,7 +515,8 @@ namespace libe
             auto rayCache = state.RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawable.texture,
-                state.Depth, color, commands, scene, state.GBuffer, state.RayVisibility, rayCache, pending);
+                state.Depth, color, commands, scene, state.GBuffer, state.RayVisibility,
+                state.RayReflections, rayCache, pending);
             [buffer presentDrawable:drawable];
             MetalFrameEncoder::Complete(buffer, pending);
             state.RayCache = std::move(rayCache);
@@ -487,6 +538,7 @@ namespace libe
         id<MTLTexture> Depth = nil;
         id<MTLTexture> GBuffer = nil;
         id<MTLTexture> RayVisibility = nil;
+        id<MTLTexture> RayReflections = nil;
         std::shared_ptr<MetalRayScene> RayCache;
         id<MTLBuffer> Readback = nil;
         NSUInteger RowPitch = 0;
@@ -496,6 +548,7 @@ namespace libe
             [Readback release];
             [GBuffer release];
             [RayVisibility release];
+            [RayReflections release];
             [Depth release];
             [Color release];
         }
@@ -531,7 +584,7 @@ namespace libe
             auto rayCache = RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(Device->GraphicsQueue, Color, Depth, color, commands, scene,
-                GBuffer, RayVisibility, rayCache, pending);
+                GBuffer, RayVisibility, RayReflections, rayCache, pending);
             id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
             if (blit == nil)
             {

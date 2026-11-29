@@ -33,6 +33,22 @@ namespace libe
 
     namespace
     {
+        D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource,
+            D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
+        {
+            return D3D12_RESOURCE_BARRIER
+            {
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                .Transition =
+                {
+                    .pResource = resource,
+                    .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    .StateBefore = before,
+                    .StateAfter = after,
+                },
+            };
+        }
+
         ComPtr<ID3D12Resource> CreateRayBuffer(ID3D12Device* device, uint64_t size,
             D3D12_HEAP_TYPE memory, D3D12_RESOURCE_STATES initialState)
         {
@@ -74,6 +90,7 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> GBufferRtv;
         ComPtr<ID3D12DescriptorHeap> GBufferSrv;
         ComPtr<ID3D12Resource> RayVisibility;
+        ComPtr<ID3D12Resource> RayReflections;
         struct RayScene
         {
             ComPtr<ID3D12Resource> Acceleration;
@@ -105,7 +122,10 @@ namespace libe
         void Submit(uint32_t width, uint32_t height, const std::array<float, 4>& color,
             std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
         void CreateGBuffer();
-        ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, uint32_t width, uint32_t height);
+        ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags);
+        D3D12_CPU_DESCRIPTOR_HANDLE GetFrameDescriptor(UINT index) const;
+        void CreateRayDispatchTargets();
+        void RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene);
         void RecordSampledColor(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE target,
             std::span<const RhiDrawCommand> draws, const RayScene* rayScene = nullptr);
         void RecordRayVisibility(std::span<const RhiDrawCommand> draws,
@@ -294,6 +314,7 @@ namespace libe
             WaitIdle();
             GBuffer.Reset();
             RayVisibility.Reset();
+            RayReflections.Reset();
             Width = 0;
             Height = 0;
             if (IsOffscreen())
@@ -379,7 +400,7 @@ namespace libe
         RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
 
-    ComPtr<ID3D12Resource> D3d12FrameTarget::CreateSampledColor(DXGI_FORMAT format, uint32_t width, uint32_t height)
+    ComPtr<ID3D12Resource> D3d12FrameTarget::CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags)
     {
         auto* native = Device->Device.Get();
         const D3D12_HEAP_PROPERTIES heap
@@ -389,8 +410,8 @@ namespace libe
         const D3D12_RESOURCE_DESC texture
         {
             .Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            .Width = width,
-            .Height = height,
+            .Width = Width,
+            .Height = Height,
             .DepthOrArraySize = 1,
             .MipLevels = 1,
             .Format = format,
@@ -398,7 +419,7 @@ namespace libe
             {
                 .Count = 1,
             },
-            .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            .Flags = flags,
         };
         ComPtr<ID3D12Resource> result;
         Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture,
@@ -417,16 +438,114 @@ namespace libe
         const D3D12_DESCRIPTOR_HEAP_DESC srv
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            .NumDescriptors = 3,
+            .NumDescriptors = d3d12::kFrameDescriptorCount,
             .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
         };
         Check(native->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(GBufferRtv.ReleaseAndGetAddressOf())),
             "Create G-buffer RTV heap");
         Check(native->CreateDescriptorHeap(&srv, IID_PPV_ARGS(GBufferSrv.ReleaseAndGetAddressOf())),
             "Create G-buffer SRV heap");
-        GBuffer = CreateSampledColor(DXGI_FORMAT_R32G32B32A32_FLOAT, Width, Height);
+        GBuffer = CreateSampledColor(DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         native->CreateRenderTargetView(GBuffer.Get(), nullptr, GBufferRtv->GetCPUDescriptorHandleForHeapStart());
-        native->CreateShaderResourceView(GBuffer.Get(), nullptr, GBufferSrv->GetCPUDescriptorHandleForHeapStart());
+        native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometrySrv));
+    }
+
+    D3D12_CPU_DESCRIPTOR_HANDLE D3d12FrameTarget::GetFrameDescriptor(UINT index) const
+    {
+        auto handle = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
+        handle.ptr += static_cast<SIZE_T>(index) * Device->Device->GetDescriptorHandleIncrementSize(
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        return handle;
+    }
+
+    void D3d12FrameTarget::CreateRayDispatchTargets()
+    {
+        auto* native = Device->Device.Get();
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support
+        {
+            .Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
+        };
+        const bool supportsHalfStores =
+            SUCCEEDED(native->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))) &&
+            (support.Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE) != 0;
+        const auto format = supportsHalfStores ? support.Format : DXGI_FORMAT_R32G32B32A32_FLOAT;
+        auto visibility = CreateSampledColor(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        auto reflections = CreateSampledColor(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        native->CreateShaderResourceView(visibility.Get(), nullptr, GetFrameDescriptor(d3d12::kVisibilitySrv));
+        native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometryWithVisibilitySrv));
+        native->CreateShaderResourceView(reflections.Get(), nullptr, GetFrameDescriptor(d3d12::kReflectionSrv));
+        native->CreateUnorderedAccessView(visibility.Get(), nullptr, nullptr, GetFrameDescriptor(d3d12::kVisibilityUav));
+        native->CreateUnorderedAccessView(reflections.Get(), nullptr, nullptr, GetFrameDescriptor(d3d12::kReflectionUav));
+        RayVisibility = std::move(visibility);
+        RayReflections = std::move(reflections);
+    }
+
+    void D3d12FrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene)
+    {
+        if (!RayReflections)
+        {
+            CreateRayDispatchTargets();
+        }
+
+        ComPtr<ID3D12GraphicsCommandList4> list;
+        Check(Commands.As(&list), "Get DXR command list");
+        D3D12_RESOURCE_BARRIER barriers[]
+        {
+            Transition(GBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            Transition(RayVisibility.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+            Transition(RayReflections.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+        };
+        list->ResourceBarrier(static_cast<UINT>(std::size(barriers)), barriers);
+
+        ID3D12DescriptorHeap* heaps[]
+        {
+            GBufferSrv.Get(),
+        };
+        list->SetDescriptorHeaps(static_cast<UINT>(std::size(heaps)), heaps);
+        for (const auto& draw : draws)
+        {
+            const auto& pipeline = *draw.Pipeline->m_state;
+            list->SetPipelineState1(pipeline.RayPipeline.Get());
+            list->SetComputeRootSignature(pipeline.RootSignature.Get());
+            list->SetComputeRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
+            list->SetComputeRootDescriptorTable(1, GBufferSrv->GetGPUDescriptorHandleForHeapStart());
+            list->SetComputeRootShaderResourceView(2, rayScene.Acceleration->GetGPUVirtualAddress());
+            list->SetComputeRootShaderResourceView(3, rayScene.Surfaces->GetGPUVirtualAddress());
+
+            const auto table = pipeline.ShaderTable->GetGPUVirtualAddress();
+            const D3D12_DISPATCH_RAYS_DESC dispatch
+            {
+                .RayGenerationShaderRecord =
+                {
+                    .StartAddress = table,
+                    .SizeInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES,
+                },
+                .MissShaderTable =
+                {
+                    .StartAddress = table + d3d12::kShaderTableStride,
+                    .SizeInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES,
+                    .StrideInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES,
+                },
+                .HitGroupTable =
+                {
+                    .StartAddress = table + 2 * d3d12::kShaderTableStride,
+                    .SizeInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES,
+                    .StrideInBytes = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES,
+                },
+                .Width = draw.Viewport.Width,
+                .Height = draw.Viewport.Height,
+                .Depth = 1,
+            };
+            list->DispatchRays(&dispatch);
+        }
+        for (auto& barrier : barriers)
+        {
+            std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+        }
+        list->ResourceBarrier(static_cast<UINT>(std::size(barriers)), barriers);
     }
 
     void D3d12FrameTarget::RecordRayVisibility(std::span<const RhiDrawCommand> draws,
@@ -437,14 +556,10 @@ namespace libe
         target.ptr += native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         if (!RayVisibility)
         {
-            RayVisibility = CreateSampledColor(DXGI_FORMAT_R16G16_FLOAT, Width, Height);
+            RayVisibility = CreateSampledColor(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
             native->CreateRenderTargetView(RayVisibility.Get(), nullptr, target);
-            const auto stride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            auto srv = GBufferSrv->GetCPUDescriptorHandleForHeapStart();
-            srv.ptr += stride;
-            native->CreateShaderResourceView(RayVisibility.Get(), nullptr, srv);
-            srv.ptr += stride;
-            native->CreateShaderResourceView(GBuffer.Get(), nullptr, srv);
+            native->CreateShaderResourceView(RayVisibility.Get(), nullptr, GetFrameDescriptor(d3d12::kVisibilitySrv));
+            native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometryWithVisibilitySrv));
         }
 
         RecordSampledColor(RayVisibility.Get(), target, draws, rayScene);
@@ -598,6 +713,7 @@ namespace libe
 
             auto& instance = nativeInstances[index];
             std::memcpy(instance.Transform, source.Transform.data(), sizeof(instance.Transform));
+            instance.InstanceID = static_cast<UINT>(index);
             instance.InstanceMask = 0xff;
             instance.AccelerationStructure = acceleration->GetGPUVirtualAddress();
         }
@@ -716,7 +832,14 @@ namespace libe
         }
         if (!scene.RayVisibility.empty())
         {
-            RecordRayVisibility(scene.RayVisibility, rayScene.get());
+            if (scene.RayVisibility.front().Pipeline->m_dispatchesRays)
+            {
+                RecordRayDispatch(scene.RayVisibility, *rayScene);
+            }
+            else
+            {
+                RecordRayVisibility(scene.RayVisibility, rayScene.get());
+            }
         }
 
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();

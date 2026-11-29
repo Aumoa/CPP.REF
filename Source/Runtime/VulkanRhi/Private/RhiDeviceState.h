@@ -15,7 +15,11 @@ namespace libe
         VkQueue GraphicsQueue = VK_NULL_HANDLE;
         uint32_t GraphicsFamily = 0;
         VulkanRayFunctions Ray;
+        PFN_vkCreateRayTracingPipelinesKHR CreateRayPipelines = nullptr;
+        PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayShaderGroupHandles = nullptr;
+        PFN_vkCmdTraceRaysKHR TraceRays = nullptr;
         bool SupportsRayQuery = false;
+        bool SupportsRayDispatch = false;
 
         ~State() noexcept
         {

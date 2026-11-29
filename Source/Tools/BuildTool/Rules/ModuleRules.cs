@@ -63,8 +63,13 @@ public abstract class ModuleRules
 }
 
 // HLSL: vs_6_0, ps_6_0, or ps_6_5 with an entry point.
+// Windows and Linux accept HLSL ray pipeline libraries (lib_6_3, empty entry point).
+// macOS accepts HLSL ray-query compute kernels (cs_6_5 with an entry point).
 // macOS also accepts native MSL with the metal-library profile and an empty entry point.
-public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name);
+public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name)
+{
+    public bool OptimizeInDebug { get; init; }
+}
 
 public abstract record NativeDefinition
 {

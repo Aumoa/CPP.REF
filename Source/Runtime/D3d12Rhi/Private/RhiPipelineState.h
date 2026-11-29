@@ -7,6 +7,18 @@ namespace libe
 {
     using Microsoft::WRL::ComPtr;
 
+    namespace d3d12
+    {
+        constexpr UINT kGeometrySrv = 0;
+        constexpr UINT kVisibilitySrv = 1;
+        constexpr UINT kGeometryWithVisibilitySrv = 2;
+        constexpr UINT kReflectionSrv = 3;
+        constexpr UINT kVisibilityUav = 4;
+        constexpr UINT kReflectionUav = 5;
+        constexpr UINT kFrameDescriptorCount = 6;
+        constexpr UINT64 kShaderTableStride = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
+    }
+
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
@@ -36,7 +48,12 @@ namespace libe
             }
         }
 
+        void InitializeFence();
+        void InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint);
+
         ComPtr<ID3D12RootSignature> RootSignature;
+        ComPtr<ID3D12StateObject> RayPipeline;
+        ComPtr<ID3D12Resource> ShaderTable;
         ComPtr<ID3D12PipelineState> Pipeline;
         ComPtr<ID3D12Resource> VertexBuffer;
         ComPtr<ID3D12Resource> RayGeometry;

@@ -79,14 +79,22 @@ namespace libe
         }
         if (draw.Pipeline->m_samplesRayScene && m_scenePasses.RayInstances.empty())
         {
-            throw std::logic_error("Ray queries require recorded scene instances.");
+            throw std::logic_error("Ray tracing requires recorded scene instances.");
         }
-        if (draw.Pipeline->m_samplesRayVisibility && m_scenePasses.RayVisibility.empty())
+        const auto& visibility = m_scenePasses.RayVisibility;
+        if (draw.Pipeline->m_samplesRayVisibility && (visibility.empty() ||
+            draw.Pipeline->m_samplesRayReflections != visibility.back().Pipeline->m_dispatchesRays))
         {
-            throw std::logic_error("Lighting requires a recorded ray visibility pass.");
+            throw std::logic_error("Lighting requires a compatible ray visibility pass.");
+        }
+        if (draw.Pipeline->m_writesRayVisibility && !visibility.empty() &&
+            draw.Pipeline->m_dispatchesRays != visibility.back().Pipeline->m_dispatchesRays)
+        {
+            throw std::logic_error("Ray visibility must use the same tracing path across views.");
         }
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
+            (draw.Pipeline->m_dispatchesRays && draw.ConstantCount != draw.Constants.size()) ||
             (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
             !draw.Viewport.Fits(m_width, m_height) ||
             draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||

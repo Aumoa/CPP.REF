@@ -7,6 +7,8 @@
 #include "DeferredRayVisibilityPixel.h"
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
+#include "DeferredRayDispatch.h"
+#include "DeferredDispatchLightingPixel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,7 +135,7 @@ namespace libe
         std::vector<RhiVertex> vertices;
         vertices.reserve(indices.size());
         std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexNormals;
-        if (device.GetInfo().SupportsRayQuery)
+        if (device.GetInfo().SupportsRayQuery || device.GetInfo().SupportsRayDispatch)
         {
             vertexNormals = std::make_shared<std::vector<RhiRaySurfaceRow>>();
             vertexNormals->reserve(indices.size());
@@ -231,8 +233,10 @@ namespace libe
             return;
         }
 
-        const bool useRayQueries = device.GetInfo().SupportsRayQuery &&
+        const auto& deviceInfo = device.GetInfo();
+        const bool useRayTracing = (deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) &&
             std::ranges::any_of(instances, HasInvertibleScale);
+        const bool useRayDispatch = useRayTracing && !deviceInfo.SupportsRayQuery;
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
         for (const auto& instance : instances)
@@ -241,7 +245,7 @@ namespace libe
             const auto localToWorld = instance.Transform.GetMatrix();
             const auto* material = instance.MaterialAsset.Get();
             const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
-            if (useRayQueries && HasInvertibleScale(instance))
+            if (useRayTracing && HasInvertibleScale(instance))
             {
                 const auto& color = shader ? material->GetReflectionTint() : kDefaultMeshColor;
                 RhiRayInstance ray
@@ -287,13 +291,12 @@ namespace libe
             });
         }
 
-        auto& lighting = useRayQueries ? m_rayLighting : m_lighting;
-        if (useRayQueries && !m_rayVisibility)
+        auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
+        if (useRayTracing && !m_rayVisibility)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
-            pipeline->Initialize(device, RhiPipelineDesc
+            RhiPipelineDesc visibilityDesc
             {
-                .Vertices = std::span<const RhiVertex>(),
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
                 .PixelShader = std::as_bytes(std::span(shaders::kDeferredRayVisibilityPixel)),
                 .SamplesGBuffer = true,
@@ -301,24 +304,38 @@ namespace libe
                 .WritesRayVisibility = true,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = "RayVisibilityPixel",
-            });
+            };
+            if (useRayDispatch)
+            {
+                visibilityDesc.VertexShader = {};
+                visibilityDesc.PixelShader = {};
+                visibilityDesc.RayTracingLibrary = std::as_bytes(std::span(shaders::kDeferredRayDispatch));
+                visibilityDesc.RayEntryPoint = deviceInfo.Api == GraphicsApi::Metal ? "DeferredRayCompute" : "DeferredRayGen";
+            }
+            pipeline->Initialize(device, visibilityDesc);
             m_rayVisibility = std::move(pipeline);
         }
         if (!lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
-            pipeline->Initialize(device, RhiPipelineDesc
+            RhiPipelineDesc lightingDesc
             {
-                .Vertices = std::span<const RhiVertex>(),
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = useRayQueries ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
+                .PixelShader = useRayTracing ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
                     : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
                 .SamplesGBuffer = true,
-                .SamplesRayScene = useRayQueries,
-                .SamplesRayVisibility = useRayQueries,
+                .SamplesRayScene = useRayTracing && !useRayDispatch,
+                .SamplesRayVisibility = useRayTracing,
+                .SamplesRayReflections = useRayDispatch,
                 .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
-            });
+                .PixelEntryPoint = useRayTracing ? "RayLightingPixel" : "LightingPixel",
+            };
+            if (useRayDispatch)
+            {
+                lightingDesc.PixelShader = std::as_bytes(std::span(shaders::kDeferredDispatchLightingPixel));
+                lightingDesc.PixelEntryPoint = "DispatchLightingPixel";
+            }
+            pipeline->Initialize(device, lightingDesc);
             lighting = std::move(pipeline);
         }
 
@@ -337,24 +354,25 @@ namespace libe
 
             std::copy_n(light.TowardLight.Values.begin(), 3, constants.begin() + 16);
             std::copy_n(light.Radiance.Values.begin(), 3, constants.begin() + 20);
-            if (useRayQueries)
+            constants[24] = static_cast<float>(view.Viewport.X);
+            constants[25] = static_cast<float>(view.Viewport.Y);
+            constants[26] = static_cast<float>(view.Viewport.Width);
+            constants[27] = static_cast<float>(view.Viewport.Height);
+            std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
+
+            if (useRayTracing)
             {
                 constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
                 target.Draw(RhiDrawCommand
                 {
                     .Pipeline = m_rayVisibility,
                     .Constants = constants,
-                    .ConstantCount = 24,
+                    .ConstantCount = useRayDispatch ? 32u : 24u,
                     .VertexCount = 3,
                     .Viewport = view.Viewport,
                 });
             }
 
-            constants[24] = static_cast<float>(view.Viewport.X);
-            constants[25] = static_cast<float>(view.Viewport.Y);
-            constants[26] = static_cast<float>(view.Viewport.Width);
-            constants[27] = static_cast<float>(view.Viewport.Height);
-            std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,

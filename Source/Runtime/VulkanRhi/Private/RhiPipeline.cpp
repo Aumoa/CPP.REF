@@ -208,12 +208,202 @@ namespace libe
     RhiPipeline::RhiPipeline() noexcept = default;
     RhiPipeline::~RhiPipeline() noexcept = default;
 
+    namespace
+    {
+        void CreateShader(VkDevice device, std::span<const std::byte> code, VkShaderModule& shader)
+        {
+            std::vector<uint32_t> words(code.size_bytes() / sizeof(uint32_t));
+            std::memcpy(words.data(), code.data(), code.size_bytes());
+            const VkShaderModuleCreateInfo info
+            {
+                .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .codeSize = code.size_bytes(),
+                .pCode = words.data(),
+            };
+            Check(vkCreateShaderModule(device, &info, nullptr, &shader), "Create shader module");
+        }
+
+        VkDeviceSize AlignRayTable(VkDeviceSize value, VkDeviceSize alignment)
+        {
+            return (value + alignment - 1) & ~(alignment - 1);
+        }
+    }
+
+    void RhiPipeline::State::InitializeRayDispatch(const RhiPipelineDesc& desc)
+    {
+        const auto device = Device->Device;
+        CreateShader(device, desc.RayTracingLibrary, PixelShader);
+        const VkDescriptorSetLayoutCreateInfo setLayout
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .bindingCount = static_cast<uint32_t>(std::size(kRayDispatchBindings)),
+            .pBindings = kRayDispatchBindings,
+        };
+        Check(vkCreateDescriptorSetLayout(device, &setLayout, nullptr, &SceneInputLayout),
+            "Create Vulkan ray dispatch set layout");
+
+        const VkPushConstantRange constants
+        {
+            VK_SHADER_STAGE_RAYGEN_BIT_KHR, 0, sizeof(RhiDrawConstants),
+        };
+        const VkPipelineLayoutCreateInfo layout
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .setLayoutCount = 1,
+            .pSetLayouts = &SceneInputLayout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &constants,
+        };
+        Check(vkCreatePipelineLayout(device, &layout, nullptr, &Layout), "Create Vulkan ray pipeline layout");
+
+        const std::string raygen(desc.RayEntryPoint);
+        const VkPipelineShaderStageCreateInfo stages[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+                .module = PixelShader,
+                .pName = raygen.c_str(),
+                .pSpecializationInfo = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_MISS_BIT_KHR,
+                .module = PixelShader,
+                .pName = "RayMiss",
+                .pSpecializationInfo = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = VK_SHADER_STAGE_CLOSEST_HIT_BIT_KHR,
+                .module = PixelShader,
+                .pName = "RayClosestHit",
+                .pSpecializationInfo = nullptr,
+            },
+        };
+        const VkRayTracingShaderGroupCreateInfoKHR groups[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR,
+                .generalShader = 0,
+                .closestHitShader = VK_SHADER_UNUSED_KHR,
+                .anyHitShader = VK_SHADER_UNUSED_KHR,
+                .intersectionShader = VK_SHADER_UNUSED_KHR,
+                .pShaderGroupCaptureReplayHandle = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_GENERAL_KHR,
+                .generalShader = 1,
+                .closestHitShader = VK_SHADER_UNUSED_KHR,
+                .anyHitShader = VK_SHADER_UNUSED_KHR,
+                .intersectionShader = VK_SHADER_UNUSED_KHR,
+                .pShaderGroupCaptureReplayHandle = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_RAY_TRACING_SHADER_GROUP_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
+                .generalShader = VK_SHADER_UNUSED_KHR,
+                .closestHitShader = 2,
+                .anyHitShader = VK_SHADER_UNUSED_KHR,
+                .intersectionShader = VK_SHADER_UNUSED_KHR,
+                .pShaderGroupCaptureReplayHandle = nullptr,
+            },
+        };
+        const VkRayTracingPipelineCreateInfoKHR pipeline
+        {
+            .sType = VK_STRUCTURE_TYPE_RAY_TRACING_PIPELINE_CREATE_INFO_KHR,
+            .pNext = nullptr,
+            .flags = 0,
+            .stageCount = static_cast<uint32_t>(std::size(stages)),
+            .pStages = stages,
+            .groupCount = static_cast<uint32_t>(std::size(groups)),
+            .pGroups = groups,
+            .maxPipelineRayRecursionDepth = 1,
+            .pLibraryInfo = nullptr,
+            .pLibraryInterface = nullptr,
+            .pDynamicState = nullptr,
+            .layout = Layout,
+            .basePipelineHandle = VK_NULL_HANDLE,
+            .basePipelineIndex = -1,
+        };
+        Check(Device->CreateRayPipelines(device, VK_NULL_HANDLE, VK_NULL_HANDLE, 1, &pipeline, nullptr, &Pipeline),
+            "Create Vulkan ray pipeline");
+
+        VkPhysicalDeviceRayTracingPipelinePropertiesKHR rayProperties
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR,
+            .pNext = nullptr,
+            .shaderGroupHandleSize = 0,
+            .maxRayRecursionDepth = 0,
+            .maxShaderGroupStride = 0,
+            .shaderGroupBaseAlignment = 0,
+            .shaderGroupHandleCaptureReplaySize = 0,
+            .maxRayDispatchInvocationCount = 0,
+            .shaderGroupHandleAlignment = 0,
+            .maxRayHitAttributeSize = 0,
+        };
+        VkPhysicalDeviceProperties2 properties
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+            .pNext = &rayProperties,
+            .properties = {},
+        };
+        vkGetPhysicalDeviceProperties2(Device->PhysicalDevice, &properties);
+        MaxRayDispatchInvocations = rayProperties.maxRayDispatchInvocationCount;
+        const auto handleSize = rayProperties.shaderGroupHandleSize;
+        const auto baseAlignment = rayProperties.shaderGroupBaseAlignment;
+        const auto stride = AlignRayTable(handleSize, rayProperties.shaderGroupHandleAlignment);
+        const auto spacing = AlignRayTable(stride, baseAlignment);
+        const auto tableSize = std::size(groups) * spacing + baseAlignment - 1;
+        std::vector<std::byte> handles(std::size(groups) * handleSize);
+        Check(Device->GetRayShaderGroupHandles(device, Pipeline, 0, static_cast<uint32_t>(std::size(groups)),
+            handles.size(), handles.data()), "Get Vulkan ray shader group handles");
+
+        ShaderTable = CreateVulkanRayBuffer(device, Device->PhysicalDevice, tableSize,
+            VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const auto base = AlignRayTable(ShaderTable->Address, baseAlignment);
+        void* mapped = nullptr;
+        Check(vkMapMemory(device, ShaderTable->Memory, 0, tableSize, 0, &mapped), "Map Vulkan ray shader table");
+        for (std::size_t index = 0; index < ShaderTableRegions.size(); ++index)
+        {
+            const auto address = base + index * spacing;
+            ShaderTableRegions[index] = VkStridedDeviceAddressRegionKHR
+            {
+                .deviceAddress = address,
+                .stride = stride,
+                .size = stride,
+            };
+            std::memcpy(static_cast<std::byte*>(mapped) + (address - ShaderTable->Address),
+                handles.data() + index * handleSize, handleSize);
+        }
+        vkUnmapMemory(device, ShaderTable->Memory);
+    }
+
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
         ValidateDescription(device, desc);
 
         if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
-            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0)
+            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0 ||
+            desc.RayTracingLibrary.size_bytes() % sizeof(uint32_t) != 0)
         {
             throw std::invalid_argument("SPIR-V shader byte counts must be a multiple of four.");
         }
@@ -222,6 +412,14 @@ namespace libe
         const bool hasVertices = geometry || !desc.Vertices.empty();
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
+        if (!desc.RayTracingLibrary.empty())
+        {
+            result->InitializeRayDispatch(desc);
+            SetDrawContract(device, desc);
+            m_state = std::move(result);
+            return;
+        }
+
         const auto native = result->Device->Device;
         auto& pipeline = *result;
         pipeline.HasVertices = hasVertices;
@@ -235,7 +433,8 @@ namespace libe
         }
         else if (hasVertices)
         {
-            const bool rayInput = desc.WritesGBuffer && device.m_state->SupportsRayQuery;
+            const bool rayInput = desc.WritesGBuffer &&
+                (device.m_state->SupportsRayQuery || device.m_state->SupportsRayDispatch);
             const VkBufferCreateInfo buffer
             {
                 .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -293,22 +492,8 @@ namespace libe
             vkUnmapMemory(native, pipeline.VertexMemory);
         }
 
-        auto createShader = [&](std::span<const std::byte> code, VkShaderModule& shader)
-        {
-            std::vector<uint32_t> words(code.size_bytes() / sizeof(uint32_t));
-            std::memcpy(words.data(), code.data(), code.size_bytes());
-            const VkShaderModuleCreateInfo info
-            {
-                .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .codeSize = code.size_bytes(),
-                .pCode = words.data(),
-            };
-            Check(vkCreateShaderModule(native, &info, nullptr, &shader), "Create shader module");
-        };
-        createShader(desc.VertexShader, pipeline.VertexShader);
-        createShader(desc.PixelShader, pipeline.PixelShader);
+        CreateShader(native, desc.VertexShader, pipeline.VertexShader);
+        CreateShader(native, desc.PixelShader, pipeline.PixelShader);
         pipeline.VertexEntry = desc.VertexEntryPoint;
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
@@ -348,6 +533,13 @@ namespace libe
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
                 "Create ray scene layout");
         }
+        if (desc.SamplesRayReflections)
+        {
+            setInfo.bindingCount = 1;
+            setInfo.pBindings = &kGBufferBinding;
+            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
+                "Create ray reflections layout");
+        }
         const VkDescriptorSetLayout layouts[]
         {
             pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.SceneInputLayout,
@@ -357,7 +549,7 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
+            .setLayoutCount = (desc.SamplesRayScene || desc.SamplesRayReflections) ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

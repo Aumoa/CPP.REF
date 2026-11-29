@@ -86,6 +86,20 @@ namespace libe
         };
         std::unique_ptr<SampledColorState> GBuffer;
         std::unique_ptr<SampledColorState> RayVisibility;
+        std::unique_ptr<SampledColorState> RayReflections;
+
+        struct RayDispatchDescriptors
+        {
+            VkDevice Device;
+            VkDescriptorPool Pool = VK_NULL_HANDLE;
+            VkDescriptorSet Set = VK_NULL_HANDLE;
+
+            ~RayDispatchDescriptors() noexcept
+            {
+                vkDestroyDescriptorPool(Device, Pool, nullptr);
+            }
+        };
+        std::unique_ptr<RayDispatchDescriptors> DispatchDescriptors;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -251,7 +265,8 @@ namespace libe
                 .srcSubpass = 0,
                 .dstSubpass = VK_SUBPASS_EXTERNAL,
                 .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                    (sampleable && hasDepth && Device->SupportsRayDispatch ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0u),
                 .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                 .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
                 .dependencyFlags = 0,
@@ -337,7 +352,9 @@ namespace libe
         void DestroySwapchain() noexcept
         {
             GBuffer.reset();
+            DispatchDescriptors.reset();
             RayVisibility.reset();
+            RayReflections.reset();
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -555,7 +572,12 @@ namespace libe
         }
         void Initialize();
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
-        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent);
+        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent,
+            bool storage = false);
+        void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout);
+        void RecordRayEffects(std::span<const RhiDrawCommand> draws);
+        void UpdateRayDispatchDescriptors();
+        void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
         void PublishRayScene();
@@ -672,7 +694,7 @@ namespace libe
                 .transform =
                 {
                 },
-                .instanceCustomIndex = 0,
+                .instanceCustomIndex = static_cast<uint32_t>(nativeInstances.size()),
                 .mask = 0xff,
                 .instanceShaderBindingTableRecordOffset = 0,
                 .flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
@@ -729,8 +751,11 @@ namespace libe
         result->Acceleration = BuildVulkanAcceleration(Device->Ray, device, physicalDevice, Commands,
             VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, geometry, static_cast<uint32_t>(instances.size()),
             result->Temporary.back());
+        const VkPipelineStageFlags traceStages =
+            (Device->SupportsRayQuery ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0u) |
+            (Device->SupportsRayDispatch ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0u);
         vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &built, 0, nullptr, 0, nullptr);
+            traceStages, 0, 1, &built, 0, nullptr, 0, nullptr);
 
         const VkDescriptorSetLayoutCreateInfo layout
         {
@@ -840,35 +865,39 @@ namespace libe
     }
 
     std::unique_ptr<VulkanFrameTarget::SampledColorState> VulkanFrameTarget::CreateSampledColor(
-        VkFormat format, bool hasDepth, VkExtent2D extent)
+        VkFormat format, bool hasDepth, VkExtent2D extent, bool storage)
     {
         const auto device = Device->Device;
         auto result = std::make_unique<SampledColorState>(device);
         result->Extent = extent;
-        CreateImageAttachment(format, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        const auto writeUsage = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        CreateImageAttachment(format, extent, writeUsage | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, result->Image, result->Memory, result->View);
-        if (hasDepth)
+        if (!storage)
         {
-            CreateDepthAttachment(DepthFormat, extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
+            if (hasDepth)
+            {
+                CreateDepthAttachment(DepthFormat, extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
+            }
+            result->Pass = CreateColorPass(format, hasDepth ? DepthFormat : VK_FORMAT_UNDEFINED, true);
+            const VkImageView views[]
+            {
+                result->View, result->DepthView,
+            };
+            const VkFramebufferCreateInfo framebuffer
+            {
+                .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .renderPass = result->Pass,
+                .attachmentCount = hasDepth ? 2u : 1u,
+                .pAttachments = views,
+                .width = extent.width,
+                .height = extent.height,
+                .layers = 1,
+            };
+            Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create sampled color framebuffer");
         }
-        result->Pass = CreateColorPass(format, hasDepth ? DepthFormat : VK_FORMAT_UNDEFINED, true);
-        const VkImageView views[]
-        {
-            result->View, result->DepthView,
-        };
-        const VkFramebufferCreateInfo framebuffer
-        {
-            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-            .pNext = nullptr,
-            .flags = 0,
-            .renderPass = result->Pass,
-            .attachmentCount = hasDepth ? 2u : 1u,
-            .pAttachments = views,
-            .width = extent.width,
-            .height = extent.height,
-            .layers = 1,
-        };
-        Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create sampled color framebuffer");
 
         const VkDescriptorSetLayoutCreateInfo layout
         {
@@ -923,6 +952,198 @@ namespace libe
         };
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         return result;
+    }
+
+    void VulkanFrameTarget::CreateRayDispatchDescriptors(VkDescriptorSetLayout layout)
+    {
+        const auto device = Device->Device;
+        auto descriptors = std::make_unique<RayDispatchDescriptors>(device);
+        const VkDescriptorPoolSize sizes[]
+        {
+            {
+                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+            },
+            {
+                VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1,
+            },
+            {
+                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+            },
+            {
+                VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2,
+            },
+        };
+        const VkDescriptorPoolCreateInfo pool
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .maxSets = 1,
+            .poolSizeCount = static_cast<uint32_t>(std::size(sizes)),
+            .pPoolSizes = sizes,
+        };
+        Check(vkCreateDescriptorPool(device, &pool, nullptr, &descriptors->Pool), "Create Vulkan ray dispatch pool");
+        const VkDescriptorSetAllocateInfo allocation
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .descriptorPool = descriptors->Pool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &layout,
+        };
+        Check(vkAllocateDescriptorSets(device, &allocation, &descriptors->Set), "Allocate Vulkan ray dispatch set");
+        DispatchDescriptors = std::move(descriptors);
+    }
+
+    void VulkanFrameTarget::UpdateRayDispatchDescriptors()
+    {
+        const VkDescriptorImageInfo geometry
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = GBuffer->View,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        };
+        const VkDescriptorImageInfo visibility
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = RayVisibility->View,
+            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+        const VkDescriptorImageInfo reflections
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = RayReflections->View,
+            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+        const VkWriteDescriptorSetAccelerationStructureKHR acceleration
+        {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+            .pNext = nullptr,
+            .accelerationStructureCount = 1,
+            .pAccelerationStructures = &ActiveRays->Acceleration->Handle,
+        };
+        const VkDescriptorBufferInfo surfaces
+        {
+            .buffer = ActiveRays->Surfaces->Buffer,
+            .offset = 0,
+            .range = VK_WHOLE_SIZE,
+        };
+        std::array<VkWriteDescriptorSet, std::size(kRayDispatchBindings)> writes;
+        for (std::size_t index = 0; index < writes.size(); ++index)
+        {
+            writes[index] = VkWriteDescriptorSet
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = DispatchDescriptors->Set,
+                .dstBinding = kRayDispatchBindings[index].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = kRayDispatchBindings[index].descriptorType,
+                .pImageInfo = nullptr,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            };
+        }
+        writes[0].pImageInfo = &geometry;
+        writes[1].pNext = &acceleration;
+        writes[2].pBufferInfo = &surfaces;
+        writes[3].pImageInfo = &visibility;
+        writes[4].pImageInfo = &reflections;
+        vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+    }
+
+    void VulkanFrameTarget::RecordRayEffects(std::span<const RhiDrawCommand> draws)
+    {
+        if (draws.empty())
+        {
+            return;
+        }
+        if (draws.front().Pipeline->m_dispatchesRays)
+        {
+            RecordRayDispatch(draws);
+        }
+        else
+        {
+            RecordSampledColor(draws, RayVisibility.get());
+        }
+    }
+
+    void VulkanFrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws)
+    {
+        UpdateRayDispatchDescriptors();
+        const auto makeBarrier = [](VkImage image)
+        {
+            return VkImageMemoryBarrier
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = image,
+                .subresourceRange =
+                {
+                    .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                    .baseMipLevel = 0,
+                    .levelCount = 1,
+                    .baseArrayLayer = 0,
+                    .layerCount = 1,
+                },
+            };
+        };
+        VkImageMemoryBarrier outputs[]
+        {
+            makeBarrier(RayVisibility->Image),
+            makeBarrier(RayReflections->Image),
+        };
+        constexpr auto kRayStage = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+        vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, kRayStage,
+            0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(std::size(outputs)), outputs);
+
+        const VkStridedDeviceAddressRegionKHR noCallable
+        {
+        };
+        for (const auto& draw : draws)
+        {
+            const auto& pipeline = *draw.Pipeline->m_state;
+            vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline.Pipeline);
+            vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline.Layout,
+                0, 1, &DispatchDescriptors->Set, 0, nullptr);
+
+            const auto rowsPerDispatch = pipeline.MaxRayDispatchInvocations / draw.Viewport.Width;
+            if (rowsPerDispatch == 0)
+            {
+                throw std::length_error("Viewport width exceeds Vulkan ray dispatch capacity.");
+            }
+
+            const auto& tables = pipeline.ShaderTableRegions;
+            auto constants = draw.Constants;
+            for (uint32_t row = 0; row < draw.Viewport.Height;)
+            {
+                const auto rows = std::min(rowsPerDispatch, draw.Viewport.Height - row);
+                // The raygen shader reads the stripe's Y offset from CameraPosition.w.
+                constants.back() = static_cast<float>(row);
+                vkCmdPushConstants(Commands, pipeline.Layout, VK_SHADER_STAGE_RAYGEN_BIT_KHR,
+                    0, sizeof(constants), constants.data());
+                Device->TraceRays(Commands, &tables[0], &tables[1], &tables[2], &noCallable,
+                    draw.Viewport.Width, rows, 1);
+                row += rows;
+            }
+        }
+
+        for (auto& output : outputs)
+        {
+            output.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+            output.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            output.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            output.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        }
+        vkCmdPipelineBarrier(Commands, kRayStage, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            0, 0, nullptr, 0, nullptr, static_cast<uint32_t>(std::size(outputs)), outputs);
     }
 
     void VulkanFrameTarget::RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target)
@@ -987,11 +1208,30 @@ namespace libe
         }
         if (!scene.RayVisibility.empty())
         {
-            if (!RayVisibility)
+            const auto& pipeline = *scene.RayVisibility.front().Pipeline;
+            if (pipeline.m_dispatchesRays)
             {
-                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false, Extent);
+                if (!RayVisibility)
+                {
+                    RayVisibility = CreateSampledColor(kRayDispatchFormat, false, Extent, true);
+                }
+                if (!RayReflections)
+                {
+                    RayReflections = CreateSampledColor(kRayDispatchFormat, false, Extent, true);
+                }
+                if (!DispatchDescriptors)
+                {
+                    CreateRayDispatchDescriptors(pipeline.m_state->SceneInputLayout);
+                }
             }
-            PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
+            else
+            {
+                if (!RayVisibility)
+                {
+                    RayVisibility = CreateSampledColor(kRayVisibilityFormat, false, Extent);
+                }
+                PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
+            }
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
     }
@@ -1099,6 +1339,11 @@ namespace libe
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &RayVisibility->Set, 0, nullptr);
+            }
+            if (draw.Pipeline->m_samplesRayReflections)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    2, 1, &RayReflections->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayScene)
             {
@@ -1209,7 +1454,7 @@ namespace libe
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             state.RecordSampledColor(scene.Geometry, state.GBuffer.get());
-            state.RecordSampledColor(scene.RayVisibility, state.RayVisibility.get());
+            state.RecordRayEffects(scene.RayVisibility);
             state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -1379,7 +1624,7 @@ namespace libe
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             RecordSampledColor(scene.Geometry, GBuffer.get());
-            RecordSampledColor(scene.RayVisibility, RayVisibility.get());
+            RecordRayEffects(scene.RayVisibility);
             Record(0, clearColor, commands);
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

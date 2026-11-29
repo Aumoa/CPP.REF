@@ -23,9 +23,9 @@ namespace libe
     // Graphics pipeline with optional immutable float3 position/color/normal vertex input.
     struct RhiPipelineDesc
     {
-        std::span<const RhiVertex> Vertices;
-        std::span<const std::byte> VertexShader;
-        std::span<const std::byte> PixelShader;
+        std::span<const RhiVertex> Vertices = {};
+        std::span<const std::byte> VertexShader = {};
+        std::span<const std::byte> PixelShader = {};
         bool AlphaBlend = false;
         bool SamplesTexture = false;
         bool DepthTest = false; // Less comparison with depth writes enabled.
@@ -35,10 +35,14 @@ namespace libe
         bool SamplesRayScene = false;
         bool WritesRayVisibility = false;
         bool SamplesRayVisibility = false;
+        bool SamplesRayReflections = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
         // Reuse another same-device pipeline's immutable vertex input in place of Vertices.
         std::shared_ptr<const RhiPipeline> GeometrySource = nullptr;
+        // A backend ray pipeline or compute kernel replaces the graphics stages.
+        std::span<const std::byte> RayTracingLibrary = {};
+        std::string_view RayEntryPoint = "DeferredRayGen";
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -72,5 +76,7 @@ namespace libe
         bool m_samplesRayScene = false;
         bool m_writesRayVisibility = false;
         bool m_samplesRayVisibility = false;
+        bool m_samplesRayReflections = false;
+        bool m_dispatchesRays = false;
     };
 }

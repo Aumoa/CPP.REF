@@ -21,6 +21,15 @@ namespace libe
             1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
         },
     };
+    inline constexpr VkDescriptorSetLayoutBinding kRayDispatchBindings[]
+    {
+        {0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+        {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+        {4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+    };
+    inline constexpr VkFormat kRayDispatchFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     inline constexpr VkFormat kRayVisibilityFormat = VK_FORMAT_R16G16_SFLOAT;
 
@@ -34,6 +43,10 @@ namespace libe
         std::shared_ptr<const RhiPipeline> GeometrySource;
         // The pass kind is fixed by the pipeline description. Compatible passes reuse the same handle.
         void Prepare(VkFormat format, VkRenderPass renderPass);
+        void InitializeRayDispatch(const RhiPipelineDesc& desc);
+        std::unique_ptr<VulkanRayBuffer> ShaderTable;
+        std::array<VkStridedDeviceAddressRegionKHR, 3> ShaderTableRegions;
+        uint32_t MaxRayDispatchInvocations = 0;
 
         VkFormat Format = VK_FORMAT_UNDEFINED;
 

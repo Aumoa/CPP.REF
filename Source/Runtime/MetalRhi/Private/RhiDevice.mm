@@ -50,6 +50,7 @@ namespace libe
                 .AdapterName = adapterName,
                 .IsSoftwareAdapter = false,
                 .SupportsRayQuery = state->Device.supportsRaytracingFromRender != NO,
+                .SupportsRayDispatch = state->Device.supportsRaytracing != NO,
             };
             m_state = std::move(state);
         }

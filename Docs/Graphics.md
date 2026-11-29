@@ -14,13 +14,34 @@ The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame t
 
 ### Directional shadows
 
-The renderer automatically uses ray tracing when `RhiDeviceInfo::SupportsRayQuery` is set and the scene has an invertible instance transform. Instances with a zero scale component stay out of the acceleration structure. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
+The renderer prefers inline ray queries when available. A separate ray pass
+is used on devices that expose ray tracing through a pipeline or compute kernel.
+
+| Backend | Inline path | Separate ray pass |
+| --- | --- | --- |
+| Direct3D 12 | DXR 1.1 and Shader Model 6.5 | DXR 1.0 `DispatchRays` |
+| Vulkan | `VK_KHR_ray_query` | `VK_KHR_ray_tracing_pipeline` and `vkCmdTraceRaysKHR` |
+| Metal | `supportsRaytracingFromRender` | `supportsRaytracing` and a compute kernel |
+
+Both Vulkan paths require Vulkan 1.2, buffer device address, and acceleration
+structures. Instances with a zero scale component stay out of the acceleration
+structure. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
 
 Ray shadows cover opaque static meshes and the first Directional Light.
 Docked views share one acceleration structure and use their own clip transforms.
 Each floating native window renders with its own device and frame target.
-Without Ray Query, the lighting resolve uses unoccluded directional and ambient light
-with procedural sky reflection.
+With neither ray path available, the lighting resolve uses unoccluded directional
+and ambient light with procedural sky reflection.
+
+The separate pass runs after G-buffer rasterization and uses the same BLAS,
+TLAS, visibility samples, and reflection shading as the inline path. It writes
+visibility and reflected radiance into two textures per frame target. The
+fullscreen resolve applies the same depth- and normal-aware visibility filter
+and combines lighting and reflections. DXR and Vulkan use a ray generation shader
+with a renderer-owned shader table. Vulkan splits large viewports into stripes
+to fit the device's dispatch limit. Metal runs the same ray work in a compute
+kernel and binds the bottom-level acceleration structures for indirect access.
+Window and offscreen targets share the dispatch encoder on each backend.
 
 ### Ambient occlusion
 
@@ -310,6 +331,14 @@ compiles the selected modules' shaders before native translation units. Rules
 still describe data only; they do not execute DXC. Generation shows the authored
 shader once under the owning module's Shaders filter and includes the same
 configuration-specific generated-header directory used for native compilation.
+
+Windows and Linux accept DXC `lib_6_3` libraries with an empty entry point.
+BuildTool embeds DXIL on Windows and SPIR-V on Vulkan and sets
+`LIBE_SHADER_RAY_DISPATCH` for the library. Ray generation, closest-hit and miss
+exports are declared in HLSL. The macOS `cs_6_5` profile compiles an inline
+ray-query compute kernel through SPIRV-Cross and Xcode. The Metal dispatch
+resolve opts into shader optimization in Debug through `OptimizeInDebug` for
+consistent pixel output.
 
 Install DXC for the build host; `LIBE_DXC` can name its executable explicitly.
 Otherwise BuildTool searches PATH, then Windows SDK x64 bins on Windows. Linux
