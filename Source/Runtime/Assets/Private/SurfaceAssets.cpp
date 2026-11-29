@@ -101,10 +101,15 @@ namespace libe
     }
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
-        std::vector<std::byte> pixelShader)
+        std::vector<std::byte> pixelShader, bool isUnlit)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::move(pixelShader))
+        m_pixelShader(std::move(pixelShader)), m_isUnlit(isUnlit)
     {
+    }
+
+    bool Shader::IsUnlit() const noexcept
+    {
+        return m_isUnlit;
     }
 
     std::string_view Shader::GetName() const noexcept
@@ -122,9 +127,34 @@ namespace libe
         return m_pixelShader;
     }
 
-    Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values)
-        : Asset(std::move(guid)), m_name(std::move(name)), m_shader(std::move(shader)), m_values(values)
+    Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values,
+        SurfaceReflectance reflectance, std::optional<std::array<float, 3>> reflectionTint)
+        : Asset(std::move(guid)), m_name(std::move(name)), m_shader(std::move(shader)),
+        m_values(values), m_reflectance(reflectance), m_reflectionTint(reflectionTint.value_or(std::array{1.0f, 1.0f, 1.0f}))
     {
+        if (!reflectionTint)
+        {
+            const auto properties = m_shader->GetProperties();
+            const auto tint = std::ranges::find(properties, "Tint", &SurfaceProperty::Name);
+            if (tint != properties.end() && tint->ComponentCount == 4)
+            {
+                const auto& color = values[static_cast<std::size_t>(tint - properties.begin())];
+                for (std::size_t channel = 0; channel < m_reflectionTint.size(); ++channel)
+                {
+                    m_reflectionTint[channel] = std::clamp(color[channel], 0.0f, 1.0f);
+                }
+            }
+        }
+
+        if (!(reflectance.Roughness >= 0.0f && reflectance.Roughness <= 1.0f &&
+            reflectance.Metallic >= 0.0f && reflectance.Metallic <= 1.0f) ||
+            !std::ranges::all_of(m_reflectionTint, [](float channel)
+            {
+                return std::isfinite(channel) && channel >= 0.0f;
+            }))
+        {
+            throw std::invalid_argument("Material requires normalized reflectance and finite, nonnegative reflection tint.");
+        }
     }
 
     const String& Material::GetName() const noexcept
@@ -142,13 +172,28 @@ namespace libe
         return m_values;
     }
 
+    SurfaceReflectance Material::GetReflectance() const noexcept
+    {
+        return m_reflectance;
+    }
+
+    const std::array<float, 3>& Material::GetReflectionTint() const noexcept
+    {
+        return m_reflectionTint;
+    }
+
     SharedRef<Shader> LoadCompiledSurfaceShader(const std::filesystem::path& path, std::string guid)
     {
         ShaderReader reader(path);
-        constexpr uint32_t kFormat = 0x3153464c;
+        constexpr uint32_t kFormat = 0x3253464c;
         if (reader.Word() != kFormat)
         {
             throw AssetError(path, "unknown compiled Shader format.");
+        }
+        const auto shadingModel = reader.Word();
+        if (shadingModel > 1)
+        {
+            throw AssetError(path, "invalid compiled Shader shading model.");
         }
         auto name = reader.Text();
         const auto count = reader.Word();
@@ -195,7 +240,7 @@ namespace libe
         {
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
-        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode));
+        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), shadingModel != 0);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,
@@ -222,7 +267,8 @@ namespace libe
             for (std::size_t entry = 0; entry < entries.size(); entry += 2)
             {
                 const auto key = Scalar(entries[entry]);
-                if ((key != "version" && key != "shader" && key != "properties") ||
+                if ((key != "version" && key != "shader" && key != "properties" &&
+                    key != "roughness" && key != "metallic" && key != "reflectionTint") ||
                     !fields.emplace(key, &entries[entry + 1]).second)
                 {
                     throw std::runtime_error("unknown or duplicate Material field.");
@@ -274,7 +320,32 @@ namespace libe
                     }
                 }
             }
-            return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), std::move(shader), values);
+            const auto roughness = fields.find("roughness");
+            const auto metallic = fields.find("metallic");
+            const SurfaceReflectance reflectance
+            {
+                .Roughness = roughness == fields.end() ? 1.0f : ReadNumber(*roughness->second),
+                .Metallic = metallic == fields.end() ? 0.0f : ReadNumber(*metallic->second),
+            };
+            std::optional<std::array<float, 3>> reflectionTint;
+            if (const auto tint = fields.find("reflectionTint"); tint != fields.end())
+            {
+                const auto& node = *tint->second;
+                if (node.Type != YamlKind::Sequence || node.Children.size() != 3)
+                {
+                    throw std::runtime_error("expected three components for Material reflectionTint.");
+                }
+                reflectionTint = std::array
+                {
+                    ReadNumber(node.Children[0]), ReadNumber(node.Children[1]), ReadNumber(node.Children[2]),
+                };
+            }
+            return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), std::move(shader), values,
+                reflectance, reflectionTint);
+        }
+        catch (const std::invalid_argument& error)
+        {
+            throw AssetError(path, error.what());
         }
         catch (const std::runtime_error& error)
         {

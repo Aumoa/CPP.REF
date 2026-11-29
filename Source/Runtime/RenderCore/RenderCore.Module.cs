@@ -37,6 +37,8 @@ public sealed class RenderCore : ModuleRules
             "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset.meta",
         ],
         PrivateDependencies = context.Platform switch
         {

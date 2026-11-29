@@ -42,14 +42,22 @@ namespace libe
         }
     };
 
+    using RhiRaySurfaceRow = std::array<float, 4>;
+
     struct RhiRayInstance
     {
         std::shared_ptr<RhiPipeline> Geometry;
         // Three rows of a local-to-world matrix in native instance descriptor order.
         std::array<float, 12> Transform;
+        std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexNormals;
+        std::array<RhiRaySurfaceRow, 3> NormalToWorld;
+        RhiRaySurfaceRow BaseColorAndMetallic; // Negative metallic identifies Unlit.
 
         bool operator==(const RhiRayInstance&) const = default;
     };
+
+    // Four rows per instance, followed by the shared local-space mesh normals.
+    std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
     struct RhiScenePasses
     {

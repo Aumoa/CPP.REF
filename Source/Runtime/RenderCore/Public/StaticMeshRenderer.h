@@ -9,6 +9,7 @@
 #include "WeakPtr.h"
 #include <span>
 #include <unordered_map>
+#include <vector>
 
 namespace libe
 {
@@ -26,6 +27,7 @@ namespace libe
     {
         RhiViewport Viewport;
         Matrix4x4f WorldToClip;
+        Vector3f CameraPosition;
     };
 
     struct StaticMeshInstance
@@ -57,6 +59,7 @@ namespace libe
             std::shared_ptr<RhiPipeline> Pipeline;
             std::shared_ptr<RhiPipeline> DepthPipeline;
             std::unordered_map<const ObjectReferencer*, SurfacePipeline> Surfaces;
+            std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
             Vector3f BoundsMin;
             Vector3f BoundsMax;
             uint32_t VertexCount;

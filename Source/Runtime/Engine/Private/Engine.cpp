@@ -271,6 +271,7 @@ namespace libe
                 {
                     .Viewport = view.GetViewport(),
                     .WorldToClip = view.GetViewProjectionMatrix(),
+                    .CameraPosition = view.GetPosition(),
                 });
             }
 

@@ -126,6 +126,7 @@ namespace libe
             VkDescriptorPool Pool = VK_NULL_HANDLE;
             VkDescriptorSet Set = VK_NULL_HANDLE;
             std::shared_ptr<VulkanRayAcceleration> Acceleration;
+            std::unique_ptr<VulkanRayBuffer> Surfaces;
             std::vector<RhiRayInstance> Instances;
             std::vector<std::unique_ptr<VulkanRayBuffer>> Temporary;
             std::unordered_map<RhiPipeline::State*, std::shared_ptr<VulkanRayAcceleration>> PendingMeshes;
@@ -1028,13 +1029,14 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = 1,
-            .pBindings = &kRaySceneBinding,
+            .bindingCount = static_cast<uint32_t>(std::size(kRaySceneBindings)),
+            .pBindings = kRaySceneBindings,
         };
         Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create ray scene set layout");
-        const VkDescriptorPoolSize capacity
+        const VkDescriptorPoolSize capacity[]
         {
-            VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1,
+            {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
         };
         const VkDescriptorPoolCreateInfo pool
         {
@@ -1042,8 +1044,8 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .maxSets = 1,
-            .poolSizeCount = 1,
-            .pPoolSizes = &capacity,
+            .poolSizeCount = static_cast<uint32_t>(std::size(capacity)),
+            .pPoolSizes = capacity,
         };
         Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create ray scene descriptor pool");
         const VkDescriptorSetAllocateInfo allocation
@@ -1062,20 +1064,55 @@ namespace libe
             .accelerationStructureCount = 1,
             .pAccelerationStructures = &result->Acceleration->Handle,
         };
-        const VkWriteDescriptorSet write
+        const auto surfaces = BuildRaySurfaceTable(instances);
+        const auto surfaceBytes = surfaces.size() * sizeof(RhiRaySurfaceRow);
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+        if (surfaceBytes > properties.limits.maxStorageBufferRange)
         {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .pNext = &acceleration,
-            .dstSet = result->Set,
-            .dstBinding = kRaySceneBinding.binding,
-            .dstArrayElement = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-            .pImageInfo = nullptr,
-            .pBufferInfo = nullptr,
-            .pTexelBufferView = nullptr,
+            throw std::length_error("Ray surface table exceeds the Vulkan device's storage buffer range.");
+        }
+        result->Surfaces = CreateVulkanRayBuffer(device, physicalDevice, surfaceBytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        Check(vkMapMemory(device, result->Surfaces->Memory, 0, surfaceBytes, 0, &mapped), "Map ray surface table");
+        std::memcpy(mapped, surfaces.data(), surfaceBytes);
+        vkUnmapMemory(device, result->Surfaces->Memory);
+
+        const VkDescriptorBufferInfo surfaceInfo
+        {
+            .buffer = result->Surfaces->Buffer,
+            .offset = 0,
+            .range = surfaceBytes,
         };
-        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        const VkWriteDescriptorSet writes[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = &acceleration,
+                .dstSet = result->Set,
+                .dstBinding = kRaySceneBindings[0].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                .pImageInfo = nullptr,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = result->Set,
+                .dstBinding = kRaySceneBindings[1].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pImageInfo = nullptr,
+                .pBufferInfo = &surfaceInfo,
+                .pTexelBufferView = nullptr,
+            },
+        };
+        vkUpdateDescriptorSets(device, static_cast<uint32_t>(std::size(writes)), writes, 0, nullptr);
 
         result->Instances.assign(instances.begin(), instances.end());
         ActiveRays = std::move(result);

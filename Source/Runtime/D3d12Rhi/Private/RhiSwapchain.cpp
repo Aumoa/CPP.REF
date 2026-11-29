@@ -80,6 +80,7 @@ namespace libe
         struct RayScene
         {
             ComPtr<ID3D12Resource> Acceleration;
+            ComPtr<ID3D12Resource> Surfaces;
             std::vector<RhiRayInstance> Instances;
         };
         std::shared_ptr<RayScene> RayCache;
@@ -110,10 +111,10 @@ namespace libe
         void CreateGBuffer();
         ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format);
         void RecordRayVisibility(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap,
-            D3D12_GPU_VIRTUAL_ADDRESS rayScene);
+            const RayScene* rayScene);
         void RecordGeometry(std::span<const RhiDrawCommand> geometry, const RhiDepthMapPass& depthMap);
         void EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
-            D3D12_GPU_VIRTUAL_ADDRESS rayScene = 0);
+            const RayScene* rayScene = nullptr);
         ComPtr<ID3D12Resource> BuildAcceleration(ID3D12GraphicsCommandList4* list,
             const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
             std::vector<ComPtr<ID3D12Resource>>& temporary);
@@ -514,7 +515,7 @@ namespace libe
     }
 
     void D3d12FrameTarget::RecordRayVisibility(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap,
-        D3D12_GPU_VIRTUAL_ADDRESS rayScene)
+        const RayScene* rayScene)
     {
         auto* native = Device->Device.Get();
         auto target = GBufferRtv->GetCPUDescriptorHandleForHeapStart();
@@ -701,13 +702,21 @@ namespace libe
         };
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
+        const auto surfaces = BuildRaySurfaceTable(instances);
+        const auto surfaceBytes = surfaces.size() * sizeof(RhiRaySurfaceRow);
+        result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaceBytes, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ);
+        Check(result->Surfaces->Map(0, &noReads, &mapped), "Map ray surface table");
+        std::memcpy(mapped, surfaces.data(), surfaceBytes);
+        result->Surfaces->Unmap(0, nullptr);
+
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
     }
 
     void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw, const RhiDepthMapPass& depthMap,
-        D3D12_GPU_VIRTUAL_ADDRESS rayScene)
+        const RayScene* rayScene)
     {
         const auto& pipeline = *draw.Pipeline->m_state;
         const D3D12_VIEWPORT viewport
@@ -766,7 +775,8 @@ namespace libe
         }
         if (draw.Pipeline->m_samplesRayScene)
         {
-            Commands->SetGraphicsRootShaderResourceView(2, rayScene);
+            Commands->SetGraphicsRootShaderResourceView(2, rayScene->Acceleration->GetGPUVirtualAddress());
+            Commands->SetGraphicsRootShaderResourceView(3, rayScene->Surfaces->GetGPUVirtualAddress());
         }
         Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
     }
@@ -798,7 +808,6 @@ namespace libe
         std::vector<ComPtr<ID3D12Resource>> rayTemporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
-        const auto rayAddress = rayScene ? rayScene->Acceleration->GetGPUVirtualAddress() : 0;
         if (depthMap.IsEnabled())
         {
             D3D12_RESOURCE_BARRIER depthBarrier
@@ -831,7 +840,7 @@ namespace libe
         }
         if (!scene.RayVisibility.empty())
         {
-            RecordRayVisibility(scene.RayVisibility, depthMap, rayAddress);
+            RecordRayVisibility(scene.RayVisibility, depthMap, rayScene.get());
         }
 
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
@@ -855,7 +864,7 @@ namespace libe
         for (const auto& draw : commands)
         {
             Commands->OMSetRenderTargets(1, &target, FALSE, draw.Pipeline->m_state->DepthTest ? &depth : nullptr);
-            EncodeDraw(draw, depthMap, rayAddress);
+            EncodeDraw(draw, depthMap, rayScene.get());
         }
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);

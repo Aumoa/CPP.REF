@@ -26,8 +26,9 @@ namespace libe
         GENERATED_BODY()
 
     public:
-        Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader);
+        Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader, bool isUnlit = false);
 
+        bool IsUnlit() const noexcept;
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
         std::span<const std::byte> GetPixelShader() const noexcept;
@@ -36,5 +37,6 @@ namespace libe
         std::string m_name;
         std::vector<SurfaceProperty> m_properties;
         std::vector<std::byte> m_pixelShader;
+        bool m_isUnlit;
     };
 }

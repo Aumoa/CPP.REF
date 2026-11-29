@@ -17,12 +17,14 @@ namespace libe
     struct MetalRayScene
     {
         id<MTLAccelerationStructure> Acceleration = nil;
+        id<MTLBuffer> Surfaces = nil;
         NSArray<id<MTLAccelerationStructure>>* Meshes = nil;
         std::vector<RhiRayInstance> Instances;
 
         ~MetalRayScene() noexcept
         {
             [Acceleration release];
+            [Surfaces release];
             [Meshes release];
         }
     };
@@ -139,6 +141,14 @@ namespace libe
             top.instanceDescriptorBuffer = upload;
             encoder = [buffer accelerationStructureCommandEncoder];
             auto result = std::make_shared<MetalRayScene>();
+            const auto surfaces = BuildRaySurfaceTable(instances);
+            result->Surfaces = [buffer.device newBufferWithBytes:surfaces.data()
+                length:surfaces.size() * sizeof(RhiRaySurfaceRow) options:MTLResourceStorageModeShared];
+            if (result->Surfaces == nil)
+            {
+                [encoder endEncoding];
+                throw std::runtime_error("Cannot allocate Metal ray surface table.");
+            }
             result->Acceleration = [BuildAcceleration(buffer, encoder, top) retain];
             [encoder endEncoding];
             result->Meshes = [meshes copy];
@@ -306,6 +316,7 @@ namespace libe
                 if (draw.Pipeline->m_samplesRayScene)
                 {
                     [encoder setFragmentAccelerationStructure:rays->Acceleration atBufferIndex:2];
+                    [encoder setFragmentBuffer:rays->Surfaces offset:0 atIndex:3];
                 }
                 [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:draw.FirstVertex vertexCount:draw.VertexCount];
             }

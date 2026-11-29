@@ -346,7 +346,8 @@ namespace libe
         }
         if (desc.SamplesRayScene)
         {
-            setInfo.pBindings = &kRaySceneBinding;
+            setInfo.bindingCount = static_cast<uint32_t>(std::size(kRaySceneBindings));
+            setInfo.pBindings = kRaySceneBindings;
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.RaySceneLayout),
                 "Create ray scene layout");
         }

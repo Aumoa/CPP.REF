@@ -46,8 +46,9 @@ including color readback measured 1.643 to 1.596 ms for shadows plus AO and
 
 The engine ships `libe/Lit` and `libe/Unlit` Shader assets and matching white
 Materials with a `Tint` property. A game's Project panel lists them under
-**Engine Assets**. Drag either Material onto a mesh, or reference the built-in
-Shader GUID from a game-owned Material to customize its tint.
+**Engine Assets → Materials**, alongside **Polished Metal**, a reflective Material
+using the built-in Lit Shader. Apply a Material by dragging it onto a mesh, or
+reference the built-in Shader GUID from a game-owned Material.
 
 Both use the opaque surface and depth passes. Lit receives the scene's diffuse
 lighting, shadows and ambient occlusion. The lighting pass resolves Unlit
@@ -82,7 +83,7 @@ the asset registry's usual version, GUID and type fields, for example
 The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
 surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
-the opaque pass packs base color and world normal into the existing G-buffer.
+the opaque pass packs base color, world normal and reflectance into the G-buffer.
 
 ```hlsl
 SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
@@ -104,9 +105,41 @@ The Static Mesh section in Properties shows the assigned Material.
 ```yaml
 version: 1
 shader: "ef95cd40-4827-4931-ad26-bcb47c1a4a64"
+roughness: 0.18
+metallic: 0.75
 properties:
   Tint: [0.88, 0.055, 0.36, 1]
 ```
+
+Lit Materials accept `roughness` and `metallic` in [0,1], defaulting to 1 and 0.
+An optional Lit Shader descriptor `reflectionEntry` names an HLSL function
+taking `(SurfaceInput, MaterialParameters, float2 defaults)` and returning
+`float2(roughness, metallic)`. The function can vary reflectance per pixel.
+The compiled Shader format includes the shading model for offscreen ray hits.
+Rebuild the target to regenerate older compiled Shader artifacts.
+
+The two deferred lighting paths use the same G-buffer and Fresnel weighting.
+With the editor's **Ray Tracing** toggle off, SSR visits individual pixels along
+the projected ray and compares its depth interval in each pixel with the
+G-buffer. This works for both view-depth directions. For Lit hits it refines
+the intersection against the local surface plane inside the pixel. The pass
+shades the hit from the G-buffer and blends toward the procedural sky at the
+viewport edge, on a miss, or when it reaches the bounded traversal budget.
+With the toggle on, a supported device traces a
+closest-hit reflection ray against the scene geometry, including meshes outside
+the view. Unsupported devices use the SSR path. Both paths trace a single bounce
+and progressively fade traced reflections on rough surfaces. Rough metals
+retain an approximate sky reflection when tracing fades out.
+
+Ray hits use material and normal data from the G-buffer where the hit is
+visible from the camera. Hits outside it use interpolated mesh normals and a
+linear RGB base-color approximation, taken from the Material's optional
+`reflectionTint` or its `Tint` property (white if it has neither). An Unlit
+hit returns its color directly. A Lit hit receives ambient and directional
+lighting with a shadow ray. User surface shaders run during rasterization;
+colors computed by them for surfaces outside the camera view require an
+authored `reflectionTint` if their appearance differs from the default.
+The reflected result excludes editor overlays and UI.
 
 A full target build discovers Shader assets in the game and engine asset trees.
 To share an engine-owned Shader across games, stage its descriptor and metadata

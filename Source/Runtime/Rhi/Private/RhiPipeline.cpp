@@ -23,7 +23,7 @@ namespace libe
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
             (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
             (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
+            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.WritesRayVisibility)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||

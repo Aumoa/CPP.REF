@@ -8,6 +8,7 @@ struct PassConstants
     float4 RotationOrLight;
     float4 InverseScaleOrRadiance;
     float4 Viewport;
+    float4 CameraPosition;
 };
 
 LIBE_PUSH_CONSTANT(PassConstants, Pass, 0);
@@ -37,7 +38,8 @@ VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3
 
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
-    return PackSurface(input.Normal, input.Color, input.Position.z);
+    return PackSurface(input.Normal, input.Color, input.Position.z,
+        DecodeReflectance(uint(Pass.InverseScaleOrRadiance.w)));
 }
 
 struct LightingVertexOutput
@@ -144,20 +146,12 @@ float ScreenSpaceAmbientVisibility(int2 pixel, float4 clip, float3 normal)
     return 1.0 - 0.8 * saturate(occlusion * (3.0 / float(kSsaoSampleCount)));
 }
 
-float4 LightingPixel(LightingVertexOutput input) : SV_Target0
+float3 ShadeRasterSurface(int2 pixel, float4 clip, float4 surface, float3 coordinate, float2 gradient)
 {
-    const int2 pixel = int2(input.Position.xy);
-    const float4 surface = Geometry.Load(int3(pixel, 0));
-    const float4 clip = float4(input.ClipXY, saturate(surface.w), 1.0);
-    const float3 coordinate = GetShadowCoordinate(TransformPosition(clip, DepthMap.Rows));
-    const float2 gradient = GetReceiverDepthGradient(ddx(coordinate), ddy(coordinate));
-    if (surface.w < 0.0)
-    {
-        discard;
-    }
+    const float3 albedo = UnpackAlbedo(surface.z);
     if (IsUnlitSurface(surface))
     {
-        return float4(UnpackAlbedo(surface.z), 1.0);
+        return albedo;
     }
 
     const float3 normal = UnpackNormal(surface.xy);
@@ -172,11 +166,59 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
         visibility = ShadowVisibility(ShadowDepth, int2(width, height), coordinate, gradient, spread, diffuse);
     }
     const float ambient = 0.25 * ScreenSpaceAmbientVisibility(pixel, clip, normal);
-    return float4(UnpackAlbedo(surface.z) * (ambient + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz), 1.0);
+    return albedo * (1.0 - UnpackReflectance(surface.xy).y) *
+        (ambient + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz);
+}
+
+#include "Reflections.inc"
+
+float3 SampleScreenReflection(float3 origin, float3 direction, int2 receiver)
+{
+    int2 hitPixel;
+    const float confidence = TraceScreenReflection(origin, direction, receiver, hitPixel);
+    if (confidence == 0.0)
+    {
+        return ReflectionSky(direction);
+    }
+
+    const float4 surface = Geometry.Load(int3(hitPixel, 0));
+    const float4 clip = float4(PixelToClip(hitPixel), surface.w, 1.0);
+    const float3 shadow = GetShadowCoordinate(TransformPosition(clip, DepthMap.Rows));
+    // A reflected hit has no continuous screen derivatives across neighboring receiver pixels.
+    const float3 radiance = ShadeRasterSurface(hitPixel, clip, surface, shadow, float2(0.0, 0.0));
+    if (confidence >= 1.0)
+    {
+        return radiance;
+    }
+    return lerp(ReflectionSky(direction), radiance, confidence);
+}
+
+float4 LightingPixel(LightingVertexOutput input) : SV_Target0
+{
+    const int2 pixel = int2(input.Position.xy);
+    const float4 surface = Geometry.Load(int3(pixel, 0));
+    const float4 clip = float4(input.ClipXY, saturate(surface.w), 1.0);
+    const float3 coordinate = GetShadowCoordinate(TransformPosition(clip, DepthMap.Rows));
+    const float2 gradient = GetReceiverDepthGradient(ddx(coordinate), ddy(coordinate));
+    if (surface.w < 0.0)
+    {
+        discard;
+    }
+
+    const float3 base = ShadeRasterSurface(pixel, clip, surface, coordinate, gradient);
+    const ReflectionSample reflection = PrepareReflection(surface, clip);
+    float3 radiance = 0.0;
+    for (uint sample = 0; sample < reflection.Count; ++sample)
+    {
+        radiance += SampleScreenReflection(reflection.Origin, ReflectionDirection(reflection, sample), pixel);
+    }
+    radiance /= float(max(reflection.Count, 1u));
+    return float4(base + ComposeReflection(reflection, radiance), 1.0);
 }
 
 #if LIBE_SHADER_RAY_QUERY
 LIBE_BINDING(0, 2) RaytracingAccelerationStructure RayScene : register(t2);
+LIBE_BINDING(1, 2) StructuredBuffer<float4> RaySurfaces : register(t3);
 #define LIBE_RAY_CONSTANT static const
 #include "RayLightingSampling.inc"
 
@@ -258,6 +300,65 @@ float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 
 #include "RayVisibilityFilter.inc"
 
+#if LIBE_SHADER_RAY_QUERY
+float3 SampleRayReflection(float3 origin, float3 direction)
+{
+    const RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
+    RayQuery<RAY_FLAG_FORCE_OPAQUE> query;
+    query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xff, ray);
+    while (query.Proceed())
+    {
+        // Keep traversing to the closest committed triangle.
+    }
+    if (query.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+    {
+        return ReflectionSky(direction);
+    }
+
+    const uint header = query.CommittedInstanceIndex() * 4u;
+    const float4 base = RaySurfaces[header];
+    const float4 rowX = RaySurfaces[header + 1u];
+    const uint firstVertex = uint(rowX.w) + query.CommittedPrimitiveIndex() * 3u;
+    const float2 bary = query.CommittedTriangleBarycentrics();
+    const float3 localNormal = RaySurfaces[firstVertex].xyz * (1.0 - bary.x - bary.y) +
+        RaySurfaces[firstVertex + 1u].xyz * bary.x + RaySurfaces[firstVertex + 2u].xyz * bary.y;
+    float3 normal = float3(dot(rowX.xyz, localNormal),
+        dot(RaySurfaces[header + 2u].xyz, localNormal), dot(RaySurfaces[header + 3u].xyz, localNormal));
+    normal *= rsqrt(max(dot(normal, normal), 1e-20));
+    float3 albedo = base.xyz;
+    float metallic = saturate(base.w);
+    bool isUnlit = base.w < 0.0;
+
+    const float3 hit = origin + direction * query.CommittedRayT();
+    const ProjectedReflectionPoint projected = ProjectReflectionPoint(hit);
+    const float2 viewEnd = Pass.Viewport.xy + Pass.Viewport.zw;
+    if (projected.ViewDepth > 0.0 && all(projected.Pixel >= Pass.Viewport.xy) && all(projected.Pixel < viewEnd))
+    {
+        const int2 pixel = int2(projected.Pixel);
+        const float4 visible = Geometry.Load(int3(pixel, 0));
+        if (visible.w >= 0.0 &&
+            abs(ViewDepthFromDeviceDepth(visible.w) - projected.ViewDepth) <= 0.004 * projected.ViewDepth + 0.005)
+        {
+            isUnlit = IsUnlitSurface(visible);
+            albedo = UnpackAlbedo(visible.z);
+            metallic = UnpackReflectance(visible.xy).y;
+            normal = UnpackNormal(visible.xy);
+        }
+    }
+
+    if (isUnlit)
+    {
+        return albedo;
+    }
+
+    float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
+    if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
+    {
+        diffuse *= RayIsVisible(hit + normal * kSurfaceRayBias, Pass.RotationOrLight.xyz, 1e20) ? 1.0 : 0.0;
+    }
+    return albedo * (1.0 - metallic) * (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
+}
+
 float4 RayLightingPixel(LightingVertexOutput input) : SV_Target0
 {
     const int2 pixel = int2(input.Position.xy);
@@ -276,6 +377,15 @@ float4 RayLightingPixel(LightingVertexOutput input) : SV_Target0
     const float2 visibility = FilterRayVisibility(Visibility, Geometry, pixel, Pass.Viewport, surface.w, normal,
         world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
-    return float4(UnpackAlbedo(surface.z) * (0.25 * visibility.y +
-        diffuse * visibility.x * Pass.InverseScaleOrRadiance.xyz), 1.0);
+    const float3 base = UnpackAlbedo(surface.z) * (1.0 - UnpackReflectance(surface.xy).y) *
+        (0.25 * visibility.y + diffuse * visibility.x * Pass.InverseScaleOrRadiance.xyz);
+    const ReflectionSample reflection = PrepareReflection(surface, float4(input.ClipXY, surface.w, 1.0));
+    float3 radiance = 0.0;
+    for (uint sample = 0; sample < reflection.Count; ++sample)
+    {
+        radiance += SampleRayReflection(reflection.Origin, ReflectionDirection(reflection, sample));
+    }
+    radiance /= float(max(reflection.Count, 1u));
+    return float4(base + ComposeReflection(reflection, radiance), 1.0);
 }
+#endif

@@ -82,6 +82,14 @@ namespace libe
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
             },
             extra,
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 3,
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
         };
         const D3D12_STATIC_SAMPLER_DESC sampler
         {
@@ -95,7 +103,7 @@ namespace libe
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = (desc.SamplesDepthMap || desc.SamplesRayScene) ? 3u : 2u,
+            .NumParameters = desc.SamplesRayScene ? 4u : (desc.SamplesDepthMap ? 3u : 2u),
             .pParameters = parameters,
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,

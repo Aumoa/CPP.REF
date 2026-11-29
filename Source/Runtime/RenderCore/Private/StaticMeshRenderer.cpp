@@ -20,6 +20,11 @@ namespace libe
     {
         constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
 
+        constexpr std::array kDefaultMeshColor
+        {
+            0.72f, 0.22f, 0.055f,
+        };
+
         struct LightProjection
         {
             Matrix4x4f WorldToShadow;
@@ -33,7 +38,7 @@ namespace libe
             const std::shared_ptr<RhiPipeline>& Pipeline;
             const std::shared_ptr<RhiPipeline>& DepthPipeline;
             uint32_t VertexCount;
-            const SurfacePropertyValues* Properties;
+            const Material* MaterialAsset;
         };
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -129,11 +134,16 @@ namespace libe
             constants[19] = rotation.W;
             constexpr uint32_t kGeometryConstants = 24;
             static_assert(kGeometryConstants + kSurfacePropertySlots * 4 == RhiDrawConstants().size());
-            if (draw.Properties)
+            const auto reflectance = draw.MaterialAsset ? draw.MaterialAsset->GetReflectance() : SurfaceReflectance();
+            const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
+            const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
+            constants[23] = static_cast<float>(roughness | (metallic << 8));
+            if (draw.MaterialAsset)
             {
-                for (std::size_t index = 0; index < draw.Properties->size(); ++index)
+                const auto& properties = draw.MaterialAsset->GetValues();
+                for (std::size_t index = 0; index < properties.size(); ++index)
                 {
-                    std::ranges::copy((*draw.Properties)[index], constants.begin() + kGeometryConstants + index * 4);
+                    std::ranges::copy(properties[index], constants.begin() + kGeometryConstants + index * 4);
                 }
             }
 
@@ -141,7 +151,7 @@ namespace libe
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = draw.Properties ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
+                .ConstantCount = draw.MaterialAsset ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
             });
@@ -184,6 +194,12 @@ namespace libe
         auto maximum = minimum;
         std::vector<RhiVertex> vertices;
         vertices.reserve(indices.size());
+        std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexNormals;
+        if (device.GetInfo().SupportsRayQuery)
+        {
+            vertexNormals = std::make_shared<std::vector<RhiRaySurfaceRow>>();
+            vertexNormals->reserve(indices.size());
+        }
         for (std::size_t triangle = 0; triangle < indices.size(); triangle += 3)
         {
             Vector3f faceNormal;
@@ -209,15 +225,20 @@ namespace libe
                     minimum[axis] = std::min(minimum[axis], position[axis]);
                     maximum[axis] = std::max(maximum[axis], position[axis]);
                 }
+                const auto& normal = normals.empty() ? faceNormal : normals[index];
                 vertices.push_back(
                 {
                     .Position = position.Values,
-                    .Color =
-                    {
-                        0.72f, 0.22f, 0.055f,
-                    },
-                    .Normal = normals.empty() ? faceNormal.Values : normals[index].Values,
+                    .Color = kDefaultMeshColor,
+                    .Normal = normal.Values,
                 });
+                if (vertexNormals)
+                {
+                    vertexNormals->push_back(
+                    {
+                        normal[0], normal[1], normal[2], 0.0f,
+                    });
+                }
             }
         }
 
@@ -249,6 +270,7 @@ namespace libe
             .Pipeline = std::move(pipeline),
             .DepthPipeline = std::move(depthPipeline),
             .Surfaces = {},
+            .VertexNormals = std::move(vertexNormals),
             .BoundsMin = minimum,
             .BoundsMax = maximum,
             .VertexCount = vertexCount,
@@ -310,15 +332,35 @@ namespace libe
             {
                 ExtendLightBounds(localToWorld * worldToLight, mesh.BoundsMin, mesh.BoundsMax, minimum, maximum);
             }
+            const auto* material = instance.MaterialAsset.Get();
+            const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
             if (useRayQueries)
             {
+                const auto& color = shader ? material->GetReflectionTint() : kDefaultMeshColor;
                 RhiRayInstance ray
                 {
                     .Geometry = mesh.Pipeline,
-                    .Transform =
+                    .Transform = {},
+                    .VertexNormals = mesh.VertexNormals,
+                    .NormalToWorld = {},
+                    .BaseColorAndMetallic =
                     {
+                        color[0], color[1], color[2], shader && shader->IsUnlit() ? -1.0f : (shader ? material->GetReflectance().Metallic : 0.0f),
                     },
                 };
+                const auto& scales = instance.Transform.Scale.Values;
+                const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
+                const auto rotation = instance.Transform.Rotation.Normalized();
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    Vector3f basis;
+                    basis[axis] = minScale / scales[axis];
+                    const auto column = rotation.RotateVector(basis);
+                    for (std::size_t row = 0; row < 3; ++row)
+                    {
+                        ray.NormalToWorld[row][axis] = column[row];
+                    }
+                }
                 for (std::size_t row = 0; row < 3; ++row)
                 {
                     for (std::size_t column = 0; column < 4; ++column)
@@ -328,8 +370,6 @@ namespace libe
                 }
                 target.AddRayInstance(ray);
             }
-            const auto* material = instance.MaterialAsset.Get();
-            const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
             draws.push_back(MeshDraw
             {
                 .LocalToWorld = localToWorld,
@@ -337,7 +377,7 @@ namespace libe
                 .Pipeline = shader ? GetSurfacePipeline(device, mesh, *shader) : mesh.Pipeline,
                 .DepthPipeline = mesh.DepthPipeline,
                 .VertexCount = mesh.VertexCount,
-                .Properties = shader ? &material->GetValues() : nullptr,
+                .MaterialAsset = shader ? material : nullptr,
             });
         }
 
@@ -369,6 +409,7 @@ namespace libe
                     : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
                 .SamplesDepthMap = !useRayQueries,
                 .SamplesGBuffer = true,
+                .SamplesRayScene = useRayQueries,
                 .SamplesRayVisibility = useRayQueries,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
@@ -424,11 +465,12 @@ namespace libe
             constants[25] = static_cast<float>(view.Viewport.Y);
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
+            std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,
                 .Constants = constants,
-                .ConstantCount = 28,
+                .ConstantCount = 32,
                 .VertexCount = 3,
                 .Viewport = view.Viewport,
                 .DepthMapTransformIndex = transformIndex,
