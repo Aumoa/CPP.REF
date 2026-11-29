@@ -27,9 +27,9 @@ the near and far world-space points from the view that drew the frame. A game
 can call `Scene.PickMesh()` to get the closest active mesh Actor on that segment
 and decide how to use the result. Edit-mode and Scene View clicks stay in the
 editor. `Scene.LoadMesh()` and `Scene.LoadMaterial()` resolve GUIDs using the
-asset registry attached to the execution scene. `ScriptText` is synchronous
-UTF-16 transport. Copy it with `ToString()` inside a callback if the text needs
-to outlive the call.
+asset registry attached to the execution scene. C# APIs use `string`. Generated
+bindings pin UTF-16 inputs for the synchronous call and copy callback inputs
+into owning managed strings.
 
 For example, Chess includes the controller in its runtime Script assembly.
 The scene record is the gameplay entry. The editor starts its standard Script
