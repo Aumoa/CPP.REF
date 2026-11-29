@@ -19,15 +19,15 @@ namespace libe
         void Initialize(const WindowSurface& surface);
         void InitializeOffscreen();
         void Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-            std::span<const SlateColorRect> draws);
+            std::span<const SlateColorRect> draws, bool allowRayTracing = true);
         std::vector<uint8_t> RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing = true);
         void Shutdown() noexcept;
 
     private:
         void InitializeRenderers();
         void RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing);
 
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;

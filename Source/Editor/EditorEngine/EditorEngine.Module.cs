@@ -32,9 +32,9 @@ public sealed class EditorEngine : ModuleRules
                 InputFiles = ["Private/EditorText.h", "Scripts/EditorWindow.cs"],
             },
         ],
-        ManagedReferences = ["libe.Slate", "libe.SlateCore"],
-        PublicDependencies = ["libe.Slate", "libe.SlateCore"],
-        PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.Font", "ThirdParty.Abel"],
+        ManagedReferences = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
+        PublicDependencies = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
+        PrivateDependencies = ["libe.Launch", "libe.Font", "ThirdParty.Abel"],
         RuntimeAssets =
         [
             "../../../Assets/BuiltIn/Shaders/SurfaceTint.hlsl",

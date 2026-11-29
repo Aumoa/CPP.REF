@@ -1,6 +1,5 @@
 #include "RhiPipelineState.h"
 
-#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -55,34 +54,10 @@ namespace libe
 
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
-        if (m_state || !device.IsInitialized())
-        {
-            throw std::logic_error("A fresh pipeline and initialized device are required.");
-        }
+        ValidateDescription(device, desc);
+
         const auto& geometry = desc.GeometrySource;
-        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
-            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
-        {
-            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
-        }
         const bool hasVertices = geometry || !desc.Vertices.empty();
-        if (desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
-            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-                (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-                (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
-                (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
-                    desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-                (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
-                (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap ||
-                    !device.m_state->Device.supportsRaytracingFromRender)) ||
-            desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
-            desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
-            desc.PixelEntryPoint.find('\0') != std::string_view::npos)
-        {
-            throw std::invalid_argument("Invalid Metal graphics pipeline description.");
-        }
         @autoreleasepool
         {
             auto state = std::make_unique<State>();
@@ -96,7 +71,8 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = desc.WritesRayVisibility ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
+            pipeline.depthAttachmentPixelFormat = (desc.WritesRayVisibility || desc.WritesDepthHierarchy || desc.WritesSceneColor) ?
+                MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
             if (!desc.DepthOnly)
             {
@@ -106,7 +82,9 @@ namespace libe
                 pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
                 auto* color = pipeline.colorAttachments[0];
                 color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
-                    (desc.WritesRayVisibility ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB);
+                    (desc.WritesRayVisibility ? MTLPixelFormatRG16Float :
+                        (desc.WritesDepthHierarchy ? MTLPixelFormatRG32Float :
+                            (desc.WritesSceneColor ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB)));
                 color.blendingEnabled = desc.AlphaBlend;
                 color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
                 color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
@@ -162,16 +140,7 @@ namespace libe
                 throw std::runtime_error("Cannot create Metal depth state.");
             }
 
-            m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
-            m_samplesTexture = desc.SamplesTexture;
-            m_depthOnly = desc.DepthOnly;
-            m_samplesDepthMap = desc.SamplesDepthMap;
-            m_writesGBuffer = desc.WritesGBuffer;
-            m_samplesGBuffer = desc.SamplesGBuffer;
-            m_samplesRayScene = desc.SamplesRayScene;
-            m_writesRayVisibility = desc.WritesRayVisibility;
-            m_samplesRayVisibility = desc.SamplesRayVisibility;
-            m_deviceIdentity = device.m_state.get();
+            SetDrawContract(device, desc);
             m_state = std::move(state);
         }
     }

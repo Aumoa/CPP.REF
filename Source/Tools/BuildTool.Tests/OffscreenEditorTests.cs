@@ -1,6 +1,7 @@
 using BuildTool.Execution;
 using BuildTool.ProjectModel;
 using BuildTool.Rules;
+using System.Text.Json.Nodes;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -17,13 +18,24 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
     {
         // Generated binding response-file paths are deeper than those of the small build fixtures.
         using var fixture = new GenerationFixture(shortPath: true);
+        using var game = new GenerationFixture(shortPath: true);
         fixture.CopyEngineRuntime();
         var editor = fixture.CopyEngineEditor("EditorEngine");
 
-        var target = fixture.Targets["Targets/Test.Target.json"];
+        // Use the external game graph and the normal archive link path for registration.
+        fixture.Targets["Targets/Test.Target.json"] = GenerationFixture.Target("Core", "libe.Core");
+        game.Manifest["owner"] = "Game";
+        var target = game.Targets["Targets/Test.Target.json"];
         target["outputKind"] = "Executable";
         target["entryModule"] = "libe.EditorEngine";
         target["scriptEntryPoint"] = "libe.EditorStartup";
+        target["additionalModules"] = new JsonArray("test.PlayProbe");
+        var probeRule = game.Module("PlayProbe", """
+            PrivateDependencies = ["libe.EditorEngine"],
+            LinkWholeArchive = true,
+            """, role: "Editor");
+        File.Copy(Path.Combine(editor, "Tests", "ExternalPlaySession.cpp"),
+            Path.Combine(Path.GetDirectoryName(probeRule)!, "Private", "PlayProbe.cpp"), overwrite: true);
 
         // Supply a console driver in place of Launch's platform entry point.
         var launchRule = Path.Combine(fixture.Root, "Source", "Runtime", "Launch", "Launch.Module.cs");
@@ -36,13 +48,14 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
         var materialDirectory = Path.Combine(fixture.Root, "Artifacts", "MaterialOffscreen");
         var sceneId = await WriteSurfaceFixture(fixture.Root, materialDirectory);
-        var manifest = fixture.WriteDefinitions();
+        var engineManifest = fixture.WriteDefinitions();
+        var manifest = game.WriteDefinitions();
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
-        var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);
+        var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture, enginePath: engineManifest);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, timeout.Token);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug",
+        var binary = Path.Combine(game.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug",
             "libe.EditorEngine", OperatingSystem.IsWindows() ? "libe.EditorEngine.exe" : "libe.EditorEngine");
 
         var runDirectory = Path.Combine(fixture.Root, "Artifacts", "OffscreenEditor");
@@ -60,7 +73,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
         }
 
-        async Task Run(string directory, params string[] arguments)
+        async Task<string> Run(string directory, params string[] arguments)
         {
             var result = await new NativeCommand(binary, arguments, directory, environment).RunAsync(timeout.Token);
             output.WriteLine(result);
@@ -68,9 +81,16 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             Assert.DoesNotContain("VUID-", result, StringComparison.Ordinal);
             Assert.DoesNotContain("SYNC-HAZARD", result, StringComparison.Ordinal);
             Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+            return result;
         }
 
-        await Run(runDirectory);
+        var workspaceResult = await Run(runDirectory);
+        var probeEvents = workspaceResult.Split('\n').Select(line => line.Trim())
+            .Where(line => line.StartsWith("PIE session ", StringComparison.Ordinal));
+        Assert.Equal(
+            ["PIE session started", "PIE session received click", "PIE session stopped with live scene",
+                "PIE session started", "PIE session stopped with live scene"],
+            probeEvents);
         await VerifyWorkspace(runDirectory, timeout.Token);
 
         var saved = Path.Combine(runDirectory, "Assets", "Scenes", "RoundTrip.libeasset");
@@ -106,6 +126,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 const SurfaceOutput surface = { material.Tint.rgb * material.Gain, input.WorldNormal };
                 return surface;
             }
+
+            float2 EvaluateReflection(SurfaceInput input, MaterialParameters material, float2 defaults)
+            {
+                return defaults;
+            }
             """);
         var descriptor = """
             {
@@ -114,6 +139,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "domain": "OpaqueSurface",
                 "source": "TestSurface.hlsl",
                 "entry": "EvaluateSurface",
+                "reflectionEntry": "EvaluateReflection",
                 "properties": {
                     "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
                     "Gain": { "type": "Float", "default": 1 }

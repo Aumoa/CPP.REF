@@ -437,7 +437,17 @@ namespace
         const auto open = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kViewLeft + 4, 14));
         box.SetActive(true);
-        const auto contact = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto contact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime);
+        constexpr int32_t kRayButtonX = kWidth / 2 - 150;
+        const auto rayToggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
+        const auto rasterContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
+        boxPosition[1] = 2.3f;
+        const auto rasterSeparated = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        boxPosition[1] = 0.5f;
+        const auto restoredContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
+        constexpr auto kButtonPixel = (7 * kWidth + kRayButtonX) * 4;
+        Require(contact[kButtonPixel] != rasterContact[kButtonPixel] &&
+            contact[kButtonPixel] == restoredContact[kButtonPixel], "The Ray Tracing toolbar toggle did not repaint.");
         receiver->SetActive(false);
         const auto withoutPlane = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(true);
@@ -452,7 +462,11 @@ namespace
         probe.Shutdown();
 
         int ambientOccluded = 0;
+        int rasterOccluded = 0;
+        int restoredOccluded = 0;
         int distantOccluded = 0;
+        int rasterDistantOccluded = 0;
+        bool differentAo = false;
         for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
         {
             for (int32_t x = kViewLeft; x < kRightHandle; ++x)
@@ -463,15 +477,22 @@ namespace
                 {
                     continue;
                 }
-                ambientOccluded += contact[offset] + 5 < open[offset] ? 1 : 0;
+                const auto windowOffset = offset + kToolbarHeight * kWidth * 4;
+                ambientOccluded += contact[windowOffset] + 5 < open[offset] ? 1 : 0;
+                rasterOccluded += rasterContact[windowOffset] + 5 < open[offset] ? 1 : 0;
+                restoredOccluded += restoredContact[windowOffset] + 5 < open[offset] ? 1 : 0;
                 distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
+                rasterDistantOccluded += rasterSeparated[offset] + 5 < open[offset] ? 1 : 0;
+                differentAo |= std::abs(contact[windowOffset] - rasterContact[windowOffset]) > 5;
             }
         }
         std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
-            << ", separated " << distantOccluded << '\n';
-        Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
-            "Ambient occlusion did not match the device's ray query capability.");
-        Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
+            << ", separated " << distantOccluded << "; raster contact " << rasterOccluded
+            << ", raster separated " << rasterDistantOccluded << '\n';
+        Require(ambientOccluded > 60 && rasterOccluded > 60 && distantOccluded == 0 && rasterDistantOccluded == 0,
+            "Ambient occlusion did not darken only the nearby Plane with the Directional Light disabled.");
+        Require(restoredOccluded == ambientOccluded && differentAo == supportsRays,
+            "The Ray Tracing toolbar toggle did not select the expected ambient occlusion path.");
 
         for (const auto tabOffset : {4, 115})
         {
@@ -551,6 +572,109 @@ namespace
         camera.GetTransform() = originalCamera;
         box.GetTransform() = originalBox;
         light.GetTransform() = originalLight;
+    }
+
+    void VerifyReflections(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
+    {
+        const auto originalCamera = camera.GetTransform();
+        const auto originalBox = box.GetTransform();
+        auto& optics = camera.GetComponent<CameraComponent>()->GetCamera();
+        const auto originalOptics = optics;
+        auto mesh = box.GetComponent<StaticMeshComponent>();
+        const auto originalMaterial = mesh->GetMaterial();
+        const auto executable = PlatformProcess::GetExecutablePath().parent_path();
+        AssetRegistry assets(
+        {
+            executable / "Assets",
+        }, executable / "Shaders");
+        Require(assets.Refresh().empty(), "Could not index the deployed reflection materials.");
+
+        constexpr auto kPolishedMetal = "339ec923-f8ad-4b7a-a747-82167d867986";
+        constexpr auto kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";
+        const auto floorMaterial = assets.LoadMaterial(kPolishedMetal);
+        const auto reflectance = floorMaterial->GetReflectance();
+        Require(std::abs(reflectance.Roughness - 0.08f) < 1e-6f && reflectance.Metallic == 1.0f,
+            "Polished Metal did not load its authored reflectance.");
+        const auto unlit = assets.LoadMaterial(kUnlit);
+        SurfacePropertyValues values
+        {
+            std::array{0.88f, 0.01f, 0.55f, 1.0f},
+        };
+        mesh->SetMaterial(MakeShared<Material>("3b703580-6d11-448d-be89-8af5a09cfe69", String(u"Reflection source"),
+            unlit->GetShader(), values));
+
+        const auto plane = scene.CreateActor();
+        plane->GetTransform().Scale = Vector3f(16.0f, 1.0f, 16.0f);
+        const auto floor = plane->AddComponent<StaticMeshComponent>();
+        floor->SetMesh(assets.LoadStaticMesh("4eefa7e1-241d-4041-9933-1c2694855894"));
+        floor->SetMaterial(floorMaterial);
+        camera.GetTransform().Position = Vector3f(0.0f, 1.6f, 5.0f);
+        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.37f);
+        optics.VerticalFovRadians = 0.85f;
+        box.GetTransform().Rotation = Quaternionf();
+        box.GetTransform().Position = Vector3f(0.0f, 1.0f, 0.0f);
+        box.GetTransform().Scale = Vector3f(0.44f);
+        light.SetActive(false);
+
+        const auto countMagenta = [](std::span<const uint8_t> pixels, int firstY, int endY)
+        {
+            int count = 0;
+            for (auto y = firstY; y < endY; ++y)
+            {
+                for (auto x = kViewLeft + 16; x < kRightHandle - 16; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y + kToolbarHeight) * kWidth + x) * 4;
+                    count += pixels[offset] > pixels[offset + 1] + 55 &&
+                        pixels[offset + 2] > pixels[offset + 1] + 45 ? 1 : 0;
+                }
+            }
+            return count;
+        };
+
+        constexpr int32_t kRayButtonX = kWidth / 2 - 150;
+        const auto toggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
+        constexpr int32_t kHeightWithToolbar = kHeight + kToolbarHeight;
+        const auto rasterVisible = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime, toggle);
+
+        // At this pitch the floor's reflection rays travel toward the camera in view depth.
+        const auto perspectiveCamera = camera.GetTransform();
+        optics.Projection = CameraProjection::Orthographic;
+        optics.OrthographicHeight = 6.0f;
+        camera.GetTransform().Position = Vector3f(0.0f, 3.5f, 2.8f);
+        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.95f);
+        const auto rasterTowardCamera = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        optics.Projection = CameraProjection::Perspective;
+        camera.GetTransform() = perspectiveCamera;
+
+        box.GetTransform().Position[1] = 2.22f;
+        const auto rasterHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime, toggle);
+        floor->SetMaterial(assets.LoadMaterial("17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca"));
+        const auto matte = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+
+        RhiDevice probe;
+        probe.Initialize();
+        const bool supportsRays = probe.GetInfo().SupportsRayQuery;
+        const auto rasterHit = countMagenta(rasterVisible, kMiddleY + 35, kHeight);
+        const auto towardCameraHit = countMagenta(rasterTowardCamera, kMiddleY + 36, kHeight);
+        const auto rasterMiss = countMagenta(rasterHidden, kMiddleY + 35, kHeight);
+        const auto rayHit = countMagenta(rayHidden, kMiddleY + 35, kHeight);
+        std::cout << "Reflection pixels: SSR visible " << rasterHit << ", camera-facing SSR " << towardCameraHit
+            << ", SSR offscreen " << rasterMiss
+            << ", ray offscreen " << rayHit << ", ray queries " << supportsRays << '\n';
+        Require(rasterHit > 64 && countMagenta(rasterVisible, 45, kMiddleY) > 64,
+            "SSR did not show a reflection of the visible source.");
+        Require(towardCameraHit > 64, "SSR missed intersections along rays traveling toward the camera.");
+        Require(countMagenta(rayHidden, 45, kMiddleY) == 0 && rasterMiss == 0 &&
+            countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
+            "The toolbar modes did not distinguish offscreen reflection or honor the matte material.");
+
+        scene.DestroyActor(plane);
+        mesh->SetMaterial(originalMaterial);
+        box.GetTransform() = originalBox;
+        camera.GetTransform() = originalCamera;
+        optics = originalOptics;
+        light.SetActive(true);
     }
 
     void VerifyInspector(Engine& engine, Actor& camera, Actor& box)
@@ -701,15 +825,22 @@ namespace
         const auto started = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
         const auto playScene = engine.GetScene();
         Require(playScene && playScene.Get() != &editorScene &&
-            playScene->GetActorCount() == editorScene.GetActorCount(), "Play did not create an independent scene.");
+            playScene->GetActorCount() == editorScene.GetActorCount() + 1,
+            "The external game did not start with an independent scene.");
         SharedPtr<Actor> playBox;
+        SharedPtr<Actor> sessionActor;
         playScene->ForEachActor([&](Actor& actor)
         {
             if (actor.GetName() == editorBox->GetName())
             {
                 playBox = actor.AsRef();
             }
+            if (actor.GetName() == String(u"PIE Probe"))
+            {
+                sessionActor = actor.AsRef();
+            }
         });
+        Require(static_cast<bool>(sessionActor), "The registered session did not add its runtime actor.");
         Require(playBox && playBox != editorBox && playBox->GetTransform().Position == editorBox->GetTransform().Position,
             "Play did not recreate the Box with its authored position.");
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
@@ -719,8 +850,16 @@ namespace
         Require(playRotator && playRotator != rotator && playRotator->IsTickEnabled(),
             "Play did not recreate the tick-enabled Rotator component.");
         constexpr float kExtraDelta = 0.5f;
-        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, MainMenuAction(2, 0));
-        Require(playScene->GetActorCount() == 3 && editorScene.GetActorCount() == 3,
+        const auto playActorCount = playScene->GetActorCount();
+        const auto editorActorCount = editorScene.GetActorCount();
+        auto pointerEvents = MainMenuAction(2, 0);
+        AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
+        AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 115, 14);
+        AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
+        AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 4, 14);
+        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, pointerEvents);
+        Require(sessionActor->GetName() == String(u"PIE Probe Clicked"), "The Game View click did not reach the game.");
+        Require(playScene->GetActorCount() == playActorCount && editorScene.GetActorCount() == editorActorCount,
             "An Actor menu command edited the scene during Play.");
         const auto expectedRotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
             (kDeltaTime + kExtraDelta) * std::numbers::pi_v<float> / 2.0f) * authoredRotation;
@@ -731,7 +870,7 @@ namespace
             "The Rotator did not advance and render only in the play scene.");
 
         const auto stopped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, stop);
-        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator &&
+        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator && !sessionActor &&
             editorBox->GetTransform().Rotation == authoredRotation && stopped == editing,
             "Stop did not discard the play scene and restore the editor preview.");
         Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
@@ -1004,11 +1143,12 @@ namespace
         });
         constexpr int32_t kFirstAssetY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
         constexpr int32_t kSecondAssetY = kFirstAssetY + 22;
+        constexpr int32_t kUnlitAssetY = kFirstAssetY + 44;
         constexpr int32_t kAssetX = 170;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kAssetX, kFirstAssetY));
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kSecondAssetY,
-            rightBox.X - kAssetX - 8, rightBox.Y - kSecondAssetY + 18));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
+            rightBox.X - kAssetX - 8, rightBox.Y - kUnlitAssetY + 18));
         Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Dragging the built-in Unlit Material did not apply it.");
 
         const auto light = scene.CreateActor();
@@ -1128,6 +1268,7 @@ namespace
             VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
+            VerifyReflections(engine, *scene, *camera, *box, *light);
 
             // Exercise both view rendering and picking with no authored vertex channels beyond position.
             const auto meshComponent = box->GetComponent<StaticMeshComponent>();
@@ -1148,6 +1289,25 @@ namespace
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
             VerifySceneFiles(engine);
+
+            const auto editorScene = engine.GetScene();
+            const auto actorCount = editorScene->GetActorCount();
+            const auto click = Click(MouseButton::Left, kViewX, kMiddleY);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, click);
+            const std::array<PlatformEvent, 1> playAgain
+            {
+                KeyEvent
+                {
+                    .KeyCode = Key::F5,
+                    .IsDown = true,
+                },
+            };
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, playAgain);
+            const auto replayScene = engine.GetScene();
+            Require(replayScene != editorScene && replayScene->GetActorCount() == actorCount + 1 &&
+                editorScene->GetActorCount() == actorCount, "Restarting Play did not leave the editor scene intact.");
+            engine.Shutdown();
+            Require(!replayScene && !editorScene, "Shutting down did not discard both scenes.");
 
             return 0;
         }

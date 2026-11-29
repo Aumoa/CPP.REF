@@ -8,12 +8,12 @@ using BuildTool.Rules;
 namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
-    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties)
+    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, bool IsUnlit)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
-        Dictionary<string, Declaration> Properties, string ShadingModel = "Lit");
+        Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -72,9 +72,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     {
                         throw new InvalidDataException("Expected a version 1 OpaqueSurface shader with up to two properties and a valid GUID.");
                     }
-                    if (descriptor.ShadingModel is not ("Lit" or "Unlit"))
+                    if (descriptor.ShadingModel is not ("Lit" or "Unlit") ||
+                        (descriptor.ReflectionEntry is not null &&
+                            (descriptor.ShadingModel == "Unlit" || !IsIdentifier(descriptor.ReflectionEntry))))
                     {
-                        throw new InvalidDataException("Shading model must be Lit or Unlit.");
+                        throw new InvalidDataException("Shading model must be Lit or Unlit. Only Lit shaders may declare a valid reflectionEntry.");
                     }
 
                     if (!ids.Add(guid))
@@ -98,15 +100,16 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var directory = Path.Combine(objectRoot, "SurfaceShaders", guid.ToString("D"));
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
+                        var unlit = descriptor.ShadingModel == "Unlit";
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
-                            descriptor.ShadingModel == "Unlit");
+                            unlit, descriptor.ReflectionEntry);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
                         }
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
-                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties));
+                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, unlit));
                         continue;
                     }
 
@@ -133,7 +136,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             await using (var file = File.Create(temporary))
             {
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
-                writer.Write(0x3153464c); // LFS1, little endian.
+                writer.Write(0x3253464c); // LFS2, little endian.
+                writer.Write(IsUnlit ? 1 : 0);
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -200,7 +204,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
-        Property[] properties, bool unlit)
+        Property[] properties, bool unlit, string? reflectionEntry)
     {
         string Include(string path)
         {
@@ -236,6 +240,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         text.AppendLine(Include(source));
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
         text.AppendLine($"#define LIBE_SURFACE_UNLIT {(unlit ? 1 : 0)}");
+        if (reflectionEntry is not null)
+        {
+            text.AppendLine($"#define LIBE_SURFACE_REFLECTION_ENTRY {reflectionEntry}");
+        }
         text.AppendLine(Include(Path.Combine(engineShaders, "SurfacePixel.hlsli")));
         return text.ToString();
     }

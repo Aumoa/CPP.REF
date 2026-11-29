@@ -7,6 +7,12 @@ namespace libe
 {
     class Camera;
 
+    struct ViewRay
+    {
+        Vector3f NearPoint;
+        Vector3f FarPoint;
+    };
+
     // Copyable render snapshot. No camera/scene pointers and no mutable matrix caches.
     class RenderView final
     {
@@ -16,6 +22,8 @@ namespace libe
         const Matrix4x4f& GetProjectionMatrix() const noexcept;
         const Matrix4x4f& GetViewProjectionMatrix() const noexcept;
         const RhiViewport& GetViewport() const noexcept;
+        // Coordinates are measured from the top-left pixel of this view.
+        ViewRay UnprojectPixel(float x, float y) const;
         Matrix4x4f GetLocalToClip(const Matrix4x4f& localToWorld) const noexcept;
 
     private:

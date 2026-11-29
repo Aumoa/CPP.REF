@@ -12,6 +12,8 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "PlayScene.h"
+#include "ScriptActorFactory.h"
+#include "PlaySession.h"
 #include "PlatformProcess.h"
 #include "StaticMeshComponent.h"
 #include "ViewportWindows.h"
@@ -39,6 +41,9 @@ namespace libe
 {
     namespace
     {
+        constinit PlaySessionFactory s_playSessionFactory = nullptr;
+        constinit bool s_hasConflictingPlaySessions = false;
+
         constexpr uint32_t kInset = 12;
         constexpr uint32_t kToolbarHeight = 36;
         constexpr uint32_t kTabBarHeight = 30;
@@ -521,7 +526,7 @@ namespace libe
                 const SharedRef<SceneViewWindow>& sceneView, const SharedRef<GameViewWindow>& gameView,
                 const SharedRef<ProjectBrowserWindow>& project,
                 const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene,
-                const SharedPtr<EditorBuildService>& buildService)
+                const SharedPtr<EditorBuildService>& buildService, SharedPtr<ScriptActorFactory> factory)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_properties(properties)
@@ -529,10 +534,11 @@ namespace libe
                 , m_gameView(gameView)
                 , m_project(project)
                 , m_buildService(buildService)
-                , m_assets(
+                , m_assets(std::make_shared<AssetRegistry>(std::vector<std::filesystem::path>
                 {
                     PlatformProcess::GetExecutablePath().parent_path() / "Assets", project->GetBrowser().GetRoot(),
-                }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders")
+                }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders"))
+                , m_scriptActorFactory(std::move(factory))
                 , m_inspector(inspector)
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
@@ -541,7 +547,7 @@ namespace libe
 
             virtual ~WorkspaceOverlay() override
             {
-                m_playScene.Destroy();
+                StopPlay();
                 m_root.Destroy();
                 for (auto& group : m_detachedGroups)
                 {
@@ -560,6 +566,7 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
                 m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
+                m_rayTracingLabel = MakeShared<TextBlock>(String(u"Ray Tracing: On"), font, 16.0f, kTextColor);
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -610,6 +617,7 @@ namespace libe
 
             virtual void OnMainWindowClose() noexcept override
             {
+                StopPlay();
                 if (m_layoutPath.empty())
                 {
                     return;
@@ -765,7 +773,14 @@ namespace libe
                         {
                             CloseMenu();
                             capture.Mouse = true;
-                            if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
+                            if (button->Button == MouseButton::Left && GetRayTracingControl().Contains(x, y))
+                            {
+                                m_rayTracingLabel->SetText(String(
+                                    m_allowRayTracing ? u"Ray Tracing: Off" : u"Ray Tracing: On"));
+                                m_allowRayTracing = !m_allowRayTracing;
+                                m_paintDirty = true;
+                            }
+                            else if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
                             {
                                 if (!m_playScene && GetPlayControl(false).Contains(x, y))
                                 {
@@ -779,6 +794,12 @@ namespace libe
                             continue;
                         }
                     }
+                    if (playRequested != false && RouteGameViewPointer(event, *layout, application))
+                    {
+                        capture.Mouse = true;
+                        continue;
+                    }
+
                     if (button && button->Button == MouseButton::Middle && button->IsDown && !WantsMouseLook(*layout))
                     {
                         const auto x = static_cast<float>(button->X);
@@ -1107,6 +1128,7 @@ namespace libe
                     const auto scene = m_playScene ? m_playScene : m_gameScene.Lock();
                     if (auto view = m_gameView->UpdateView(scene, m_paintDirty))
                     {
+                        m_gameViewApplication = &application;
                         m_views.push_back(std::move(*view));
                     }
                 }
@@ -1264,7 +1286,7 @@ namespace libe
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
-                            window.Renderer.Render(surface, *scene, views, window.Draws);
+                            window.Renderer.Render(surface, *scene, views, window.Draws, AllowsRayTracing());
                             presented = true;
                         }
                     }
@@ -1315,6 +1337,11 @@ namespace libe
                 ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
             }
 
+            virtual bool AllowsRayTracing() const noexcept override
+            {
+                return m_allowRayTracing;
+            }
+
             SlateRect GetPlayControl(bool stop) const noexcept
             {
                 constexpr float kButtonWidth = 64.0f;
@@ -1335,6 +1362,25 @@ namespace libe
                 };
             }
 
+            SlateRect GetRayTracingControl() const noexcept
+            {
+                constexpr float kButtonWidth = 132.0f;
+                const auto play = GetPlayControl(false);
+                const auto x = play.X - kInset - kButtonWidth;
+                if (x < kInset)
+                {
+                    return {};
+                }
+
+                return SlateRect
+                {
+                    .X = x,
+                    .Y = play.Y,
+                    .Width = kButtonWidth,
+                    .Height = play.Height,
+                };
+            }
+
             void PaintToolbar(std::vector<SlateColorRect>& draws) const
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
@@ -1345,9 +1391,9 @@ namespace libe
                     return;
                 }
 
-                const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool playing)
+                const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool active)
                 {
-                    Fill(draws, bounds, playing ? kActiveHandleColor : kFieldColor);
+                    Fill(draws, bounds, active ? kActiveHandleColor : kFieldColor);
                     const auto firstGlyph = draws.size();
                     const auto inset = static_cast<int32_t>((static_cast<float>(bounds.Width) - label.GetSize()[0]) * 0.5f);
                     PaintLabel(draws, label, bounds, bounds.Y + 4, inset);
@@ -1362,6 +1408,11 @@ namespace libe
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
                 paintButton(*m_stopLabel, stop, isPlaying, false);
+                const auto rayTracing = ToPixels(GetRayTracingControl());
+                if (!rayTracing.IsEmpty())
+                {
+                    paintButton(*m_rayTracingLabel, rayTracing, true, AllowsRayTracing());
+                }
 
                 const auto errorX = stop.X + stop.Width + kInset;
                 const auto width = ToPixels(m_toolbarBounds).Width;
@@ -1376,6 +1427,70 @@ namespace libe
                     };
                     PaintLabel(draws, *m_playErrorLabel, error, error.Y + 4, 0);
                 }
+            }
+
+            bool RouteGameViewPointer(const PlatformEvent& event, const Widget& layout, const PlatformApplication& application)
+            {
+                if (!m_playScene || m_gameViewApplication != &application || m_editorClick || !m_captured.IsExpired() ||
+                    m_properties->GetEditor().IsDragging() || WantsMouseLook(layout) ||
+                    !IsActiveTab(*m_gameView) || !IsInLayout(*m_gameView, layout))
+                {
+                    return false;
+                }
+
+                if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+                {
+                    m_pointer = MouseMoveEvent{button->X, button->Y};
+                }
+                else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                {
+                    m_pointer = *move;
+                }
+                else if (!std::holds_alternative<MouseWheelEvent>(event))
+                {
+                    return false;
+                }
+
+                if (!m_pointer || !m_gameView->RoutePointer(*m_playScene, m_playSession.get(), event, *m_pointer))
+                {
+                    return false;
+                }
+                if (const auto* button = std::get_if<MouseButtonEvent>(&event); button && button->IsDown)
+                {
+                    m_outlinerFocused = false;
+                    m_paintDirty |= m_project->GetBrowser().Blur();
+                    m_properties->GetEditor().FinishEdit(false);
+                }
+                return true;
+            }
+
+            void StopPlay() noexcept
+            {
+                if (m_playScene || m_playSession)
+                {
+                    if (m_playScene)
+                    {
+                        m_playScene->EndPlay();
+                    }
+                    m_playSession.reset();
+                    m_engine->SetSimulationScene(nullptr);
+                    m_playScene.Destroy();
+                    m_playScene.Reset();
+                    m_gameView->ClearInputView();
+                    m_gameViewApplication = nullptr;
+                }
+            }
+
+            ScriptActorConstructor GetScriptConstructor() const
+            {
+                if (!m_scriptActorFactory)
+                {
+                    return {};
+                }
+                return [factory = m_scriptActorFactory](const String& type)
+                {
+                    return factory->Construct(type);
+                };
             }
 
             void TogglePlay()
@@ -1395,9 +1510,7 @@ namespace libe
 
                 if (m_playScene)
                 {
-                    m_engine->SetSimulationScene(nullptr);
-                    m_playScene.Destroy();
-                    m_playScene.Reset();
+                    StopPlay();
                     return;
                 }
 
@@ -1409,25 +1522,55 @@ namespace libe
                 auto& properties = m_properties->GetEditor();
                 properties.FinishEdit(properties.IsDragging());
                 m_playErrorLabel->SetText(String());
+                SharedPtr<Scene> scene;
                 try
                 {
                     String unsupportedType;
-                    auto scene = CreatePlayScene(*source, unsupportedType);
+                    scene = CreatePlayScene(*source, unsupportedType, GetScriptConstructor());
                     if (!scene)
                     {
                         m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
+                        return;
+                    }
+                    if (s_hasConflictingPlaySessions)
+                    {
+                        m_playErrorLabel->SetText(String(u"Cannot play: multiple game sessions registered"));
                         return;
                     }
                     if (auto* group = dynamic_cast<EditorTabGroup*>(m_gameView->GetParent()))
                     {
                         group->Open(kGameViewId);
                     }
+                    if (s_playSessionFactory != nullptr)
+                    {
+                        m_playSession = s_playSessionFactory(*scene);
+                    }
+                    scene->SetAssets(m_assets);
+                    scene->BeginPlay();
+                    m_gameView->ClearInputView();
                     m_playScene = std::move(scene);
                     m_engine->SetSimulationScene(m_playScene);
                 }
                 catch (const std::exception& error)
                 {
+                    if (scene)
+                    {
+                        scene->EndPlay();
+                    }
+                    m_playSession.reset();
+                    scene.Destroy();
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
+                    m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
+                }
+                catch (...)
+                {
+                    if (scene)
+                    {
+                        scene->EndPlay();
+                    }
+                    m_playSession.reset();
+                    scene.Destroy();
+                    std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
             }
@@ -1914,7 +2057,7 @@ namespace libe
 
             void RefreshAssets()
             {
-                for (const auto& issue : m_assets.Refresh())
+                for (const auto& issue : m_assets->Refresh())
                 {
                     PlatformProcess::WriteError(issue);
                 }
@@ -2005,12 +2148,12 @@ namespace libe
                         throw std::runtime_error("The local scene GUID is invalid.");
                     }
 
-                    const auto path = m_assets.FindPath(std::string_view(guid.data(), guid.size()));
+                    const auto path = m_assets->FindPath(std::string_view(guid.data(), guid.size()));
                     if (!path || !IsInsideProjectAssets(path->parent_path()))
                     {
                         throw std::runtime_error("The last scene could not be found in the project.");
                     }
-                    const auto scene = LoadScene(*path, m_assets);
+                    const auto scene = LoadScene(*path, *m_assets, GetScriptConstructor());
                     auto snapshot = SerializeScene(*scene);
                     m_project->GetBrowser().RevealFile(*path);
                     InstallEditorScene(scene, *path, std::move(snapshot));
@@ -2076,7 +2219,7 @@ namespace libe
                     throw std::runtime_error("Select a scene asset to open.");
                 }
                 RefreshAssets();
-                const auto scene = LoadScene(path, m_assets);
+                const auto scene = LoadScene(path, *m_assets, GetScriptConstructor());
                 if (CanReplaceScene(path))
                 {
                     InstallEditorScene(scene, path, SerializeScene(*scene));
@@ -2214,7 +2357,7 @@ namespace libe
                 {
                     try
                     {
-                        mesh = m_assets.LoadStaticMesh(kActorCreations[row].MeshGuid);
+                        mesh = m_assets->LoadStaticMesh(kActorCreations[row].MeshGuid);
                     }
                     catch (const std::runtime_error& error)
                     {
@@ -2433,7 +2576,7 @@ namespace libe
 
                 try
                 {
-                    const auto mesh = m_assets.LoadStaticMesh(drag.Guid);
+                    const auto mesh = m_assets->LoadStaticMesh(drag.Guid);
                     const auto actor = MakeShared<Actor>();
                     actor->SetName(drag.Name);
                     actor->GetTransform().Position = *position;
@@ -2468,7 +2611,7 @@ namespace libe
 
                 try
                 {
-                    mesh->SetMaterial(m_assets.LoadMaterial(guid));
+                    mesh->SetMaterial(m_assets->LoadMaterial(guid));
                     SelectActor(picked->AsRef());
                 }
                 catch (const std::runtime_error& error)
@@ -3624,6 +3767,7 @@ namespace libe
             const PlatformApplication* m_mainApplication = nullptr;
             const PlatformApplication* m_inputApplication = nullptr;
             const PlatformApplication* m_pointerApplication = nullptr;
+            const PlatformApplication* m_gameViewApplication = nullptr;
             WeakPtr<Scene> m_scene;
             SharedRef<OutlinerWindow> m_outlinerRegion;
             SharedRef<PropertiesWindow> m_properties;
@@ -3632,7 +3776,8 @@ namespace libe
             SharedRef<ProjectBrowserWindow> m_project;
             SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
-            AssetRegistry m_assets;
+            std::shared_ptr<AssetRegistry> m_assets;
+            SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
             std::array<SharedPtr<StaticMesh>, kDeleteMenuRow> m_primitiveMeshes;
             WeakPtr<Splitter> m_captured;
@@ -3650,8 +3795,11 @@ namespace libe
             std::optional<std::filesystem::path> m_pendingSceneChange;
             bool m_sceneStatusIsError = false;
             SharedPtr<Scene> m_playScene;
+            std::unique_ptr<PlaySession> m_playSession;
+            bool m_allowRayTracing = true;
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
+            SharedPtr<TextBlock> m_rayTracingLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
@@ -3674,6 +3822,20 @@ namespace libe
         std::unique_ptr<WorkspaceOverlay> s_pendingWorkspace;
     }
 
+    void RegisterPlaySession(PlaySessionFactory factory) noexcept
+    {
+        check(factory != nullptr);
+        if (s_playSessionFactory != nullptr)
+        {
+            s_hasConflictingPlaySessions = true;
+        }
+        s_playSessionFactory = factory;
+    }
+
+    void PlaySession::OnGameViewPointer(const PlatformEvent&, const GameViewPointerContext&)
+    {
+    }
+
     void GameViewWindow::Prepare(const std::shared_ptr<FontFace>& font)
     {
         m_noCameraLabel = MakeShared<TextBlock>(String(u"No camera"), font, 16.0f, kTextColor);
@@ -3681,11 +3843,67 @@ namespace libe
 
     void GameViewWindow::SetCamera(const SharedRef<CameraComponent>& camera) noexcept
     {
+        ClearInputView();
         m_camera = camera;
+    }
+
+    void GameViewWindow::ClearInputView() noexcept
+    {
+        m_inputView.reset();
+    }
+
+    void GameViewWindow::OnDeactivate()
+    {
+        ClearInputView();
+    }
+
+    bool GameViewWindow::RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer)
+    {
+        if (!m_inputView || pointer.X < 0 || pointer.Y < 0)
+        {
+            return false;
+        }
+        const auto current = ToPixels(GetBounds());
+        const auto& viewport = m_inputView->GetViewport();
+        const auto x = static_cast<uint32_t>(pointer.X);
+        const auto y = static_cast<uint32_t>(pointer.Y);
+        if (current.X != viewport.X || current.Y != viewport.Y ||
+            current.Width != viewport.Width || current.Height != viewport.Height ||
+            x < viewport.X || y < viewport.Y || x - viewport.X >= viewport.Width || y - viewport.Y >= viewport.Height)
+        {
+            return false;
+        }
+
+        const auto camera = m_camera.Lock();
+        if (!camera)
+        {
+            return false;
+        }
+        const auto localX = x - viewport.X;
+        const auto localY = y - viewport.Y;
+        if (session)
+        {
+            session->OnGameViewPointer(event, GameViewPointerContext
+            {
+                .X = localX,
+                .Y = localY,
+                .Camera = camera,
+                .View = *m_inputView,
+            });
+        }
+
+        const auto* button = std::get_if<MouseButtonEvent>(&event);
+        if (button && button->IsDown && button->Button == MouseButton::Left)
+        {
+            const auto ray = m_inputView->UnprojectPixel(static_cast<float>(localX), static_cast<float>(localY));
+            scene.DispatchPointerPressed(ray.NearPoint, ray.FarPoint);
+        }
+        return true;
     }
 
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
+        ClearInputView();
         const auto viewport = ToPixels(GetBounds());
         if (viewport.IsEmpty())
         {
@@ -3700,9 +3918,11 @@ namespace libe
         {
             return std::nullopt;
         }
+        auto view = camera->CreateRenderView(viewport);
+        m_inputView = view;
         return OverlayView
         {
-            .View = camera->CreateRenderView(viewport),
+            .View = std::move(view),
         };
     }
 
@@ -4994,6 +5214,11 @@ namespace libe
         m_buildService = service;
     }
 
+    void EditorWorkspace::SetScriptActorFactory(const SharedRef<ScriptActorFactory>& factory)
+    {
+        m_scriptActorFactory = factory;
+    }
+
     void EditorWorkspace::AddActorProperty(int property)
     {
         m_inspector.AddProperty(property);
@@ -5046,7 +5271,8 @@ namespace libe
         projectGroup->Open(kProjectId);
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
-            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene, m_buildService);
+            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene,
+            m_buildService, m_scriptActorFactory);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

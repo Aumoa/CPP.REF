@@ -83,7 +83,7 @@ internal static class MetalShaderCompiler
             }
 
             var signature = ActionCache.Signature(command, toolIdentity,
-                search + (asset is null ? "metal-embedded-header-v2:" + shader.Name : "metal-surface-shader-v1:" + asset.Output) +
+                search + (asset is null ? "metal-embedded-header-v2:" + shader.Name : "metal-surface-shader-v2:" + asset.Output) +
                 JsonSerializer.Serialize(followups));
             var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, dependencies,
                 binary + ".state.json", signature, command, usesDxc, followups, asset);

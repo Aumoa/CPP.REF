@@ -397,9 +397,11 @@ namespace libe
             throw std::runtime_error(fmt::format("Unsupported scene component '{}'.", name));
         }
 
-        void ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node)
+        void ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
+            const ScriptActorConstructor& constructor)
         {
-            const Record entry(node, 7);
+            const bool scripted = node.Children.size() == 16;
+            const Record entry(node, scripted ? 8 : 7);
             const auto name = Scalar(entry.Get("name"));
             try
             {
@@ -412,7 +414,12 @@ namespace libe
                     .Rotation = rotation,
                     .Scale = ReadVector(entry.Get("scale")),
                 };
-                const auto actor = scene.CreateActor();
+                const auto scriptType = scripted ? ReadName(Scalar(entry.Get("script"))) : String();
+                if (scripted && scriptType.IsEmpty())
+                {
+                    throw std::runtime_error("Script actor type is empty.");
+                }
+                const auto actor = ConstructSceneActor(scene, scriptType, constructor);
                 actor->SetName(ReadName(name));
                 actor->SetActive(Boolean(entry.Get("active")));
                 actor->SetTickEnabled(Boolean(entry.Get("tick")));
@@ -461,7 +468,7 @@ namespace libe
             const auto name = QuoteName(actor.GetName());
             try
             {
-                if (typeid(actor) != typeid(Actor))
+                if (actor.GetScriptType().IsEmpty() && typeid(actor) != typeid(Actor))
                 {
                     throw std::runtime_error("Only the base Actor is supported by scene version 1.");
                 }
@@ -469,10 +476,16 @@ namespace libe
                 const auto& rotation = transform.Rotation;
                 (void)rotation.Normalized();
                 result += fmt::format("\n  - name: {}\n    active: {}\n    tick: {}\n"
-                    "    position: {}\n    rotation: {}\n    scale: {}\n    components:",
+                    "    position: {}\n    rotation: {}\n    scale: {}",
                     name, actor.IsActive(), actor.IsTickEnabled(), VectorText(transform.Position),
                     FloatList(rotation.Imaginary[0], rotation.Imaginary[1], rotation.Imaginary[2], rotation.W),
                     VectorText(transform.Scale));
+
+                if (!actor.GetScriptType().IsEmpty())
+                {
+                    result += fmt::format("\n    script: {}", QuoteName(actor.GetScriptType()));
+                }
+                result += "\n    components:";
 
                 bool hasComponents = false;
                 actor.ForEachComponent([&](const Component& component)
@@ -568,7 +581,24 @@ namespace libe
         return contents;
     }
 
-    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets)
+    SharedRef<Actor> ConstructSceneActor(Scene& scene, const String& scriptType, const ScriptActorConstructor& constructor)
+    {
+        if (scriptType.IsEmpty())
+        {
+            return scene.CreateActor();
+        }
+        if (!constructor)
+        {
+            throw std::runtime_error("This scene requires a Script actor constructor.");
+        }
+
+        const auto actor = constructor(scriptType);
+        actor->SetScriptType(scriptType);
+        scene.AddActor(actor);
+        return actor;
+    }
+
+    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets, const ScriptActorConstructor& constructor)
     {
         if (LoadAssetMetadata(path).Type != kSceneAssetType)
         {
@@ -603,7 +633,7 @@ namespace libe
         };
         for (const auto& actor : Sequence(root.Get("actors")))
         {
-            ReadActor(*scene, context, actor);
+            ReadActor(*scene, context, actor, constructor);
         }
         return scene;
     }
