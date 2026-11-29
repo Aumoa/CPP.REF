@@ -111,26 +111,25 @@ namespace libe
 
         constexpr Vector<T, ColumnCount> TransformVector(const Vector<T, RowCount>& vector) const noexcept
         {
-            Vector<T, ColumnCount> result;
 #if LIBE_NUMERICS_SSE2
             if constexpr (std::same_as<T, float> && RowCount == ColumnCount && (RowCount == 3 || RowCount == 4))
             {
                 if !consteval
                 {
+                    Vector<T, ColumnCount> result;
                     detail::Transform<RowCount>(Rows, vector.Values.data(), result.Values.data());
                     return result;
                 }
-            }
-#endif
-            for (std::size_t column = 0; column < ColumnCount; ++column)
-            {
-                for (std::size_t row = 0; row < RowCount; ++row)
+                else
                 {
-                    result[column] += vector[row] * Rows[row][column];
+                    return TransformVectorScalar(vector);
                 }
             }
-
-            return result;
+            else
+#endif
+            {
+                return TransformVectorScalar(vector);
+            }
         }
 
         bool NearlyEquals(const Matrix& other, T epsilon = T(1e-5)) const noexcept
@@ -291,6 +290,20 @@ namespace libe
         }
 
     private:
+        constexpr Vector<T, ColumnCount> TransformVectorScalar(const Vector<T, RowCount>& vector) const noexcept
+        {
+            Vector<T, ColumnCount> result;
+            for (std::size_t column = 0; column < ColumnCount; ++column)
+            {
+                for (std::size_t row = 0; row < RowCount; ++row)
+                {
+                    result[column] += vector[row] * Rows[row][column];
+                }
+            }
+
+            return result;
+        }
+
         template<std::size_t OtherColumns>
         constexpr Matrix<T, RowCount, OtherColumns> MultiplyScalar(const Matrix<T, ColumnCount, OtherColumns>& right) const noexcept
         {

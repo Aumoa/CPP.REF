@@ -34,7 +34,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<nint, uint*, byte*> ErrorMessage;
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveMethod;
         public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
-        public delegate* unmanaged[Cdecl]<nint, ObjectInfo*, nint*, int> GetInfo;
+        public delegate* unmanaged[Cdecl]<nint, char*, uint, ObjectInfo*, nint*, int> GetInfo;
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveType;
         public delegate* unmanaged[Cdecl]<char*, uint, ManagedCallbacks*, nint*, nint*, int> CreateManaged;
         public delegate* unmanaged[Cdecl]<nint, nint> ManagedError;
@@ -58,6 +58,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
     {
         [typeof(Object)] = "libe::Object",
     };
+    private static readonly Dictionary<global::System.Type, string> s_generatedTypes = new();
     private readonly Dictionary<nint, WeakReference<Object>> m_wrappers = new();
     private readonly Dictionary<global::System.Type, nint> m_types = new();
 
@@ -90,7 +91,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 8)
+            if (header[0] != sizeof(Api) || header[1] != 9)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
@@ -246,11 +247,24 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         }
     }
 
-    private ObjectInfo ReadInfo(NativeBindingHandle handle)
+    private static void RegisterGeneratedType(global::System.Type managedType, string nativeType,
+        Func<NativeObjectReference, Object> factory)
+    {
+        lock (s_gate)
+        {
+            RegisterType(managedType, nativeType, factory);
+            s_generatedTypes.Add(managedType, nativeType);
+        }
+    }
+
+    private ObjectInfo ReadInfo(NativeBindingHandle handle, string? expectedType = null)
     {
         ObjectInfo info = default;
         nint error = 0;
-        Check(m_api.GetInfo(handle.DangerousGetHandle(), &info, &error), error);
+        fixed (char* expectedName = expectedType)
+        {
+            Check(m_api.GetInfo(handle.DangerousGetHandle(), expectedName, (uint)(expectedType?.Length ?? 0), &info, &error), error);
+        }
         return info;
     }
 
@@ -259,7 +273,15 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         lock (s_gate)
         {
             RequireOwner();
-            var info = ReadInfo(handle);
+            string? expectedType = null;
+            for (var type = wrapper.GetType(); type is not null; type = type.BaseType)
+            {
+                if (s_generatedTypes.TryGetValue(type, out expectedType))
+                {
+                    break;
+                }
+            }
+            var info = ReadInfo(handle, expectedType);
             handle.Identity = info.Identity;
             m_wrappers[info.Identity] = new WeakReference<Object>(wrapper);
         }
@@ -455,6 +477,9 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
                 handle.DangerousAddRef(ref retained);
                 nint error = 0;
                 var method = function.Resolve(this);
+#if DEBUG
+                function.ValidateBufferLengths(arguments.Length, result.Length);
+#endif
                 fixed (uint* values = arguments)
                 {
                     fixed (uint* output = result)

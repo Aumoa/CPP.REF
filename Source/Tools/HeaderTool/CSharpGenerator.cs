@@ -110,7 +110,8 @@ public static class CSharpGenerator
                 result.Append('\n').Append(indent).Append("    private static readonly global::libe.NativeFunction ")
                     .Append("s_").Append(function.GetBindingName(type.NativeName)).Append(" = new(\"")
                     .Append(function.GetBindingName(type.NativeName)).Append("\", \"")
-                    .Append(function.GetBindingSignature(type.NativeName)).Append("\");\n");
+                    .Append(function.GetBindingSignature(type.NativeName)).Append("\", ")
+                    .Append(function.ArgumentWords).Append(", ").Append(function.ResultWords).Append(");\n");
             }
             var properties = PropertyModel.Create(type);
             foreach (var function in type.Functions)
@@ -141,7 +142,8 @@ public static class CSharpGenerator
                         _ => "",
                     });
                 }
-                result.Append("base.InvokeNativeFunction(global::").Append(Escape(type.ManagedName)).Append(".s_").Append(function.GetBindingName(type.NativeName));
+                result.Append("global::LibeGeneratedNativeCalls.InvokeNativeFunction(this, global::")
+                    .Append(Escape(type.ManagedName)).Append(".s_").Append(function.GetBindingName(type.NativeName));
                 if (arguments.Length > 0)
                 {
                     result.Append(", stackalloc uint[]\n").Append(indent).Append("        {\n");
@@ -150,6 +152,14 @@ public static class CSharpGenerator
                         result.Append(indent).Append("            ").Append(argument).Append(",\n");
                     }
                     result.Append(indent).Append("        }");
+                }
+                else
+                {
+                    result.Append(", default");
+                }
+                if (function.ReturnType == "void")
+                {
+                    result.Append(", default");
                 }
                 result.Append(')');
                 result.Append(function.ReturnType switch
@@ -209,17 +219,42 @@ public static class CSharpGenerator
         var wrappers = definitions.Where(type => type.HasObjectBinding).ToArray();
         if (wrappers.Length > 0)
         {
+            AppendNativeAccessors(result, wrappers.Any(type => !type.Functions.IsEmpty));
             result.Append("\nfile static class LibeGeneratedObjectWrappers\n{\n")
                 .Append("    [global::System.Runtime.CompilerServices.ModuleInitializer]\n    internal static void Register()\n    {\n");
             foreach (var type in wrappers)
             {
-                result.Append("        global::libe.NativeObjectRuntime.RegisterType(typeof(global::").Append(Escape(type.ManagedName))
+                result.Append("        LibeGeneratedNativeCalls.RegisterGeneratedType(null, typeof(global::").Append(Escape(type.ManagedName))
                     .Append("), \"").Append(type.NativeName)
                     .Append("\", static reference => new global::").Append(Escape(type.ManagedName)).Append("(reference));\n");
             }
             result.Append("    }\n}\n");
         }
         return result.ToString();
+    }
+
+    private static void AppendNativeAccessors(StringBuilder result, bool hasFunctions)
+    {
+        result.Append("\nfile static class LibeGeneratedNativeCalls\n{\n");
+        Accessor("StaticMethod", "void RegisterGeneratedType(global::libe.NativeObjectRuntime? owner, global::System.Type type, " +
+            "string nativeType, global::System.Func<global::libe.NativeObjectReference, global::libe.Object> factory)");
+        if (hasFunctions)
+        {
+            const string invocation = "InvokeNativeFunction(global::libe.Object receiver, global::libe.NativeFunction function, " +
+                "global::System.ReadOnlySpan<uint> arguments";
+            Accessor("Method", "uint " + invocation + ")");
+            Accessor("Method", "void " + invocation + ", global::System.Span<uint> result)");
+            Accessor("Method", "global::libe.NativeObjectArgument RetainNativeObject(global::libe.Object receiver, " +
+                "global::libe.Object? argument, bool required)");
+            Accessor("Method", "T? ReceiveNativeObject<T>(global::libe.Object receiver, nint lease, bool required) where T : global::libe.Object");
+        }
+        result.Append("}\n");
+
+        void Accessor(string kind, string signature)
+        {
+            result.Append("    [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.")
+                .Append(kind).Append(")]\n    internal static extern ").Append(signature).Append(";\n\n");
+        }
     }
 
     internal static string Managed(string name) => "global::" + Escape(name.Replace("global::", ""));
@@ -238,8 +273,6 @@ public static class CSharpGenerator
         }
         var arguments = Local("bindingArguments");
         var returned = Local("bindingResult");
-        var slots = function.Parameters.Sum(parameter => parameter.ObjectConversion is not null ? 2 : parameter.Conversion is { } conversion ? (conversion.BoundarySize + 3) / 4 : 1);
-        var outputSlots = function.ReturnObject is not null ? 2 : function.ReturnConversion is { } output ? (output.BoundarySize + 3) / 4 : 1;
         var returnType = function.ReturnObject is { } objectReturn ? Managed(objectReturn.ManagedSpelling) : function.ReturnConversion is { } returns ? Managed(returns.ManagedType) : function.ReturnType;
         result.Append('\n').Append(indent).Append("    ").Append(methodAccess).Append(' ')
             .Append(type.ManagedOverrides.Contains(function.Name) ? (!NativeVirtualGenerator.CanOverride(function) || type.IsSealed ? "sealed override " : "override ") :
@@ -249,41 +282,41 @@ public static class CSharpGenerator
                     parameter.Conversion is { } conversion ? Managed(conversion.ManagedType) : parameter.Type) + " " + Escape(parameter.Name))))
             .Append(")\n").Append(indent).Append("    {\n");
         void Line(string text) => result.Append(indent).Append("        ").Append(text).Append('\n');
-        Line($"global::System.Span<uint> {arguments} = stackalloc uint[{slots}];");
+        Line($"global::System.Span<uint> {arguments} = stackalloc uint[{function.ArgumentWords}];");
         var offset = 0;
         foreach (var parameter in function.Parameters)
         {
             if (parameter.ObjectConversion is { } objectType)
             {
                 var retained = Local("bindingObject");
-                Line($"using var {retained} = base.RetainNativeObject({Escape(parameter.Name)}, {(objectType.IsRequired ? "true" : "false")});");
+                Line($"using var {retained} = global::LibeGeneratedNativeCalls.RetainNativeObject(this, {Escape(parameter.Name)}, {(objectType.IsRequired ? "true" : "false")});");
                 Line($"global::libe.BindingValue.Write({arguments}.Slice({offset}), {retained}.Handle);");
-                offset += 2;
             }
             else if (parameter.Conversion is { } conversion)
             {
                 Line("global::libe.BindingValue.Write(");
                 Line($"    {arguments}.Slice({offset}),");
                 Line($"    global::{Adapter(conversion)}.ToBoundary({Escape(parameter.Name)}));");
-                offset += (conversion.BoundarySize + 3) / 4;
             }
             else
             {
-                Line($"{arguments}[{offset++}] = {Encode(parameter.Type, Escape(parameter.Name))};");
+                Line($"{arguments}[{offset}] = {Encode(parameter.Type, Escape(parameter.Name))};");
             }
+            offset += ReflectedFunction.GetWordCount(parameter.Conversion, parameter.ObjectConversion);
         }
         if (function.ReturnType != "void")
         {
-            Line($"global::System.Span<uint> {returned} = stackalloc uint[{outputSlots}];");
+            Line($"global::System.Span<uint> {returned} = stackalloc uint[{function.ResultWords}];");
         }
-        Line("base.InvokeNativeFunction(");
+        Line("global::LibeGeneratedNativeCalls.InvokeNativeFunction(");
+        Line("    this,");
         Line($"    global::{Escape(type.ManagedName)}.s_{function.GetBindingName(type.NativeName)},");
         Line($"    {arguments},");
         Line("    " + (function.ReturnType == "void" ? "default" : returned) + ");");
         if (function.ReturnObject is { } returnedObject)
         {
-            Line($"return base.ReceiveNativeObject<{Managed(returnedObject.ManagedType)}>(");
-            Line($"    global::libe.BindingValue.Read<nint>({returned}), {(returnedObject.IsRequired ? "true" : "false")}){(returnedObject.IsRequired ? "!" : "")};");
+            Line($"return global::LibeGeneratedNativeCalls.ReceiveNativeObject<{Managed(returnedObject.ManagedType)}>(");
+            Line($"    this, global::libe.BindingValue.Read<nint>({returned}), {(returnedObject.IsRequired ? "true" : "false")}){(returnedObject.IsRequired ? "!" : "")};");
         }
         else if (function.ReturnConversion is { } resultConversion)
         {

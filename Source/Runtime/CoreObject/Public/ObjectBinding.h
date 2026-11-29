@@ -137,7 +137,7 @@ namespace libe
         const char* (*ErrorMessage)(void*, uint32_t*) noexcept;
         int32_t (*ResolveMethod)(const char16_t*, uint32_t, const NativeObjectMethod**, void**) noexcept;
         int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
-        int32_t (*GetInfo)(void*, NativeObjectInfo*, void**) noexcept;
+        int32_t (*GetInfo)(void*, const char16_t*, uint32_t, NativeObjectInfo*, void**) noexcept;
         int32_t (*ResolveType)(const char16_t*, uint32_t, const Type**, void**) noexcept;
         int32_t (*CreateManaged)(const char16_t*, uint32_t, const NativeManagedCallbacks*, void**, void**) noexcept;
         void* (*ManagedError)(void*) noexcept;

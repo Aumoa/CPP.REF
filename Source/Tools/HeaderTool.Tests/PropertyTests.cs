@@ -124,8 +124,8 @@ public sealed class PropertyTests
         {
             Functions = [getter],
         }]);
-        Assert.Contains("base.InvokeNativeFunction(global::Game.Example.s_" + name, source);
-        Assert.DoesNotContain("base.InvokeNativeFunction(\"", source);
+        Assert.Contains("LibeGeneratedNativeCalls.InvokeNativeFunction(this, global::Game.Example.s_" + name, source);
+        Assert.Contains("file static class LibeGeneratedNativeCalls", source);
     }
 
     [Fact]
