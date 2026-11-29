@@ -12,22 +12,34 @@ namespace libe
 {
     class Scene;
 
-    // Render resources for one native surface. Multiple surfaces can draw the same Scene.
+    struct RenderFrameData
+    {
+        uint32_t Width;
+        uint32_t Height;
+        std::vector<OverlayView> Views;
+        std::vector<SlateColorRect> Draws;
+        std::vector<StaticMeshInstance> Meshes;
+        DirectionalLight Light;
+    };
+
+    // Capture on the scene and widget owner thread. Views and draw lists are copied.
+    // Sampled GPU textures are retained and their contents are owned by the rendering path.
+    RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+
+    // Render resources for one native surface.
     class WindowRenderer final
     {
     public:
         void Initialize(const WindowSurface& surface);
         void InitializeOffscreen();
-        void Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-            std::span<const SlateColorRect> draws, bool allowRayTracing = true);
-        std::vector<uint8_t> RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing = true);
+        void Render(const RenderFrameData& frame);
+        std::vector<uint8_t> RenderOffscreen(const RenderFrameData& frame);
         void Shutdown() noexcept;
 
     private:
         void InitializeRenderers();
-        void RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-            std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing);
+        void RecordFrame(RhiFrame& target, const RenderFrameData& frame);
 
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;

@@ -5,16 +5,22 @@
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "Scene.h"
+#include "WeakPtr.h"
 #include "WindowRenderer.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace libe
 {
+    class RenderThread;
+    class CameraComponent;
+
     class Engine final
     {
     public:
+        Engine();
         ~Engine() noexcept;
         void Initialize(const WindowDesc& desc);
         bool Tick();
@@ -26,9 +32,9 @@ namespace libe
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
         // Installs an already loaded scene on the owner thread and invalidates the old scene.
-        void ReplaceScene(const SharedRef<Scene>& scene) noexcept;
+        void ReplaceScene(const SharedRef<Scene>& scene);
         // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
-        void SetSimulationScene(const SharedPtr<Scene>& scene) noexcept;
+        void SetSimulationScene(const SharedPtr<Scene>& scene);
         const PlatformApplication& GetApplication() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
@@ -37,18 +43,28 @@ namespace libe
         const InputState& GetInputState() const noexcept;
         const RoutedInput& GetRoutedInput() const noexcept;
         void ResetFrameTimer() noexcept;
+        // Capture inputs on the owner thread. A window renderer must detach before destruction.
+        void SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame);
+        void DetachWindowRenderer(WindowRenderer& renderer) noexcept;
         void Shutdown() noexcept;
 
     private:
+        std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
+            std::optional<OverlayView>& gameView);
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);
+
         void TickSimulation(float deltaTime);
         SharedPtr<Scene> GetPresentedScene() const noexcept;
 
         PlatformApplication m_application;
         WindowRenderer m_renderer;
+        std::unique_ptr<RenderThread> m_renderThread;
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
         WeakPtr<Scene> m_simulationScene = m_scene;
+        WeakPtr<const CameraComponent> m_gameCamera;
+        SharedPtr<GameViewport> m_gameViewport;
+        std::vector<SlateColorRect> m_frameDraws;
         FrameTimer m_frameTimer;
         InputState m_inputState;
         InputRouter m_inputRouter;

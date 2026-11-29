@@ -27,7 +27,7 @@ public sealed record ReflectedType(
 
 public sealed record ValueConversion(string ManagedType, string NativeBoundaryType, string ManagedBoundaryType,
     string NativeToBoundary, string NativeFromBoundary, string ManagedToBoundary, string ManagedFromBoundary,
-    string NativeHeader, int BoundarySize, string ContractId);
+    string NativeHeader, int BoundarySize, string ContractId, bool ManagedScopedArgument = false);
 
 public sealed record ObjectConversion(string NativeType, string ManagedType, bool IsRequired, string? NativeHeader = null)
 {

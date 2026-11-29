@@ -18,7 +18,7 @@ public sealed class CoreObject : ModuleRules
             new()
             {
                 NativeType = "libe::ScriptText",
-                ManagedType = "libe.ScriptText",
+                ManagedType = "System.String",
                 ProviderModule = "libe.CoreObject",
                 NativeHeader = "ScriptText.h",
                 NativeBoundaryType = "libe::bindings::ScriptTextArgument",
@@ -26,7 +26,8 @@ public sealed class CoreObject : ModuleRules
                 BoundarySize = 16,
                 NativeToBoundary = "libe::bindings::ScriptTextToBoundary",
                 NativeFromBoundary = "libe::bindings::ScriptTextFromBoundary",
-                ManagedToBoundary = "libe.ScriptText.ToBoundary",
+                ManagedToBoundary = "libe.ScriptText.Pin",
+                ManagedScopedArgument = true,
                 ManagedFromBoundary = "libe.ScriptText.FromBoundary",
                 Ownership = BindingOwnership.Value,
                 Forms = BindingValueForms.ReadOnlyReference,

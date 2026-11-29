@@ -3,6 +3,7 @@
 #include "SharedRef.h"
 #include "SlateGeometry.h"
 #include "SlatePaintContext.h"
+
 #include "Widget.generated.h"
 
 namespace libe
@@ -55,6 +56,20 @@ namespace libe
         bool HasPendingLayout() const noexcept;
         SlateSize GetDesiredSize() const noexcept;
         SlateRect GetBounds() const noexcept;
+
+        // Draw coordinates use the arranged root coordinate system.
+        virtual void AppendDraws(std::vector<SlateColorRect>& draws) const;
+        // Pointer coordinates are local to this widget. A handled press captures the pointer.
+        LIBEFUNCTION()
+        virtual bool OnPointerButton(int button, float x, float y, bool isDown);
+        LIBEFUNCTION()
+        virtual bool OnPointerMove(float x, float y);
+        LIBEFUNCTION()
+        virtual bool OnKey(int key, bool isDown);
+        LIBEFUNCTION()
+        virtual bool OnText(int codePoint);
+        LIBEFUNCTION()
+        virtual void OnInputCanceled();
 
     protected:
         virtual void PaintOverlay(SlatePaintContext& context) const;

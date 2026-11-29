@@ -3,11 +3,12 @@ using System.Runtime.Loader;
 
 namespace libe;
 
-internal sealed class SceneActorFactory : ScriptActorFactory
+/// <summary>Constructs the managed Actor types named by authored scenes.</summary>
+public sealed class SceneActorFactory : ScriptActorFactory
 {
-    public override void Create(ScriptText type)
+    public override void Create(string type)
     {
-        var identity = type.ToString().Split(',', 2, StringSplitOptions.TrimEntries);
+        var identity = type.Split(',', 2, StringSplitOptions.TrimEntries);
         if (identity.Length != 2 || identity[1].Length == 0 ||
             identity[1].Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-')))
         {

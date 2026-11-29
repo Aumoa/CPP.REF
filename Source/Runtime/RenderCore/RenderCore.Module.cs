@@ -20,27 +20,18 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/GroundGrid.hlsl", "PixelMain", "ps_6_0", "GroundGridPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
-            new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthVertex", "vs_6_0", "StaticMeshDepthVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
-            new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthHierarchyPixel", "ps_6_0", "DepthHierarchyPixel"),
-            new("../../../Assets/Shaders/StaticMesh.hlsl", "SceneColorPixel", "ps_6_0", "SceneColorPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingPixel", "ps_6_0", "DeferredLightingPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayVisibilityPixel", "ps_6_5", "DeferredRayVisibilityPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_5", "DeferredRayLightingPixel"),
-        ],
-        RuntimeAssets =
-        [
-            "../../../Assets/BuiltIn/Shaders/SurfaceTint.hlsl",
-            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset.meta",
-            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset",
-            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset.meta",
-            "../../../Assets/BuiltIn/Materials/Lit.libeasset",
-            "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
-            "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
-            "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
-            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset",
-            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset.meta",
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "DispatchLightingPixel", "ps_6_0", "DeferredDispatchLightingPixel")
+            {
+                // Unoptimized Metal resolve can produce inconsistent visibility and reflection pixels.
+                OptimizeInDebug = context.Platform == "MacOS",
+            },
+            context.Platform == "MacOS"
+                ? new("../../../Assets/Shaders/StaticMesh.hlsl", "DeferredRayCompute", "cs_6_5", "DeferredRayDispatch")
+                : new("../../../Assets/Shaders/StaticMesh.hlsl", "", "lib_6_3", "DeferredRayDispatch"),
         ],
         PrivateDependencies = context.Platform switch
         {

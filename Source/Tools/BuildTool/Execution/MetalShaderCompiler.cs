@@ -49,11 +49,13 @@ internal static class MetalShaderCompiler
             var configuration = asset?.Configuration ?? module.Configuration;
             var isDebug = configuration == BuildConfiguration.Debug;
             // Unoptimized translated ray shaders can fault or return inconsistent pixels on Metal.
-            var optimization = isDebug && shader.Profile != "ps_6_5" ? "-O0" : "-O3";
+            var optimization = isDebug && !shader.OptimizeInDebug && shader.Profile is not ("ps_6_5" or "cs_6_5")
+                ? "-O0" : "-O3";
             var metalCommand = new NativeCommand(compiler,
             [
                 "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(metalSource), "-o", Relative(air),
-                .. usesDxc ? Array.Empty<string>() : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
+                // SPIRV-Cross can leave unused temporaries after lowering control flow.
+                .. usesDxc ? new[] { "-Wno-unused-variable" } : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
                 optimization,
                 .. isDebug ? new[] { "-gline-tables-only" } : [],
             ], project.Root, environment);

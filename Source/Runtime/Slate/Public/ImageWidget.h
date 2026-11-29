@@ -17,6 +17,8 @@ namespace libe
         virtual void Paint(SlatePaintContext& context) const override;
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
+        virtual void AppendDraws(std::vector<SlateColorRect>& draws) const override;
+
     protected:
         virtual SlateSize MeasureContent() noexcept override;
 

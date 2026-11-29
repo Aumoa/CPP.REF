@@ -11,6 +11,14 @@
 #define LIBE_SHADER_RAY_QUERY 0
 #endif
 
+#ifndef LIBE_SHADER_RAY_DISPATCH
+#define LIBE_SHADER_RAY_DISPATCH 0
+#endif
+
+#ifndef LIBE_SHADER_RAY_COMPUTE
+#define LIBE_SHADER_RAY_COMPUTE 0
+#endif
+
 #if LIBE_SHADER_VULKAN
 #define LIBE_PUSH_CONSTANT(Type, Name, Slot) [[vk::push_constant]] ConstantBuffer<Type> Name
 #define LIBE_BINDING(Binding, Set) [[vk::binding(Binding, Set)]]

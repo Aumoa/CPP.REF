@@ -103,7 +103,7 @@ namespace libe
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::move(pixelShader)), m_isUnlit(isUnlit)
+        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit)
     {
     }
 
@@ -123,6 +123,11 @@ namespace libe
     }
 
     std::span<const std::byte> Shader::GetPixelShader() const noexcept
+    {
+        return *m_pixelShader;
+    }
+
+    const std::shared_ptr<const std::vector<std::byte>>& Shader::GetPixelShaderData() const noexcept
     {
         return m_pixelShader;
     }

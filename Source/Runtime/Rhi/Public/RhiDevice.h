@@ -19,6 +19,7 @@ namespace libe
         std::string AdapterName;
         bool IsSoftwareAdapter = false;
         bool SupportsRayQuery = false;
+        bool SupportsRayDispatch = false;
     };
 
     // One backend supplies device construction through link-time selection.

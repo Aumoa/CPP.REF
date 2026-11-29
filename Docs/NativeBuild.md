@@ -20,11 +20,36 @@ BuildTool build --project /path/to/libeEngine.libeproj --target EditorEngine --p
 BuildTool build --project . --target EditorEngine --module libe.Core
 BuildTool rebuild --project . --target EditorEngine --configuration Release
 BuildTool clean --project . --target EditorEngine --configuration Debug
+BuildTool package --project /path/to/Chess/Chess.libeproj --engine . --target ChessPlayer --configuration Release
 ```
 
 Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. A clean removes the entire target/platform/architecture/configuration output partition. Module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
+
+## Standalone game packages
+
+`package` incrementally builds the whole standalone game target and collects
+its runtime files in `Artifacts/Packages/<Target>/<Platform>/<Architecture>/<Configuration>/`
+under the game project. Release is the default for this command. Development is
+also supported. Copy that folder as a unit and run the executable under the
+entry module directory. Platform libraries such as the Windows MSVC runtime
+remain machine prerequisites.
+
+The package contains the executable, declared module runtime files, and scenes
+registered in Build Settings. It follows serialized mesh, material and shader
+references, preserves required asset metadata, and includes the corresponding
+compiled shader binaries. Dependencies used only through game code must be
+declared as module runtime files. For a target with a script entry point it also
+contains the entry assembly, its transitive managed references, the entry
+runtime configuration and dependency manifest, and the host library. The
+target machine still needs the matching .NET runtime for such a game. Each
+successful package replaces the previous generated folder for that partition.
+
+Use `--output <directory>` to publish directly into a new or empty folder.
+When `--target` is omitted, BuildTool uses the Game manifest's optional
+`playerTarget`, a matching `<GameName>Player` target, or the only executable
+target if there is just one.
 
 | Configuration | Engine and ThirdParty | Game | Engine checks |
 | --- | --- | --- | --- |
@@ -82,7 +107,7 @@ Include-search file membership is fingerprinted conservatively across selected i
 
 Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
 
-Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution, packaging or cross-project engine resolution. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ on macOS and links declared SDK frameworks; macOS outputs are bare Mach-O executables, not .app bundles. iOS execution support is not implemented.
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ on macOS and links declared SDK frameworks; macOS outputs are bare Mach-O executables, not .app bundles. iOS execution support is not implemented.
 
 ## Validation
 

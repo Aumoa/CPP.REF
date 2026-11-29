@@ -1,6 +1,7 @@
 #include "EditorWorkspace.h"
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
+#include "BuildSettingsWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
 #include "EditorText.h"
@@ -66,7 +67,7 @@ namespace libe
         struct ActorCreation
         {
             const char16_t* Name;
-            const char16_t* Label;
+            std::string_view Label;
             const char* MeshGuid;
             float Height = 0.0f;
             void (*Configure)(Actor&, const Transformf&) = nullptr;
@@ -89,19 +90,19 @@ namespace libe
         constexpr ActorCreation kActorCreations[]
         {
             {
-                u"Box", u"Create Box", "149344ad-a87f-45c9-bdf5-56beae41e9f6", 0.5f,
+                u"Box", "Create Box", "149344ad-a87f-45c9-bdf5-56beae41e9f6", 0.5f,
             },
             {
-                u"Sphere", u"Create Sphere", "6817a6ba-433f-498b-92cf-97ea454fc1dd", 0.5f,
+                u"Sphere", "Create Sphere", "6817a6ba-433f-498b-92cf-97ea454fc1dd", 0.5f,
             },
             {
-                u"Plane", u"Create Plane", "4eefa7e1-241d-4041-9933-1c2694855894",
+                u"Plane", "Create Plane", "4eefa7e1-241d-4041-9933-1c2694855894",
             },
             {
-                u"Camera", u"Create Camera", nullptr, 0.0f, ConfigureCamera,
+                u"Camera", "Create Camera", nullptr, 0.0f, ConfigureCamera,
             },
             {
-                u"Directional Light", u"Create Directional Light", nullptr, 0.0f, ConfigureDirectionalLight,
+                u"Directional Light", "Create Directional Light", nullptr, 0.0f, ConfigureDirectionalLight,
             },
         };
         constexpr auto kDeleteMenuRow = std::size(kActorCreations);
@@ -111,6 +112,125 @@ namespace libe
             AddComponent,
             RemoveComponent,
         };
+
+        enum class MenuCommand
+        {
+            NewScene,
+            OpenScene,
+            SaveScene,
+            SaveSceneAs,
+            RefreshAssets,
+            BuildSettings,
+            RenameActor,
+            DeleteActor,
+            CreateActor,
+            ShowWindow,
+        };
+
+        const String kOutlinerId(u"libe.outliner");
+        const String kPropertiesId(u"libe.properties");
+        const String kGameViewId(u"libe.game-view");
+        const String kSceneViewId(u"libe.scene-view");
+        const String kProjectId(u"libe.project");
+        const String kBuildSettingsId(u"libe.build-settings");
+
+        struct MenuItem
+        {
+            std::string_view Label;
+            MenuCommand Command;
+            const String* WindowId = nullptr;
+        };
+
+        constexpr MenuItem kFileItems[]
+        {
+            {
+                "New Scene", MenuCommand::NewScene,
+            },
+            {
+                "Open Selected Scene", MenuCommand::OpenScene,
+            },
+            {
+                "Save Scene", MenuCommand::SaveScene,
+            },
+            {
+                "Save Scene As\u2026", MenuCommand::SaveSceneAs,
+            },
+            {
+                "Refresh Assets", MenuCommand::RefreshAssets,
+            },
+            {
+                "Build Settings", MenuCommand::BuildSettings,
+            },
+        };
+        constexpr MenuItem kEditItems[]
+        {
+            {
+                "Rename Actor", MenuCommand::RenameActor,
+            },
+            {
+                "Delete Actor", MenuCommand::DeleteActor,
+            },
+        };
+        constexpr auto kActorItems = []
+        {
+            std::array<MenuItem, std::size(kActorCreations)> items{};
+            for (std::size_t row = 0; row < items.size(); ++row)
+            {
+                items[row] = MenuItem
+                {
+                    kActorCreations[row].Label, MenuCommand::CreateActor,
+                };
+            }
+            return items;
+        }();
+
+        constexpr MenuItem kWindowItems[]
+        {
+            {
+                "Outliner", MenuCommand::ShowWindow, &kOutlinerId,
+            },
+            {
+                "Properties", MenuCommand::ShowWindow, &kPropertiesId,
+            },
+            {
+                "Project", MenuCommand::ShowWindow, &kProjectId,
+            },
+            {
+                "Scene View", MenuCommand::ShowWindow, &kSceneViewId,
+            },
+            {
+                "Game View", MenuCommand::ShowWindow, &kGameViewId,
+            },
+        };
+
+        struct MainMenu
+        {
+            std::string_view Label;
+            std::span<const MenuItem> Items;
+        };
+
+        constexpr MainMenu kMainMenus[]
+        {
+            {
+                "File", kFileItems,
+            },
+            {
+                "Edit", kEditItems,
+            },
+            {
+                "Actor", kActorItems,
+            },
+            {
+                "Window", kWindowItems,
+            },
+        };
+
+        constexpr uint16_t kMenuCommandStride = 32;
+
+        constexpr uint16_t GetMenuCommandId(std::size_t menu, std::size_t row) noexcept
+        {
+            return static_cast<uint16_t>(menu * kMenuCommandStride + row + 1);
+        }
 
         struct WorkspaceMenu
         {
@@ -370,11 +490,6 @@ namespace libe
             return font;
         }
 
-        const String kOutlinerId(u"libe.outliner");
-        const String kPropertiesId(u"libe.properties");
-        const String kGameViewId(u"libe.game-view");
-        const String kSceneViewId(u"libe.scene-view");
-        const String kProjectId(u"libe.project");
 
         class TabTransition
         {
@@ -434,13 +549,14 @@ namespace libe
                 const SharedRef<SceneViewWindow>& sceneView, const SharedRef<GameViewWindow>& gameView,
                 const SharedRef<ProjectBrowserWindow>& project,
                 const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene,
-                SharedPtr<ScriptActorFactory> factory)
+                const SharedPtr<EditorBuildService>& buildService, SharedPtr<ScriptActorFactory> factory)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_properties(properties)
                 , m_sceneView(sceneView)
                 , m_gameView(gameView)
                 , m_project(project)
+                , m_buildService(buildService)
                 , m_assets(std::make_shared<AssetRegistry>(std::vector<std::filesystem::path>
                 {
                     PlatformProcess::GetExecutablePath().parent_path() / "Assets", project->GetBrowser().GetRoot(),
@@ -473,7 +589,6 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
                 m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
-                m_rayTracingLabel = MakeShared<TextBlock>(String(u"Ray Tracing: On"), font, 16.0f, kTextColor);
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -498,7 +613,9 @@ namespace libe
 
                 for (std::size_t index = 0; index < kDeleteMenuRow; ++index)
                 {
-                    m_menuLabels[index] = MakeShared<TextBlock>(String(kActorCreations[index].Label), font, 16.0f, kTextColor);
+                    const auto label = kActorCreations[index].Label;
+                    m_menuLabels[index] = MakeShared<TextBlock>(String(std::u16string(label.begin(), label.end())),
+                        font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
                 const auto* componentType = Component::StaticType();
@@ -538,7 +655,7 @@ namespace libe
                     };
                     for (const auto& window : m_floatingWindows)
                     {
-                        if (window->IsClosing || !FindGroup(*window->Root, true))
+                        if (window->IsClosing || window->IsUtility || !FindGroup(*window->Root, true))
                         {
                             continue;
                         }
@@ -568,17 +685,20 @@ namespace libe
                 m_dpiScale = dpiScale;
                 const float logicalWidth = width / dpiScale;
                 const float logicalHeight = height / dpiScale;
-                const float toolbarHeight = std::min(logicalHeight, static_cast<float>(kToolbarHeight));
+                const float menuHeight = std::min(logicalHeight, m_mainApplication->GetMenuBarHeight() / dpiScale);
+                const float toolbarHeight = std::min(logicalHeight - menuHeight, static_cast<float>(kToolbarHeight));
                 m_toolbarBounds = SlateRect
                 {
+                    .Y = menuHeight,
                     .Width = logicalWidth,
                     .Height = toolbarHeight,
                 };
                 const SlateRect bounds
                 {
-                    .Y = toolbarHeight,
+                    .Y = menuHeight + toolbarHeight,
                     .Width = logicalWidth,
-                    .Height = logicalHeight - toolbarHeight,
+                    .Height = logicalHeight - menuHeight - toolbarHeight,
+
                 };
                 const SlateGeometry geometry
                 {
@@ -650,6 +770,28 @@ namespace libe
                 std::optional<bool> playRequested;
                 for (const auto& event : events)
                 {
+                    if (m_playScene && m_gameViewApplication == &application)
+                    {
+                        const auto* focus = std::get_if<FocusEvent>(&event);
+                        const auto* press = std::get_if<MouseButtonEvent>(&event);
+                        if ((focus && !focus->IsFocused) ||
+                            (press && press->IsDown && !m_gameView->GetBounds().Contains(
+                                static_cast<float>(press->X), static_cast<float>(press->Y))))
+                        {
+                            if (auto ui = m_playScene->GetGameViewport())
+                            {
+                                ui->CancelInput();
+                            }
+                        }
+                    }
+                    if (const auto* menu = std::get_if<MenuCommandEvent>(&event); menu && &application == m_mainApplication)
+                    {
+                        CloseMenu();
+                        m_paintDirty |= m_project->GetBrowser().Blur();
+                        m_properties->GetEditor().FinishEdit(false);
+                        DispatchMenuCommand(menu->Command);
+                        continue;
+                    }
                     if (const auto* key = std::get_if<KeyEvent>(&event))
                     {
                         m_editKeys.SetDown(key->KeyCode, key->IsDown);
@@ -670,6 +812,11 @@ namespace libe
                     }
 
                     const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    if (HandleMenuInput(event, capture))
+                    {
+                        continue;
+                    }
+
                     if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture))
                     {
                         if (const auto* move = std::get_if<MouseMoveEvent>(&event))
@@ -692,14 +839,9 @@ namespace libe
                         {
                             CloseMenu();
                             capture.Mouse = true;
-                             if (button->Button == MouseButton::Left && HitsWindowControl(*m_root, GetRayTracingControl(), x, y))
-                             {
-                                 m_rayTracingLabel->SetText(String(
-                                     m_allowRayTracing ? u"Ray Tracing: Off" : u"Ray Tracing: On"));
-                                 m_allowRayTracing = !m_allowRayTracing;
-                                 m_paintDirty = true;
-                             }
-                             else if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
+                            if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
+
+
                             {
                                 if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
                                 {
@@ -713,13 +855,10 @@ namespace libe
                             continue;
                         }
                     }
-                    if (HandleMenuInput(event, capture))
-                    {
-                        continue;
-                    }
                     if (playRequested != false && RouteGameViewPointer(event, *layout, application))
                     {
-                        capture.Mouse = true;
+                        capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
+                        capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
                         continue;
                     }
 
@@ -805,7 +944,7 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (BeginTabPress(x, y) || ClickProjectBrowser(x, y) ||
+                            else if (BeginTabPress(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
                                 ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
@@ -838,8 +977,16 @@ namespace libe
                     }
                     else if (const auto* wheel = std::get_if<MouseWheelEvent>(&event); wheel && m_pointer)
                     {
-                        if (IsActiveTab(*m_project) && IsInLayout(*m_project, *layout) &&
+                        const auto x = static_cast<float>(m_pointer->X);
+                        const auto y = static_cast<float>(m_pointer->Y);
+                        if (HitsBuildSettings(x, y))
+                        {
+                            m_paintDirty |= m_buildSettings->Scroll(wheel->Vertical);
+                            capture.Mouse = true;
+                        }
+                        else if (IsActiveTab(*m_project) && IsInLayout(*m_project, *layout) &&
                             m_project->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+
                         {
                             m_paintDirty |= m_project->GetBrowser().Scroll(static_cast<float>(m_pointer->X),
                                 static_cast<float>(m_pointer->Y), wheel->Vertical);
@@ -961,6 +1108,10 @@ namespace libe
                 {
                     TogglePlay();
                 }
+                if (!events.empty() && m_mainApplication->HasWindow())
+                {
+                    UpdateNativeMenu();
+                }
                 if (m_cursorDirty || !events.empty())
                 {
                     m_cursor = ResolveMouseCursor();
@@ -1037,8 +1188,10 @@ namespace libe
                 if (IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
                 {
                     const auto scene = m_playScene ? m_playScene : m_gameScene.Lock();
+                    m_gameViewApplication = &application;
                     bool changed = false;
                     if (auto view = m_gameView->UpdateView(scene, changed))
+
                     {
                         m_gameViewApplication = &application;
                         m_views.push_back(std::move(*view));
@@ -1061,7 +1214,8 @@ namespace libe
                     m_paintDirty = true;
                 }
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
-                if (m_paintDirty || m_root->HasPendingPaint())
+                if (m_paintDirty || m_root->HasPendingPaint() || m_playScene)
+
                 {
                     PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
@@ -1105,7 +1259,7 @@ namespace libe
                     }
                     Fill(draws, ToPixels(m_tabDrag->Marker), color);
                 }
-                if (m_sceneStatusIsError && &application == m_mainApplication)
+                if ((m_sceneStatusIsError || m_pendingSceneChange) && &application == m_mainApplication)
                 {
                     const auto bounds = ToPixels(root.GetBounds());
                     constexpr uint32_t kBannerHeight = 28;
@@ -1139,6 +1293,10 @@ namespace libe
                 {
                     RefreshProperties();
                 }
+                if (m_buildSettings)
+                {
+                    m_buildSettings->PollBuild();
+                }
                 const auto windowCount = m_floatingWindows.size();
                 for (std::size_t index = 0; index < windowCount; ++index)
                 {
@@ -1155,7 +1313,10 @@ namespace libe
                         {
                             m_sceneView->EndLook();
                         }
-                        DockClosedWindow(window);
+                        if (!window.IsUtility)
+                        {
+                            DockClosedWindow(window);
+                        }
                         window.IsClosing = true;
                         continue;
                     }
@@ -1209,7 +1370,7 @@ namespace libe
                     CompactLayout(window.Root);
                     window.Application.SetMouseLook(surface.Width != 0 && surface.Height != 0 &&
                         WantsMouseLook(*window.Root));
-                    if (!FindGroup(*window.Root, true))
+                    if (!window.IsUtility && !FindGroup(*window.Root, true))
                     {
                         window.IsClosing = true;
                     }
@@ -1220,7 +1381,8 @@ namespace libe
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
-                            window.Renderer.Render(surface, *scene, views, window.Draws, AllowsRayTracing());
+                            m_engine->SubmitWindowFrame(window.Renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene,
+                                views, window.Draws));
                             presented = true;
                         }
                     }
@@ -1249,6 +1411,10 @@ namespace libe
                         FinishDrag(true);
                         CancelTabDrag();
                     }
+                    if (window->IsUtility)
+                    {
+                        m_buildSettings.Reset();
+                    }
                     return true;
                 });
                 return presented;
@@ -1267,11 +1433,6 @@ namespace libe
                 ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
             }
 
-            virtual bool AllowsRayTracing() const noexcept override
-            {
-                return m_allowRayTracing;
-            }
-
             SlateRect GetPlayControl(bool stop) const noexcept
             {
                 constexpr float kButtonWidth = 64.0f;
@@ -1286,32 +1447,14 @@ namespace libe
                 return SlateRect
                 {
                     .X = stop ? center + kButtonGap * 0.5f : center - kButtonGap * 0.5f - kButtonWidth,
-                    .Y = (m_toolbarBounds.Height - kButtonHeight) * 0.5f,
+                    .Y = m_toolbarBounds.Y + (m_toolbarBounds.Height - kButtonHeight) * 0.5f,
                     .Width = kButtonWidth,
                     .Height = kButtonHeight,
                 };
             }
 
-            SlateRect GetRayTracingControl() const noexcept
-            {
-                constexpr float kButtonWidth = 132.0f;
-                const auto play = GetPlayControl(false);
-                const auto x = play.X - kInset - kButtonWidth;
-                if (x < kInset)
-                {
-                    return {};
-                }
-
-                return SlateRect
-                {
-                    .X = x,
-                    .Y = play.Y,
-                    .Width = kButtonWidth,
-                    .Height = play.Height,
-                };
-            }
-
             void PaintToolbar(SlatePaintContext& draws) const
+
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
                 const auto play = ToPixels(GetPlayControl(false));
@@ -1331,11 +1474,6 @@ namespace libe
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
                 paintButton(*m_stopLabel, stop, isPlaying, false);
-                const auto rayTracing = ToPixels(GetRayTracingControl());
-                if (!rayTracing.IsEmpty())
-                {
-                    paintButton(*m_rayTracingLabel, rayTracing, true, AllowsRayTracing());
-                }
 
                 const auto errorX = stop.X + stop.Width + kInset;
                 const auto width = ToPixels(m_toolbarBounds).Width;
@@ -1361,6 +1499,14 @@ namespace libe
                     return false;
                 }
 
+                if (auto ui = m_playScene->GetGameViewport())
+                {
+                    if (m_gameView->RouteUiInput(*m_playScene, event))
+                    {
+                        m_paintDirty = true;
+                        return true;
+                    }
+                }
                 if (const auto* button = std::get_if<MouseButtonEvent>(&event))
                 {
                     m_pointer = MouseMoveEvent{button->X, button->Y};
@@ -1464,6 +1610,7 @@ namespace libe
                     {
                         group->Open(kGameViewId);
                     }
+                    m_engine->SetSimulationScene(scene);
                     if (s_playSessionFactory != nullptr)
                     {
                         m_playSession = s_playSessionFactory(*scene);
@@ -1481,6 +1628,7 @@ namespace libe
                         scene->EndPlay();
                     }
                     m_playSession.reset();
+                    m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -1492,6 +1640,7 @@ namespace libe
                         scene->EndPlay();
                     }
                     m_playSession.reset();
+                    m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
@@ -1662,6 +1811,10 @@ namespace libe
                             }
                         }
                     }
+                    else if (button->Button == MouseButton::Left)
+                    {
+                        m_editorClick = false;
+                    }
                     return true;
                 }
                 if (std::holds_alternative<MouseWheelEvent>(event))
@@ -1724,6 +1877,180 @@ namespace libe
                 scene->AddActor(actor);
                 RebuildOutliner(*scene);
                 SelectActor(actor);
+            }
+
+        public:
+            void InstallNativeMenu()
+            {
+                if (!m_mainApplication->HasWindow())
+                {
+                    return;
+                }
+
+                std::vector<MenuBarItem> items;
+                for (std::size_t menu = 0; menu < std::size(kMainMenus); ++menu)
+                {
+                    const auto& group = kMainMenus[menu];
+                    for (std::size_t row = 0; row < group.Items.size(); ++row)
+                    {
+                        const auto& item = group.Items[row];
+                        const auto command = GetMenuCommandId(menu, row);
+                        const bool enabled = IsMenuCommandEnabled(item.Command);
+                        m_nativeMenuEnabled[command - 1] = enabled;
+                        items.push_back(MenuBarItem
+                        {
+                            .Menu = group.Label,
+                            .Label = item.Label,
+                            .Command = command,
+                            .IsEnabled = enabled,
+                        });
+                    }
+                }
+
+                try
+                {
+                    m_mainApplication->SetMenuBar(items);
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+
+        private:
+            void UpdateNativeMenu()
+            {
+                for (std::size_t menu = 0; menu < std::size(kMainMenus); ++menu)
+                {
+                    const auto& items = kMainMenus[menu].Items;
+                    for (std::size_t row = 0; row < items.size(); ++row)
+                    {
+                        const auto command = GetMenuCommandId(menu, row);
+                        const bool enabled = IsMenuCommandEnabled(items[row].Command);
+                        if (m_nativeMenuEnabled[command - 1] != enabled)
+                        {
+                            m_mainApplication->SetMenuItemEnabled(command, enabled);
+                            m_nativeMenuEnabled[command - 1] = enabled;
+                        }
+                    }
+                }
+            }
+
+            void DispatchMenuCommand(uint16_t command)
+            {
+                if (command == 0)
+                {
+                    return;
+                }
+                const auto index = static_cast<std::size_t>(command - 1);
+                const auto menu = index / kMenuCommandStride;
+                const auto row = index % kMenuCommandStride;
+                if (menu < std::size(kMainMenus) && row < kMainMenus[menu].Items.size())
+                {
+                    RunMainMenuCommand(kMainMenus[menu].Items[row], row);
+                }
+            }
+
+            bool IsMenuCommandEnabled(MenuCommand command) const
+            {
+                switch (command)
+                {
+                case MenuCommand::ShowWindow:
+                case MenuCommand::RefreshAssets:
+                    return true;
+                case MenuCommand::BuildSettings:
+                    return m_openNewScene && m_mainApplication->HasWindow();
+                default:
+                    break;
+                }
+
+                if (m_playScene || m_gameScene.IsExpired())
+                {
+                    return false;
+                }
+
+                switch (command)
+                {
+                case MenuCommand::RenameActor:
+                case MenuCommand::DeleteActor:
+                    return static_cast<bool>(m_selection.GetActor());
+                case MenuCommand::OpenScene:
+                    return m_project->GetBrowser().GetSelectedFile().extension() == ".libeasset";
+                default:
+                    return true;
+                }
+            }
+
+            bool ShowEditorWindow(const String& id)
+            {
+                std::vector<SharedPtr<EditorTabGroup>> groups;
+                CollectGroups(*m_root, groups);
+                for (const auto& window : m_floatingWindows)
+                {
+                    if (!window->IsClosing)
+                    {
+                        CollectGroups(*window->Root, groups);
+                    }
+                }
+                groups.insert(groups.end(), m_detachedGroups.begin(), m_detachedGroups.end());
+                for (const auto& group : groups)
+                {
+                    if (group->Open(id))
+                    {
+                        RestoreOpenedGroups();
+                        m_paintDirty = true;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            void RunMainMenuCommand(const MenuItem& item, std::size_t row)
+            {
+                if (!IsMenuCommandEnabled(item.Command))
+                {
+                    return;
+                }
+
+                using SceneCommand = ProjectBrowser::ClickResult;
+                switch (item.Command)
+                {
+                case MenuCommand::NewScene:
+                    HandleSceneCommand(SceneCommand::NewScene);
+                    break;
+                case MenuCommand::OpenScene:
+                    HandleSceneCommand(SceneCommand::OpenScene);
+                    break;
+                case MenuCommand::SaveScene:
+                    HandleSceneCommand(SceneCommand::SaveScene);
+                    break;
+                case MenuCommand::SaveSceneAs:
+                    HandleSceneCommand(SceneCommand::SaveSceneAs);
+                    break;
+                case MenuCommand::RefreshAssets:
+                    m_project->GetBrowser().Refresh();
+                    RefreshAssets();
+                    m_paintDirty = true;
+                    break;
+                case MenuCommand::BuildSettings:
+                    OpenBuildSettings();
+                    break;
+                case MenuCommand::RenameActor:
+                    if (ShowEditorWindow(kPropertiesId))
+                    {
+                        m_properties->GetEditor().BeginNameEdit();
+                    }
+                    break;
+                case MenuCommand::DeleteActor:
+                    RunMenuAction(kDeleteMenuRow);
+                    break;
+                case MenuCommand::CreateActor:
+                    RunMenuAction(row);
+                    break;
+                case MenuCommand::ShowWindow:
+                    ShowEditorWindow(*item.WindowId);
+                    break;
+                }
             }
 
             void RunPopupAction(MenuKind kind, std::size_t row, const WeakPtr<Component>& component)
@@ -1815,6 +2142,11 @@ namespace libe
                 for (const auto& issue : m_assets->Refresh())
                 {
                     PlatformProcess::WriteError(issue);
+                }
+                if (m_buildSettings)
+                {
+                    m_buildSettings->RefreshScenePaths();
+                    m_paintDirty = true;
                 }
             }
 
@@ -2115,6 +2447,24 @@ namespace libe
                     }
                 }
                 return mesh;
+            }
+
+            bool HitsBuildSettings(float x, float y) const noexcept
+            {
+                return m_buildSettings && m_buildSettings.Get() == m_inputLayout->Get() &&
+                    m_buildSettings->GetBounds().Contains(x, y);
+            }
+
+            bool ClickBuildSettings(float x, float y)
+            {
+                if (!HitsBuildSettings(x, y))
+                {
+                    return false;
+                }
+
+                m_buildSettings->Click(x, y, m_scenePath, m_project->GetBrowser().GetSelectedFile(), m_inputApplication);
+                m_paintDirty = true;
+                return true;
             }
 
             bool ClickProjectBrowser(float x, float y)
@@ -2607,14 +2957,15 @@ namespace libe
                 return group;
             }
 
-            static std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
-                const WindowGeometry& bounds)
+            std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
+                const WindowGeometry& bounds, std::string title = "libeEngine - Floating")
             {
                 auto window = std::make_unique<FloatingWindow>();
+                window->Owner = m_engine;
                 window->Root = root;
                 window->Application.OpenWindow(WindowDesc
                 {
-                    .Title = "libeEngine - Floating",
+                    .Title = std::move(title),
                     .Width = bounds.Width,
                     .Height = bounds.Height,
                     .Position = bounds.Position,
@@ -2628,6 +2979,42 @@ namespace libe
                     .Height = static_cast<float>(surface.Height),
                 });
                 return window;
+            }
+
+            void OpenBuildSettings()
+            {
+                for (const auto& window : m_floatingWindows)
+                {
+                    if (window->IsUtility && !window->IsClosing)
+                    {
+                        window->Application.ActivateWindow();
+                        return;
+                    }
+                }
+
+                try
+                {
+                    const auto settings = MakeShared<BuildSettingsWindow>(
+                        m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
+                    settings->OnOpen();
+                    const auto main = m_mainApplication->GetWindowGeometry();
+                    auto window = CreateFloatingWindow(settings, WindowGeometry
+                    {
+                        .Position =
+                        {
+                            main.Position.X + 100, main.Position.Y + 80,
+                        },
+                        .Width = 600,
+                        .Height = 420,
+                    }, "Build Settings");
+                    window->IsUtility = true;
+                    m_floatingWindows.push_back(std::move(window));
+                    m_buildSettings = settings;
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Could not open Build Settings. See the editor log.", error);
+                }
             }
 
             void RestoreDockLayout()
@@ -2662,6 +3049,25 @@ namespace libe
                         AddProjectToLegacyLayout(*layout);
                     }
 
+                    const auto removeBuildSettings = [](this const auto& visit, DockLayoutNode& node) -> void
+                    {
+                        for (const auto& child : node.Children)
+                        {
+                            if (child)
+                            {
+                                visit(*child);
+                            }
+                        }
+                        if (std::erase(node.Tabs, kBuildSettingsId) && !node.Tabs.empty())
+                        {
+                            node.ActiveTab = std::min(node.ActiveTab, node.Tabs.size() - 1);
+                        }
+                    };
+                    removeBuildSettings(layout->Main);
+                    for (auto& window : layout->Floating)
+                    {
+                        removeBuildSettings(window.Root);
+                    }
                     CollectGroups(*m_root, sources);
                     root = StageLayout(layout->Main, targets);
                     for (const auto& window : layout->Floating)
@@ -3099,6 +3505,10 @@ namespace libe
 
             MouseCursor ResolveMouseCursor()
             {
+                if (m_menu)
+                {
+                    return MouseCursor::Arrow;
+                }
                 if (auto splitter = m_captured.Lock())
                 {
                     return splitter->IsHorizontal() ? MouseCursor::ResizeHorizontal : MouseCursor::ResizeVertical;
@@ -3387,6 +3797,7 @@ namespace libe
             std::vector<OverlayView> m_views;
             struct FloatingWindow
             {
+                Engine* Owner = nullptr;
                 PlatformApplication Application;
                 WindowRenderer Renderer;
                 SharedPtr<Widget> Root;
@@ -3394,9 +3805,14 @@ namespace libe
                 InputState Input;
                 std::vector<SlateColorRect> Draws;
                 bool IsClosing = false;
+                bool IsUtility = false;
 
                 ~FloatingWindow()
                 {
+                    if (Owner)
+                    {
+                        Owner->DetachWindowRenderer(Renderer);
+                    }
                     Renderer.Shutdown();
                     Root.Destroy();
                 }
@@ -3418,6 +3834,8 @@ namespace libe
             SharedRef<SceneViewWindow> m_sceneView;
             SharedRef<GameViewWindow> m_gameView;
             SharedRef<ProjectBrowserWindow> m_project;
+            SharedPtr<EditorBuildService> m_buildService;
+            SharedPtr<BuildSettingsWindow> m_buildSettings;
             std::shared_ptr<AssetRegistry> m_assets;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
@@ -3438,16 +3856,15 @@ namespace libe
             bool m_sceneStatusIsError = false;
             SharedPtr<Scene> m_playScene;
             std::unique_ptr<PlaySession> m_playSession;
-            bool m_allowRayTracing = true;
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
-            SharedPtr<TextBlock> m_rayTracingLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
             SharedPtr<TextBlock> m_removeComponentLabel;
             std::optional<WorkspaceMenu> m_menu;
+            std::array<bool, std::size(kMainMenus) * kMenuCommandStride> m_nativeMenuEnabled{};
             PropertyDrawerRegistry m_drawers;
             std::vector<SlateColorRect> m_draws;
             std::optional<MouseMoveEvent> m_pointer;
@@ -3498,7 +3915,21 @@ namespace libe
 
     void GameViewWindow::OnDeactivate()
     {
+        if (auto ui = m_gameUi.Lock())
+        {
+            ui->CancelInput();
+        }
         ClearInputView();
+    }
+
+    bool GameViewWindow::RouteUiInput(Scene& scene, const PlatformEvent& event)
+    {
+        if (auto ui = scene.GetGameViewport())
+        {
+            ui->Arrange(GetBounds());
+            return ui->RouteInput(event);
+        }
+        return false;
     }
 
     bool GameViewWindow::RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer)
@@ -3548,7 +3979,10 @@ namespace libe
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
         ClearInputView();
+        m_gameUi = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
+        paintDirty |= !m_gameUi.IsExpired();
         const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
+
         if (viewport.IsEmpty())
         {
             return std::nullopt;
@@ -3572,7 +4006,12 @@ namespace libe
 
     void GameViewWindow::PaintContent(SlatePaintContext& draws) const
     {
-        if (!m_hasCamera && m_noCameraLabel)
+        if (auto ui = m_gameUi.Lock())
+        {
+            ui->Arrange(GetBounds());
+            ui->AppendViewportDraws(draws);
+        }
+        if (!m_hasCamera && m_noCameraLabel && m_gameUi.IsExpired())
         {
             const auto bounds = ToPixels(GetBounds());
             PaintLabel(draws, *m_noCameraLabel, bounds, bounds.Y + kInset);
@@ -3806,7 +4245,160 @@ namespace libe
         m_browser.Arrange(bounds, GetGeometry());
     }
 
+    static void PaintBrowserList(ListView& list, std::vector<SlateColorRect>& draws)
+    {
+        const auto first = list.GetFirstVisibleRow();
+        const auto visible = list.GetVisibleRowCount();
+        for (std::size_t row = first; row < first + visible; ++row)
+        {
+            auto rect = ToPixels(list.GetRowBounds(row));
+            if (list.GetSelectedRow() == row)
+            {
+                Fill(draws, rect, kRowHighlight);
+                Fill(draws, RhiViewport
+                {
+                    rect.X, rect.Y, 2, rect.Height,
+                }, kActiveHandleColor);
+            }
+            const auto inset = static_cast<uint32_t>(list.GetTextInset(row));
+            if (rect.Width > inset + 4)
+            {
+                rect.Width -= 4;
+                PaintLabel(draws, list.GetLabel(row), rect, rect.Y + 3, inset);
+            }
+        }
+
+        const auto total = list.GetRowCount();
+        const auto bounds = ToPixels(list.GetBounds());
+        if (visible && visible < total && bounds.Width >= 3)
+        {
+            const auto height = std::max(4u, static_cast<uint32_t>(bounds.Height * visible / total));
+            const auto offset = static_cast<uint32_t>((bounds.Height - height) * first / (total - visible));
+            Fill(draws, RhiViewport
+            {
+                bounds.X + bounds.Width - 3, bounds.Y + offset, 3, height,
+            }, kHandleColor);
+        }
+    }
+
+    BuildSettingsWindow::BuildSettingsWindow(const std::filesystem::path& projectRoot,
+        const SharedPtr<EditorBuildService>& buildService)
+        : m_projectRoot(projectRoot)
+        , m_assetRoot(projectRoot / "Assets")
+        , m_settingsPath(projectRoot / "ProjectSettings" / "BuildSettings.yaml")
+        , m_legacySettingsPath(projectRoot / "Build" / "Scenes.yaml")
+        , m_assets(std::vector
+        {
+            m_assetRoot,
+        })
+        , m_list(MakeShared<ListView>(GetEditorFont(), GetEditorFallbackFonts()))
+        , m_status(CreateLabel(EditorText()))
+        , m_buildService(buildService)
+    {
+        constexpr std::array names
+        {
+            u"Add Open Scene", u"Add Selected Scene", u"Up", u"Down", u"Remove", u"Build", u"Build and Run",
+        };
+        static_assert(names.size() == kActionCount);
+        for (std::size_t index = 0; index < names.size(); ++index)
+        {
+            m_labels[index] = CreateLabel(EditorText
+            {
+                .Value = String(names[index]),
+            });
+        }
+    }
+
+    void BuildSettingsWindow::RebuildRows()
+    {
+        std::vector<ListView::Row> rows;
+        rows.reserve(m_scenes.size());
+        for (std::size_t index = 0; index < m_scenes.size(); ++index)
+        {
+            const auto& guid = m_scenes[index];
+            const auto path = m_assets.FindPath(guid);
+            std::error_code error;
+            const auto relative = path ? std::filesystem::relative(*path, m_assetRoot, error) : std::filesystem::path();
+            const auto label = relative.empty() ? u"[Missing] " + std::filesystem::path(guid).u16string() :
+                relative.generic_u16string();
+            rows.push_back(ListView::Row
+            {
+                .Text = TextBlock::ReplaceUnsupportedGlyphs(String::Format(u"{}. {}", index + 1, label), *GetEditorFont(),
+                    GetEditorFallbackFonts()),
+            });
+        }
+        m_list->SetRows(std::move(rows));
+    }
+
+    void BuildSettingsWindow::ArrangeChildren(const SlateRect& bounds) noexcept
+    {
+        constexpr float kPadding = 8.0f;
+        constexpr float kLineHeight = 24.0f;
+        constexpr float kGap = 4.0f;
+        const auto x = bounds.X + kPadding;
+        const auto top = bounds.Y + kPadding;
+        const auto bottom = std::max(top, bounds.Y + bounds.Height - kPadding);
+        const auto width = std::max(0.0f, bounds.Width - 2 * kPadding);
+        m_statusBounds = SlateRect
+        {
+            x, top, width, std::min(kLineHeight, bottom - top),
+        };
+
+        const auto arrangeButtons = [&](std::size_t first, std::size_t count, float y, float maxWidth)
+        {
+            const auto height = std::clamp(bottom - y, 0.0f, kLineHeight);
+            const auto lineCount = static_cast<float>(count);
+            const auto buttonWidth = std::clamp((width - (lineCount - 1) * kGap) / lineCount, 0.0f, maxWidth);
+            for (std::size_t offset = 0; offset < count; ++offset)
+            {
+                m_buttons[first + offset] = SlateRect
+                {
+                    x + (buttonWidth + kGap) * static_cast<float>(offset), y, buttonWidth, height,
+                };
+            }
+        };
+        const auto addY = top + kLineHeight + kGap;
+        arrangeButtons(0, 2, addY, 148.0f);
+        const auto listY = addY + kLineHeight + kGap;
+        const auto buildY = std::max(listY, bottom - kLineHeight);
+        const auto editY = m_buildService ? std::max(listY, buildY - kLineHeight - kGap) : buildY;
+        arrangeButtons(2, 3, editY, 80.0f);
+        if (m_buildService)
+        {
+            arrangeButtons(5, 2, std::max(buildY, editY + kLineHeight + kGap), 120.0f);
+        }
+        m_list->Arrange(SlateRect
+        {
+            x, listY, width, std::max(0.0f, editY - listY - kGap),
+        });
+    }
+
+    void BuildSettingsWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    {
+        Fill(draws, ToPixels(GetBounds()), kTabBarColor);
+        const auto status = ToPixels(m_statusBounds);
+        PaintLabel(draws, *m_status, status, status.Y + 3, 0);
+        for (std::size_t index = 0; index < m_buttons.size(); ++index)
+        {
+            const auto bounds = ToPixels(m_buttons[index]);
+            const bool enabled = CanEdit(static_cast<Action>(index));
+            Fill(draws, bounds, enabled ? kTabColor : kFieldColor);
+            const auto firstGlyph = draws.size();
+            PaintLabel(draws, *m_labels[index], bounds, bounds.Y + 3, 5);
+            if (!enabled)
+            {
+                for (auto& glyph : std::span(draws).subspan(firstGlyph))
+                {
+                    glyph.Color[3] *= 0.45f;
+                }
+            }
+        }
+        Fill(draws, ToPixels(m_list->GetBounds()), kFieldColor);
+        PaintBrowserList(*m_list, draws);
+    }
+
     void ProjectBrowserWindow::PaintContent(SlatePaintContext& draws) const
+
     {
         const auto bounds = GetBounds();
         constexpr std::array<float, 4> kBrowserBackground
@@ -4110,6 +4702,7 @@ namespace libe
         const auto* tab = FindTab(id);
         return tab && IsOpen(*tab) ? tab->Window.Get() : nullptr;
     }
+
 
     const EditorWindow* EditorTabGroup::GetActiveWindow() const noexcept
     {
@@ -4746,6 +5339,11 @@ namespace libe
         m_projectRoot = static_cast<std::filesystem::path>(path.Value);
     }
 
+    void EditorWorkspace::SetBuildService(const SharedRef<EditorBuildService>& service)
+    {
+        m_buildService = service;
+    }
+
     void EditorWorkspace::SetScriptActorFactory(const SharedRef<ScriptActorFactory>& factory)
     {
         m_scriptActorFactory = factory;
@@ -4803,7 +5401,8 @@ namespace libe
         projectGroup->Open(kProjectId);
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
-            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene, m_scriptActorFactory);
+            outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene,
+            m_buildService, m_scriptActorFactory);
     }
 
     void ConfigureEditorWorkspace(Engine& engine)
@@ -4815,6 +5414,7 @@ namespace libe
         }
 
         workspace->Prepare(engine);
+        workspace->InstallNativeMenu();
         engine.SetOverlay(std::move(workspace));
     }
 }

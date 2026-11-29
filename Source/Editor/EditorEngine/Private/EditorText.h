@@ -18,6 +18,16 @@ namespace libe
             uint64_t Length;
         };
 
+        inline EditorTextArgument EditorTextToBoundary(const EditorText& text) noexcept
+        {
+            const auto view = static_cast<std::u16string_view>(text.Value);
+            return EditorTextArgument
+            {
+                .Address = reinterpret_cast<uintptr_t>(view.data()),
+                .Length = view.size(),
+            };
+        }
+
         inline EditorText EditorTextFromBoundary(EditorTextArgument argument)
         {
             if (argument.Length == 0)

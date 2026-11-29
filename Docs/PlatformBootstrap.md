@@ -35,6 +35,12 @@ Launch owns the native entry points, common startup/engine loop, and exception-t
 
 Launch forwards UTF-8 application arguments to managed startup through `ScriptApplication.Arguments`. Editor startup accepts `--project <game manifest>`, opens the manifest and stores its identity and directory before installing the workspace. An editor launched without a project still opens the bootstrap workspace.
 
+The editor publishes File, Edit, Actor and Window to Win32, AppKit or GTK 3
+on X11. Native selections reach the editor as platform command events.
+On Linux, GTK 3 is loaded when the editor installs the menu and its X11
+menu bar takes the top strip of the client area. A GTK initialization
+failure is logged and the editor continues to open.
+
 `Launch.h` declares `GetApplicationDesc()`. Exactly one product module implements it. The descriptor provides the window definition and an optional Configure callback that runs after Engine initializes. EditorEngine uses that callback to mount the workspace submitted by its C# startup. Launch invokes the product through the shared contract and has no dependency on the editor module.
 
 The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency, not a separate editor target. Its `LinkWholeArchive` rule prevents the archive's native entry functions from being omitted; full inclusion is scoped to Launch, with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor now supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland and mobile lifecycle integration remain future work.

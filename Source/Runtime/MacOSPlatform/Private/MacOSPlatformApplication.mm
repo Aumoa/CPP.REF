@@ -1,6 +1,7 @@
 #include "PlatformApplication.h"
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/CALayer.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,7 @@ namespace
 }
 - (void)windowDidChangeBackingProperties:(NSNotification*)notification
 {
+    [State->View layer].contentsScale = [State->Window backingScaleFactor];
     [self windowDidResize:notification];
 }
 - (void)windowDidMiniaturize:(NSNotification*)notification
@@ -399,16 +401,16 @@ namespace
 {
     if (State->MouseLook)
     {
-        const auto delta = [self convertSizeToBacking:NSMakeSize([event deltaX], [event deltaY])];
+        const auto scale = self.window.backingScaleFactor;
         State->Push(libe::MouseDeltaEvent
         {
-            static_cast<float>(delta.width), static_cast<float>(delta.height),
+            static_cast<float>([event deltaX] * scale), static_cast<float>([event deltaY] * scale),
         });
         return;
     }
-    NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
-    point = [self convertPointToBacking:point];
-    State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x), static_cast<int32_t>(point.y)});
+    const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    const auto scale = self.window.backingScaleFactor;
+    State->Push(libe::MouseMoveEvent{static_cast<int32_t>(point.x * scale), static_cast<int32_t>(point.y * scale)});
 }
 - (void)mouseDragged:(NSEvent*)event
 {
@@ -446,10 +448,11 @@ namespace
     }
     if (button != libe::MouseButton::Count)
     {
-        const NSPoint point = [self convertPointToBacking:[self convertPoint:[event locationInWindow] fromView:nil]];
+        const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+        const auto scale = self.window.backingScaleFactor;
         State->Push(libe::MouseButtonEvent
         {
-            button, down, static_cast<int32_t>(point.x), static_cast<int32_t>(point.y),
+            button, down, static_cast<int32_t>(point.x * scale), static_cast<int32_t>(point.y * scale),
         });
     }
 }
@@ -484,15 +487,47 @@ namespace
 }
 @end
 
+@interface LibeMenuTarget : NSObject
+{
+@public
+    WindowState* State;
+}
+- (void)chooseItem:(NSMenuItem*)item;
+- (void)closeEditor:(id)sender;
+@end
+
+@implementation LibeMenuTarget
+- (void)chooseItem:(NSMenuItem*)item
+{
+    State->Push(libe::MenuCommandEvent
+    {
+        .Command = static_cast<uint16_t>([item tag]),
+    });
+}
+
+- (void)closeEditor:(id)sender
+{
+    [State->Window performClose:sender];
+}
+@end
+
 namespace libe
 {
     struct PlatformApplication::State : WindowState
     {
         NSPanel* DragPreview = nil;
+        NSMenu* MenuBar = nil;
+        LibeMenuTarget* MenuTarget = nil;
 
         ~State() noexcept
         {
             StopMouseLook();
+            if (MenuBar && [NSApp mainMenu] == MenuBar)
+            {
+                [NSApp setMainMenu:nil];
+            }
+            [MenuBar release];
+            [MenuTarget release];
             [DragPreview orderOut:nil];
             [DragPreview close];
             [DragPreview release];
@@ -591,7 +626,8 @@ namespace libe
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
     {
-        const auto point = [m_state->View convertPointFromBacking:NSMakePoint(client.X, client.Y)];
+        const auto scale = m_state->Window.backingScaleFactor;
+        const auto point = NSMakePoint(client.X / scale, client.Y / scale);
         const auto windowPoint = [m_state->View convertPoint:point toView:nil];
         const auto screen = [m_state->Window convertPointToScreen:windowPoint];
         return WindowPoint{screen.x, screen.y};
@@ -601,8 +637,8 @@ namespace libe
     {
         const auto windowPoint = [m_state->Window convertPointFromScreen:NSMakePoint(screen.X, screen.Y)];
         const auto point = [m_state->View convertPoint:windowPoint fromView:nil];
-        const auto client = [m_state->View convertPointToBacking:point];
-        return WindowPoint{client.x, client.y};
+        const auto scale = m_state->Window.backingScaleFactor;
+        return WindowPoint{point.x * scale, point.y * scale};
     }
 
     void PlatformApplication::ShowDragPreview(WindowPoint screen) const noexcept
@@ -660,6 +696,79 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::ActivateWindow() const noexcept
+    {
+        if ([m_state->Window isMiniaturized])
+        {
+            [m_state->Window deminiaturize:nil];
+        }
+        [m_state->Window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+
+    void PlatformApplication::SetMenuBar(std::span<const MenuBarItem> items) const
+    {
+        @autoreleasepool
+        {
+            auto* menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+            auto* target = [[[LibeMenuTarget alloc] init] autorelease];
+            target->State = m_state.get();
+
+            auto* application = [menu addItemWithTitle:@"libeEngine" action:nullptr keyEquivalent:@""];
+            auto* applicationMenu = [[[NSMenu alloc] initWithTitle:@"libeEngine"] autorelease];
+            [application setSubmenu:applicationMenu];
+            auto* quit = [applicationMenu addItemWithTitle:@"Quit libeEngine" action:@selector(closeEditor:)
+                keyEquivalent:@"q"];
+            [quit setTarget:target];
+
+            std::string_view current;
+            NSMenu* submenu = nil;
+            for (const auto& item : items)
+            {
+                if (item.Menu != current)
+                {
+                    current = item.Menu;
+                    auto* title = [[[NSString alloc] initWithBytes:current.data() length:current.size()
+                        encoding:NSUTF8StringEncoding] autorelease];
+                    auto* group = [menu addItemWithTitle:title action:nullptr keyEquivalent:@""];
+                    submenu = [[[NSMenu alloc] initWithTitle:title] autorelease];
+                    [submenu setAutoenablesItems:NO];
+                    [group setSubmenu:submenu];
+                }
+
+                auto* label = [[[NSString alloc] initWithBytes:item.Label.data() length:item.Label.size()
+                    encoding:NSUTF8StringEncoding] autorelease];
+                auto* entry = [submenu addItemWithTitle:label action:@selector(chooseItem:) keyEquivalent:@""];
+                [entry setTag:item.Command];
+                [entry setTarget:target];
+                [entry setEnabled:item.IsEnabled];
+            }
+
+            [NSApp setMainMenu:menu];
+            [m_state->MenuBar release];
+            [m_state->MenuTarget release];
+            m_state->MenuBar = [menu retain];
+            m_state->MenuTarget = [target retain];
+        }
+    }
+
+    void PlatformApplication::SetMenuItemEnabled(uint16_t command, bool enabled) const noexcept
+    {
+        for (NSMenuItem* group in [m_state->MenuBar itemArray])
+        {
+            if (auto* item = [[group submenu] itemWithTag:command])
+            {
+                [item setEnabled:enabled];
+                return;
+            }
+        }
+    }
+
+    uint32_t PlatformApplication::GetMenuBarHeight() const noexcept
+    {
+        return 0;
     }
 
     void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
@@ -726,7 +835,8 @@ namespace libe
             throw std::logic_error("No window exists.");
         }
         const NSRect bounds = [m_state->View convertRectToBacking:[m_state->View bounds]];
-        const bool visible = [m_state->Window isVisible] && ![m_state->Window isMiniaturized];
+        const bool visible = [m_state->Window isVisible] && ![m_state->Window isMiniaturized] &&
+            ![m_state->View isHiddenOrHasHiddenAncestor];
         return WindowSurface{.System = WindowSystem::Cocoa, .DisplayHandle = nullptr,
             .WindowHandle = reinterpret_cast<uintptr_t>(m_state->View),
             .Width = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.width)) : 0,

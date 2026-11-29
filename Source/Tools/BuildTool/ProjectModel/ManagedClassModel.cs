@@ -180,7 +180,8 @@ internal static class ManagedClassModel
                     var form = returns ? BindingValueForms.ReturnValue : readOnly ? BindingValueForms.ReadOnlyReference : BindingValueForms.Value;
                     if (mapping.NativeBoundaryType is null || mapping.BoundarySize <= 0 || mapping.BoundarySize > int.MaxValue - 3 ||
                         mapping.Ownership != BindingOwnership.Value || mapping.IsObject ||
-                        mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null || (mapping.Forms & form) == 0)
+                        mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null || (mapping.Forms & form) == 0 ||
+                        mapping.ManagedScopedArgument && form == BindingValueForms.ReturnValue)
                     {
                         Error($"Mapping {mapping.NativeType} requires complete value converters, a positive BoundarySize and support for {form}; resource cleanup/object ownership is not supported by value calls.");
                     }
@@ -192,7 +193,7 @@ internal static class ManagedClassModel
                     var contract = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(mapping))))[..24];
                     var conversion = new ValueConversion(mapping.ManagedType, mapping.NativeBoundaryType!, mapping.ManagedBoundaryType!,
                         mapping.NativeToBoundary!, mapping.NativeFromBoundary!, mapping.ManagedToBoundary!, mapping.ManagedFromBoundary!,
-                        mapping.NativeHeader, mapping.BoundarySize, contract);
+                        mapping.NativeHeader, mapping.BoundarySize, contract, mapping.ManagedScopedArgument);
                     var native = "::" + Key(mapping.NativeType);
                     return (readOnly ? "const " + native + "&" : native, conversion, null);
                 }

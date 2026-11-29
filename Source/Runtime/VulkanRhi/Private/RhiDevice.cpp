@@ -239,18 +239,29 @@ namespace libe
         {
             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
             VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-            VK_KHR_RAY_QUERY_EXTENSION_NAME,
+        };
+        const bool hasQuery = HasExtension(deviceExtensions, VK_KHR_RAY_QUERY_EXTENSION_NAME);
+        const bool hasDispatch = HasExtension(deviceExtensions, VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+        VkPhysicalDeviceRayTracingPipelineFeaturesKHR dispatch
+        {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR,
+            .pNext = nullptr,
+            .rayTracingPipeline = VK_FALSE,
+            .rayTracingPipelineShaderGroupHandleCaptureReplay = VK_FALSE,
+            .rayTracingPipelineShaderGroupHandleCaptureReplayMixed = VK_FALSE,
+            .rayTracingPipelineTraceRaysIndirect = VK_FALSE,
+            .rayTraversalPrimitiveCulling = VK_FALSE,
         };
         VkPhysicalDeviceRayQueryFeaturesKHR query
         {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR,
-            .pNext = nullptr,
+            .pNext = hasDispatch ? &dispatch : nullptr,
             .rayQuery = VK_FALSE,
         };
         VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration
         {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR,
-            .pNext = &query,
+            .pNext = hasQuery ? static_cast<void*>(&query) : (hasDispatch ? &dispatch : nullptr),
             .accelerationStructure = VK_FALSE,
             .accelerationStructureCaptureReplay = VK_FALSE,
             .accelerationStructureIndirectBuild = VK_FALSE,
@@ -267,6 +278,7 @@ namespace libe
         };
         const bool hasRayExtensions = application.apiVersion >= VK_API_VERSION_1_2 &&
             selectedProperties.apiVersion >= VK_API_VERSION_1_2 && graphicsQueueSupportsCompute &&
+            (hasQuery || hasDispatch) &&
             std::ranges::all_of(kRayExtensions, [&](const char* extension)
             {
                 return HasExtension(deviceExtensions, extension);
@@ -284,12 +296,32 @@ namespace libe
             vkGetPhysicalDeviceFeatures2(state->PhysicalDevice, &features);
             VkFormatProperties format;
             vkGetPhysicalDeviceFormatProperties(state->PhysicalDevice, VK_FORMAT_R32G32B32_SFLOAT, &format);
-            state->SupportsRayQuery = query.rayQuery && acceleration.accelerationStructure && address.bufferDeviceAddress &&
+            const bool supportsAcceleration = acceleration.accelerationStructure && address.bufferDeviceAddress &&
                 (format.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) != 0;
+            vkGetPhysicalDeviceFormatProperties(state->PhysicalDevice, VK_FORMAT_R32G32B32A32_SFLOAT, &format);
+            state->SupportsRayQuery = supportsAcceleration && query.rayQuery;
+            state->SupportsRayDispatch = supportsAcceleration && dispatch.rayTracingPipeline &&
+                (format.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) != 0;
         }
-        if (state->SupportsRayQuery)
+        const bool supportsRays = state->SupportsRayQuery || state->SupportsRayDispatch;
+        if (supportsRays)
         {
             enabledExtensions.insert(enabledExtensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
+            if (state->SupportsRayQuery)
+            {
+                enabledExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+            }
+            if (state->SupportsRayDispatch)
+            {
+                enabledExtensions.push_back(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME);
+            }
+            dispatch.rayTracingPipelineShaderGroupHandleCaptureReplay = VK_FALSE;
+            dispatch.rayTracingPipelineShaderGroupHandleCaptureReplayMixed = VK_FALSE;
+            dispatch.rayTracingPipelineTraceRaysIndirect = VK_FALSE;
+            dispatch.rayTraversalPrimitiveCulling = VK_FALSE;
+            query.pNext = state->SupportsRayDispatch ? &dispatch : nullptr;
+            acceleration.pNext = state->SupportsRayQuery ? static_cast<void*>(&query) :
+                (state->SupportsRayDispatch ? &dispatch : nullptr);
             address.bufferDeviceAddressCaptureReplay = VK_FALSE;
             address.bufferDeviceAddressMultiDevice = VK_FALSE;
             acceleration.accelerationStructureCaptureReplay = VK_FALSE;
@@ -311,7 +343,7 @@ namespace libe
         const VkDeviceCreateInfo deviceDesc
         {
             .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-            .pNext = state->SupportsRayQuery ? &address : nullptr,
+            .pNext = supportsRays ? &address : nullptr,
             .flags = 0,
             .queueCreateInfoCount = 1,
             .pQueueCreateInfos = &queueDesc,
@@ -323,9 +355,22 @@ namespace libe
         };
         Check(vkCreateDevice(state->PhysicalDevice, &deviceDesc, nullptr, &state->Device), "vkCreateDevice");
         vkGetDeviceQueue(state->Device, state->GraphicsFamily, 0, &state->GraphicsQueue);
-        if (state->SupportsRayQuery)
+        if (supportsRays)
         {
             state->Ray.Initialize(state->PhysicalDevice, state->Device);
+        }
+        if (state->SupportsRayDispatch)
+        {
+            state->CreateRayPipelines = reinterpret_cast<PFN_vkCreateRayTracingPipelinesKHR>(
+                vkGetDeviceProcAddr(state->Device, "vkCreateRayTracingPipelinesKHR"));
+            state->GetRayShaderGroupHandles = reinterpret_cast<PFN_vkGetRayTracingShaderGroupHandlesKHR>(
+                vkGetDeviceProcAddr(state->Device, "vkGetRayTracingShaderGroupHandlesKHR"));
+            state->TraceRays = reinterpret_cast<PFN_vkCmdTraceRaysKHR>(
+                vkGetDeviceProcAddr(state->Device, "vkCmdTraceRaysKHR"));
+            if (!state->CreateRayPipelines || !state->GetRayShaderGroupHandles || !state->TraceRays)
+            {
+                throw std::runtime_error("Vulkan ray pipeline extension entry points are unavailable.");
+            }
         }
         m_info = RhiDeviceInfo
         {
@@ -333,6 +378,7 @@ namespace libe
             .AdapterName = selectedProperties.deviceName,
             .IsSoftwareAdapter = selectedProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
             .SupportsRayQuery = state->SupportsRayQuery,
+            .SupportsRayDispatch = state->SupportsRayDispatch,
         };
         m_state = std::move(state);
     }

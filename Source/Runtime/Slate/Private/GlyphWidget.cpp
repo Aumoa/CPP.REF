@@ -5,6 +5,12 @@
 
 namespace libe
 {
+    void GlyphWidget::AppendDraws(std::vector<SlateColorRect>& draws) const
+    {
+        const auto bounds = GetBounds();
+        draws.push_back(Paint(static_cast<uint32_t>(bounds.X), static_cast<uint32_t>(bounds.Y)));
+    }
+
     GlyphWidget::GlyphWidget(std::shared_ptr<const GlyphOutline> outline, float pixelHeight,
         const std::array<float, 4>& color)
         : m_outline(std::move(outline)), m_color(color)

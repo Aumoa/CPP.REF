@@ -115,21 +115,24 @@ namespace libe
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 rayOptions
         {
         };
+        const bool supportsRayDispatch = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+            SUCCEEDED(state->Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &rayOptions, sizeof(rayOptions))) &&
+            rayOptions.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0 && SUCCEEDED(state->Device.As(&state->RayDevice));
+
         D3D12_FEATURE_DATA_SHADER_MODEL shaderModel
         {
             .HighestShaderModel = D3D_SHADER_MODEL_6_5,
         };
-        const bool supportsRayQuery = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
-            SUCCEEDED(state->Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &rayOptions, sizeof(rayOptions))) &&
-            rayOptions.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
+        const bool supportsRayQuery = supportsRayDispatch && rayOptions.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1 &&
             SUCCEEDED(state->Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) &&
-            shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_5 && SUCCEEDED(state->Device.As(&state->RayDevice));
+            shaderModel.HighestShaderModel >= D3D_SHADER_MODEL_6_5;
         m_info = RhiDeviceInfo
         {
             .Api = GraphicsApi::Direct3D12,
             .AdapterName = AdapterName(desc.Description),
             .IsSoftwareAdapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
             .SupportsRayQuery = supportsRayQuery,
+            .SupportsRayDispatch = supportsRayDispatch,
         };
         m_state = std::move(state);
     }

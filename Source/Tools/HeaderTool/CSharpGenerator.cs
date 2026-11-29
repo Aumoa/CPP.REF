@@ -211,8 +211,8 @@ public static class CSharpGenerator
             var value = Managed(conversion.ManagedType);
             result.Append($"\nfile static class {adapter}\n{{\n    static {adapter}()\n    {{\n")
                 .Append($"        global::libe.BindingValue.ValidateLayout<{boundary}>({conversion.BoundarySize});\n    }}\n\n")
-                .Append($"    public static {boundary} ToBoundary({value} value)\n    {{\n")
-                .Append($"        return {Managed(conversion.ManagedToBoundary)}(value);\n    }}\n\n")
+                .Append(conversion.ManagedScopedArgument ? "" : $"    public static {boundary} ToBoundary({value} value)\n    {{\n")
+                .Append(conversion.ManagedScopedArgument ? "" : $"        return {Managed(conversion.ManagedToBoundary)}(value);\n    }}\n\n")
                 .Append($"    public static {value} FromBoundary({boundary} value)\n    {{\n")
                 .Append($"        return {Managed(conversion.ManagedFromBoundary)}(value);\n    }}\n}}\n");
         }
@@ -294,9 +294,17 @@ public static class CSharpGenerator
             }
             else if (parameter.Conversion is { } conversion)
             {
+                var encoded = $"global::{Adapter(conversion)}.ToBoundary({Escape(parameter.Name)})";
+                if (conversion.ManagedScopedArgument)
+                {
+                    var scope = Local("bindingScope");
+                    Line($"using var {scope} = {Managed(conversion.ManagedToBoundary)}({Escape(parameter.Name)});");
+                    Line($"global::libe.BindingValue.ValidateLayout<{Managed(conversion.ManagedBoundaryType)}>({conversion.BoundarySize});");
+                    encoded = $"{scope}.Value";
+                }
                 Line("global::libe.BindingValue.Write(");
                 Line($"    {arguments}.Slice({offset}),");
-                Line($"    global::{Adapter(conversion)}.ToBoundary({Escape(parameter.Name)}));");
+                Line($"    {encoded});");
             }
             else
             {

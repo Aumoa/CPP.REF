@@ -21,7 +21,7 @@ float2 FilterRayVisibility(VisibilityTexture rays, GeometryTexture geometry, int
             }
 
             const float4 surface = ReadGeometry(geometry, tap);
-            if (surface.w < 0.0)
+            if (surface.w < 0.0 || IsUnlitSurface(surface))
             {
                 continue;
             }

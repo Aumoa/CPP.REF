@@ -14,21 +14,40 @@ The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame t
 
 ### Directional shadows
 
-The renderer selects ray shadows when ray tracing is enabled, `RhiDeviceInfo::SupportsRayQuery` is set, and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
+The renderer prefers inline ray queries when available. A separate ray pass
+is used on devices that expose ray tracing through a pipeline or compute kernel.
 
-The fallback uses percentage-closer soft shadows (PCSS). RenderCore fits one 2048 × 2048 depth map to the scene from the light's direction. Each deferred lighting draw projects receivers into the light's clip space and searches the map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and the same light angular radius, then filters using 16 depth comparisons. Both radii are capped at 16 texels. A Plane mesh can receive shadows. The editor grid remains a background overlay.
+| Backend | Inline path | Separate ray pass |
+| --- | --- | --- |
+| Direct3D 12 | DXR 1.1 and Shader Model 6.5 | DXR 1.0 `DispatchRays` |
+| Vulkan | `VK_KHR_ray_query` | `VK_KHR_ray_tracing_pipeline` and `vkCmdTraceRaysKHR` |
+| Metal | `supportsRaytracingFromRender` | `supportsRaytracing` and a compute kernel |
 
-Widely separated meshes share the fallback depth map's texels, so its edges lose resolution as the fitted bounds grow. Ray shadows currently cover opaque static meshes and the first Directional Light. Temporal sampling, denoising and per-object cast/receive settings are future work.
+Both Vulkan paths require Vulkan 1.2, buffer device address, and acceleration
+structures. Instances with a zero scale component stay out of the acceleration
+structure. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
 
-Docking Game View and Scene View side by side shares the acceleration structure or fallback depth map, with a separate clip transform for each view. A floating native window renders with its own device and frame target.
+Ray shadows cover opaque static meshes and the first Directional Light.
+Docked views share one acceleration structure and use their own clip transforms.
+Each floating native window renders with its own device and frame target.
+With neither ray path available, the lighting resolve uses unoccluded directional
+and ambient light with procedural sky reflection.
+
+The separate pass runs after G-buffer rasterization and uses the same BLAS,
+TLAS, visibility samples, and reflection shading as the inline path. It writes
+visibility and reflected radiance into two textures per frame target. The
+fullscreen resolve applies the same depth- and normal-aware visibility filter
+and combines lighting and reflections. DXR and Vulkan use a ray generation shader
+with a renderer-owned shader table. Vulkan splits large viewports into stripes
+to fit the device's dispatch limit. Metal runs the same ray work in a compute
+kernel and binds the bottom-level acceleration structures for indirect access.
+Window and offscreen targets share the dispatch encoder on each backend.
 
 ### Ambient occlusion
 
-The raster lighting pass computes screen-space ambient occlusion (SSAO) from the G-buffer depth and the receiver normal. It samples 12 neighboring pixels within the current viewport, using a projected one-world-unit radius capped at 64 pixels. It weights nearby surfaces above the receiver tangent plane by angle and distance. SSAO scales ambient light only and is available with or without a Directional Light. Occluders outside the current view or hidden behind visible geometry cannot contribute.
-
 The ray visibility pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
-Ray-traced ambient occlusion also works without a Directional Light. The raster path uses SSAO and applies PCSS to any active Directional Light.
+Ray-traced ambient occlusion also works without a Directional Light.
 
 Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
@@ -118,25 +137,9 @@ taking `(SurfaceInput, MaterialParameters, float2 defaults)` and returning
 The compiled Shader format includes the shading model for offscreen ray hits.
 Rebuild the target to regenerate older compiled Shader artifacts.
 
-The two deferred lighting paths use the same G-buffer and Fresnel weighting.
-With the editor's **Ray Tracing** toggle off, a reduction pass builds a depth
-hierarchy from the G-buffer. The two reduced levels store minimum and maximum
-device depth over 4×4 and 16×16 pixel blocks in one texture. SSR skips blocks
-whose depth range cannot overlap the projected ray segment. In candidate
-blocks, SSR walks individual pixels and tests their ray depth intervals as
-before. Both depth directions are supported. For Lit hits it refines the
-intersection against the local surface plane inside the pixel. The raster
-lighting pass writes opaque scene color once to a linear RGBA16F attachment.
-SSR reads the hit color from that attachment and composites the result over
-the same base lighting. The attachment contains the current frame's direct
-lighting, shadows, and AO without reflections or editor overlays. SSR blends
-toward the procedural sky at the viewport edge, on a miss, or when it reaches
-the bounded traversal budget.
-With the toggle on, a supported device traces a
-closest-hit reflection ray against the scene geometry, including meshes outside
-the view. Unsupported devices use the SSR path. Both paths trace a single bounce
-and progressively fade traced reflections on rough surfaces. Rough metals
-retain an approximate sky reflection when tracing fades out.
+The deferred lighting pass traces a single-bounce closest-hit reflection
+against the scene geometry, including meshes outside the view. It fades traced
+reflections on rough surfaces. Rough metals retain an approximate sky reflection.
 
 Ray hits use material and normal data from the G-buffer where the hit is
 visible from the camera. Hits outside it use interpolated mesh normals and a
@@ -329,6 +332,14 @@ still describe data only; they do not execute DXC. Generation shows the authored
 shader once under the owning module's Shaders filter and includes the same
 configuration-specific generated-header directory used for native compilation.
 
+Windows and Linux accept DXC `lib_6_3` libraries with an empty entry point.
+BuildTool embeds DXIL on Windows and SPIR-V on Vulkan and sets
+`LIBE_SHADER_RAY_DISPATCH` for the library. Ray generation, closest-hit and miss
+exports are declared in HLSL. The macOS `cs_6_5` profile compiles an inline
+ray-query compute kernel through SPIRV-Cross and Xcode. The Metal dispatch
+resolve opts into shader optimization in Debug through `OptimizeInDebug` for
+consistent pixel output.
+
 Install DXC for the build host; `LIBE_DXC` can name its executable explicitly.
 Otherwise BuildTool searches PATH, then Windows SDK x64 bins on Windows. Linux
 needs a DXC distribution built with SPIR-V support. DXC is required only when the
@@ -445,6 +456,14 @@ or implement Metal RhiPipeline. Non-Mac hosts report the native library test as 
 ## Color composition
 
 Windows/Linux/macOS shader RGB, clear colors and Slate colors are linear light; alpha and glyph coverage are linear opacity. Presentation uses sRGB attachments so blending decodes the destination, combines in linear light, then encodes the output RGB. D3D12 retains the required UNORM flip-model resource format but uses an explicit UNORM_SRGB RTV and matching PSO. Vulkan selects an SRGB attachment format plus SRGB_NONLINEAR color space and rejects unsupported surfaces instead of silently doing nonlinear blending. Metal uses BGRA8Unorm_sRGB for both layer and pipeline, with the layer explicitly tagged sRGB. Rgba8Srgb textures decode image RGB at sampling; Rgba8Unorm and Rgba32Float remain unconverted. LoadTexture assumes sRGB without ICC management.
+
+## Render thread ownership
+
+The engine owner thread handles platform events, simulation, and Slate layout and paint. After the tick, it captures views, transforms, light and material values, and the Slate draw list into `RenderFrameData`. Mesh geometry, shader bytecode, and glyph outlines use shared immutable storage. The render worker can consume the packet after the owner has edited or destroyed the source objects. Packets never retain engine-managed Object handles. Slate packets can retain RHI texture handles. Keep texture updates on the rendering path and ordered with their draws.
+
+Main and detached editor windows share one render worker and one waiting submission slot. Each submission identifies its window renderer and owns its frame data. Submitting to an empty slot returns immediately. The worker takes the packet before recording and presenting it, leaving the slot free for the next submission. A full slot applies backpressure at submission. Closing or redocking a window cancels its waiting packet and waits for its active render before destroying graphics or native window resources. Other windows retain their pending work. Offscreen pixel readback remains synchronous through the same frame-data contract. GPU resource reuse and retirement still follow each backend's synchronization.
+
+The owner creates and destroys the native window and initializes the renderer before starting the worker. On suspension, the engine drops queued output and lets active rendering finish before entering the idle event wait. On shutdown, it drops queued output and joins the worker before releasing renderer or window resources. The worker reports rendering exceptions to the owner thread. While waiting for the worker, Windows dispatches synchronous DXGI window messages without consuming queued input. Linux enables Xlib threading before opening the display. Metal attaches and detaches its layer on the main thread and can acquire drawables and submit commands from the worker. Vulkan and Metal skip a frame if the drawable extent has changed since capture.
 
 ## Presentation and synchronization
 

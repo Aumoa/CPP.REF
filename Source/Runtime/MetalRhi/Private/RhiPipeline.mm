@@ -63,6 +63,22 @@ namespace libe
             auto state = std::make_unique<State>();
             state->Device = device.m_state;
             id<MTLDevice> native = state->Device->Device;
+            if (!desc.RayTracingLibrary.empty())
+            {
+                id<MTLLibrary> library = LoadLibrary(native, desc.RayTracingLibrary);
+                id<MTLFunction> kernel = FindFunction(library, desc.RayEntryPoint, MTLFunctionTypeKernel);
+                NSError* error = nil;
+                state->RayPipeline = [native newComputePipelineStateWithFunction:kernel error:&error];
+                if (state->RayPipeline == nil)
+                {
+                    throw MetalError("Create Metal ray compute pipeline", error);
+                }
+
+                SetDrawContract(device, desc);
+                m_state = std::move(state);
+                return;
+            }
+
             if (desc.Vertices.size_bytes() > native.maxBufferLength)
             {
                 throw std::invalid_argument("Metal vertex buffer exceeds the device limit.");
@@ -71,41 +87,33 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = (desc.WritesRayVisibility || desc.WritesDepthHierarchy || desc.WritesSceneColor) ?
+            pipeline.depthAttachmentPixelFormat = desc.WritesRayVisibility ?
                 MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
-            if (!desc.DepthOnly)
-            {
-                id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
-                    desc.VertexShader.size() == desc.PixelShader.size()
-                    ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
-                pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
-                auto* color = pipeline.colorAttachments[0];
-                color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
-                    (desc.WritesRayVisibility ? MTLPixelFormatRG16Float :
-                        (desc.WritesDepthHierarchy ? MTLPixelFormatRG32Float :
-                            (desc.WritesSceneColor ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm_sRGB)));
-                color.blendingEnabled = desc.AlphaBlend;
-                color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
-                color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
-                color.rgbBlendOperation = MTLBlendOperationAdd;
-                color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-                color.destinationAlphaBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
-                color.alphaBlendOperation = MTLBlendOperationAdd;
-                color.writeMask = MTLColorWriteMaskAll;
-            }
+            id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
+                desc.VertexShader.size() == desc.PixelShader.size()
+                ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
+            pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
+            auto* color = pipeline.colorAttachments[0];
+            color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
+                (desc.WritesRayVisibility ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB);
+            color.blendingEnabled = desc.AlphaBlend;
+            color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
+            color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
+            color.rgbBlendOperation = MTLBlendOperationAdd;
+            color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+            color.destinationAlphaBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;
+            color.alphaBlendOperation = MTLBlendOperationAdd;
+            color.writeMask = MTLColorWriteMaskAll;
             if (hasVertices)
             {
                 MTLVertexDescriptor* layout = [MTLVertexDescriptor vertexDescriptor];
                 layout.attributes[0].format = MTLVertexFormatFloat3;
                 layout.attributes[0].offset = offsetof(RhiVertex, Position);
                 layout.attributes[0].bufferIndex = 0;
-                if (!desc.DepthOnly)
-                {
-                    layout.attributes[1].format = MTLVertexFormatFloat3;
-                    layout.attributes[1].offset = offsetof(RhiVertex, Color);
-                    layout.attributes[1].bufferIndex = 0;
-                }
+                layout.attributes[1].format = MTLVertexFormatFloat3;
+                layout.attributes[1].offset = offsetof(RhiVertex, Color);
+                layout.attributes[1].bufferIndex = 0;
                 if (desc.UsesVertexNormal)
                 {
                     layout.attributes[2].format = MTLVertexFormatFloat3;

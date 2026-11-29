@@ -1,10 +1,13 @@
 #include "Engine.h"
+#include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
+#include "RenderThread.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace libe
@@ -34,6 +37,73 @@ namespace libe
         }
     }
 
+    RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+    {
+        RenderFrameData frame
+        {
+            .Width = width,
+            .Height = height,
+            .Views = std::vector<OverlayView>(views.begin(), views.end()),
+            .Draws = std::vector<SlateColorRect>(draws.begin(), draws.end()),
+            .Meshes = {},
+            .Light = {},
+        };
+        if (views.empty())
+        {
+            return frame;
+        }
+
+        frame.Light = FindDirectionalLight(scene);
+        scene.ForEachActor([&](const Actor& actor)
+        {
+            if (!actor.IsActive())
+            {
+                return;
+            }
+
+            actor.ForEachComponent([&](const Component& component)
+            {
+                const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component);
+                if (!staticMesh)
+                {
+                    return;
+                }
+
+                const auto mesh = staticMesh->GetMesh();
+                if (!mesh)
+                {
+                    return;
+                }
+
+                std::optional<StaticMeshSurface> surface;
+                if (const auto material = staticMesh->GetMaterial())
+                {
+                    if (const auto shader = material->GetShader().AsPtr())
+                    {
+                        surface = StaticMeshSurface
+                        {
+                            .PixelShader = shader->GetPixelShaderData(),
+                            .Values = material->GetValues(),
+                            .Reflectance = material->GetReflectance(),
+                            .ReflectionTint = material->GetReflectionTint(),
+                            .IsUnlit = shader->IsUnlit(),
+                        };
+                    }
+                }
+                frame.Meshes.push_back(StaticMeshInstance
+                {
+                    .Mesh = mesh->GetData(),
+                    .Transform = actor.GetTransform(),
+                    .Surface = std::move(surface),
+                });
+            });
+        });
+        return frame;
+    }
+
+    Engine::Engine() = default;
+
     Engine::~Engine() noexcept
     {
         Shutdown();
@@ -51,6 +121,8 @@ namespace libe
             }
 
             m_renderer.Initialize(m_application.GetWindowSurface());
+            m_renderThread = std::make_unique<RenderThread>();
+            SetSimulationScene(m_scene);
             m_frameTimer.Reset();
             m_waitForEvents = false;
         }
@@ -72,6 +144,7 @@ namespace libe
             }
 
             m_renderer.InitializeOffscreen();
+            SetSimulationScene(m_scene);
         }
         catch (...)
         {
@@ -94,14 +167,28 @@ namespace libe
             throw std::logic_error("The scene was destroyed during the offscreen frame.");
         }
 
-        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
-        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws,
-            !m_overlay || m_overlay->AllowsRayTracing());
+        const auto scene = GetScene();
+        std::optional<OverlayView> gameView;
+        const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
+        m_frameDraws.clear();
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(width), static_cast<float>(height),
+            });
+            m_gameViewport->AppendViewportDraws(m_frameDraws);
+        }
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
+        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws));
     }
 
     bool Engine::Tick()
     {
+        if (m_renderThread)
+        {
+            m_renderThread->RethrowFailure();
+        }
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
@@ -136,9 +223,15 @@ namespace libe
             return false;
         }
 
+        const bool isSuspended = surface.Width == 0 || surface.Height == 0;
+        if (isSuspended && !m_waitForEvents)
+        {
+            m_renderThread->Detach(m_renderer);
+        }
+
         const bool presentedAdditional = m_overlay && m_overlay->TickAdditionalWindows(deltaTime);
-        m_waitForEvents = surface.Width == 0 || surface.Height == 0;
-        if (m_waitForEvents)
+        m_waitForEvents = isSuspended;
+        if (isSuspended)
         {
             if (!presentedAdditional && m_overlay && m_overlay->HasAdditionalWindows())
             {
@@ -148,10 +241,64 @@ namespace libe
             return true;
         }
 
-        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
-        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *GetScene(), views, draws, !m_overlay || m_overlay->AllowsRayTracing());
+        const auto scene = GetScene();
+        std::optional<OverlayView> gameView;
+        const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
+        m_frameDraws.clear();
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+            });
+            m_gameViewport->AppendViewportDraws(m_frameDraws);
+        }
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
+        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws));
         return true;
+    }
+
+    std::span<const OverlayView> Engine::GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
+        std::optional<OverlayView>& gameView)
+    {
+        if (m_overlay)
+        {
+            return m_overlay->UpdateViews(m_inputState, deltaTime);
+        }
+        if (width == 0 || height == 0)
+        {
+            return {};
+        }
+
+        auto camera = m_gameCamera.Lock();
+        const auto* owner = camera && camera->IsAttached() ? camera->GetOwner() : nullptr;
+        if (!owner || owner->GetScene() != &scene || !owner->IsActive())
+        {
+            camera.Reset();
+            std::as_const(scene).ForEachActor([&](const Actor& actor)
+            {
+                if (!camera && actor.IsActive())
+                {
+                    camera = actor.GetComponent<CameraComponent>();
+                }
+            });
+            m_gameCamera = camera;
+        }
+        if (!camera)
+        {
+            return {};
+        }
+
+        const RhiViewport viewport
+        {
+            .Width = width,
+            .Height = height,
+        };
+        gameView.emplace(OverlayView
+        {
+            .View = camera->CreateRenderView(viewport),
+        });
+        return std::span(&gameView.value(), 1);
     }
 
     void WindowRenderer::Initialize(const WindowSurface& surface)
@@ -172,8 +319,7 @@ namespace libe
         m_slateRenderer.Initialize(m_renderContext.GetDevice());
     }
 
-    void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-        std::span<const SlateColorRect> draws, bool allowRayTracing)
+    void WindowRenderer::Render(const RenderFrameData& frame)
     {
         const std::array<float, 4> color
         {
@@ -181,10 +327,10 @@ namespace libe
         };
 
         auto& target = m_renderContext.GetSwapchain();
-        target.BeginFrame(surface.Width, surface.Height, color);
+        target.BeginFrame(frame.Width, frame.Height, color);
         try
         {
-            RecordFrame(target, surface.Width, surface.Height, scene, views, draws, allowRayTracing);
+            RecordFrame(target, frame);
             target.Present();
         }
         catch (...)
@@ -194,8 +340,7 @@ namespace libe
         }
     }
 
-    std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
+    std::vector<uint8_t> WindowRenderer::RenderOffscreen(const RenderFrameData& frame)
     {
         const std::array<float, 4> color
         {
@@ -203,10 +348,10 @@ namespace libe
         };
 
         auto& target = m_renderContext.GetOffscreenTarget();
-        target.BeginFrame(width, height, color);
+        target.BeginFrame(frame.Width, frame.Height, color);
         try
         {
-            RecordFrame(target, width, height, scene, views, draws, allowRayTracing);
+            RecordFrame(target, frame);
             return target.ReadPixels();
         }
         catch (...)
@@ -242,22 +387,58 @@ namespace libe
             capture.Mouse |= applicationCapture.Mouse;
         }
 
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(width), static_cast<float>(height),
+            });
+            for (const auto& event : events)
+            {
+                if (m_gameViewport->RouteInput(event))
+                {
+                    capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
+                    capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
+                }
+            }
+        }
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        if (!m_overlay && !capture.Mouse)
+        {
+            const auto scene = m_simulationScene.Lock();
+            for (const auto& event : events)
+            {
+                const auto* button = std::get_if<MouseButtonEvent>(&event);
+                if (!scene || !button || !button->IsDown || button->Button != MouseButton::Left ||
+                    button->X < 0 || button->Y < 0 ||
+                    static_cast<uint32_t>(button->X) >= width || static_cast<uint32_t>(button->Y) >= height)
+                {
+                    continue;
+                }
+
+                std::optional<OverlayView> gameView;
+                if (!GetFrameViews(*scene, width, height, 0.0f, gameView).empty())
+                {
+                    const auto ray = gameView->View.UnprojectPixel(static_cast<float>(button->X),
+                        static_cast<float>(button->Y));
+                    scene->DispatchPointerPressed(ray.NearPoint, ray.FarPoint);
+                }
+            }
+        }
         return static_cast<bool>(m_scene);
     }
 
-    void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
+    void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
-        if (!views.empty())
+        if (!frame.Views.empty())
         {
-            const auto light = FindDirectionalLight(scene);
+            const auto& light = frame.Light;
             auto& device = m_renderContext.GetDevice();
             std::vector<StaticMeshView> meshViews;
-            meshViews.reserve(views.size());
-            for (const auto& overlayView : views)
+            meshViews.reserve(frame.Views.size());
+            for (const auto& overlayView : frame.Views)
             {
                 const auto& view = overlayView.View;
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
@@ -275,34 +456,10 @@ namespace libe
                 });
             }
 
-            std::vector<StaticMeshInstance> instances;
-            scene.ForEachActor([&](const Actor& actor)
-            {
-                if (!actor.IsActive())
-                {
-                    return;
-                }
-
-                actor.ForEachComponent([&](const Component& component)
-                {
-                    if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
-                    {
-                        if (const auto mesh = staticMesh->GetMesh())
-                        {
-                            instances.push_back(StaticMeshInstance
-                            {
-                                .Mesh = mesh->AsRef(),
-                                .Transform = actor.GetTransform(),
-                                .MaterialAsset = staticMesh->GetMaterial(),
-                            });
-                        }
-                    }
-                });
-            });
-            m_staticMeshRenderer.Record(device, target, meshViews, instances, light, allowRayTracing);
+            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light);
         }
 
-        m_slateRenderer.Record(&target, width, height, draws);
+        m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }
 
     SharedPtr<Scene> Engine::GetScene() noexcept
@@ -315,8 +472,22 @@ namespace libe
         return GetPresentedScene();
     }
 
-    void Engine::SetSimulationScene(const SharedPtr<Scene>& scene) noexcept
+    void Engine::SetSimulationScene(const SharedPtr<Scene>& scene)
     {
+        if (m_simulationScene.Lock() != scene || !m_gameViewport)
+        {
+            SharedPtr<GameViewport> next;
+            if (scene)
+            {
+                next = MakeShared<GameViewport>();
+            }
+            m_gameViewport.Destroy();
+            m_gameViewport = std::move(next);
+            if (scene)
+            {
+                scene->SetGameViewport(m_gameViewport);
+            }
+        }
         m_simulationScene = scene;
         m_frameTimer.Reset();
     }
@@ -330,7 +501,7 @@ namespace libe
         return m_scene;
     }
 
-    void Engine::ReplaceScene(const SharedRef<Scene>& scene) noexcept
+    void Engine::ReplaceScene(const SharedRef<Scene>& scene)
     {
         check(scene);
         auto previous = m_scene;
@@ -387,8 +558,13 @@ namespace libe
 
     void Engine::Shutdown() noexcept
     {
+        m_renderThread.reset();
         m_overlay.reset();
+        m_gameViewport.Destroy();
+        m_gameViewport.Reset();
+        m_frameDraws.clear();
         m_simulationScene.Reset();
+        m_gameCamera.Reset();
         m_scene.Destroy();
         m_scene.Reset();
         m_renderer.Shutdown();
@@ -397,6 +573,26 @@ namespace libe
         m_inputRouter = InputRouter();
         m_routedInput = RoutedInput();
         m_inputHandler = nullptr;
+    }
+
+    void Engine::SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame)
+    {
+        if (m_renderThread)
+        {
+            m_renderThread->Submit(renderer, std::move(frame));
+        }
+        else
+        {
+            renderer.Render(frame);
+        }
+    }
+
+    void Engine::DetachWindowRenderer(WindowRenderer& renderer) noexcept
+    {
+        if (m_renderThread)
+        {
+            m_renderThread->Detach(renderer);
+        }
     }
 
     void WindowRenderer::Shutdown() noexcept
