@@ -22,6 +22,19 @@ internal static class MetalShaderCompiler
         var version = await new NativeCommand(compiler, ["--version"], project.Root, environment).RunAsync(cancellationToken);
         var identity = ActionCache.Hash(version + sdk + JsonSerializer.Serialize(
             await ActionCache.SnapshotAsync([compiler, linker], cancellationToken)));
+        (string Tool, string Identity) dxc = default;
+        string? spirvCross = null;
+        string? spirvCrossIdentity = null;
+        if (modules.Any(module => module.Definition.Shaders.Any(shader => shader.Profile != "metal-library")))
+        {
+            dxc = await ShaderCompiler.DiscoverDxcAsync(cancellationToken);
+            spirvCross = ShaderCompiler.FindShaderTool("LIBE_SPIRV_CROSS", "spirv-cross")
+                ?? throw new InvalidOperationException("SPIRV-Cross was not found. Install it or set LIBE_SPIRV_CROSS to its executable path.");
+            spirvCrossIdentity = ActionCache.Hash(JsonSerializer.Serialize(
+                await ActionCache.SnapshotAsync([spirvCross], cancellationToken)));
+        }
+
+        string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var pending = new List<ShaderAction>();
         foreach (var module in modules)
         {
@@ -30,25 +43,53 @@ internal static class MetalShaderCompiler
                 var directory = Path.Combine(objectRoot, module.Id, "Shaders");
                 Directory.CreateDirectory(directory);
                 var source = Path.GetFullPath(shader.Source, module.Directory);
+                var usesDxc = shader.Profile != "metal-library";
                 var air = Path.Combine(directory, shader.Name + ".air");
                 var binary = Path.Combine(directory, shader.Name + ".metallib");
                 var header = Path.Combine(directory, shader.Name + ".h");
                 var dependencies = binary + ".d";
-                string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
-                var command = new NativeCommand(compiler,
+                var metalSource = usesDxc ? Path.Combine(directory, shader.Name + ".metal") : source;
+                var isDebug = module.Configuration == BuildConfiguration.Debug;
+                // Unoptimized translated ray shaders can fault or return inconsistent pixels on Metal.
+                var optimization = isDebug && shader.Profile != "ps_6_5" ? "-O0" : "-O3";
+                var metalCommand = new NativeCommand(compiler,
                 [
-                    "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(source), "-o", Relative(air),
-                    "-MD", "-MF", Relative(dependencies), "-MT", "dependency_target",
-                    .. module.Configuration == BuildConfiguration.Debug ? new[] { "-O0", "-gline-tables-only" } : ["-O3"],
+                    "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(metalSource), "-o", Relative(air),
+                    .. usesDxc ? Array.Empty<string>() : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
+                    optimization,
+                    .. isDebug ? new[] { "-gline-tables-only" } : [],
                 ], project.Root, environment);
                 var libraryCommand = new NativeCommand(linker, [Relative(air), "-o", Relative(binary)], project.Root, environment);
-                var search = ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);
-                var signature = ActionCache.Signature(command, identity,
-                    search + "metal-embedded-header-v1:" + shader.Name + JsonSerializer.Serialize(libraryCommand));
+                var command = metalCommand;
+                NativeCommand[] followups = [libraryCommand];
+                var toolIdentity = identity;
+                var search = usesDxc
+                    ? ShaderCompiler.SearchIdentity(module, source, cancellationToken)
+                    : ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);
+                if (usesDxc)
+                {
+                    var spirv = Path.Combine(directory, shader.Name + ".spv");
+                    command = ShaderCompiler.CreateDxcCommand(project, module, shader, dxc.Tool!, source, spirv);
+                    followups =
+                    [
+                        new(spirvCross!,
+                        [
+                            Relative(spirv), "--msl", "--msl-version", "30000", "--msl-decoration-binding",
+                            "--output", Relative(metalSource),
+                        ], project.Root, environment),
+                        metalCommand,
+                        libraryCommand,
+                    ];
+                    toolIdentity += dxc.Identity + spirvCrossIdentity;
+                }
+
+                var signature = ActionCache.Signature(command, toolIdentity,
+                    search + "metal-embedded-header-v2:" + shader.Name + JsonSerializer.Serialize(followups));
                 var state = binary + ".state.json";
                 if (!await ActionCache.IsCurrentAsync(state, signature, [source], [binary, header], cancellationToken))
                 {
-                    pending.Add(new(module.Id, source, binary, header, dependencies, state, signature, command, libraryCommand));
+                    pending.Add(new(module.Id, source, shader.EntryPoint, binary, header, dependencies, state, signature,
+                        command, usesDxc, followups));
                 }
             }
         }

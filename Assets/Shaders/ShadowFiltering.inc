@@ -1,4 +1,4 @@
-// Shared by the HLSL and Metal opaque passes. ReadShadowDepth fetches a single texel.
+// Raster shadow filtering. ReadShadowDepth fetches a single texel.
 float3 GetShadowCoordinate(float4 position)
 {
     const float3 light = position.xyz / max(position.w, 1e-6);

@@ -62,7 +62,8 @@ public abstract class ModuleRules
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
-// DXC: vs_6_0, ps_6_0 or ps_6_5 with an entry point. Metal: metal-library with an empty entry point.
+// HLSL: vs_6_0, ps_6_0, or ps_6_5 with an entry point.
+// macOS also accepts native MSL with the metal-library profile and an empty entry point.
 public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name);
 
 public abstract record NativeDefinition

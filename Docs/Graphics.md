@@ -30,6 +30,16 @@ Ambient occlusion works with or without a Directional Light. Devices or scenes t
 
 Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
+For the HLSL migration, the legacy MSL and translated shaders produced identical
+RG16Float visibility buffers and 42 final frames on an M2 Pro Mac mini. Measurements
+used the Development offscreen editor probe at 1281 × 756 with a Box over a Plane.
+Each binary ran three times in alternating order with 30 warm-up frames per workload
+and at least 294 valid samples per variant. Metal fragment-stage timestamps measured
+a median visibility pass of 1.017 ms before and 0.973 ms after for shadows plus AO.
+AO alone measured 0.389 ms before and 0.379 ms after. The offscreen command buffer
+including color readback measured 1.643 to 1.596 ms for shadows plus AO and
+1.010 to 0.999 ms for AO alone. These timings apply to the measured scene and GPU.
+
 ## Image decoding and texture upload
 
 `Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. The Image module uses pinned stb_image to decode PNG, JPEG and TGA into tightly packed, top-to-bottom RGBA8 with straight alpha; malformed or unsupported inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The decoded-image texture assumes sRGB and uses a single RGBA8 SRGB mip (RGB is decoded to linear on sampling; alpha is unchanged), and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.
@@ -146,13 +156,13 @@ Pipeline ownership remains outside the swapchain. Recorded commands retain pipel
 until Present/CancelFrame. Present synchronously waits for command-buffer completion,
 so pipeline destruction has no outstanding GPU uses to wait on. Compatible resize or
 swapchain recreation reuses the existing pipeline; a future attachment format change
-would require rebuilding it. RenderCore and SlateRhiRenderer select their native MSL
-libraries on macOS and feed the same pipeline descriptors and draw constants to Metal.
-Triangle.metal preserves the Numerics row-vector transform; SlateColor.metal and
-SlateImage.metal preserve procedural geometry, clipped UVs and straight-alpha color.
-SlateGlyph.metal reads numeric float texels with integer coordinates and applies the same
-Bezier scanline integration and sixteen Y samples as SlateGlyph.hlsl. Both fill rules,
-thin strips, hinting comparisons and clipped outlines use the existing shared GPU cache.
+would require rebuilding it. RenderCore and SlateRhiRenderer feed the same pipeline
+descriptors and draw constants to Metal. Slate color, images and glyphs, the sky,
+the ground grid, and static mesh raster passes build from HLSL on all three backends.
+SlateGlyph.hlsl reads numeric float texels with integer coordinates and uses sixteen
+Bezier scanline samples along Y. Both fill rules and clipped outlines use the shared
+GPU cache. Metal also builds the ray visibility and lighting fragments from
+StaticMesh.hlsl.
 
 Run the headless Metal triangle probe on macOS:
 
@@ -205,10 +215,18 @@ D3D12 rendering now requires Shader Model 6.0 support in addition to the existin
 device feature-level minimum.
 
 The `ps_6_5` profile enables `LIBE_SHADER_RAY_QUERY` and targets Vulkan 1.2
-with `SPV_KHR_ray_query` on Linux. BuildTool embeds both lighting variants.
+SPIR-V with `SPV_KHR_ray_query` on Linux and on the Metal translation path.
+BuildTool embeds both lighting variants.
 The renderer creates the ray variant only on devices that report support.
 
-BuildTool passes `-D LIBE_SHADER_D3D12=1 -D LIBE_SHADER_VULKAN=0` for Windows and the inverse values for Linux, based on the requested target rather than the host OS. Other shader backends are explicitly unsupported. Both compile and dependency collection receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute include paths); local quoted includes retain precedence. `ShaderPlatform.hlsli` rejects missing/ambiguous backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)` and `LIBE_BINDING(Binding, Set)` to root-constant/CBV registers or Vulkan push-constant/binding attributes. Texture/sampler declarations retain their HLSL registers, with explicit Vulkan binding numbers where needed. This is a narrow declaration abstraction, not a complete shader-language portability layer.
+BuildTool defines `LIBE_SHADER_D3D12`, `LIBE_SHADER_VULKAN` and `LIBE_SHADER_METAL`
+as 0 or 1 based on the target backend. Both compile and dependency collection
+receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied
+with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute
+include paths). Local quoted includes retain precedence. `ShaderPlatform.hlsli`
+validates the backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)`
+and `LIBE_BINDING(Binding, Set)` to HLSL registers or Vulkan attributes.
+Texture and sampler declarations retain their HLSL registers.
 
 Include-directory membership covers both the source directory and the common root, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
 
@@ -230,7 +248,32 @@ configuration, compute stages or separate runtime asset packaging yet.
 
 ### Metal libraries
 
-On macOS, declare a native MSL library using the same module `Shaders` list:
+On macOS, `vs_6_0`, `ps_6_0` and `ps_6_5` HLSL declarations use the same source, entry point
+and output name as on Windows and Linux. BuildTool compiles each entry point
+with DXC to SPIR-V, translates it with SPIRV-Cross to Metal Shading Language, and
+compiles the generated MSL to a separate `.metallib` for each entry point.
+The raster pipelines map HLSL `b0`/`b1`, `t0`/`t1` and `s0` in space 0 to
+Metal buffers 1/2, textures 0/1 and sampler 0. DXC assigns separate intermediate
+descriptor sets per resource type, and SPIRV-Cross preserves the explicit binding
+numbers as per-type Metal indices. The ray visibility pass maps acceleration
+structure `t2` to Metal buffer 2 in its own SPIR-V descriptor set. This pass
+uses no shadow-map constant buffer. SPIRV-Cross lowers HLSL inline RayQuery to
+Metal's intersection_query.
+
+The two ray passes use `ps_6_5`. On macOS, BuildTool enables optimization in
+both DXC and the Metal compiler for these shaders in Debug, with Metal line
+tables enabled. Unoptimized translation caused GPU faults or inconsistent
+pixels in the offscreen probe.
+
+Install a SPIR-V-capable DXC and SPIRV-Cross for macOS builds that include these
+HLSL shaders. SPIRV-Cross needs Metal ray-query translation support.
+LunarG Vulkan SDK 1.4.350.1 provides a verified toolchain. BuildTool accepts
+`LIBE_DXC` and `LIBE_SPIRV_CROSS` overrides or discovers them on `PATH` and
+under `VULKAN_SDK`. Generated SPIR-V and MSL stay in the module's shader artifact
+directory. The action cache tracks the original HLSL include graph, tool identities
+and conversion commands. Metal uses HLSL clip-space Y without the Vulkan inversion.
+
+Modules can also declare native MSL libraries in the same `Shaders` list:
 
 ```csharp
 Shaders =
@@ -239,11 +282,8 @@ Shaders =
 ],
 ```
 
-A library contains all authored functions, so EntryPoint must be empty. `metal-library`
-is accepted only for MacOS; the HLSL profiles remain Windows/Linux inputs. Rules can
-select different shader definitions using `BuildContext.Platform`. This does not
-translate HLSL to MSL. RenderCore and SlateRhiRenderer declare native MSL assets explicitly
-for the macOS editor path.
+A native MSL library contains all authored functions, so its EntryPoint is empty.
+The `metal-library` profile is available on macOS for authored MSL.
 
 BuildTool discovers `metal`, `metallib`, and the macOS SDK through `xcrun --sdk macosx`.
 Install Xcode and its optional Metal Toolchain (`xcodebuild -downloadComponent metalToolchain`).

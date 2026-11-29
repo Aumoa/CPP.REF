@@ -1,13 +1,8 @@
 #include "SkyRenderer.h"
-#include "PlatformDefines.h"
 #include "RhiFrame.h"
 #include "ViewRayConstants.h"
-#if PLATFORM_MACOS
-#include "SkyLibrary.h"
-#else
 #include "SkyVertex.h"
 #include "SkyPixel.h"
-#endif
 
 namespace libe
 {
@@ -18,13 +13,8 @@ namespace libe
         pipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = {},
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kSkyLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kSkyLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kSkyVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSkyPixel)),
-#endif
         });
         m_pipeline = std::move(pipeline);
     }

@@ -8,8 +8,11 @@
 #include "MovementComponent.h"
 #include "PlatformProcess.h"
 #include "RhiDevice.h"
+#include "RhiOffscreenTarget.h"
+#include "RhiTexture.h"
 #include "RotatorComponent.h"
 #include "SceneFile.h"
+#include "SlateRhiRenderer.h"
 #include "Splitter.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
@@ -51,6 +54,63 @@ namespace
         {
             throw std::runtime_error(message);
         }
+    }
+
+    void VerifySlateImage()
+    {
+        RhiDevice device;
+        device.Initialize();
+        SlateRhiRenderer renderer;
+        renderer.Initialize(device);
+        RhiOffscreenTarget target;
+        target.Initialize(device);
+
+        const std::array<uint8_t, 16> texels
+        {
+            255, 0, 0, 128, 0, 255, 0, 255,
+            0, 0, 255, 255, 128, 128, 128, 255,
+        };
+        auto texture = std::make_shared<RhiTexture>();
+        texture->Initialize(device, RhiTextureDesc
+        {
+            .Width = 2,
+            .Height = 2,
+            .Pixels = std::as_bytes(std::span(texels)),
+            .Format = RhiTextureFormat::Rgba8Srgb,
+        });
+        const SlateColorRect image
+        {
+            .X = 2,
+            .Y = 3,
+            .Width = 8,
+            .Height = 8,
+            .Color =
+            {
+                1.0f, 0.5f, 1.0f, 1.0f,
+            },
+            .Texture = texture,
+        };
+        constexpr uint32_t kImageTargetWidth = 13;
+        constexpr uint32_t kImageTargetHeight = 15;
+        target.BeginFrame(kImageTargetWidth, kImageTargetHeight, {0, 0, 0, 1});
+        renderer.Record(&target, kImageTargetWidth, kImageTargetHeight, std::span(&image, 1));
+        const auto pixels = target.ReadPixels();
+        Require(pixels.size() == kImageTargetWidth * kImageTargetHeight * 4, "Unexpected Slate image readback size.");
+
+        const auto requirePixel = [&](uint32_t x, uint32_t y, std::array<int, 4> expected)
+        {
+            const auto offset = (y * kImageTargetWidth + x) * 4;
+            for (size_t channel = 0; channel < expected.size(); ++channel)
+            {
+                Require(std::abs(pixels[offset + channel] - expected[channel]) <= 1,
+                    "Unexpected Slate image pixel.");
+            }
+        };
+        requirePixel(1, 3, {0, 0, 0, 255});
+        requirePixel(3, 4, {188, 0, 0, 255});
+        requirePixel(8, 4, {0, 188, 0, 255});
+        requirePixel(3, 9, {0, 0, 255, 255});
+        requirePixel(8, 9, {128, 92, 128, 255});
     }
 
     std::vector<uint8_t> TickWorkspace(Engine& engine, uint32_t width, uint32_t height, float deltaTime,
@@ -877,6 +937,8 @@ namespace
             {
                 return 0;
             }
+
+            VerifySlateImage();
 
             auto createBox = MenuAction(142, 156);
             AppendClick(createBox, MouseButton::Left, 36, 142);

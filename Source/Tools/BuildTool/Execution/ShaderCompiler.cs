@@ -6,8 +6,9 @@ using BuildTool.Rules;
 
 namespace BuildTool.Execution;
 
-internal sealed record ShaderAction(string Module, string Source, string Binary, string Header,
-    string Dependencies, string StatePath, string Signature, NativeCommand Command, NativeCommand? LibraryCommand = null);
+internal sealed record ShaderAction(string Module, string Source, string EntryPoint, string Binary, string Header,
+    string Dependencies, string StatePath, string Signature, NativeCommand Command, bool UsesDxc,
+    NativeCommand[] FollowupCommands);
 
 internal static class ShaderCompiler
 {
@@ -24,12 +25,35 @@ internal static class ShaderCompiler
             return await MetalShaderCompiler.PlanAsync(project, modules, objectRoot, cancellationToken);
         }
 
-        string[] backendDefines = project.Platform switch
+        var (tool, identity) = await DiscoverDxcAsync(cancellationToken);
+        var pending = new List<ShaderAction>();
+        foreach (var module in modules)
         {
-            "Windows" => ["LIBE_SHADER_D3D12=1", "LIBE_SHADER_VULKAN=0"],
-            "Linux" => ["LIBE_SHADER_D3D12=0", "LIBE_SHADER_VULKAN=1"],
-            _ => throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}."),
-        };
+            foreach (var shader in module.Definition.Shaders)
+            {
+                var directory = Path.Combine(objectRoot, module.Id, "Shaders");
+                Directory.CreateDirectory(directory);
+                var source = Path.GetFullPath(shader.Source, module.Directory);
+                var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
+                var header = Path.Combine(directory, shader.Name + ".h");
+                var dependencies = binary + ".d";
+                var command = CreateDxcCommand(project, module, shader, tool, source, binary);
+                var search = SearchIdentity(module, source, cancellationToken);
+                var signature = ActionCache.Signature(command, identity, search + "embedded-header-v2:" + shader.Name);
+                var state = binary + ".state.json";
+                if (!await ActionCache.IsCurrentAsync(state, signature, [source], [binary, header], cancellationToken))
+                {
+                    pending.Add(new(module.Id, source, shader.EntryPoint, binary, header, dependencies, state, signature,
+                        command, true, []));
+                }
+            }
+        }
+
+        return pending.ToArray();
+    }
+
+    internal static async Task<(string Tool, string Identity)> DiscoverDxcAsync(CancellationToken cancellationToken)
+    {
         var tool = FindDxc();
         // Include support libraries from common SDK/distribution layouts, not just the driver executable.
         var toolDirectory = Path.GetDirectoryName(tool)!;
@@ -45,67 +69,74 @@ internal static class ShaderCompiler
                 Path.GetFileName(path).StartsWith("dxil", StringComparison.OrdinalIgnoreCase) ||
                 Path.GetFileName(path).StartsWith("libdxcompiler", StringComparison.OrdinalIgnoreCase))
             .Append(tool);
-        var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(tools, cancellationToken)));
-        var pending = new List<ShaderAction>();
-        foreach (var module in modules)
+        return (tool, ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(tools, cancellationToken))));
+    }
+
+    internal static string SearchIdentity(EvaluatedModule module, string source, CancellationToken cancellationToken) =>
+        ActionCache.SearchIdentity([Path.GetDirectoryName(source)!, Path.Combine(module.ProjectRoot, "Assets", "Shaders")],
+            cancellationToken);
+
+    internal static NativeCommand CreateDxcCommand(EvaluatedProject project, EvaluatedModule module,
+        ShaderDefinition shader, string tool, string source, string output)
+    {
+        string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
+        var arguments = new List<string>
         {
-            var commonIncludes = Path.Combine(module.ProjectRoot, "Assets", "Shaders");
-            foreach (var shader in module.Definition.Shaders)
-            {
-                var directory = Path.Combine(objectRoot, module.Id, "Shaders");
-                Directory.CreateDirectory(directory);
-                var source = Path.GetFullPath(shader.Source, module.Directory);
-                var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
-                var header = Path.Combine(directory, shader.Name + ".h");
-                var dependencies = binary + ".d";
-                var arguments = new List<string>
-                {
-                    Path.GetRelativePath(project.Root, source).Replace('\\', '/'), "-E", shader.EntryPoint, "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
-                    "-Fo", Path.GetRelativePath(project.Root, binary).Replace('\\', '/'),
-                };
-                // Keep DXC paths relative: older Linux builds reject non-ASCII absolute include paths.
-                arguments.AddRange(["-I", Path.GetRelativePath(project.Root, commonIncludes).Replace('\\', '/')]);
-                foreach (var define in backendDefines)
-                {
-                    arguments.AddRange(["-D", define]);
-                }
-                if (shader.Profile == "ps_6_5")
-                {
-                    arguments.AddRange(["-D", "LIBE_SHADER_RAY_QUERY=1"]);
-                }
-
-                arguments.AddRange(module.Configuration == BuildConfiguration.Debug
-                    ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
-                    : new[] { "-O3" });
-                if (project.Platform == "Linux")
-                {
-                    arguments.Add("-spirv");
-                    if (shader.Profile == "ps_6_5")
-                    {
-                        arguments.AddRange(["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]);
-                    }
-                    else
-                    {
-                        arguments.Add("-fspv-target-env=vulkan1.1");
-                    }
-                    if (shader.Profile.StartsWith("vs_", StringComparison.Ordinal))
-                    {
-                        arguments.Add("-fvk-invert-y");
-                    }
-                }
-
-                var command = new NativeCommand(tool, arguments.ToArray(), project.Root, new Dictionary<string, string>());
-                var search = ActionCache.SearchIdentity([Path.GetDirectoryName(source)!, commonIncludes], cancellationToken);
-                var signature = ActionCache.Signature(command, identity, search + "embedded-header-v2:" + shader.Name);
-                var state = binary + ".state.json";
-                if (!await ActionCache.IsCurrentAsync(state, signature, [source], [binary, header], cancellationToken))
-                {
-                    pending.Add(new(module.Id, source, binary, header, dependencies, state, signature, command));
-                }
-            }
+            Relative(source), "-E", shader.EntryPoint, "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
+            "-Fo", Relative(output),
+            // Older Linux DXC builds reject non-ASCII absolute include paths.
+            "-I", Relative(Path.Combine(module.ProjectRoot, "Assets", "Shaders")),
+            "-D", project.Platform == "Windows" ? "LIBE_SHADER_D3D12=1" : "LIBE_SHADER_D3D12=0",
+            "-D", project.Platform == "Linux" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
+            "-D", project.Platform == "MacOS" ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
+        };
+        var isRayProfile = shader.Profile == "ps_6_5";
+        if (isRayProfile)
+        {
+            arguments.AddRange(["-D", "LIBE_SHADER_RAY_QUERY=1"]);
         }
 
-        return pending.ToArray();
+        // The Metal ray path needs optimized SPIR-V even when the native target is Debug.
+        var useDebugFlags = module.Configuration == BuildConfiguration.Debug &&
+            !(project.Platform == "MacOS" && isRayProfile);
+        arguments.AddRange(useDebugFlags
+            ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
+            : new[] { "-O3" });
+        switch (project.Platform)
+        {
+            case "Windows":
+                break;
+            case "Linux":
+                arguments.Add("-spirv");
+                arguments.AddRange(isRayProfile
+                    ? ["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]
+                    : ["-fspv-target-env=vulkan1.1"]);
+                if (shader.Profile.StartsWith("vs_", StringComparison.Ordinal))
+                {
+                    arguments.Add("-fvk-invert-y");
+                }
+                break;
+            case "MacOS":
+                arguments.Add("-spirv");
+                arguments.AddRange(isRayProfile
+                    ? ["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]
+                    : ["-fspv-target-env=vulkan1.1"]);
+                // Separate descriptor sets keep the texture and sampler's slot zero distinct in SPIR-V.
+                // SPIRV-Cross preserves the binding numbers as Metal's per-resource-type slots.
+                arguments.AddRange([
+                    "-fvk-bind-register", "b0", "0", "1", "0",
+                    "-fvk-bind-register", "b1", "0", "2", "0",
+                    "-fvk-bind-register", "t0", "0", "0", "1",
+                    "-fvk-bind-register", "t1", "0", "1", "1",
+                    // Acceleration structures occupy Metal buffer slots, so keep them in a separate set.
+                    "-fvk-bind-register", "t2", "0", "2", "3",
+                    "-fvk-bind-register", "s0", "0", "0", "2"]);
+                break;
+            default:
+                throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}.");
+        }
+
+        return new NativeCommand(tool, arguments.ToArray(), project.Root, new Dictionary<string, string>());
     }
 
     public static async Task<string> ExecuteAsync(ShaderAction action, CancellationToken cancellationToken)
@@ -115,11 +146,7 @@ internal static class ShaderCompiler
         File.Delete(action.Binary);
         File.Delete(action.Dependencies);
         var diagnostics = await action.Command.RunAsync(cancellationToken);
-        if (action.LibraryCommand is not null)
-        {
-            diagnostics += await action.LibraryCommand.RunAsync(cancellationToken);
-        }
-        else
+        if (action.UsesDxc)
         {
             await (action.Command with
             {
@@ -129,9 +156,20 @@ internal static class ShaderCompiler
                 }).ToArray(),
             }).RunAsync(cancellationToken);
         }
+        foreach (var command in action.FollowupCommands)
+        {
+            try
+            {
+                diagnostics += await command.RunAsync(cancellationToken);
+            }
+            catch (InvalidOperationException exception) when (action.UsesDxc)
+            {
+                throw new InvalidOperationException($"{action.Source} ({action.EntryPoint}): {exception.Message}", exception);
+            }
+        }
 
         var bytes = await File.ReadAllBytesAsync(action.Binary, cancellationToken);
-        if (bytes.Length == 0 || (action.LibraryCommand is null && bytes.Length % 4 != 0))
+        if (bytes.Length == 0 || (action.FollowupCommands.Length == 0 && bytes.Length % 4 != 0))
         {
             throw new InvalidOperationException($"Invalid compiled shader: {action.Binary}");
         }
@@ -149,16 +187,15 @@ internal static class ShaderCompiler
         await File.WriteAllTextAsync(temporary, text.ToString(), cancellationToken);
         File.Move(temporary, action.Header, overwrite: true);
         var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
-        var inputs = (action.LibraryCommand is null ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
+        var inputs = (action.UsesDxc ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
             .Select(path => Path.GetFullPath(path, action.Command.WorkingDirectory)).Append(action.Source);
         await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, [action.Binary, action.Header], cancellationToken);
         return diagnostics;
     }
 
-    private static string FindDxc()
+    internal static string? FindShaderTool(string variable, string name)
     {
-        var name = OperatingSystem.IsWindows() ? "dxc.exe" : "dxc";
-        var configured = Environment.GetEnvironmentVariable("LIBE_DXC");
+        var configured = Environment.GetEnvironmentVariable(variable);
         var candidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(configured))
         {
@@ -168,7 +205,12 @@ internal static class ShaderCompiler
         {
             candidates.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
                 .Where(directory => !string.IsNullOrWhiteSpace(directory)).Select(directory => Path.Combine(directory, name)));
-            if (OperatingSystem.IsWindows())
+            if (OperatingSystem.IsMacOS() && Environment.GetEnvironmentVariable("VULKAN_SDK") is { Length: > 0 } sdkRoot)
+            {
+                candidates.Add(Path.Combine(sdkRoot, "bin", name));
+                candidates.Add(Path.Combine(sdkRoot, "macOS", "bin", name));
+            }
+            if (OperatingSystem.IsWindows() && name == "dxc.exe")
             {
                 var sdk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Windows Kits", "10", "bin");
                 if (Directory.Exists(sdk))
@@ -179,7 +221,10 @@ internal static class ShaderCompiler
             }
         }
 
-        return candidates.Where(File.Exists).Select(Path.GetFullPath).FirstOrDefault()
-            ?? throw new InvalidOperationException("DXC was not found. Install DXC or set LIBE_DXC to its executable path.");
+        return candidates.Where(File.Exists).Select(Path.GetFullPath).FirstOrDefault();
     }
+
+    private static string FindDxc() =>
+        FindShaderTool("LIBE_DXC", OperatingSystem.IsWindows() ? "dxc.exe" : "dxc")
+        ?? throw new InvalidOperationException("DXC was not found. Install DXC or set LIBE_DXC to its executable path.");
 }

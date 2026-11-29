@@ -49,6 +49,9 @@ public sealed class ShaderBuildTests
             #if LIBE_SHADER_VULKAN != {{(OperatingSystem.IsLinux() ? 1 : 0)}}
             #error Incorrect Vulkan backend definition.
             #endif
+            #if LIBE_SHADER_METAL != {{(OperatingSystem.IsMacOS() ? 1 : 0)}}
+            #error Incorrect Metal backend definition.
+            #endif
             #define SHARED_OFFSET 0.0
             """;
         File.WriteAllText(commonInclude, commonSource);
@@ -69,9 +72,10 @@ public sealed class ShaderBuildTests
                 return sizeof(libe::shaders::kTestVertex);
             }
             """);
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
-        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, "x64");
+        var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
+        var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
+        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, architecture);
         async Task<string> Build(bool expectCompilation)
         {
             using var output = new StringWriter(CultureInfo.InvariantCulture);
@@ -104,7 +108,8 @@ public sealed class ShaderBuildTests
         File.Delete(shadowInclude);
         await Build(true);
         await Build(false);
-        var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", platform, "x64", "Debug", "test.Entry", "Shaders");
+        var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", platform, architecture, "Debug",
+            "test.Entry", "Shaders");
         File.Delete(Path.Combine(generated, "TestVertex.h"));
         await Build(true);
         File.WriteAllText(shader, "invalid shader source");

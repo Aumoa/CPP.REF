@@ -153,10 +153,12 @@ internal sealed record EvaluatedProject(
                 var privateIncludes = ResolveDirectories(ownerRoot, directory, definition.PrivateIncludePaths);
                 if (definition.Shaders.IsDefault || definition.Shaders.Any(shader =>
                     shader is null || !Regex.IsMatch(shader.Name, @"^[A-Za-z][A-Za-z0-9]*$") ||
-                    (platform == "MacOS"
-                        ? shader.Profile != "metal-library" || shader.EntryPoint != ""
+                    (shader.Profile == "metal-library"
+                        ? platform != "MacOS" || shader.EntryPoint != ""
                         : !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
-                            shader.Profile is not ("vs_6_0" or "ps_6_0" or "ps_6_5"))) ||
+                            shader.Profile is not ("vs_6_0" or "ps_6_0" or "ps_6_5") ||
+                            (platform == "MacOS" &&
+                                !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase)))) ||
                     definition.Shaders.Select(shader => shader.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != definition.Shaders.Length)
                 {
                     throw new InvalidOperationException($"{definition.Id}: invalid shader definitions.");

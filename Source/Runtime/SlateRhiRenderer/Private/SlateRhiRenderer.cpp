@@ -1,21 +1,14 @@
-#include "PlatformDefines.h"
 #include "SlateRhiRenderer.h"
 #include "RhiFrame.h"
 #include "RhiTexture.h"
 #include "GlyphOutline.h"
 #include "GlyphCurveData.h"
-#if PLATFORM_MACOS
-#include "SlateColorLibrary.h"
-#include "SlateImageLibrary.h"
-#include "SlateGlyphLibrary.h"
-#else
+#include "SlateImageVertex.h"
+#include "SlateImagePixel.h"
 #include "SlateGlyphVertex.h"
 #include "SlateGlyphPixel.h"
 #include "SlateColorVertex.h"
 #include "SlateColorPixel.h"
-#include "SlateImageVertex.h"
-#include "SlateImagePixel.h"
-#endif
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -33,13 +26,8 @@ namespace libe
         const RhiPipelineDesc desc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kSlateColorLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kSlateColorVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateColorPixel)),
-#endif
             .AlphaBlend = true,
         };
         auto pipeline = std::make_shared<RhiPipeline>();
@@ -48,13 +36,8 @@ namespace libe
         imagePipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kSlateImageLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kSlateImageVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateImagePixel)),
-#endif
             .AlphaBlend = true,
             .SamplesTexture = true,
         });
@@ -62,13 +45,8 @@ namespace libe
         glyphPipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kSlateGlyphLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kSlateGlyphLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kSlateGlyphVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSlateGlyphPixel)),
-#endif
             .AlphaBlend = true,
             .SamplesTexture = true,
         });

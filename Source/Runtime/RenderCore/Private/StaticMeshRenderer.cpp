@@ -1,10 +1,6 @@
 #include "StaticMeshRenderer.h"
-#include "PlatformDefines.h"
 #include "RhiFrame.h"
 #include "RhiDevice.h"
-#if PLATFORM_MACOS
-#include "StaticMeshLibrary.h"
-#else
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
 #include "DeferredRayLightingPixel.h"
@@ -12,7 +8,6 @@
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
 #include "StaticMeshDepthVertex.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -213,13 +208,8 @@ namespace libe
         pipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = vertices,
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
-#endif
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
@@ -228,11 +218,7 @@ namespace libe
         depthPipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = vertices,
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshDepthVertex)),
-#endif
             .PixelShader = std::span<const std::byte>(),
             .DepthTest = true,
             .DepthOnly = true,
@@ -313,13 +299,8 @@ namespace libe
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
-                .VertexShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingVertex)),
-                .PixelShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayVisibilityPixel)),
-#endif
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kDeferredRayVisibilityPixel)),
                 .SamplesGBuffer = true,
                 .SamplesRayScene = true,
                 .WritesRayVisibility = true,
@@ -334,14 +315,9 @@ namespace libe
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
                 .PixelShader = useRayQueries ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
                     : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
-#endif
                 .SamplesDepthMap = !useRayQueries,
                 .SamplesGBuffer = true,
                 .SamplesRayVisibility = useRayQueries,

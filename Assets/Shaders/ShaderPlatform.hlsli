@@ -1,10 +1,10 @@
 #pragma once
 
 // BuildTool selects the shader backend independently of the host compiler process.
-#if !defined(LIBE_SHADER_D3D12) || !defined(LIBE_SHADER_VULKAN)
+#if !defined(LIBE_SHADER_D3D12) || !defined(LIBE_SHADER_VULKAN) || !defined(LIBE_SHADER_METAL)
 #error BuildTool must define the shader backend.
 #endif
-#if (LIBE_SHADER_D3D12 + LIBE_SHADER_VULKAN) != 1
+#if (LIBE_SHADER_D3D12 + LIBE_SHADER_VULKAN + LIBE_SHADER_METAL) != 1
 #error Exactly one shader backend must be selected.
 #endif
 #ifndef LIBE_SHADER_RAY_QUERY

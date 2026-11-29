@@ -115,7 +115,10 @@ bool RayIsVisible(float3 origin, float3 direction, float maxDistance)
     const RayDesc ray = {origin, 0.0, direction, maxDistance};
     RayQuery<RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
     query.TraceRayInline(RayScene, RAY_FLAG_NONE, 0xff, ray);
-    query.Proceed();
+    while (query.Proceed())
+    {
+        // Opaque triangles are committed by traversal without exposing candidates to the shader.
+    }
     return query.CommittedStatus() == COMMITTED_NOTHING;
 }
 
