@@ -219,9 +219,8 @@ Empty shaders/entry points, wrong shader stages, repeated initialization and an
 uninitialized device fail explicitly. Resource state retains the native device. Shader
 inputs use float3 position/color at attributes 0/1 and opt-in float3 normals at attribute 2
 from vertex buffer 0. Both stages can read up to 32 float constants at buffer 1.
-The diagnostic MSL uses four float4 rows
-to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
-No public RHI API or D3D12/Vulkan implementation changes are required.
+The offscreen test's MSL uses four float4 rows to preserve the CPU row-vector matrix
+convention without relying on MSL matrix storage.
 
 The fixed presentation contract is single-sample BGRA8Unorm_sRGB with a Depth32Float attachment, no culling,
 triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alpha blending
@@ -274,9 +273,11 @@ VulkanRhi links the system Vulkan loader and needs modern Vulkan headers with po
 
 When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instance flag, and enables a selected device's mandatory VK_KHR_portability_subset extension. This prepares enumeration/device creation for portability drivers such as MoltenVK; Apple still requires actual platform/toolchain/dependency integration. It is not evidence of macOS/iOS support. See the [Khronos portability extension contract](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_portability_enumeration.html). Direct3D device/queue setup follows the [Microsoft initialization flow](https://learn.microsoft.com/en-us/windows/win32/direct3d12/creating-a-basic-direct3d-12-component).
 
-## Triangle data and RHI contract
+## Draw data and RHI contract
 
 SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, optional position/color/normal vertices and up to 32 float constants visible to both shader stages, with optional single-texture sampling and depth testing.
+
+RHI validates the shared pipeline and pass contract before the selected backend creates native resources. Backend code validates its shader format and device limits. Vulkan resolves its native pipeline against the target's render pass on first use. A compatible resize reuses it. A format change replaces it only after successful creation and waits for outstanding uses of the old handle before destroying it.
 
 ## Shader build
 
@@ -407,7 +408,7 @@ Windows/Linux/macOS shader RGB, clear colors and Slate colors are linear light; 
 
 ## Presentation and synchronization
 
-Engine calls BeginFrame, records the 3D and Slate renderer commands, and calls Present once. A clear-only frame records no draws; either renderer can be omitted. The engine submits a diagnostic blue frame at widths >=1000 and cyan below 1000 so resize tests detect stale output. This is actual GPU submission but not a render graph.
+Engine begins the frame with a black clear, records the active 3D views and Slate commands, and presents once. A clear-only frame records no draws. The explicit Metal swapchain smoke probe supplies its own clear colors for initial presentation, resize and restore.
 
 D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, one direct command allocator/list, and a fence/event. It transitions PRESENT -> RENDER_TARGET, clears the current backbuffer, binds the graphics pipeline/vertex buffer and records DrawInstanced when requested, then transitions back to PRESENT and calls Present with sync interval zero. Feature-detected ALLOW_TEARING flags are matched across creation, resize and presentation; unsupported systems retain zero flags. Fence waits serialize the one reusable command list and protect ResizeBuffers and teardown; this favors a simple correctness baseline over frames in flight. Device status and HRESULT failures are reported. Frame fence waits have a ten-second timeout; pipeline destruction waits for its queue fence. Minimized zero extents do not submit or resize.
 
@@ -468,8 +469,6 @@ Validated on 2026-11-15:
   spaces/non-ASCII characters and an include filename containing a space.
 - Unchanged Windows and Linux Release builds reported zero pending tasks.
 
-Windows and WSL/Linux are the implemented desktop paths. The available Mac SSH host was reachable, but the engine still lacks macOS platform/toolchain backends and MoltenVK was not found in the checked Homebrew locations; no Mac presentation pass is claimed. Mobile testing was outside scope.
-
-Scene ownership, mesh/material systems, indexed draws, generalized resources/command APIs, render graphs, depth, blending, multiple windows, HDR, frame pipelining, device-loss recovery and native Apple/mobile integration remain future work. The current Vulkan path requires color-attachment swapchain images and one queue family supporting both graphics and present. Upload/host-visible vertex buffers are a bootstrap choice, not a large-mesh streaming design.
+The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
 
 References: [Direct3D 12 swapchains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [Khronos present semaphore lifetime](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).

@@ -1,7 +1,6 @@
 #include "RhiPipelineState.h"
 #include "RhiFrame.h"
 #include <cstring>
-#include <limits>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -25,34 +24,16 @@ namespace libe
 
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
-        if (m_state || !device.IsInitialized())
+        ValidateDescription(device, desc);
+
+        if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
+            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0)
         {
-            throw std::logic_error("A fresh pipeline and initialized device are required.");
+            throw std::invalid_argument("DXIL shader byte counts must be a multiple of four.");
         }
+
         const auto& geometry = desc.GeometrySource;
-        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
-            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
-        {
-            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
-        }
         const bool hasVertices = geometry || !desc.Vertices.empty();
-        if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
-            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
-            (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
-                desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
-            (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->RayDevice)) ||
-            desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
-            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
-            desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
-            desc.PixelEntryPoint.find('\0') != std::string_view::npos)
-        {
-            throw std::invalid_argument("Invalid graphics pipeline description.");
-        }
         auto* native = device.m_state->Device.Get();
         const D3D12_ROOT_PARAMETER parameter
         {
@@ -262,16 +243,7 @@ namespace libe
             };
             result->VertexBuffer = std::move(buffer);
         }
-        m_samplesTexture = desc.SamplesTexture;
-        m_depthOnly = desc.DepthOnly;
-        m_samplesDepthMap = desc.SamplesDepthMap;
-        m_writesGBuffer = desc.WritesGBuffer;
-        m_samplesGBuffer = desc.SamplesGBuffer;
-        m_samplesRayScene = desc.SamplesRayScene;
-        m_writesRayVisibility = desc.WritesRayVisibility;
-        m_samplesRayVisibility = desc.SamplesRayVisibility;
-        m_deviceIdentity = device.m_state.get();
-        m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
+        SetDrawContract(device, desc);
         m_state = std::move(result);
     }
 

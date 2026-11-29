@@ -36,6 +36,9 @@ namespace libe
         VkDescriptorSetLayout RaySceneLayout = VK_NULL_HANDLE;
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
         std::shared_ptr<const RhiPipeline> GeometrySource;
+        // The pass kind is fixed by the pipeline description. Compatible passes reuse the same handle.
+        void Prepare(VkFormat format, VkRenderPass renderPass);
+
         VkFormat Format = VK_FORMAT_UNDEFINED;
 
         ~State() noexcept

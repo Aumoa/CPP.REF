@@ -1,7 +1,6 @@
 #include "RhiPipelineState.h"
 #include "RhiFrame.h"
 #include <cstring>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -19,39 +18,208 @@ namespace libe
         }
     }
 
+    void RhiPipeline::State::Prepare(VkFormat format, VkRenderPass renderPass)
+    {
+        if (Pipeline != VK_NULL_HANDLE && Format == format)
+        {
+            return;
+        }
+
+        const VkPipelineShaderStageCreateInfo stages[]
+        {
+            {
+                VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+                VK_SHADER_STAGE_VERTEX_BIT, VertexShader, VertexEntry.c_str(), nullptr,
+            },
+            {
+                VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
+                VK_SHADER_STAGE_FRAGMENT_BIT, PixelShader, PixelEntry.c_str(), nullptr,
+            },
+        };
+        const VkVertexInputBindingDescription binding
+        {
+            0, sizeof(RhiVertex), VK_VERTEX_INPUT_RATE_VERTEX,
+        };
+        const VkVertexInputAttributeDescription attributes[]
+        {
+            {
+                0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0,
+            },
+            {
+                1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Color),
+            },
+            {
+                2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Normal),
+            },
+        };
+        const VkPipelineVertexInputStateCreateInfo vertexInput
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .vertexBindingDescriptionCount = HasVertices ? 1u : 0u,
+            .pVertexBindingDescriptions = HasVertices ? &binding : nullptr,
+            .vertexAttributeDescriptionCount = HasVertices ? (DepthOnly ? 1u : (UsesVertexNormal ? 3u : 2u)) : 0u,
+            .pVertexAttributeDescriptions = HasVertices ? attributes : nullptr,
+        };
+        const VkPipelineInputAssemblyStateCreateInfo assembly
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+            .primitiveRestartEnable = 0,
+        };
+        const VkPipelineViewportStateCreateInfo viewport
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .viewportCount = 1,
+            .pViewports = nullptr,
+            .scissorCount = 1,
+            .pScissors = nullptr,
+        };
+        const VkPipelineRasterizationStateCreateInfo raster
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .depthClampEnable = 0,
+            .rasterizerDiscardEnable = 0,
+            .polygonMode = VK_POLYGON_MODE_FILL,
+            .cullMode = VK_CULL_MODE_NONE,
+            .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+            .depthBiasEnable = 0,
+            .depthBiasConstantFactor = 0.0f,
+            .depthBiasClamp = 0.0f,
+            .depthBiasSlopeFactor = 0.0f,
+            .lineWidth = 1.0f,
+        };
+        const VkPipelineMultisampleStateCreateInfo multisample
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+            .sampleShadingEnable = 0,
+            .minSampleShading = 0.0f,
+            .pSampleMask = nullptr,
+            .alphaToCoverageEnable = 0,
+            .alphaToOneEnable = 0,
+        };
+        const VkPipelineDepthStencilStateCreateInfo depth
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .depthTestEnable = DepthTest,
+            .depthWriteEnable = DepthTest,
+            .depthCompareOp = VK_COMPARE_OP_LESS,
+            .depthBoundsTestEnable = VK_FALSE,
+            .stencilTestEnable = VK_FALSE,
+            .front =
+            {
+            },
+            .back =
+            {
+            },
+            .minDepthBounds = 0.0f,
+            .maxDepthBounds = 1.0f,
+        };
+        const VkPipelineColorBlendAttachmentState attachment
+        {
+            .blendEnable = AlphaBlend ? VK_TRUE : VK_FALSE,
+            .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
+            .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .colorBlendOp = VK_BLEND_OP_ADD,
+            .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+            .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+            .alphaBlendOp = VK_BLEND_OP_ADD,
+            .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+        };
+        const VkPipelineColorBlendStateCreateInfo blend
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .logicOpEnable = 0,
+            .logicOp = VK_LOGIC_OP_CLEAR,
+            .attachmentCount = DepthOnly ? 0u : 1u,
+            .pAttachments = DepthOnly ? nullptr : &attachment,
+            .blendConstants =
+            {
+            },
+        };
+        const VkDynamicState dynamicStates[]
+        {
+            VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
+        };
+        const VkPipelineDynamicStateCreateInfo dynamic
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .dynamicStateCount = 2,
+            .pDynamicStates = dynamicStates,
+        };
+        const VkGraphicsPipelineCreateInfo desc
+        {
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .stageCount = DepthOnly ? 1u : 2u,
+            .pStages = stages,
+            .pVertexInputState = &vertexInput,
+            .pInputAssemblyState = &assembly,
+            .pTessellationState = nullptr,
+            .pViewportState = &viewport,
+            .pRasterizationState = &raster,
+            .pMultisampleState = &multisample,
+            .pDepthStencilState = &depth,
+            .pColorBlendState = &blend,
+            .pDynamicState = &dynamic,
+            .layout = Layout,
+            .renderPass = renderPass,
+            .subpass = 0,
+            .basePipelineHandle = VK_NULL_HANDLE,
+            .basePipelineIndex = 0,
+        };
+        const auto device = Device->Device;
+        if (Pipeline != VK_NULL_HANDLE)
+        {
+            Check(vkDeviceWaitIdle(device), "Wait before pipeline replacement");
+        }
+
+        VkPipeline replacement = VK_NULL_HANDLE;
+        const auto result = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &desc, nullptr, &replacement);
+        if (result != VK_SUCCESS)
+        {
+            vkDestroyPipeline(device, replacement, nullptr);
+            Check(result, "Create graphics pipeline");
+        }
+
+        vkDestroyPipeline(device, Pipeline, nullptr);
+        Pipeline = replacement;
+        Format = format;
+    }
+
     RhiPipeline::RhiPipeline() noexcept = default;
     RhiPipeline::~RhiPipeline() noexcept = default;
 
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
-        if (m_state || !device.IsInitialized())
+        ValidateDescription(device, desc);
+
+        if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
+            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0)
         {
-            throw std::logic_error("A fresh pipeline and initialized device are required.");
+            throw std::invalid_argument("SPIR-V shader byte counts must be a multiple of four.");
         }
+
         const auto& geometry = desc.GeometrySource;
-        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
-            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
-        {
-            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
-        }
         const bool hasVertices = geometry || !desc.Vertices.empty();
-        if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
-            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
-            (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
-                desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
-            (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->SupportsRayQuery)) ||
-            desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
-            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
-            desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
-            desc.PixelEntryPoint.find('\0') != std::string_view::npos)
-        {
-            throw std::invalid_argument("Invalid graphics pipeline description.");
-        }
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
         const auto native = result->Device->Device;
@@ -197,16 +365,7 @@ namespace libe
             .pPushConstantRanges = &constants,
         };
         Check(vkCreatePipelineLayout(native, &layout, nullptr, &pipeline.Layout), "Create pipeline layout");
-        m_samplesTexture = desc.SamplesTexture;
-        m_depthOnly = desc.DepthOnly;
-        m_samplesDepthMap = desc.SamplesDepthMap;
-        m_writesGBuffer = desc.WritesGBuffer;
-        m_samplesGBuffer = desc.SamplesGBuffer;
-        m_samplesRayScene = desc.SamplesRayScene;
-        m_writesRayVisibility = desc.WritesRayVisibility;
-        m_samplesRayVisibility = desc.SamplesRayVisibility;
-        m_deviceIdentity = device.m_state.get();
-        m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
+        SetDrawContract(device, desc);
         m_state = std::move(result);
     }
 

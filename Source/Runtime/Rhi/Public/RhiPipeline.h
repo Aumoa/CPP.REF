@@ -10,7 +10,6 @@
 namespace libe
 {
     class RhiDevice;
-    class RhiSwapchain;
     class RhiPipeline;
 
     struct RhiVertex
@@ -21,7 +20,7 @@ namespace libe
         std::array<float, 3> Normal{};
     };
 
-    // Bootstrap pipeline: optional float3 position/color/normal input and straight-alpha blending.
+    // Graphics pipeline with optional immutable float3 position/color/normal vertex input.
     struct RhiPipelineDesc
     {
         std::span<const RhiVertex> Vertices;
@@ -58,11 +57,13 @@ namespace libe
         void Initialize(RhiDevice& device, const RhiPipelineDesc& desc);
 
     private:
-        friend class RhiSwapchain;
         friend class D3d12FrameTarget;
         friend struct VulkanFrameTarget;
         friend struct MetalFrameEncoder;
         friend class RhiFrame;
+        void ValidateDescription(const RhiDevice& device, const RhiPipelineDesc& desc) const;
+        void SetDrawContract(const RhiDevice& device, const RhiPipelineDesc& desc) noexcept;
+
         struct State;
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
