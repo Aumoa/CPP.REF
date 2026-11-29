@@ -60,7 +60,7 @@ namespace libe
         void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
         std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
         void ClearInputView() noexcept;
-        bool RoutePointer(PlaySession& session, const PlatformEvent& event, const MouseMoveEvent& pointer);
+        bool RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer);
         virtual void OnDeactivate() override;
         virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 

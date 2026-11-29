@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include "ScriptText.h"
 #include "ReflectionMacros.h"
 #include <string>
 #include <string_view>
@@ -19,6 +20,12 @@ namespace libe
         std::string_view GetGuid() const noexcept
         {
             return m_guid;
+        }
+
+        LIBEFUNCTION()
+        bool HasGuid(const ScriptText& value) const
+        {
+            return m_guid == value.ToAscii();
         }
 
     protected:

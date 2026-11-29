@@ -1,4 +1,41 @@
-# Connect a game's native Play session
+# Play in Editor
+
+## Scene-authored C# controllers
+
+Add an optional script identity to an actor record in a version 1 scene:
+
+```yaml
+    script: "Chess.ChessController, Chess.Game"
+```
+
+The identity names a public C# subclass of `libe.Actor` with a public parameterless
+constructor, in a Script assembly included in the target. The editor restores it
+when opening the scene. If the identity cannot be resolved, loading fails before
+replacing the current scene. The native binding still identifies the mapped base
+type. The scene file preserves the authored script identity and the existing
+actor fields and supported native components. It does not serialize C# fields.
+
+Play constructs a new controller from the saved type and copies the authored
+actor fields and components. Constructors run before attachment. After the full
+clone is ready, active actors receive `BeginPlay()` with a live owning scene and
+its asset registry. Actors that were started and remain live receive `EndPlay()`
+in reverse order on Stop, before the clone is destroyed. Actors added during
+Play can tick normally and do not participate in this initial lifecycle pass.
+
+For a left-button press in the active Game View, `OnPointerPressed()` receives
+the near and far world-space points from the view that drew the frame. A game
+can call `Scene.PickMesh()` to get the closest active mesh Actor on that segment
+and decide how to use the result. Edit-mode and Scene View clicks stay in the
+editor. `Scene.LoadMesh()` and `Scene.LoadMaterial()` resolve GUIDs using the
+asset registry attached to the execution scene. `ScriptText` is synchronous
+UTF-16 transport. Copy it with `ToString()` inside a callback if the text needs
+to outlive the call.
+
+For example, Chess includes the controller in its runtime Script assembly.
+The scene record is the gameplay entry. The editor starts its standard Script
+entrypoint, and the game requires no Editor module or static registration.
+
+## Native Play session factory
 
 An external game's Editor module can register one native Play session factory
 per editor executable. The factory runs on the editor thread after Play has
@@ -9,7 +46,7 @@ Stop and editor shutdown destroy the session while its scene is still alive,
 then explicitly invalidate the scene and its actors. A failed clone or a
 throwing factory leaves the editing scene in place.
 
-For Chess, place the registration source in a Game-owned Editor module such as
+For a native game, place the registration source in a Game-owned Editor module such as
 `Chess.Editor`. Set these fields in its module rules alongside the usual source
 and include paths:
 
