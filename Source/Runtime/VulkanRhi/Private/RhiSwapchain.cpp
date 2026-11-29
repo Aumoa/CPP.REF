@@ -89,6 +89,7 @@ namespace libe
         struct SampledColorState
         {
             VkDevice Device;
+            VkExtent2D Extent;
             VkImage Image = VK_NULL_HANDLE;
             VkDeviceMemory Memory = VK_NULL_HANDLE;
             VkImageView View = VK_NULL_HANDLE;
@@ -117,6 +118,8 @@ namespace libe
         };
         std::unique_ptr<SampledColorState> GBuffer;
         std::unique_ptr<SampledColorState> RayVisibility;
+        std::unique_ptr<SampledColorState> DepthHierarchy;
+        std::unique_ptr<SampledColorState> SceneColor;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -369,6 +372,8 @@ namespace libe
         {
             GBuffer.reset();
             RayVisibility.reset();
+            DepthHierarchy.reset();
+            SceneColor.reset();
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -587,7 +592,7 @@ namespace libe
         void Initialize();
         void CreateDepthMap(std::size_t transformCount);
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
-        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth);
+        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
         void PublishRayScene();
@@ -1132,15 +1137,16 @@ namespace libe
     }
 
     std::unique_ptr<VulkanFrameTarget::SampledColorState> VulkanFrameTarget::CreateSampledColor(
-        VkFormat format, bool hasDepth)
+        VkFormat format, bool hasDepth, VkExtent2D extent)
     {
         const auto device = Device->Device;
         auto result = std::make_unique<SampledColorState>(device);
-        CreateImageAttachment(format, Extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        result->Extent = extent;
+        CreateImageAttachment(format, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, result->Image, result->Memory, result->View);
         if (hasDepth)
         {
-            CreateDepthAttachment(DepthFormat, Extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
+            CreateDepthAttachment(DepthFormat, extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
         }
         result->Pass = CreateColorPass(format, hasDepth ? DepthFormat : VK_FORMAT_UNDEFINED, true);
         const VkImageView views[]
@@ -1155,8 +1161,8 @@ namespace libe
             .renderPass = result->Pass,
             .attachmentCount = hasDepth ? 2u : 1u,
             .pAttachments = views,
-            .width = Extent.width,
-            .height = Extent.height,
+            .width = extent.width,
+            .height = extent.height,
             .layers = 1,
         };
         Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create sampled color framebuffer");
@@ -1252,7 +1258,7 @@ namespace libe
                 .offset =
                 {
                 },
-                .extent = Extent,
+                .extent = target->Extent,
             },
             .clearValueCount = target->DepthView ? 2u : 1u,
             .pClearValues = clears,
@@ -1283,7 +1289,7 @@ namespace libe
         {
             if (!GBuffer)
             {
-                GBuffer = CreateSampledColor(kGBufferFormat, true);
+                GBuffer = CreateSampledColor(kGBufferFormat, true, Extent);
             }
             PrepareDraws(scene.Geometry, kGBufferFormat, GBuffer->Pass, Extent);
         }
@@ -1291,9 +1297,26 @@ namespace libe
         {
             if (!RayVisibility)
             {
-                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false);
+                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false, Extent);
             }
             PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
+        }
+        if (!scene.DepthHierarchy.empty())
+        {
+            if (!DepthHierarchy)
+            {
+                const auto size = RhiDepthHierarchyPass::GetViewport(Extent.width, Extent.height);
+                DepthHierarchy = CreateSampledColor(kDepthHierarchyFormat, false, VkExtent2D(size.Width, size.Height));
+            }
+            PrepareDraws(scene.DepthHierarchy, kDepthHierarchyFormat, DepthHierarchy->Pass, DepthHierarchy->Extent);
+        }
+        if (!scene.SceneColor.empty())
+        {
+            if (!SceneColor)
+            {
+                SceneColor = CreateSampledColor(kSceneColorFormat, false, Extent);
+            }
+            PrepareDraws(scene.SceneColor, kSceneColorFormat, SceneColor->Pass, Extent);
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
     }
@@ -1408,6 +1431,16 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &RayVisibility->Set, 0, nullptr);
             }
+            if (draw.Pipeline->m_samplesSceneColor)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &SceneColor->Set, 0, nullptr);
+            }
+            if (draw.Pipeline->m_samplesDepthHierarchy)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    2, 1, &DepthHierarchy->Set, 0, nullptr);
+            }
             if (draw.Pipeline->m_samplesRayScene)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
@@ -1519,6 +1552,8 @@ namespace libe
             state.RecordDepthMap(scene.DepthMap);
             state.RecordSampledColor(scene.Geometry, state.GBuffer.get());
             state.RecordSampledColor(scene.RayVisibility, state.RayVisibility.get());
+            state.RecordSampledColor(scene.DepthHierarchy, state.DepthHierarchy.get());
+            state.RecordSampledColor(scene.SceneColor, state.SceneColor.get());
             state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -1690,6 +1725,8 @@ namespace libe
             RecordDepthMap(scene.DepthMap);
             RecordSampledColor(scene.Geometry, GBuffer.get());
             RecordSampledColor(scene.RayVisibility, RayVisibility.get());
+            RecordSampledColor(scene.DepthHierarchy, DepthHierarchy.get());
+            RecordSampledColor(scene.SceneColor, SceneColor.get());
             Record(0, clearColor, commands);
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

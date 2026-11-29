@@ -37,6 +37,10 @@ namespace libe
         bool SamplesRayScene = false;
         bool WritesRayVisibility = false;
         bool SamplesRayVisibility = false;
+        bool WritesDepthHierarchy = false;
+        bool SamplesDepthHierarchy = false;
+        bool WritesSceneColor = false;
+        bool SamplesSceneColor = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
         // Reuse another same-device pipeline's immutable vertex input in place of Vertices.
@@ -76,5 +80,9 @@ namespace libe
         bool m_samplesRayScene = false;
         bool m_writesRayVisibility = false;
         bool m_samplesRayVisibility = false;
+        bool m_writesDepthHierarchy = false;
+        bool m_samplesDepthHierarchy = false;
+        bool m_writesSceneColor = false;
+        bool m_samplesSceneColor = false;
     };
 }

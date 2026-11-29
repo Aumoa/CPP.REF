@@ -138,6 +138,27 @@ float2 PixelToClip(int2 pixel)
         float2(-1.0, 1.0);
 }
 
+bool MayIntersectDepthTile(float2 bounds, float2 depthMapping, float2 ray, bool perspective)
+{
+    if (bounds.y < 0.0)
+    {
+        return false;
+    }
+
+    const float2 surface = bounds * depthMapping.x + depthMapping.y;
+    const float2 surfaceRange = float2(min(surface.x, surface.y), max(surface.x, surface.y));
+    const float2 rayRange = float2(min(ray.x, ray.y), max(ray.x, ray.y));
+    const float after = surfaceRange.x - rayRange.y;
+    const float before = rayRange.x - surfaceRange.y;
+    const float surfaceEnd = after > before ? surfaceRange.x : surfaceRange.y;
+    const float rayEnd = after > before ? rayRange.y : rayRange.x;
+    const float product = surfaceEnd * rayEnd;
+    // Test the closest endpoints. The fine-test tolerance grows more slowly than the depth gap.
+    const float tolerance = perspective ? 0.076 * product + min(0.16 * product, 0.02 * rayEnd) :
+        0.076 + min(0.16, 0.02 * surfaceEnd);
+    return max(after, before) <= tolerance;
+}
+
 float TraceScreenReflection(float3 origin, float3 direction, int2 receiver, out int2 hitPixel)
 {
     hitPixel = receiver;
@@ -165,8 +186,11 @@ float TraceScreenReflection(float3 origin, float3 direction, int2 receiver, out 
         return 0.0;
     }
 
+    uint width;
+    uint height;
+    Geometry.GetDimensions(width, height);
     const int2 viewMin = int2(Pass.Viewport.xy);
-    const int2 viewEnd = viewMin + int2(Pass.Viewport.zw);
+    const int2 viewEnd = min(viewMin + int2(Pass.Viewport.zw), int2(width, height));
     int2 pixel = int2(floor(start.Pixel));
     const int2 step = int2(delta.x >= 0.0 ? 1 : -1, delta.y >= 0.0 ? 1 : -1);
     const float2 cellWidth = rcp(max(abs(delta), 1e-8));
@@ -183,14 +207,78 @@ float TraceScreenReflection(float3 origin, float3 direction, int2 receiver, out 
     float enter = 0.0;
     float enterParameter = firstDepth;
     float confidence = 0.0;
+    const int fineWidth = (int(width) + 3) / 4;
+    // Cache the last overlapping tiles while walking their child cells.
+    int2 coarseCandidate = int2(-1, -1);
+    int2 fineCandidate = int2(-1, -1);
 
     // Cap work without increasing stride. Long rays fall back if they exhaust the budget.
     const uint kMaxVisitedPixels = 512;
-    for (uint visited = 0; visited < kMaxVisitedPixels; ++visited)
+    uint visited = 0;
+    while (visited < kMaxVisitedPixels)
     {
         if (any(pixel < viewMin) || any(pixel >= viewEnd))
         {
             break;
+        }
+
+        const int2 coarseTile = pixel / 16;
+        const int2 fineTile = pixel / 4;
+        int tileSize = 0;
+        int2 tile = int2(0, 0);
+        if (any(coarseTile != coarseCandidate))
+        {
+            tileSize = 16;
+            tile = coarseTile;
+        }
+        else if (any(fineTile != fineCandidate))
+        {
+            tileSize = 4;
+            tile = fineTile;
+        }
+        if (tileSize != 0)
+        {
+            const bool coarse = tileSize == 16;
+            const int2 tileBoundary = (tile + max(step, 0)) * tileSize;
+            const float2 boundaryCrossing = (float2(tileBoundary) - start.Pixel) * float2(step) * cellWidth;
+            const float2 crossing = float2(abs(delta.x) > 1e-8 ? boundaryCrossing.x : 2.0,
+                abs(delta.y) > 1e-8 ? boundaryCrossing.y : 2.0);
+            const float tileLeave = min(1.0, min(crossing.x, crossing.y));
+            const float tileParameter = firstDepth + tileLeave * depthStep;
+            const float2 bounds = DepthHierarchy.Load(int3(tile + int2(coarse ? fineWidth : 0, 0), 0));
+            if (!MayIntersectDepthTile(bounds, float2(depthScale, depthOffset),
+                float2(enterParameter, tileParameter), perspective))
+            {
+                if (tileLeave >= 1.0)
+                {
+                    break;
+                }
+
+                const float2 position = start.Pixel + delta * tileLeave;
+                const int2 across = tileBoundary + min(step, 0);
+                const int2 following = int2(crossing.x <= tileLeave ? across.x :
+                    int(step.x < 0 ? ceil(position.x) - 1.0 : floor(position.x)),
+                    crossing.y <= tileLeave ? across.y :
+                    int(step.y < 0 ? ceil(position.y) - 1.0 : floor(position.y)));
+                const uint skipped = uint(abs(following.x - pixel.x) + abs(following.y - pixel.y));
+                visited += max(skipped, 1u);
+                pixel = following;
+                enter = tileLeave;
+                enterParameter = tileParameter;
+                const float2 boundary = float2(pixel + max(step, 0));
+                nextCrossing = (boundary - start.Pixel) * float2(step) * cellWidth;
+                nextCrossing = float2(abs(delta.x) > 1e-8 ? nextCrossing.x : 2.0,
+                    abs(delta.y) > 1e-8 ? nextCrossing.y : 2.0);
+                continue;
+            }
+
+            if (coarse)
+            {
+                coarseCandidate = tile;
+                // Descend to the smaller tile without spending a pixel step.
+                continue;
+            }
+            fineCandidate = tile;
         }
 
         const float leave = min(1.0, min(nextCrossing.x, nextCrossing.y));
@@ -267,6 +355,8 @@ float TraceScreenReflection(float3 origin, float3 direction, int2 receiver, out 
         nextCrossing += float2(crosses.x ? cellWidth.x : 0.0, crosses.y ? cellWidth.y : 0.0);
         enter = leave;
         enterParameter = leaveParameter;
+        // Measure the budget in pixel boundaries so jumping and fine traversal agree at corners.
+        visited += uint(crosses.x) + uint(crosses.y);
     }
     return confidence;
 }

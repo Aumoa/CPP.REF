@@ -67,6 +67,34 @@ struct DepthMapConstants
 LIBE_BINDING(2, 0) ConstantBuffer<DepthMapConstants> DepthMap : register(b1);
 LIBE_BINDING(0, 0) Texture2D<float> ShadowDepth : register(t0);
 LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
+LIBE_BINDING(0, 2) Texture2D<float2> DepthHierarchy : register(t4);
+LIBE_BINDING(0, 0) Texture2D<float4> SceneColor : register(t5);
+
+float2 DepthHierarchyPixel(LightingVertexOutput input) : SV_Target0
+{
+    uint width;
+    uint height;
+    Geometry.GetDimensions(width, height);
+    const int2 extent = int2(width, height);
+    const int fineWidth = (extent.x + 3) / 4;
+    const int2 pixel = int2(input.Position.xy);
+    const bool coarse = pixel.x >= fineWidth;
+    const int tileSize = coarse ? 16 : 4;
+    const int2 origin = (pixel - int2(coarse ? fineWidth : 0, 0)) * tileSize;
+    const int2 end = min(origin + tileSize, extent);
+
+    float2 bounds = float2(1.0, -1.0);
+    for (int y = origin.y; y < end.y; ++y)
+    {
+        for (int x = origin.x; x < end.x; ++x)
+        {
+            const float depth = Geometry.Load(int3(x, y, 0)).w;
+            bounds.x = min(bounds.x, depth >= 0.0 ? depth : 1.0);
+            bounds.y = max(bounds.y, depth);
+        }
+    }
+    return bounds;
+}
 
 typedef Texture2D<float> ShadowMapTexture;
 
@@ -170,30 +198,7 @@ float3 ShadeRasterSurface(int2 pixel, float4 clip, float4 surface, float3 coordi
         (ambient + diffuse * visibility * Pass.InverseScaleOrRadiance.xyz);
 }
 
-#include "Reflections.inc"
-
-float3 SampleScreenReflection(float3 origin, float3 direction, int2 receiver)
-{
-    int2 hitPixel;
-    const float confidence = TraceScreenReflection(origin, direction, receiver, hitPixel);
-    if (confidence == 0.0)
-    {
-        return ReflectionSky(direction);
-    }
-
-    const float4 surface = Geometry.Load(int3(hitPixel, 0));
-    const float4 clip = float4(PixelToClip(hitPixel), surface.w, 1.0);
-    const float3 shadow = GetShadowCoordinate(TransformPosition(clip, DepthMap.Rows));
-    // A reflected hit has no continuous screen derivatives across neighboring receiver pixels.
-    const float3 radiance = ShadeRasterSurface(hitPixel, clip, surface, shadow, float2(0.0, 0.0));
-    if (confidence >= 1.0)
-    {
-        return radiance;
-    }
-    return lerp(ReflectionSky(direction), radiance, confidence);
-}
-
-float4 LightingPixel(LightingVertexOutput input) : SV_Target0
+float4 SceneColorPixel(LightingVertexOutput input) : SV_Target0
 {
     const int2 pixel = int2(input.Position.xy);
     const float4 surface = Geometry.Load(int3(pixel, 0));
@@ -205,7 +210,39 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
         discard;
     }
 
-    const float3 base = ShadeRasterSurface(pixel, clip, surface, coordinate, gradient);
+    return float4(ShadeRasterSurface(pixel, clip, surface, coordinate, gradient), 1.0);
+}
+
+#include "Reflections.inc"
+
+float3 SampleScreenReflection(float3 origin, float3 direction, int2 receiver)
+{
+    int2 hitPixel;
+    const float confidence = TraceScreenReflection(origin, direction, receiver, hitPixel);
+    if (confidence == 0.0)
+    {
+        return ReflectionSky(direction);
+    }
+
+    const float3 radiance = SceneColor.Load(int3(hitPixel, 0)).rgb;
+    if (confidence >= 1.0)
+    {
+        return radiance;
+    }
+    return lerp(ReflectionSky(direction), radiance, confidence);
+}
+
+float4 LightingPixel(LightingVertexOutput input) : SV_Target0
+{
+    const int2 pixel = int2(input.Position.xy);
+    const float4 surface = Geometry.Load(int3(pixel, 0));
+    if (surface.w < 0.0)
+    {
+        discard;
+    }
+
+    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
+    const float3 base = SceneColor.Load(int3(pixel, 0)).rgb;
     const ReflectionSample reflection = PrepareReflection(surface, clip);
     float3 radiance = 0.0;
     for (uint sample = 0; sample < reflection.Count; ++sample)

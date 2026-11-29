@@ -156,6 +156,8 @@ internal static class ShaderCompiler
                     // Acceleration structures occupy Metal buffer slots, so keep them in a separate set.
                     "-fvk-bind-register", "t2", "0", "2", "3",
                     "-fvk-bind-register", "t3", "0", "3", "3",
+                    "-fvk-bind-register", "t4", "0", "4", "1",
+                    "-fvk-bind-register", "t5", "0", "5", "1",
                     "-fvk-bind-register", "s0", "0", "0", "2"]);
                 break;
             default:

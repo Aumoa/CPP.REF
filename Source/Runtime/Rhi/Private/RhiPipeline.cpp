@@ -27,6 +27,13 @@ namespace libe
             (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
+            (desc.WritesDepthHierarchy && (!desc.SamplesGBuffer || desc.AlphaBlend ||
+                desc.SamplesDepthHierarchy || desc.SamplesDepthMap || desc.SamplesRayScene || desc.SamplesRayVisibility)) ||
+            (desc.SamplesDepthHierarchy && (!desc.SamplesGBuffer || desc.SamplesRayScene)) ||
+            (desc.WritesSceneColor && (!desc.SamplesGBuffer || !desc.SamplesDepthMap || desc.AlphaBlend ||
+                desc.SamplesSceneColor || desc.WritesDepthHierarchy)) ||
+            (desc.SamplesSceneColor && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene ||
+                desc.SamplesRayVisibility || desc.WritesDepthHierarchy)) ||
             (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.GetInfo().SupportsRayQuery)) ||
             desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
@@ -49,5 +56,9 @@ namespace libe
         m_samplesRayScene = desc.SamplesRayScene;
         m_writesRayVisibility = desc.WritesRayVisibility;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
+        m_writesDepthHierarchy = desc.WritesDepthHierarchy;
+        m_samplesDepthHierarchy = desc.SamplesDepthHierarchy;
+        m_writesSceneColor = desc.WritesSceneColor;
+        m_samplesSceneColor = desc.SamplesSceneColor;
     }
 }

@@ -72,5 +72,7 @@ namespace libe
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_rayLighting;
         std::shared_ptr<RhiPipeline> m_rayVisibility;
+        std::shared_ptr<RhiPipeline> m_depthHierarchy;
+        std::shared_ptr<RhiPipeline> m_sceneColor;
     };
 }

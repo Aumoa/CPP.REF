@@ -119,12 +119,19 @@ The compiled Shader format includes the shading model for offscreen ray hits.
 Rebuild the target to regenerate older compiled Shader artifacts.
 
 The two deferred lighting paths use the same G-buffer and Fresnel weighting.
-With the editor's **Ray Tracing** toggle off, SSR visits individual pixels along
-the projected ray and compares its depth interval in each pixel with the
-G-buffer. This works for both view-depth directions. For Lit hits it refines
-the intersection against the local surface plane inside the pixel. The pass
-shades the hit from the G-buffer and blends toward the procedural sky at the
-viewport edge, on a miss, or when it reaches the bounded traversal budget.
+With the editor's **Ray Tracing** toggle off, a reduction pass builds a depth
+hierarchy from the G-buffer. The two reduced levels store minimum and maximum
+device depth over 4×4 and 16×16 pixel blocks in one texture. SSR skips blocks
+whose depth range cannot overlap the projected ray segment. In candidate
+blocks, SSR walks individual pixels and tests their ray depth intervals as
+before. Both depth directions are supported. For Lit hits it refines the
+intersection against the local surface plane inside the pixel. The raster
+lighting pass writes opaque scene color once to a linear RGBA16F attachment.
+SSR reads the hit color from that attachment and composites the result over
+the same base lighting. The attachment contains the current frame's direct
+lighting, shadows, and AO without reflections or editor overlays. SSR blends
+toward the procedural sky at the viewport edge, on a miss, or when it reaches
+the bounded traversal budget.
 With the toggle on, a supported device traces a
 closest-hit reflection ray against the scene geometry, including meshes outside
 the view. Unsupported devices use the SSR path. Both paths trace a single bounce

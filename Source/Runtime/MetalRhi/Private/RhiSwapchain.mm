@@ -180,7 +180,7 @@ namespace libe
         static id<MTLCommandBuffer> Encode(id<MTLCommandQueue> queue, id<MTLTexture> target, id<MTLTexture> depth,
             const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
             const RhiScenePasses& scene, id<MTLTexture>& depthMapTexture, id<MTLTexture>& gBuffer,
-            id<MTLTexture>& rayVisibility,
+            id<MTLTexture>& rayVisibility, id<MTLTexture>& depthHierarchy, id<MTLTexture>& sceneColor,
             std::shared_ptr<MetalRayScene>& rayCache, PendingMeshes& pending)
         {
             id<MTLCommandBuffer> buffer = [queue commandBuffer];
@@ -233,6 +233,28 @@ namespace libe
                 EncodeDraws(buffer, visibility, scene.RayVisibility, depthMap, depthMapTexture, gBuffer, rayCache.get());
             }
 
+            if (!scene.DepthHierarchy.empty())
+            {
+                const auto size = RhiDepthHierarchyPass::GetViewport(static_cast<uint32_t>(target.width),
+                    static_cast<uint32_t>(target.height));
+                EnsureSampledColor(queue.device, depthHierarchy, MTLPixelFormatRG32Float, size.Width, size.Height);
+                MTLRenderPassDescriptor* hierarchy = [MTLRenderPassDescriptor renderPassDescriptor];
+                hierarchy.colorAttachments[0].texture = depthHierarchy;
+                hierarchy.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                hierarchy.colorAttachments[0].storeAction = MTLStoreActionStore;
+                EncodeDraws(buffer, hierarchy, scene.DepthHierarchy, depthMap, depthMapTexture, gBuffer);
+            }
+
+            if (!scene.SceneColor.empty())
+            {
+                EnsureSampledColor(queue.device, sceneColor, MTLPixelFormatRGBA16Float, target.width, target.height);
+                MTLRenderPassDescriptor* lighting = [MTLRenderPassDescriptor renderPassDescriptor];
+                lighting.colorAttachments[0].texture = sceneColor;
+                lighting.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+                lighting.colorAttachments[0].storeAction = MTLStoreActionStore;
+                EncodeDraws(buffer, lighting, scene.SceneColor, depthMap, depthMapTexture, gBuffer);
+            }
+
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
             pass.colorAttachments[0].texture = target;
             pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -242,13 +264,14 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
-            EncodeDraws(buffer, pass, commands, depthMap, depthMapTexture, gBuffer, rayCache.get(), rayVisibility);
+            EncodeDraws(buffer, pass, commands, depthMap, depthMapTexture, gBuffer, rayCache.get(), rayVisibility, depthHierarchy, sceneColor);
             return buffer;
         }
 
         static void EncodeDraws(id<MTLCommandBuffer> buffer, MTLRenderPassDescriptor* pass,
             std::span<const RhiDrawCommand> commands, const RhiDepthMapPass& depthMap, id<MTLTexture> depthMapTexture,
-            id<MTLTexture> gBuffer, const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil)
+            id<MTLTexture> gBuffer, const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil,
+            id<MTLTexture> depthHierarchy = nil, id<MTLTexture> sceneColor = nil)
         {
             id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
@@ -313,6 +336,14 @@ namespace libe
                 {
                     [encoder setFragmentTexture:rayVisibility atIndex:0];
                 }
+                if (draw.Pipeline->m_samplesDepthHierarchy)
+                {
+                    [encoder setFragmentTexture:depthHierarchy atIndex:4];
+                }
+                if (draw.Pipeline->m_samplesSceneColor)
+                {
+                    [encoder setFragmentTexture:sceneColor atIndex:5];
+                }
                 if (draw.Pipeline->m_samplesRayScene)
                 {
                     [encoder setFragmentAccelerationStructure:rays->Acceleration atBufferIndex:2];
@@ -352,6 +383,8 @@ namespace libe
         id<MTLTexture> DepthMap = nil;
         id<MTLTexture> GBuffer = nil;
         id<MTLTexture> RayVisibility = nil;
+        id<MTLTexture> DepthHierarchy = nil;
+        id<MTLTexture> SceneColor = nil;
         std::shared_ptr<MetalRayScene> RayCache;
         CALayer* PreviousLayer = nil;
         bool PreviouslyWantedLayer = false;
@@ -368,6 +401,8 @@ namespace libe
             [DepthMap release];
             [GBuffer release];
             [RayVisibility release];
+            [DepthHierarchy release];
+            [SceneColor release];
             [Depth release];
             [Layer release];
         }
@@ -494,7 +529,8 @@ namespace libe
             auto rayCache = state.RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawable.texture,
-                state.Depth, color, commands, scene, state.DepthMap, state.GBuffer, state.RayVisibility, rayCache, pending);
+                state.Depth, color, commands, scene, state.DepthMap, state.GBuffer, state.RayVisibility,
+                state.DepthHierarchy, state.SceneColor, rayCache, pending);
             [buffer presentDrawable:drawable];
             MetalFrameEncoder::Complete(buffer, pending);
             state.RayCache = std::move(rayCache);
@@ -517,6 +553,8 @@ namespace libe
         id<MTLTexture> DepthMap = nil;
         id<MTLTexture> GBuffer = nil;
         id<MTLTexture> RayVisibility = nil;
+        id<MTLTexture> DepthHierarchy = nil;
+        id<MTLTexture> SceneColor = nil;
         std::shared_ptr<MetalRayScene> RayCache;
         id<MTLBuffer> Readback = nil;
         NSUInteger RowPitch = 0;
@@ -527,6 +565,8 @@ namespace libe
             [DepthMap release];
             [GBuffer release];
             [RayVisibility release];
+            [DepthHierarchy release];
+            [SceneColor release];
             [Depth release];
             [Color release];
         }
@@ -562,7 +602,7 @@ namespace libe
             auto rayCache = RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(Device->GraphicsQueue, Color, Depth, color, commands, scene,
-                DepthMap, GBuffer, RayVisibility, rayCache, pending);
+                DepthMap, GBuffer, RayVisibility, DepthHierarchy, SceneColor, rayCache, pending);
             id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
             if (blit == nil)
             {

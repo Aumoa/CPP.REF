@@ -328,13 +328,14 @@ namespace libe
                 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
+        const bool hasScreenInput = desc.SamplesRayVisibility || desc.SamplesSceneColor;
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = desc.SamplesRayVisibility ? 1u : 2u,
-            .pBindings = desc.SamplesRayVisibility ? &kGBufferBinding : (desc.SamplesDepthMap ? kDepthMapBindings : bindings),
+            .bindingCount = hasScreenInput ? 1u : 2u,
+            .pBindings = hasScreenInput ? &kGBufferBinding : (desc.SamplesDepthMap ? kDepthMapBindings : bindings),
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
         if (desc.SamplesGBuffer)
@@ -348,19 +349,26 @@ namespace libe
         {
             setInfo.bindingCount = static_cast<uint32_t>(std::size(kRaySceneBindings));
             setInfo.pBindings = kRaySceneBindings;
-            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.RaySceneLayout),
+            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
                 "Create ray scene layout");
+        }
+        if (desc.SamplesDepthHierarchy)
+        {
+            setInfo.bindingCount = 1;
+            setInfo.pBindings = &kGBufferBinding;
+            Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
+                "Create depth hierarchy sample layout");
         }
         const VkDescriptorSetLayout layouts[]
         {
-            pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.RaySceneLayout,
+            pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.SceneInputLayout,
         };
         const VkPipelineLayoutCreateInfo layout
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
+            .setLayoutCount = (desc.SamplesRayScene || desc.SamplesDepthHierarchy) ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

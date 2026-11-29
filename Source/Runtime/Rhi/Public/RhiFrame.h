@@ -59,11 +59,26 @@ namespace libe
     // Four rows per instance, followed by the shared local-space mesh normals.
     std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
+    struct RhiDepthHierarchyPass
+    {
+        // Matches the 4x4 and 16x16 reduction levels in StaticMesh.hlsl.
+        static constexpr RhiViewport GetViewport(uint32_t width, uint32_t height) noexcept
+        {
+            return RhiViewport
+            {
+                .Width = width / 4 + (width % 4 != 0) + width / 16 + (width % 16 != 0),
+                .Height = height / 4 + (height % 4 != 0),
+            };
+        }
+    };
+
     struct RhiScenePasses
     {
         RhiDepthMapPass DepthMap;
         std::vector<RhiDrawCommand> Geometry;
         std::vector<RhiDrawCommand> RayVisibility;
+        std::vector<RhiDrawCommand> DepthHierarchy;
+        std::vector<RhiDrawCommand> SceneColor;
         std::vector<RhiRayInstance> RayInstances;
     };
 
@@ -75,6 +90,7 @@ namespace libe
         // Enables the depth map and registers a view's color-clip to depth-map-clip transform.
         uint32_t AddDepthMapTransform(const RhiDepthMapTransform& transform);
         void AddRayInstance(const RhiRayInstance& instance);
+        RhiViewport GetDepthHierarchyViewport() const noexcept;
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);

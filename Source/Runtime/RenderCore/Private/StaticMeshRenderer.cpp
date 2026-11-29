@@ -3,6 +3,8 @@
 #include "RhiDevice.h"
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
+#include "DepthHierarchyPixel.h"
+#include "SceneColorPixel.h"
 #include "DeferredRayLightingPixel.h"
 #include "DeferredRayVisibilityPixel.h"
 #include "StaticMeshVertex.h"
@@ -398,6 +400,37 @@ namespace libe
             });
             m_rayVisibility = std::move(pipeline);
         }
+        if (!useRayQueries && !m_depthHierarchy)
+        {
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .Vertices = std::span<const RhiVertex>(),
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kDepthHierarchyPixel)),
+                .SamplesGBuffer = true,
+                .WritesDepthHierarchy = true,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = "DepthHierarchyPixel",
+            });
+            m_depthHierarchy = std::move(pipeline);
+        }
+        if (!useRayQueries && !m_sceneColor)
+        {
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .Vertices = std::span<const RhiVertex>(),
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kSceneColorPixel)),
+                .SamplesDepthMap = true,
+                .SamplesGBuffer = true,
+                .WritesSceneColor = true,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = "SceneColorPixel",
+            });
+            m_sceneColor = std::move(pipeline);
+        }
         if (!lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
@@ -407,10 +440,11 @@ namespace libe
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
                 .PixelShader = useRayQueries ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
                     : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
-                .SamplesDepthMap = !useRayQueries,
                 .SamplesGBuffer = true,
                 .SamplesRayScene = useRayQueries,
                 .SamplesRayVisibility = useRayQueries,
+                .SamplesDepthHierarchy = !useRayQueries,
+                .SamplesSceneColor = !useRayQueries,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = useRayQueries ? "RayLightingPixel" : "LightingPixel",
             });
@@ -418,11 +452,24 @@ namespace libe
         }
 
         const auto projection = useDepthMap ? FitLightProjection(worldToLight, minimum, maximum) : LightProjection();
+        bool recordHierarchy = !useRayQueries;
         for (const auto& view : views)
         {
             for (const auto& draw : draws)
             {
                 RecordGeometry(target, view, draw);
+            }
+            if (recordHierarchy)
+            {
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_depthHierarchy,
+                    .Constants = {},
+                    .ConstantCount = 0,
+                    .VertexCount = 3,
+                    .Viewport = target.GetDepthHierarchyViewport(),
+                });
+                recordHierarchy = false;
             }
 
             RhiDrawConstants constants
@@ -466,6 +513,18 @@ namespace libe
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
+            if (!useRayQueries)
+            {
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_sceneColor,
+                    .Constants = constants,
+                    .ConstantCount = 28,
+                    .VertexCount = 3,
+                    .Viewport = view.Viewport,
+                    .DepthMapTransformIndex = transformIndex,
+                });
+            }
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,
@@ -473,7 +532,6 @@ namespace libe
                 .ConstantCount = 32,
                 .VertexCount = 3,
                 .Viewport = view.Viewport,
-                .DepthMapTransformIndex = transformIndex,
             });
         }
 
@@ -507,5 +565,7 @@ namespace libe
         m_lighting.reset();
         m_rayLighting.reset();
         m_rayVisibility.reset();
+        m_depthHierarchy.reset();
+        m_sceneColor.reset();
     }
 }

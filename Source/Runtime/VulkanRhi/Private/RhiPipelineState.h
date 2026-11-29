@@ -31,6 +31,8 @@ namespace libe
         },
     };
     inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
+    inline constexpr VkFormat kSceneColorFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    inline constexpr VkFormat kDepthHierarchyFormat = VK_FORMAT_R32G32_SFLOAT;
     inline constexpr VkFormat kRayVisibilityFormat = VK_FORMAT_R16G16_SFLOAT;
 
     struct RhiPipeline::State
@@ -38,7 +40,7 @@ namespace libe
         std::shared_ptr<RhiDevice::State> Device;
         VkDescriptorSetLayout TextureLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout GBufferLayout = VK_NULL_HANDLE;
-        VkDescriptorSetLayout RaySceneLayout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout SceneInputLayout = VK_NULL_HANDLE;
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
         std::shared_ptr<const RhiPipeline> GeometrySource;
         // The pass kind is fixed by the pipeline description. Compatible passes reuse the same handle.
@@ -62,7 +64,7 @@ namespace libe
                 vkDestroyPipelineLayout(Device->Device, Layout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, TextureLayout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, GBufferLayout, nullptr);
-                vkDestroyDescriptorSetLayout(Device->Device, RaySceneLayout, nullptr);
+                vkDestroyDescriptorSetLayout(Device->Device, SceneInputLayout, nullptr);
             }
         }
 
