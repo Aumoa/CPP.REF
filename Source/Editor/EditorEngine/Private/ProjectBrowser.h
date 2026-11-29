@@ -40,6 +40,7 @@ namespace libe
         void Prepare(const std::shared_ptr<FontFace>& font,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void Refresh();
+        bool ConsumePaintChange() noexcept;
         void RevealFile(const std::filesystem::path& path);
         void Arrange(const SlateRect& bounds, const SlateGeometry& geometry) noexcept;
         ClickResult Click(float x, float y);
@@ -114,6 +115,7 @@ namespace libe
         SharedPtr<TextBlock> m_statusLabel;
         std::array<SharedPtr<TextBlock>, 4> m_sceneCommandLabels;
         SharedPtr<TextBlock> m_sceneStatusLabel;
+        bool m_paintChanged = true;
         bool m_filterFocused = false;
         bool m_readError = false;
     };

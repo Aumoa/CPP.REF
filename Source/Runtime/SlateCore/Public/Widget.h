@@ -43,6 +43,12 @@ namespace libe
         void ArrangeGeometry(const SlateGeometry& geometry, SlatePoint layoutOrigin = {}) noexcept;
         const SlateGeometry& GetGeometry() const noexcept;
         virtual void Paint(SlatePaintContext& context) const;
+        // Changes to custom drawing inputs must invalidate this widget.
+        LIBEFUNCTION()
+        void InvalidatePaint() const noexcept;
+        bool HasPendingPaint() const noexcept;
+        // Updates only dirty cache branches, then appends retained draws in tree order.
+        void PaintTree(SlatePaintContext& context) const;
         bool ContainsRect(const SlateRect& layoutRect, float x, float y) const noexcept;
         SlatePoint RootToLayout(SlatePoint point) const noexcept;
         bool ContainsPoint(float x, float y) const noexcept;
@@ -51,6 +57,7 @@ namespace libe
         SlateRect GetBounds() const noexcept;
 
     protected:
+        virtual void PaintOverlay(SlatePaintContext& context) const;
         virtual SlateSize MeasureContent() noexcept;
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept;
 
@@ -60,6 +67,13 @@ namespace libe
         // Infrastructure hook. Panels seal subtree cleanup; user lifecycle hooks are separate.
         virtual void DestroyChildren() noexcept;
         void ArrangeInternal(const SlateRect& bounds, const SlateGeometry& geometry) noexcept;
+        void UpdatePaintCache(const SlatePaintContext& context) const;
+        void AppendPaintCache(SlatePaintContext& context) const;
+        mutable std::vector<SlateColorRect> m_paintCache;
+        mutable std::vector<SlateColorRect> m_overlayCache;
+        mutable SlatePaintContext::State m_paintState;
+        mutable bool m_paintDirty = true;
+        mutable bool m_subtreePaintDirty = true;
         SlateGeometry m_geometry;
         Panel* m_parent = nullptr;
         SlateSize m_desiredSize;

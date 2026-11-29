@@ -14,6 +14,7 @@ namespace libe
 
     void ListView::SetRows(std::vector<Row> rows)
     {
+        InvalidatePaint();
         m_rows = std::move(rows);
         m_selected.reset();
         m_first = std::min(m_first, GetLastScrollPosition());
@@ -21,16 +22,25 @@ namespace libe
 
     void ListView::SetSelectedRow(std::optional<std::size_t> row) noexcept
     {
-        m_selected = row;
+        if (m_selected != row)
+        {
+            m_selected = row;
+            InvalidatePaint();
+        }
     }
 
     void ListView::ScrollToStart() noexcept
     {
-        m_first = 0;
+        if (m_first != 0)
+        {
+            m_first = 0;
+            InvalidatePaint();
+        }
     }
 
     void ListView::RevealRow(std::size_t row) noexcept
     {
+        const auto before = m_first;
         const auto capacity = std::max<std::size_t>(1, GetCapacity());
         if (row < m_first)
         {
@@ -39,6 +49,10 @@ namespace libe
         else if (row - m_first >= capacity)
         {
             m_first = row - capacity + 1;
+        }
+        if (m_first != before)
+        {
+            InvalidatePaint();
         }
     }
 
@@ -52,6 +66,10 @@ namespace libe
         const auto before = m_first;
         const auto rows = static_cast<std::size_t>(std::clamp(std::ceil(std::abs(vertical) * 3), 1.0f, 32.0f));
         m_first = vertical > 0 ? m_first - std::min(rows, m_first) : std::min(m_first + rows, GetLastScrollPosition());
+        if (m_first != before)
+        {
+            InvalidatePaint();
+        }
         return m_first != before;
     }
 

@@ -1023,18 +1023,30 @@ namespace libe
                     const auto pointer = m_pointerApplication == &application && m_pointer && !m_menu && !m_tabDrag
                         ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
                     const auto selected = m_playScene ? SharedPtr<Actor>() : m_selection.GetActor();
-                    if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, m_paintDirty))
+                    bool changed = false;
+                    if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, changed))
                     {
                         m_views.push_back(std::move(*view));
+                    }
+                    if (changed)
+                    {
+                        m_sceneView->InvalidatePaint();
+                        m_paintDirty = true;
                     }
                 }
                 if (IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
                 {
                     const auto scene = m_playScene ? m_playScene : m_gameScene.Lock();
-                    if (auto view = m_gameView->UpdateView(scene, m_paintDirty))
+                    bool changed = false;
+                    if (auto view = m_gameView->UpdateView(scene, changed))
                     {
                         m_gameViewApplication = &application;
                         m_views.push_back(std::move(*view));
+                    }
+                    if (changed)
+                    {
+                        m_gameView->InvalidatePaint();
+                        m_paintDirty = true;
                     }
                 }
                 return m_views;
@@ -1049,7 +1061,7 @@ namespace libe
                     m_paintDirty = true;
                 }
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
-                if (m_paintDirty)
+                if (m_paintDirty || m_root->HasPendingPaint())
                 {
                     PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
@@ -1063,9 +1075,8 @@ namespace libe
                 const auto windowGeometry = GetWindowUiGeometry(root);
                 SlatePaintContext target(output, windowGeometry.ClipRect);
                 auto draws = target.WithGeometry(windowGeometry, SlatePoint());
-                const auto captured = m_captured.Lock();
                 m_outlinerRegion->SetHighlightedRow(FindOutlinerRow(m_selection.GetActor()));
-                PaintTree(root, captured.Get(), ToPixels(root.GetBounds()), draws);
+                root.PaintTree(draws);
                 if (&application == m_mainApplication)
                 {
                     PaintToolbar(draws);
@@ -3275,6 +3286,11 @@ namespace libe
 
             void RefreshProperties()
             {
+                if (m_project->GetBrowser().ConsumePaintChange())
+                {
+                    m_project->InvalidatePaint();
+                    m_paintDirty = true;
+                }
                 if (const auto actor = m_selection.GetActor())
                 {
                     if (m_componentRevision != actor->GetComponentRevision())
@@ -3301,7 +3317,11 @@ namespace libe
 
                 if (auto properties = m_properties)
                 {
-                    m_paintDirty |= m_properties->GetEditor().Refresh(*properties);
+                    if (m_properties->GetEditor().Refresh(*properties))
+                    {
+                        properties->InvalidatePaint();
+                        m_paintDirty = true;
+                    }
                 }
             }
 
@@ -3338,37 +3358,6 @@ namespace libe
                     }
                 }
                 return changed;
-            }
-
-            void PaintTree(const Widget& widget, const Splitter* captured, const RhiViewport& clip,
-                SlatePaintContext& parentContext)
-            {
-                const auto layoutBounds = widget.GetBounds();
-                auto draws = parentContext.WithGeometry(widget.GetGeometry(), SlatePoint
-                {
-                    layoutBounds.X, layoutBounds.Y,
-                });
-                const auto bounds = ToPixels(layoutBounds);
-                if (bounds.IsEmpty())
-                {
-                    return;
-                }
-
-                widget.Paint(draws);
-
-                if (const auto* panel = dynamic_cast<const Panel*>(&widget))
-                {
-                    const auto& contentClip = dynamic_cast<const EditorWindow*>(panel) ? bounds : clip;
-                    for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
-                    {
-                        PaintTree(*panel->GetChild(index), captured, contentClip, draws);
-                    }
-                    if (const auto* splitter = dynamic_cast<const Splitter*>(panel))
-                    {
-                        Fill(draws, ToPixels(splitter->GetHandleBounds()),
-                            splitter == captured ? kActiveHandleColor : kHandleColor);
-                    }
-                }
             }
 
             struct TabDrag
@@ -3620,7 +3609,10 @@ namespace libe
     void SceneViewWindow::ResetGizmo() noexcept
     {
         m_gizmo.FinishDrag(true);
-        m_gizmo.Hide();
+        if (m_gizmo.Hide())
+        {
+            InvalidatePaint();
+        }
     }
 
     void SceneViewWindow::OnDeactivate()
@@ -3863,9 +3855,9 @@ namespace libe
         }
         Fill(draws, ToPixels(layout.Tree), kTreeBackground);
         Fill(draws, ToPixels(layout.Contents), kTabBarColor);
-        m_browser.GetTree().Paint(draws);
+        m_browser.GetTree().PaintTree(draws);
         auto& contents = m_browser.GetContents();
-        contents.Paint(draws);
+        contents.PaintTree(draws);
         if (!contents.GetRowCount())
         {
             const auto clip = ToPixels(layout.Contents);
@@ -4371,6 +4363,11 @@ namespace libe
     {
         text = TextBlock::ReplaceUnsupportedGlyphs(text, *GetEditorFont(), GetEditorFallbackFonts());
         check(index <= m_rows.size());
+        if (index < m_rows.size() && m_rows[index]->GetText() == text)
+        {
+            return;
+        }
+        InvalidatePaint();
         if (index == m_rows.size())
         {
             m_rows.emplace_back(MakeShared<TextBlock>(std::move(text), GetEditorFont(), 16.0f, kTextColor, GetEditorFallbackFonts()));
@@ -4383,6 +4380,7 @@ namespace libe
 
     void EditorRowsWindow::ClearRows() noexcept
     {
+        InvalidatePaint();
         m_rows.clear();
     }
 
@@ -4393,10 +4391,15 @@ namespace libe
         auto caption = TextBlock::ReplaceUnsupportedGlyphs(name, *font, fallbacks);
         if (m_sceneLabel)
         {
-            m_sceneLabel->SetText(std::move(caption));
+            if (m_sceneLabel->GetText() != caption)
+            {
+                InvalidatePaint();
+                m_sceneLabel->SetText(std::move(caption));
+            }
         }
         else
         {
+            InvalidatePaint();
             m_sceneLabel = MakeShared<TextBlock>(std::move(caption), font, 16.0f, kTextColor, fallbacks);
         }
     }
@@ -4414,6 +4417,10 @@ namespace libe
         const auto limit = GetRows().size() > visible ? GetRows().size() - visible : 0;
         m_firstVisibleRow = static_cast<std::size_t>(std::clamp(
             static_cast<int64_t>(previous) + rows, int64_t{0}, static_cast<int64_t>(limit)));
+        if (previous != m_firstVisibleRow)
+        {
+            InvalidatePaint();
+        }
         return previous != m_firstVisibleRow;
     }
 
@@ -4428,6 +4435,10 @@ namespace libe
         else if (row - previous >= visible)
         {
             m_firstVisibleRow = row - visible + 1;
+        }
+        if (previous != m_firstVisibleRow)
+        {
+            InvalidatePaint();
         }
         return previous != m_firstVisibleRow;
     }
@@ -4462,7 +4473,11 @@ namespace libe
 
     void OutlinerWindow::SetHighlightedRow(std::optional<std::size_t> row) noexcept
     {
-        m_highlighted = row;
+        if (m_highlighted != row)
+        {
+            m_highlighted = row;
+            InvalidatePaint();
+        }
     }
 
     void PropertiesWindow::Prepare()

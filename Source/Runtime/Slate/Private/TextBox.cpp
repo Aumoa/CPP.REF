@@ -33,6 +33,7 @@ namespace libe
             scalar = 0xdc00 + (scalar & 0x3ff);
         }
         m_text.push_back(static_cast<char16_t>(scalar));
+        InvalidatePaint();
         return true;
     }
 
@@ -43,6 +44,7 @@ namespace libe
             return false;
         }
 
+        InvalidatePaint();
         const auto last = m_text.back();
         m_text.pop_back();
         if (last >= 0xdc00 && last <= 0xdfff)
@@ -56,6 +58,10 @@ namespace libe
     {
         const bool changed = !m_text.empty();
         m_text.clear();
+        if (changed)
+        {
+            InvalidatePaint();
+        }
         return changed;
     }
 
@@ -71,12 +77,17 @@ namespace libe
             return false;
         }
         m_composition = composition;
+        InvalidatePaint();
         return true;
     }
 
     void TextBox::ClearComposition() noexcept
     {
-        m_composition.clear();
+        if (!m_composition.empty())
+        {
+            m_composition.clear();
+            InvalidatePaint();
+        }
     }
 
     void TextBox::Paint(SlatePaintContext& context) const

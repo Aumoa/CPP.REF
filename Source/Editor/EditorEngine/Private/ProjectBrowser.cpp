@@ -62,6 +62,7 @@ namespace libe
 
     void ProjectBrowser::Refresh()
     {
+        m_paintChanged = true;
         if (m_root.empty())
         {
             m_statusLabel->SetText(String(u"Open a game project to browse assets"));
@@ -182,6 +183,7 @@ namespace libe
 
     void ProjectBrowser::RevealFile(const std::filesystem::path& path)
     {
+        m_paintChanged = true;
         std::error_code error;
         const auto parent = std::filesystem::canonical(path.parent_path(), error);
         const auto relative = parent.lexically_relative(m_canonicalRoot);
@@ -394,6 +396,7 @@ namespace libe
 
     ProjectBrowser::ClickResult ProjectBrowser::Click(float x, float y)
     {
+        m_paintChanged = true;
         m_filterFocused = !m_root.empty() && ContainsRect(m_layout.Search, x, y);
         if (m_root.empty() || m_filterFocused)
         {
@@ -460,15 +463,20 @@ namespace libe
 
     bool ProjectBrowser::Scroll(float x, float y, float vertical) noexcept
     {
-        if (ContainsRect(m_layout.Tree, x, y))
-        {
-            return m_tree->Scroll(vertical);
-        }
-        return ContainsRect(m_layout.Contents, x, y) && m_contents->Scroll(vertical);
+        const bool changed = ContainsRect(m_layout.Tree, x, y) ?
+            m_tree->Scroll(vertical) : ContainsRect(m_layout.Contents, x, y) && m_contents->Scroll(vertical);
+        m_paintChanged |= changed;
+        return changed;
+    }
+
+    bool ProjectBrowser::ConsumePaintChange() noexcept
+    {
+        return std::exchange(m_paintChanged, false);
     }
 
     bool ProjectBrowser::HandleKey(Key key)
     {
+        m_paintChanged = true;
         if (key == Key::Enter)
         {
             return Blur();
@@ -484,6 +492,7 @@ namespace libe
 
     bool ProjectBrowser::HandleText(char32_t scalar)
     {
+        m_paintChanged = true;
         if (!m_filter->Insert(scalar))
         {
             return false;
@@ -498,6 +507,7 @@ namespace libe
     {
         if (m_filterFocused)
         {
+            m_paintChanged = true;
             m_filter->ClearComposition();
         }
         return std::exchange(m_filterFocused, false);
@@ -505,7 +515,9 @@ namespace libe
 
     bool ProjectBrowser::SetComposition(std::u16string_view composition)
     {
-        return m_filter->SetComposition(composition);
+        const bool changed = m_filter->SetComposition(composition);
+        m_paintChanged |= changed;
+        return changed;
     }
 
     std::filesystem::path ProjectBrowser::GetSceneSaveDirectory()
@@ -528,7 +540,12 @@ namespace libe
 
     void ProjectBrowser::SetSceneStatus(const String& status)
     {
-        m_sceneStatusLabel->SetText(Display(status));
+        const auto text = Display(status);
+        if (m_sceneStatusLabel->GetText() != text)
+        {
+            m_paintChanged = true;
+            m_sceneStatusLabel->SetText(text);
+        }
     }
 
     String ProjectBrowser::Display(String text) const

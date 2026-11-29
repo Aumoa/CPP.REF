@@ -56,6 +56,31 @@ namespace libe
         InvalidateLayout();
     }
 
+    void Splitter::PaintOverlay(SlatePaintContext& context) const
+    {
+        const auto bounds = context.GetLayoutGeometry(m_handleBounds).GetRootBounds();
+        const auto x = std::lround(bounds.X);
+        const auto y = std::lround(bounds.Y);
+        const auto left = std::max(0L, x);
+        const auto top = std::max(0L, y);
+        const auto right = std::max(left, x + std::lround(bounds.Width));
+        const auto bottom = std::max(top, y + std::lround(bounds.Height));
+        context.AddRootRect(SlateColorRect
+        {
+            .X = static_cast<uint32_t>(left),
+            .Y = static_cast<uint32_t>(top),
+            .Width = static_cast<uint32_t>(right - left),
+            .Height = static_cast<uint32_t>(bottom - top),
+            .Color = m_drag ? std::array<float, 4>
+            {
+                0.15f, 0.42f, 0.72f, 1,
+            } : std::array<float, 4>
+            {
+                0.18f, 0.18f, 0.18f, 1,
+            },
+        });
+    }
+
     SlateSize Splitter::MeasureContent() noexcept
     {
         auto* first = GetChild(0);
@@ -156,6 +181,7 @@ namespace libe
             .StartLength = axis.Main(first.Width, first.Height),
             .StartRatio = m_ratio,
         };
+        InvalidatePaint();
         return true;
     }
 
@@ -193,6 +219,7 @@ namespace libe
     void Splitter::EndDrag() noexcept
     {
         m_drag.reset();
+        InvalidatePaint();
     }
 
     void Splitter::CancelDrag() noexcept

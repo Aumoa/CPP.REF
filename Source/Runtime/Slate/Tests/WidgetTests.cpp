@@ -93,6 +93,130 @@ namespace
         }
     };
 
+    class PaintProbe final : public libe::Panel
+    {
+    public:
+        mutable int Paints = 0;
+        mutable bool Fail = false;
+        mutable bool InvalidateDuringPaint = false;
+        float Red = 0;
+
+        virtual void Paint(libe::SlatePaintContext& context) const override
+        {
+            ++Paints;
+            context.AddRect(GetGeometry(), libe::SlateRect
+            {
+                0, 0, 20, 20,
+            }, libe::SlateColorRect
+            {
+                .Color =
+                {
+                    Red, 0, 0, 1,
+                },
+            });
+            if (Fail)
+            {
+                throw std::runtime_error("Expected paint failure.");
+            }
+            if (InvalidateDuringPaint)
+            {
+                InvalidateDuringPaint = false;
+                InvalidatePaint();
+            }
+        }
+
+    protected:
+        virtual void ArrangeChildren(const libe::SlateRect& bounds) noexcept override
+        {
+            for (std::size_t index = 0; index < GetChildCount(); ++index)
+            {
+                GetChild(index)->Arrange(bounds);
+            }
+        }
+    };
+
+    void TestPaintCache()
+    {
+        using namespace libe;
+        const auto root = MakeShared<PaintProbe>();
+        const auto first = MakeShared<PaintProbe>();
+        const auto second = MakeShared<PaintProbe>();
+        first->Red = 0.2f;
+        second->Red = 0.4f;
+        root->AddChild(first);
+        root->AddChild(second);
+        const SlateRect bounds
+        {
+            0, 0, 100, 100,
+        };
+        root->Arrange(bounds);
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, bounds);
+        root->PaintTree(context);
+        Require(draws.size() == 3 && !root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(context);
+        Require(root->Paints == 1 && first->Paints == 1 && second->Paints == 1);
+        first->Red = 0.6f;
+        first->InvalidatePaint();
+        Require(root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(context);
+        Require(root->Paints == 1 && first->Paints == 2 && second->Paints == 1);
+        Require(draws.size() == 3 && draws[1].Color[0] == 0.6f && draws[2].Color[0] == 0.4f);
+        auto faded = context.WithOpacity(0.5f);
+        draws.clear();
+        root->PaintTree(faded);
+        Require(root->Paints == 2 && second->Paints == 2 && draws[2].Color[3] == 0.5f);
+        auto clipped = faded.WithClip(SlateRect
+        {
+            5, 5, 10, 10,
+        });
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(draws[1].X == 5 && draws[1].Width == 10);
+        first->Fail = true;
+        first->InvalidatePaint();
+        try
+        {
+            root->PaintTree(clipped);
+            Require(false);
+        }
+        catch (const std::runtime_error&)
+        {
+            Require(root->HasPendingPaint());
+        }
+        first->Fail = false;
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(!root->HasPendingPaint());
+        first->InvalidateDuringPaint = true;
+        first->InvalidatePaint();
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(!root->HasPendingPaint());
+        const auto retained = root->RemoveChild(*first);
+        root->AddChild(retained.AsRef());
+        root->Arrange(bounds);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws.size() == 3 && draws[1].Color[0] == 0.4f && draws[2].Color[0] == 0.6f);
+        first->Destroy();
+        root->Arrange(bounds);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws.size() == 2 && draws[1].Color[0] == 0.4f);
+        auto geometry = root->GetGeometry();
+        geometry.Scale = 2;
+        root->ArrangeGeometry(geometry);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws[1].Width == 40);
+    }
+
     void TestGeometry()
     {
         using namespace libe;
@@ -175,6 +299,7 @@ namespace
     {
         using namespace libe;
 
+        TestPaintCache();
         TestGeometry();
 
         const auto cached = MakeShared<Overlay>();

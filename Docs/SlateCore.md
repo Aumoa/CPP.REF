@@ -54,6 +54,18 @@ WithGeometry binds the context to a widget geometry and its logical layout origi
 
 Widget.ContainsPoint, ContainsRect and RootToLayout provide shared clip-aware hit testing and logical-coordinate conversion. ListView, Splitter, tabs, Outliner rows, Project Browser controls and Properties field/action lookup use these contracts. Project Browser's detached internal widgets inherit their owner geometry through ArrangeGeometry with a logical layout origin. Generalized event routing remains future work.
 
+## Partial paint caching
+
+Use Widget.PaintTree as the cached tree entry point. Paint is the uncached virtual content hook; PaintOverlay records decorations after children. Splitter uses the overlay hook for its handle. The traversal preserves Panel child insertion order.
+
+Each widget retains its own prepared content and overlay draws. InvalidatePaint marks that widget's drawing dirty and propagates a subtree-dirty flag to ancestors. Dirty ancestors visit their direct children, while unchanged branches skip cache generation. A paint-only child change reuses the ancestor's own content. The final frame collects retained records in tree order. This collection copies records into the existing renderer input vector; it does not rerun unchanged widget painting or retain a flattened copy at every ancestor.
+
+Cache identity includes effective geometry, inherited clipping, logical layout origin and opacity. Layout setters invalidate their own painting; changed allocations invalidate affected children as arrangement reaches them. A panel that is arranged again also refreshes its own drawing, which may depend on child bounds. Panel mutations invalidate ordering through the same path. Text, list selection/scroll, text input and splitter drag changes invalidate the owning widget. Custom widget setters and C# code can call InvalidatePaint explicitly when their drawing inputs change. Hidden editor tabs retain caches and rebuild against their new geometry when shown.
+
+Custom drawing publishes new buffers only after content and overlay recording succeed. Failure leaves the previous buffers retained and the path dirty for retry. Invalidation requested during painting remains pending for the next call. Keep the tree unchanged during cache generation and collection. Cached draws retain texture and outline references, and explicit Widget destruction releases its buffers. Texture pixel updates keep the existing draw-resource contract and are observed at submission.
+
+Editor windows, tab groups and generic children use this traversal. Properties refresh, Outliner rows and selection, Project Browser actions and scene gizmo changes invalidate their corresponding widgets. Window-level toolbar, menu and docking feedback are composed outside subtree caches. The existing whole-frame draw vector remains reusable when no window or widget drawing is dirty. This is a CPU draw-data cache; rendering still submits the current frame through the existing RHI path.
+
 ## Window DPI
 
 WindowSurface.DpiScale reports output pixels per logical UI unit for each window. Engine passes it to EngineOverlay.Arrange. The editor divides backing dimensions by this scale and supplies root Geometry for both the workspace and window-level controls. Main and floating windows compare the complete geometry, so a scale-only change also reflows and repaints. Pointer events stay in backing pixels. Menu placement and hit testing, viewport rectangles and IME candidate anchors use the same transform. Active splitter, camera-look and tab drags end when their window geometry changes; scale changes also cancel active Properties edits.

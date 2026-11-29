@@ -12,6 +12,8 @@ namespace libe
         }
 
         DestroyChildren();
+        m_paintCache.clear();
+        m_overlayCache.clear();
     }
 
     void Widget::DestroyChildren() noexcept
@@ -30,6 +32,7 @@ namespace libe
 
     void Widget::InvalidateLayout(LayoutInvalidation reason) noexcept
     {
+        InvalidatePaint();
         for (Widget* widget = this; widget != nullptr; widget = widget->m_parent)
         {
             widget->m_arrangeDirty = true;
@@ -110,6 +113,8 @@ namespace libe
         Measure();
         if (m_arrangeDirty || m_bounds != bounds || m_geometry != geometry)
         {
+            // Custom panel drawing may depend on newly arranged child bounds.
+            InvalidatePaint();
             m_bounds = bounds;
             m_geometry = geometry;
             ArrangeChildren(bounds);
@@ -124,6 +129,90 @@ namespace libe
 
     void Widget::Paint(SlatePaintContext&) const
     {
+    }
+
+    void Widget::PaintOverlay(SlatePaintContext&) const
+    {
+    }
+
+    void Widget::InvalidatePaint() const noexcept
+    {
+        m_paintDirty = true;
+        for (const Widget* widget = this; widget != nullptr; widget = widget->m_parent)
+        {
+            widget->m_subtreePaintDirty = true;
+        }
+    }
+
+    bool Widget::HasPendingPaint() const noexcept
+    {
+        return m_subtreePaintDirty;
+    }
+
+    void Widget::UpdatePaintCache(const SlatePaintContext& parentContext) const
+    {
+        auto context = parentContext.WithGeometry(m_geometry, SlatePoint
+        {
+            m_bounds.X, m_bounds.Y,
+        });
+        const auto state = context.GetState();
+        const bool stateChanged = state != m_paintState;
+        if (!m_subtreePaintDirty && !stateChanged)
+        {
+            return;
+        }
+
+        m_subtreePaintDirty = false;
+        try
+        {
+            if (m_paintDirty || stateChanged)
+            {
+                m_paintDirty = false;
+                // Publish both buffers only after all custom drawing succeeds.
+                std::vector<SlateColorRect> paint;
+                std::vector<SlateColorRect> overlay;
+                auto paintContext = context.WithOutput(paint);
+                auto overlayContext = context.WithOutput(overlay);
+                Paint(paintContext);
+                PaintOverlay(overlayContext);
+                m_paintCache.swap(paint);
+                m_overlayCache.swap(overlay);
+                m_paintState = state;
+            }
+
+            if (const auto* panel = dynamic_cast<const Panel*>(this))
+            {
+                for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
+                {
+                    panel->GetChild(index)->UpdatePaintCache(context);
+                }
+            }
+        }
+        catch (...)
+        {
+            m_paintDirty = true;
+            m_subtreePaintDirty = true;
+            throw;
+        }
+    }
+
+    void Widget::AppendPaintCache(SlatePaintContext& context) const
+    {
+        context.AppendPrepared(m_paintCache);
+        if (const auto* panel = dynamic_cast<const Panel*>(this))
+        {
+            for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
+            {
+                panel->GetChild(index)->AppendPaintCache(context);
+            }
+        }
+        context.AppendPrepared(m_overlayCache);
+    }
+
+    void Widget::PaintTree(SlatePaintContext& context) const
+    {
+        UpdatePaintCache(context);
+        AppendPaintCache(context);
     }
 
     SlatePoint Widget::RootToLayout(SlatePoint point) const noexcept

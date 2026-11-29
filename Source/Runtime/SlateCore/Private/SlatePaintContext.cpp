@@ -16,6 +16,28 @@ namespace libe
     {
     }
 
+    SlatePaintContext::State SlatePaintContext::GetState() const noexcept
+    {
+        return State
+        {
+            m_clip, m_geometry, m_layoutOrigin, m_opacity,
+        };
+    }
+
+    SlatePaintContext SlatePaintContext::WithOutput(std::vector<SlateColorRect>& draws) const noexcept
+    {
+        SlatePaintContext context(draws, m_clip);
+        context.m_geometry = m_geometry;
+        context.m_layoutOrigin = m_layoutOrigin;
+        context.m_opacity = m_opacity;
+        return context;
+    }
+
+    void SlatePaintContext::AppendPrepared(std::span<const SlateColorRect> draws) const
+    {
+        m_draws.insert(m_draws.end(), draws.begin(), draws.end());
+    }
+
     SlatePaintContext SlatePaintContext::WithClip(const SlateRect& clip) const noexcept
     {
         auto context = *this;

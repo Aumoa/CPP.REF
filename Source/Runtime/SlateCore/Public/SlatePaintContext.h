@@ -3,6 +3,7 @@
 #include "SlateDrawData.h"
 #include "SlateGeometry.h"
 #include <vector>
+#include <span>
 
 namespace libe
 {
@@ -10,6 +11,19 @@ namespace libe
     class SlatePaintContext
     {
     public:
+        struct State
+        {
+            SlateRect Clip;
+            SlateGeometry Geometry;
+            SlatePoint LayoutOrigin;
+            float Opacity = 1;
+
+            bool operator==(const State&) const noexcept = default;
+        };
+
+        State GetState() const noexcept;
+        SlatePaintContext WithOutput(std::vector<SlateColorRect>& draws) const noexcept;
+        void AppendPrepared(std::span<const SlateColorRect> draws) const;
         SlatePaintContext(std::vector<SlateColorRect>& draws, const SlateRect& clip) noexcept;
         SlatePaintContext WithClip(const SlateRect& clip) const noexcept;
         void AddRect(const SlateGeometry& geometry, const SlateRect& localBounds,
