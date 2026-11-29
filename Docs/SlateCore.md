@@ -52,7 +52,17 @@ Widget exposes virtual Paint(SlatePaintContext&). ColorBlock, ImageWidget, Glyph
 
 WithGeometry binds the context to a widget geometry and its logical layout origin. AddLayoutRect and WithLayoutClip adapt existing root-logical editor layout calculations to that transform. AddRootRect is reserved for already projected output pixels such as the scene gizmo. WithOpacity creates a derived context without editing previously emitted draws. TextBlock's context entry emits glyph-local bounds directly and preserves negative overhang until output clipping. Its older origin-based borrowed-span API remains available for existing callers.
 
-Widget.ContainsPoint, ContainsRect and RootToLayout provide shared clip-aware hit testing and logical-coordinate conversion. ListView, Splitter, tabs, Outliner rows, Project Browser controls and Properties field/action lookup use these contracts. Project Browser's detached internal widgets inherit their owner geometry through ArrangeGeometry with a logical layout origin. Whole-editor automatic OS DPI selection and generalized event routing remain future work.
+Widget.ContainsPoint, ContainsRect and RootToLayout provide shared clip-aware hit testing and logical-coordinate conversion. ListView, Splitter, tabs, Outliner rows, Project Browser controls and Properties field/action lookup use these contracts. Project Browser's detached internal widgets inherit their owner geometry through ArrangeGeometry with a logical layout origin. Generalized event routing remains future work.
+
+## Window DPI
+
+WindowSurface.DpiScale reports output pixels per logical UI unit for each window. Engine passes it to EngineOverlay.Arrange. The editor divides backing dimensions by this scale and supplies root Geometry for both the workspace and window-level controls. Main and floating windows compare the complete geometry, so a scale-only change also reflows and repaints. Pointer events stay in backing pixels. Menu placement and hit testing, viewport rectangles and IME candidate anchors use the same transform. Active splitter, camera-look and tab drags end when their window geometry changes; scale changes also cancel active Properties edits.
+
+Windows creates Per-Monitor V2 windows and applies the suggested WM_DPICHANGED rectangle. GetDpiForWindow selects their current scale. macOS reads each NSWindow backingScaleFactor alongside backing-pixel surface dimensions. The existing Cocoa pointer conversion already supplies backing pixels.
+
+The X11 backend uses Xft.dpi when explicitly configured. Otherwise, RandR 1.5 monitor pixel and millimetre sizes select a scale for the monitor with the largest window overlap, limited to 1–4. Missing monitor information falls back to 1. Configure, RandR and root resource-property changes refresh the cached scale. Xft.dpi is a desktop-wide preference. Physical monitor metadata is a fallback and cannot reconstruct every compositor's fractional or per-monitor logical scaling policy. Native Wayland integration is future work. Linux builds require the Xrandr development library in addition to X11.
+
+TickOffscreen accepts an optional dpiScale for host-independent scale-transition verification. The editor regression exercises a scale-only change and 2x drawing/input, then returns to 1x.
 
 ## Rendering
 

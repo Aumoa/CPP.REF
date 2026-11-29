@@ -856,6 +856,36 @@ namespace
         Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
     }
 
+    void VerifyDpiChanges(Engine& engine, Actor& camera)
+    {
+        const auto name = camera.GetName();
+        const auto frameHeight = kHeight + kToolbarHeight;
+        // A scale-only transition must reflow even when backing dimensions stay identical.
+        (void)engine.TickOffscreen(kWidth, frameHeight, kDeltaTime, {}, 1.5f);
+        auto events = EditName(U"DPI camera", Key::Enter);
+        const auto select = Click(MouseButton::Left, 36, 68);
+        events.insert(events.begin(), select.begin(), select.end());
+        for (auto& event : events)
+        {
+            if (auto* button = std::get_if<MouseButtonEvent>(&event))
+            {
+                button->X *= 2;
+                button->Y = (button->Y + kToolbarHeight) * 2;
+            }
+            else if (auto* move = std::get_if<MouseMoveEvent>(&event))
+            {
+                move->X *= 2;
+                move->Y = (move->Y + kToolbarHeight) * 2;
+            }
+        }
+        const auto pixels = engine.TickOffscreen(kWidth * 2, frameHeight * 2, kDeltaTime, events, 2);
+        Require(pixels.size() == kWidth * frameHeight * 16 &&
+            std::u16string_view(camera.GetName().Data(), camera.GetName().Length()).find(u"DPI camera") != std::u16string_view::npos,
+            "DPI transition did not align Outliner selection and Properties text input.");
+        camera.SetName(name);
+        (void)engine.TickOffscreen(kWidth, frameHeight, kDeltaTime);
+    }
+
     void VerifySplitters(Engine& engine)
     {
         Capture(engine, "tab-reordered", Drag(MouseButton::Left, kViewLeft + 20, 14, 210, 0));
@@ -1200,6 +1230,7 @@ namespace
             }
 
             VerifySlateImage();
+            VerifyDpiChanges(engine, *camera);
 
             auto createBox = MenuAction(142, 156);
             AppendClick(createBox, MouseButton::Left, 36, 142);

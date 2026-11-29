@@ -1,6 +1,9 @@
 #include "PlatformApplication.h"
 
 #include <X11/Xatom.h>
+#include <X11/Xresource.h>
+#include <X11/extensions/Xrandr.h>
+#include <cstdlib>
 #include <X11/Xlib.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
@@ -176,6 +179,77 @@ namespace libe
         Display* DisplayHandle = nullptr;
         Window WindowHandle = 0;
         Window DragPreview = 0;
+        float DpiScale = 1;
+        int RandrEvent = 0;
+
+        void UpdateDpi() noexcept
+        {
+            const auto root = DefaultRootWindow(DisplayHandle);
+            const auto resource = XInternAtom(DisplayHandle, "RESOURCE_MANAGER", False);
+            Atom actualType = 0;
+            int format = 0;
+            unsigned long count = 0;
+            unsigned long remaining = 0;
+            unsigned char* data = nullptr;
+            if (XGetWindowProperty(DisplayHandle, root, resource, 0, 16384, False, XA_STRING,
+                &actualType, &format, &count, &remaining, &data) == Success && data != nullptr)
+            {
+                auto database = XrmGetStringDatabase(reinterpret_cast<const char*>(data));
+                XFree(data);
+                if (database != nullptr)
+                {
+                    char* type = nullptr;
+                    XrmValue value;
+                    if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value))
+                    {
+                        const float dpi = std::strtof(value.addr, nullptr);
+                        if (std::isfinite(dpi) && dpi >= 48 && dpi <= 768)
+                        {
+                            DpiScale = dpi / 96.0f;
+                            XrmDestroyDatabase(database);
+                            return;
+                        }
+                    }
+                    XrmDestroyDatabase(database);
+                }
+            }
+
+            DpiScale = 1;
+            if (RandrEvent == 0)
+            {
+                return;
+            }
+            XWindowAttributes attributes;
+            int x = 0;
+            int y = 0;
+            Window child = 0;
+            if (!XGetWindowAttributes(DisplayHandle, WindowHandle, &attributes) ||
+                !XTranslateCoordinates(DisplayHandle, WindowHandle, root, 0, 0, &x, &y, &child))
+            {
+                return;
+            }
+            int monitorCount = 0;
+            auto* monitors = XRRGetMonitors(DisplayHandle, root, True, &monitorCount);
+            double largestArea = -1;
+            for (int index = 0; index < monitorCount; ++index)
+            {
+                const auto& monitor = monitors[index];
+                const auto width = std::max(0, std::min(x + attributes.width, monitor.x + monitor.width) - std::max(x, monitor.x));
+                const auto height = std::max(0, std::min(y + attributes.height, monitor.y + monitor.height) - std::max(y, monitor.y));
+                const double area = static_cast<double>(width) * height;
+                if (area > largestArea && monitor.mwidth > 0 && monitor.width > 0)
+                {
+                    largestArea = area;
+                    const float dpi = monitor.width * 25.4f / monitor.mwidth;
+                    DpiScale = std::clamp(dpi / 96.0f, 1.0f, 4.0f);
+                }
+            }
+            if (monitors != nullptr)
+            {
+                XRRFreeMonitors(monitors);
+            }
+        }
+
         struct PlacementRequest
         {
             WindowPoint Target;
@@ -336,6 +410,22 @@ namespace libe
         XSelectInput(state->DisplayHandle, state->WindowHandle,
             inputMask | StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
             PointerMotionMask | ButtonPressMask | ButtonReleaseMask);
+        XrmInitialize();
+        int randrError = 0;
+        int major = 1;
+        int minor = 5;
+        if (XRRQueryExtension(state->DisplayHandle, &state->RandrEvent, &randrError) &&
+            XRRQueryVersion(state->DisplayHandle, &major, &minor) && (major > 1 || (major == 1 && minor >= 5)))
+        {
+            XRRSelectInput(state->DisplayHandle, DefaultRootWindow(state->DisplayHandle),
+                RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
+        }
+        else
+        {
+            state->RandrEvent = 0;
+        }
+        XSelectInput(state->DisplayHandle, DefaultRootWindow(state->DisplayHandle), PropertyChangeMask);
+        state->UpdateDpi();
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
         const Atom name = XInternAtom(state->DisplayHandle, "_NET_WM_NAME", False);
@@ -556,6 +646,7 @@ namespace libe
             .WindowHandle = static_cast<uintptr_t>(m_state->WindowHandle),
             .Width = visible ? static_cast<uint32_t>(attributes.width) : 0,
             .Height = visible ? static_cast<uint32_t>(attributes.height) : 0,
+            .DpiScale = m_state->DpiScale,
         };
     }
 
@@ -771,8 +862,15 @@ namespace libe
                     }
                 }
             }
+            else if (event.type == PropertyNotify ||
+                (m_state->RandrEvent != 0 && (event.type == m_state->RandrEvent + RRScreenChangeNotify ||
+                    event.type == m_state->RandrEvent + RRNotify)))
+            {
+                m_state->UpdateDpi();
+            }
             else if (event.type == ConfigureNotify)
             {
+                m_state->UpdateDpi();
                 m_state->Events.emplace_back(WindowResizeEvent
                 {
                     static_cast<uint32_t>(event.xconfigure.width), static_cast<uint32_t>(event.xconfigure.height),
