@@ -387,19 +387,18 @@ namespace libe
             RhiDrawConstants constants
             {
             };
+            const auto clipToWorld = view.WorldToClip.Inverse();
+            WriteMatrix(clipToWorld, std::span(constants).first<16>());
+
             uint32_t transformIndex = 0;
-            if (useRayQueries)
-            {
-                WriteMatrix(view.WorldToClip.Inverse(), std::span(constants).first<16>());
-            }
-            else
+            if (!useRayQueries)
             {
                 RhiDepthMapTransform clipToShadow
                 {
                 };
                 if (useDepthMap)
                 {
-                    WriteMatrix(view.WorldToClip.Inverse() * projection.WorldToShadow, clipToShadow);
+                    WriteMatrix(clipToWorld * projection.WorldToShadow, clipToShadow);
                 }
                 transformIndex = target.AddDepthMapTransform(clipToShadow);
             }
@@ -419,16 +418,17 @@ namespace libe
                     .VertexCount = 3,
                     .Viewport = view.Viewport,
                 });
-                constants[24] = static_cast<float>(view.Viewport.X);
-                constants[25] = static_cast<float>(view.Viewport.Y);
-                constants[26] = static_cast<float>(view.Viewport.Width);
-                constants[27] = static_cast<float>(view.Viewport.Height);
             }
+
+            constants[24] = static_cast<float>(view.Viewport.X);
+            constants[25] = static_cast<float>(view.Viewport.Y);
+            constants[26] = static_cast<float>(view.Viewport.Width);
+            constants[27] = static_cast<float>(view.Viewport.Height);
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = lighting,
                 .Constants = constants,
-                .ConstantCount = useRayQueries ? 28u : 24u,
+                .ConstantCount = 28,
                 .VertexCount = 3,
                 .Viewport = view.Viewport,
                 .DepthMapTransformIndex = transformIndex,

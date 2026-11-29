@@ -425,6 +425,9 @@ namespace
         constexpr int32_t kRayButtonX = kWidth / 2 - 150;
         const auto rayToggle = Click(MouseButton::Left, kRayButtonX, kToolbarHeight / 2);
         const auto rasterContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
+        boxPosition[1] = 2.3f;
+        const auto rasterSeparated = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        boxPosition[1] = 0.5f;
         const auto restoredContact = engine.TickOffscreen(kWidth, kHeight + kToolbarHeight, kDeltaTime, rayToggle);
         constexpr auto kButtonPixel = (7 * kWidth + kRayButtonX) * 4;
         Require(contact[kButtonPixel] != rasterContact[kButtonPixel] &&
@@ -446,6 +449,8 @@ namespace
         int rasterOccluded = 0;
         int restoredOccluded = 0;
         int distantOccluded = 0;
+        int rasterDistantOccluded = 0;
+        bool differentAo = false;
         for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
         {
             for (int32_t x = kViewLeft; x < kRightHandle; ++x)
@@ -461,15 +466,17 @@ namespace
                 rasterOccluded += rasterContact[windowOffset] + 5 < open[offset] ? 1 : 0;
                 restoredOccluded += restoredContact[windowOffset] + 5 < open[offset] ? 1 : 0;
                 distantOccluded += separated[offset] + 5 < open[offset] ? 1 : 0;
+                rasterDistantOccluded += rasterSeparated[offset] + 5 < open[offset] ? 1 : 0;
+                differentAo |= std::abs(contact[windowOffset] - rasterContact[windowOffset]) > 5;
             }
         }
         std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
-            << ", separated " << distantOccluded << '\n';
-        Require(supportsRays ? ambientOccluded > 60 : ambientOccluded == 0,
-            "Ambient occlusion did not match the device's ray query capability.");
-        Require(rasterOccluded == 0 && restoredOccluded == ambientOccluded,
-            "The Ray Tracing toolbar toggle did not switch lighting off and back on.");
-        Require(distantOccluded == 0, "A Box outside the ambient ray radius darkened the Plane.");
+            << ", separated " << distantOccluded << "; raster contact " << rasterOccluded
+            << ", raster separated " << rasterDistantOccluded << '\n';
+        Require(ambientOccluded > 60 && rasterOccluded > 60 && distantOccluded == 0 && rasterDistantOccluded == 0,
+            "Ambient occlusion did not darken only the nearby Plane with the Directional Light disabled.");
+        Require(restoredOccluded == ambientOccluded && differentAo == supportsRays,
+            "The Ray Tracing toolbar toggle did not select the expected ambient occlusion path.");
 
         for (const auto tabOffset : {4, 115})
         {
