@@ -16,6 +16,8 @@ namespace libe
         ImageWidget(std::shared_ptr<RhiTexture> texture, uint32_t width, uint32_t height);
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
+        virtual void AppendDraws(std::vector<SlateColorRect>& draws) const override;
+
     protected:
         virtual SlateSize MeasureContent() noexcept override;
 
