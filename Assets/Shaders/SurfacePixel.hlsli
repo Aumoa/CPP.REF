@@ -17,6 +17,12 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #if LIBE_SURFACE_UNLIT
     return PackUnlitSurface(surface.BaseColor, input.Position.z);
 #else
-    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z);
+    const float2 defaults = DecodeReflectance(uint(SurfaceDraw.Geometry[5].w));
+#if defined(LIBE_SURFACE_REFLECTION_ENTRY)
+    const float2 reflectance = LIBE_SURFACE_REFLECTION_ENTRY(surfaceInput, material, defaults);
+#else
+    const float2 reflectance = defaults;
+#endif
+    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance);
 #endif
 }

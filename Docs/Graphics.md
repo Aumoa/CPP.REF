@@ -14,7 +14,7 @@ The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame t
 
 ### Directional shadows
 
-The renderer selects ray shadows when `RhiDeviceInfo::SupportsRayQuery` is set and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
+The renderer selects ray shadows when ray tracing is enabled, `RhiDeviceInfo::SupportsRayQuery` is set, and the instance transforms are invertible. Windows requires DXR 1.1 and Shader Model 6.5. Vulkan requires Vulkan 1.2, buffer device address, and the acceleration structure and ray query extensions. Metal requires `supportsRaytracingFromRender`. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
 
 The fallback uses percentage-closer soft shadows (PCSS). RenderCore fits one 2048 × 2048 depth map to the scene from the light's direction. Each deferred lighting draw projects receivers into the light's clip space and searches the map for blockers using 12 depth taps. For a fragment with blockers, it estimates a penumbra radius from the average blocker–receiver depth gap and the same light angular radius, then filters using 16 depth comparisons. Both radii are capped at 16 texels. A Plane mesh can receive shadows. The editor grid remains a background overlay.
 
@@ -22,11 +22,13 @@ Widely separated meshes share the fallback depth map's texels, so its edges lose
 
 Docking Game View and Scene View side by side shares the acceleration structure or fallback depth map, with a separate clip transform for each view. A floating native window renders with its own device and frame target.
 
-### Ray-traced ambient occlusion
+### Ambient occlusion
+
+The raster lighting pass computes screen-space ambient occlusion (SSAO) from the G-buffer depth and the receiver normal. It samples 12 neighboring pixels within the current viewport, using a projected one-world-unit radius capped at 64 pixels. It weights nearby surfaces above the receiver tangent plane by angle and distance. SSAO scales ambient light only and is available with or without a Directional Light. Occluders outside the current view or hidden behind visible geometry cannot contribute.
 
 The ray visibility pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
-Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light.
+Ray-traced ambient occlusion also works without a Directional Light. The raster path uses SSAO and applies PCSS to any active Directional Light.
 
 Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
@@ -44,8 +46,9 @@ including color readback measured 1.643 to 1.596 ms for shadows plus AO and
 
 The engine ships `libe/Lit` and `libe/Unlit` Shader assets and matching white
 Materials with a `Tint` property. A game's Project panel lists them under
-**Engine Assets**. Drag either Material onto a mesh, or reference the built-in
-Shader GUID from a game-owned Material to customize its tint.
+**Engine Assets → Materials**, alongside **Polished Metal**, a reflective Material
+using the built-in Lit Shader. Apply a Material by dragging it onto a mesh, or
+reference the built-in Shader GUID from a game-owned Material.
 
 Both use the opaque surface and depth passes. Lit receives the scene's diffuse
 lighting, shadows and ambient occlusion. The lighting pass resolves Unlit
@@ -80,7 +83,7 @@ the asset registry's usual version, GUID and type fields, for example
 The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
 surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
-the opaque pass packs base color and world normal into the existing G-buffer.
+the opaque pass packs base color, world normal and reflectance into the G-buffer.
 
 ```hlsl
 SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
@@ -102,9 +105,48 @@ The Static Mesh section in Properties shows the assigned Material.
 ```yaml
 version: 1
 shader: "ef95cd40-4827-4931-ad26-bcb47c1a4a64"
+roughness: 0.18
+metallic: 0.75
 properties:
   Tint: [0.88, 0.055, 0.36, 1]
 ```
+
+Lit Materials accept `roughness` and `metallic` in [0,1], defaulting to 1 and 0.
+An optional Lit Shader descriptor `reflectionEntry` names an HLSL function
+taking `(SurfaceInput, MaterialParameters, float2 defaults)` and returning
+`float2(roughness, metallic)`. The function can vary reflectance per pixel.
+The compiled Shader format includes the shading model for offscreen ray hits.
+Rebuild the target to regenerate older compiled Shader artifacts.
+
+The two deferred lighting paths use the same G-buffer and Fresnel weighting.
+With the editor's **Ray Tracing** toggle off, a reduction pass builds a depth
+hierarchy from the G-buffer. The two reduced levels store minimum and maximum
+device depth over 4×4 and 16×16 pixel blocks in one texture. SSR skips blocks
+whose depth range cannot overlap the projected ray segment. In candidate
+blocks, SSR walks individual pixels and tests their ray depth intervals as
+before. Both depth directions are supported. For Lit hits it refines the
+intersection against the local surface plane inside the pixel. The raster
+lighting pass writes opaque scene color once to a linear RGBA16F attachment.
+SSR reads the hit color from that attachment and composites the result over
+the same base lighting. The attachment contains the current frame's direct
+lighting, shadows, and AO without reflections or editor overlays. SSR blends
+toward the procedural sky at the viewport edge, on a miss, or when it reaches
+the bounded traversal budget.
+With the toggle on, a supported device traces a
+closest-hit reflection ray against the scene geometry, including meshes outside
+the view. Unsupported devices use the SSR path. Both paths trace a single bounce
+and progressively fade traced reflections on rough surfaces. Rough metals
+retain an approximate sky reflection when tracing fades out.
+
+Ray hits use material and normal data from the G-buffer where the hit is
+visible from the camera. Hits outside it use interpolated mesh normals and a
+linear RGB base-color approximation, taken from the Material's optional
+`reflectionTint` or its `Tint` property (white if it has neither). An Unlit
+hit returns its color directly. A Lit hit receives ambient and directional
+lighting with a shadow ray. User surface shaders run during rasterization;
+colors computed by them for surfaces outside the camera view require an
+authored `reflectionTint` if their appearance differs from the default.
+The reflected result excludes editor overlays and UI.
 
 A full target build discovers Shader assets in the game and engine asset trees.
 To share an engine-owned Shader across games, stage its descriptor and metadata
@@ -217,9 +259,8 @@ Empty shaders/entry points, wrong shader stages, repeated initialization and an
 uninitialized device fail explicitly. Resource state retains the native device. Shader
 inputs use float3 position/color at attributes 0/1 and opt-in float3 normals at attribute 2
 from vertex buffer 0. Both stages can read up to 32 float constants at buffer 1.
-The diagnostic MSL uses four float4 rows
-to preserve the CPU row-vector matrix convention without relying on MSL matrix storage.
-No public RHI API or D3D12/Vulkan implementation changes are required.
+The offscreen test's MSL uses four float4 rows to preserve the CPU row-vector matrix
+convention without relying on MSL matrix storage.
 
 The fixed presentation contract is single-sample BGRA8Unorm_sRGB with a Depth32Float attachment, no culling,
 triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alpha blending
@@ -272,9 +313,11 @@ VulkanRhi links the system Vulkan loader and needs modern Vulkan headers with po
 
 When advertised, VulkanRhi enables VK_KHR_portability_enumeration and its instance flag, and enables a selected device's mandatory VK_KHR_portability_subset extension. This prepares enumeration/device creation for portability drivers such as MoltenVK; Apple still requires actual platform/toolchain/dependency integration. It is not evidence of macOS/iOS support. See the [Khronos portability extension contract](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_portability_enumeration.html). Direct3D device/queue setup follows the [Microsoft initialization flow](https://learn.microsoft.com/en-us/windows/win32/direct3d12/creating-a-basic-direct3d-12-component).
 
-## Triangle data and RHI contract
+## Draw data and RHI contract
 
 SlateCore prepares clipped UI rectangles, and SlateRhiRenderer turns them into procedural triangle draws with straight-alpha blending. RhiPipelineDesc shader and vertex spans are consumed during pipeline creation; the caller owns the resulting pipeline. Draw commands copy their constants and retain a shared pipeline reference until presentation or cancellation. The current contract supports triangle lists, optional position/color/normal vertices and up to 32 float constants visible to both shader stages, with optional single-texture sampling and depth testing.
+
+RHI validates the shared pipeline and pass contract before the selected backend creates native resources. Backend code validates its shader format and device limits. Vulkan resolves its native pipeline against the target's render pass on first use. A compatible resize reuses it. A format change replaces it only after successful creation and waits for outstanding uses of the old handle before destroying it.
 
 ## Shader build
 
@@ -405,7 +448,7 @@ Windows/Linux/macOS shader RGB, clear colors and Slate colors are linear light; 
 
 ## Presentation and synchronization
 
-Engine calls BeginFrame, records the 3D and Slate renderer commands, and calls Present once. A clear-only frame records no draws; either renderer can be omitted. The engine submits a diagnostic blue frame at widths >=1000 and cyan below 1000 so resize tests detect stale output. This is actual GPU submission but not a render graph.
+Engine begins the frame with a black clear, records the active 3D views and Slate commands, and presents once. A clear-only frame records no draws. The explicit Metal swapchain smoke probe supplies its own clear colors for initial presentation, resize and restore.
 
 D3d12Rhi creates a two-buffer RGBA8 flip-discard DXGI swapchain, an RTV heap, one direct command allocator/list, and a fence/event. It transitions PRESENT -> RENDER_TARGET, clears the current backbuffer, binds the graphics pipeline/vertex buffer and records DrawInstanced when requested, then transitions back to PRESENT and calls Present with sync interval zero. Feature-detected ALLOW_TEARING flags are matched across creation, resize and presentation; unsupported systems retain zero flags. Fence waits serialize the one reusable command list and protect ResizeBuffers and teardown; this favors a simple correctness baseline over frames in flight. Device status and HRESULT failures are reported. Frame fence waits have a ten-second timeout; pipeline destruction waits for its queue fence. Minimized zero extents do not submit or resize.
 
@@ -466,8 +509,6 @@ Validated on 2026-11-15:
   spaces/non-ASCII characters and an include filename containing a space.
 - Unchanged Windows and Linux Release builds reported zero pending tasks.
 
-Windows and WSL/Linux are the implemented desktop paths. The available Mac SSH host was reachable, but the engine still lacks macOS platform/toolchain backends and MoltenVK was not found in the checked Homebrew locations; no Mac presentation pass is claimed. Mobile testing was outside scope.
-
-Scene ownership, mesh/material systems, indexed draws, generalized resources/command APIs, render graphs, depth, blending, multiple windows, HDR, frame pipelining, device-loss recovery and native Apple/mobile integration remain future work. The current Vulkan path requires color-attachment swapchain images and one queue family supporting both graphics and present. Upload/host-visible vertex buffers are a bootstrap choice, not a large-mesh streaming design.
+The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
 
 References: [Direct3D 12 swapchains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [Khronos present semaphore lifetime](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).

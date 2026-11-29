@@ -43,7 +43,7 @@ internal static class ShaderCompiler
                 tool, source, binary);
             var search = SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken);
             var signature = ActionCache.Signature(command, identity, search +
-                (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v1:" + asset.Output));
+                (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v2:" + asset.Output));
             var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, binary + ".d",
                 binary + ".state.json", signature, command, true, [], asset);
             if (!await ActionCache.IsCurrentAsync(action.StatePath, signature, action.Inputs, action.Outputs, cancellationToken))
@@ -155,6 +155,9 @@ internal static class ShaderCompiler
                     "-fvk-bind-register", "t1", "0", "1", "1",
                     // Acceleration structures occupy Metal buffer slots, so keep them in a separate set.
                     "-fvk-bind-register", "t2", "0", "2", "3",
+                    "-fvk-bind-register", "t3", "0", "3", "3",
+                    "-fvk-bind-register", "t4", "0", "4", "1",
+                    "-fvk-bind-register", "t5", "0", "5", "1",
                     "-fvk-bind-register", "s0", "0", "0", "2"]);
                 break;
             default:

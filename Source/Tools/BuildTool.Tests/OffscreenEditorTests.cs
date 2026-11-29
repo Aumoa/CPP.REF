@@ -106,6 +106,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 const SurfaceOutput surface = { material.Tint.rgb * material.Gain, input.WorldNormal };
                 return surface;
             }
+
+            float2 EvaluateReflection(SurfaceInput input, MaterialParameters material, float2 defaults)
+            {
+                return defaults;
+            }
             """);
         var descriptor = """
             {
@@ -114,6 +119,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "domain": "OpaqueSurface",
                 "source": "TestSurface.hlsl",
                 "entry": "EvaluateSurface",
+                "reflectionEntry": "EvaluateReflection",
                 "properties": {
                     "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
                     "Gain": { "type": "Float", "default": 1 }
