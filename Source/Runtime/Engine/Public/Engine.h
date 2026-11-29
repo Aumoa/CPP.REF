@@ -32,9 +32,9 @@ namespace libe
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
         // Installs an already loaded scene on the owner thread and invalidates the old scene.
-        void ReplaceScene(const SharedRef<Scene>& scene) noexcept;
+        void ReplaceScene(const SharedRef<Scene>& scene);
         // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
-        void SetSimulationScene(const SharedPtr<Scene>& scene) noexcept;
+        void SetSimulationScene(const SharedPtr<Scene>& scene);
         const PlatformApplication& GetApplication() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
@@ -62,6 +62,8 @@ namespace libe
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
         WeakPtr<Scene> m_simulationScene = m_scene;
         WeakPtr<const CameraComponent> m_gameCamera;
+        SharedPtr<GameViewport> m_gameViewport;
+        std::vector<SlateColorRect> m_frameDraws;
         FrameTimer m_frameTimer;
         InputState m_inputState;
         InputRouter m_inputRouter;

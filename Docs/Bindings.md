@@ -505,3 +505,11 @@ survive so the same CLR Type resolves again in a new session. Conversion without
 owner-thread session is rejected. The mapping enables read-only inputs only; the paired
 FromBoundary converter rejects unsupported native-to-managed use. Runtime type arguments use the current versioned Object ABI.
 There is no expansion of arbitrary C++ template bindings.
+
+String arguments map native ScriptText to System.String. The public mapping flag
+ManagedScopedArgument makes ManagedToBoundary return a disposable scope whose Value
+is the unmanaged wire argument. Generated wrappers dispose it after invocation,
+including exception paths. Such mappings support inputs only. ScriptText.Pin pins
+the UTF-16 string, preserving lengths and embedded nulls. Callback conversion copies
+the borrowed native text into an owning managed string. Script authors use string
+and never construct or retain the wire value.

@@ -7,6 +7,11 @@
 
 namespace libe
 {
+    SharedPtr<GameViewport> Actor::GetGameViewport() noexcept
+    {
+        return GetScene() ? GetScene()->GetGameViewport() : SharedPtr<GameViewport>();
+    }
+
     void Actor::BeginPlay()
     {
     }

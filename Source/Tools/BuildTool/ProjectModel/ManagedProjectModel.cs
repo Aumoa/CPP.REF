@@ -73,12 +73,16 @@ internal sealed record ManagedProjectModel(
                     mapping.NativeBoundaryType, mapping.ManagedBoundaryType, mapping.NativeToBoundary,
                     mapping.NativeFromBoundary, mapping.ManagedToBoundary, mapping.ManagedFromBoundary,
                 };
-                var hasConverters = converters.Any(value => value is not null) || mapping.Forms != 0 ||
+                var hasConverters = mapping.ManagedScopedArgument || converters.Any(value => value is not null) || mapping.Forms != 0 ||
                     mapping.NativeCleanup is not null || mapping.ManagedCleanup is not null || mapping.BoundarySize != 0;
                 if (hasConverters && (converters.Any(string.IsNullOrWhiteSpace) ||
                     converters.Any(value => value!.Contains('\n') || value.Contains('\r')) || mapping.Forms == 0))
                 {
                     Error("Invalid manual binding conversion declaration; specify all boundary types, converters and forms.");
+                }
+                if (mapping.ManagedScopedArgument && (mapping.Forms & BindingValueForms.ReturnValue) != 0)
+                {
+                    Error("Scoped managed argument mappings cannot be returned.");
                 }
                 if (values.Any(string.IsNullOrWhiteSpace) || values.Any(value => value.Contains('\n') || value.Contains('\r')) ||
                     !Enum.IsDefined(mapping.Ownership) || mapping.BoundarySize < 0 ||

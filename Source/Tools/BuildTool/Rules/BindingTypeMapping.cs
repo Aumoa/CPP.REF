@@ -96,6 +96,13 @@ public sealed record BindingTypeMapping
         init;
     }
 
+    // Converter returns an IDisposable scope with an unmanaged Value for synchronous inputs.
+    public bool ManagedScopedArgument
+    {
+        get;
+        init;
+    }
+
     public BindingOwnership Ownership
     {
         get;

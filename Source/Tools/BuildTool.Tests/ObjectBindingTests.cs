@@ -205,6 +205,7 @@ public sealed class ObjectBindingTests
             #include "SharedRef.h"
             #include "Manual.h"
             #include <stdexcept>
+            #include "ScriptText.h"
             #include "Base.generated.h"
 
             namespace bindings::test
@@ -240,6 +241,18 @@ public sealed class ObjectBindingTests
                     void SetStored(const libe::SharedPtr<Base>& value)
                     {
                         m_stored = value;
+                    }
+
+                    LIBEFUNCTION()
+                    virtual bool AcceptText(const libe::ScriptText& value)
+                    {
+                        return value.Value.View() == std::u16string_view(u"한글\0끝", 4);
+                    }
+
+                    LIBEFUNCTION()
+                    bool InvokeText(const libe::ScriptText& value)
+                    {
+                        return AcceptText(value);
                     }
 
                     LIBEFUNCTION()
@@ -1015,6 +1028,15 @@ public sealed class ObjectBindingTests
         {
             public readonly Exception Failure = new ArgumentException("script override failure");
             public int VoidCalls;
+            public string? LastText;
+
+            public override bool AcceptText(string value)
+            {
+                GC.Collect();
+                LastText = value;
+                return base.AcceptText(value);
+            }
+
 
             public override void Virtual()
             {
@@ -1209,6 +1231,9 @@ public sealed class ObjectBindingTests
                 Volatile.Write(ref Derived.FinalizerCalls, 0);
                 var first = new Derived();
                 Base alias = first;
+                Require(first.AcceptText("한글\0끝"), "UTF-16 inputs preserve embedded nulls.");
+                Require(!first.AcceptText(string.Empty), "Empty strings cross the boundary.");
+
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
                 Require(stats(0) == 1 && stats(1) == 0, "An inheritance chain must construct the most-derived native type once.");
             #if DEBUG
@@ -1623,6 +1648,9 @@ public sealed class ObjectBindingTests
                 {
                     using var owner = new Base();
                     var script = new ScriptBase();
+                    Require(script.InvokeText("한글\0끝") && script.LastText == "한글\0끝",
+                        "Native virtual callbacks receive an owning string and support reentrant base calls.");
+
                     Require(script.InvokeShiftVector(new Vector3f(2, 3, 4), 2, -1, true) == new Vector3f(4, 7, 10),
                         "Mapped const-reference inputs, mixed scalar offsets, results and qualified base calls must round trip through virtual callbacks.");
                     using var inherited = new ScriptInherited();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GameViewport.h"
+
 #include "Object.h"
 #include "ReflectionMacros.h"
 #include <cstdint>
@@ -15,6 +17,9 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        LIBEFUNCTION()
+        SharedPtr<GameViewport> GetGameViewport() noexcept;
+
         virtual ~Component() noexcept override;
 
         // Tick is disabled by default and receives elapsed seconds.

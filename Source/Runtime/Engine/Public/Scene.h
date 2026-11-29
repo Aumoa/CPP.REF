@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GameViewport.h"
+
 #include "Actor.h"
 #include "Material.h"
 #include "StaticMesh.h"
@@ -28,6 +30,9 @@ namespace libe
         struct State;
 
     public:
+        LIBEFUNCTION()
+        SharedPtr<GameViewport> GetGameViewport() noexcept;
+
         Scene();
         virtual ~Scene() noexcept override;
         Scene(const Scene&) = delete;
@@ -110,7 +115,11 @@ namespace libe
             }
         }
 
+        void SetGameViewport(const SharedPtr<GameViewport>& viewport) noexcept;
+
     private:
+        WeakPtr<GameViewport> m_gameViewport;
+
         friend class Actor;
         bool InvalidateActor(Actor& actor) noexcept;
         bool TryBeginActorBorrow(const Actor& actor) const noexcept;

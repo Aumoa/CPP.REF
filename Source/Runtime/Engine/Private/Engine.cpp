@@ -122,6 +122,7 @@ namespace libe
 
             m_renderer.Initialize(m_application.GetWindowSurface());
             m_renderThread = std::make_unique<RenderThread>();
+            SetSimulationScene(m_scene);
             m_frameTimer.Reset();
             m_waitForEvents = false;
         }
@@ -143,6 +144,7 @@ namespace libe
             }
 
             m_renderer.InitializeOffscreen();
+            SetSimulationScene(m_scene);
         }
         catch (...)
         {
@@ -168,7 +170,16 @@ namespace libe
         const auto scene = GetScene();
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
-        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
+        m_frameDraws.clear();
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(width), static_cast<float>(height),
+            });
+            m_gameViewport->AppendViewportDraws(m_frameDraws);
+        }
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
         return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws));
     }
 
@@ -233,7 +244,16 @@ namespace libe
         const auto scene = GetScene();
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
-        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
+        m_frameDraws.clear();
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+            });
+            m_gameViewport->AppendViewportDraws(m_frameDraws);
+        }
+        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
         m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws));
         return true;
     }
@@ -367,6 +387,21 @@ namespace libe
             capture.Mouse |= applicationCapture.Mouse;
         }
 
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->Arrange(SlateRect
+            {
+                0, 0, static_cast<float>(width), static_cast<float>(height),
+            });
+            for (const auto& event : events)
+            {
+                if (m_gameViewport->RouteInput(event))
+                {
+                    capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
+                    capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
+                }
+            }
+        }
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
         if (!m_overlay && !capture.Mouse)
         {
@@ -437,8 +472,22 @@ namespace libe
         return GetPresentedScene();
     }
 
-    void Engine::SetSimulationScene(const SharedPtr<Scene>& scene) noexcept
+    void Engine::SetSimulationScene(const SharedPtr<Scene>& scene)
     {
+        if (m_simulationScene.Lock() != scene || !m_gameViewport)
+        {
+            SharedPtr<GameViewport> next;
+            if (scene)
+            {
+                next = MakeShared<GameViewport>();
+            }
+            m_gameViewport.Destroy();
+            m_gameViewport = std::move(next);
+            if (scene)
+            {
+                scene->SetGameViewport(m_gameViewport);
+            }
+        }
         m_simulationScene = scene;
         m_frameTimer.Reset();
     }
@@ -452,7 +501,7 @@ namespace libe
         return m_scene;
     }
 
-    void Engine::ReplaceScene(const SharedRef<Scene>& scene) noexcept
+    void Engine::ReplaceScene(const SharedRef<Scene>& scene)
     {
         check(scene);
         auto previous = m_scene;
@@ -511,6 +560,9 @@ namespace libe
     {
         m_renderThread.reset();
         m_overlay.reset();
+        m_gameViewport.Destroy();
+        m_gameViewport.Reset();
+        m_frameDraws.clear();
         m_simulationScene.Reset();
         m_gameCamera.Reset();
         m_scene.Destroy();
