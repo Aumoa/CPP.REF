@@ -46,6 +46,8 @@ public sealed class EditorEngine : ModuleRules
             "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset.meta",
             "../../../Assets/Meshes/Primitives/Box.libeasset",
             "../../../Assets/Meshes/Primitives/Box.libeasset.meta",
             "../../../Assets/Meshes/Primitives/Sphere.libeasset",
