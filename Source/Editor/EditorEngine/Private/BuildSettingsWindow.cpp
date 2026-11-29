@@ -133,6 +133,7 @@ namespace libe
 
     void BuildSettingsWindow::OnOpen()
     {
+        InvalidatePaint();
         m_canEdit = false;
         m_scenes.clear();
         m_list->SetSelectedRow(std::nullopt);
@@ -158,6 +159,7 @@ namespace libe
 
     void BuildSettingsWindow::RefreshScenePaths()
     {
+        InvalidatePaint();
         const auto selected = m_list->GetSelectedRow();
         if (!m_scenes.empty())
         {
@@ -170,9 +172,14 @@ namespace libe
     void BuildSettingsWindow::Click(float x, float y, const fs::path& openScene, const fs::path& selectedAsset,
         const PlatformApplication* owner)
     {
+        InvalidatePaint();
+        const auto point = RootToLayout(SlatePoint
+        {
+            x, y,
+        });
         for (std::size_t index = 0; index < m_buttons.size(); ++index)
         {
-            if (m_buttons[index].Contains(x, y))
+            if (m_buttons[index].Contains(point.X, point.Y))
             {
                 const auto action = static_cast<Action>(index);
                 if (action == Action::Build || action == Action::BuildAndRun)
@@ -198,7 +205,12 @@ namespace libe
 
     bool BuildSettingsWindow::Scroll(float vertical) noexcept
     {
-        return m_list->Scroll(vertical);
+        const bool changed = m_list->Scroll(vertical);
+        if (changed)
+        {
+            InvalidatePaint();
+        }
+        return changed;
     }
 
     bool BuildSettingsWindow::CanEdit(Action action) const noexcept
@@ -258,6 +270,7 @@ namespace libe
             return;
         }
         m_buildState = state;
+        InvalidatePaint();
         switch (state)
         {
         case BuildState::Idle:

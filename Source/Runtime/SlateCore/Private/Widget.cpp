@@ -155,8 +155,16 @@ namespace libe
         return m_geometry;
     }
 
-    void Widget::Paint(SlatePaintContext&) const
+    void Widget::Paint(SlatePaintContext& context) const
     {
+        // Compatibility for authored AppendDraws implementations. Native controls
+        // override Paint directly and avoid this temporary adapter.
+        std::vector<SlateColorRect> draws;
+        AppendDraws(draws);
+        for (const auto& draw : draws)
+        {
+            context.AddLayoutRect(draw);
+        }
     }
 
     void Widget::PaintOverlay(SlatePaintContext&) const

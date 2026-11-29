@@ -173,9 +173,17 @@ namespace libe
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(width), static_cast<float>(height),
+                .LocalSize =
+                {
+                    static_cast<float>(width) / dpiScale, static_cast<float>(height) / dpiScale,
+                },
+                .Scale = dpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(width), static_cast<float>(height),
+                },
             });
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
@@ -247,9 +255,17 @@ namespace libe
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+                .LocalSize =
+                {
+                    static_cast<float>(surface.Width) / surface.DpiScale, static_cast<float>(surface.Height) / surface.DpiScale,
+                },
+                .Scale = surface.DpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+                },
             });
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
@@ -389,9 +405,17 @@ namespace libe
 
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(width), static_cast<float>(height),
+                .LocalSize =
+                {
+                    static_cast<float>(width) / dpiScale, static_cast<float>(height) / dpiScale,
+                },
+                .Scale = dpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(width), static_cast<float>(height),
+                },
             });
             for (const auto& event : events)
             {

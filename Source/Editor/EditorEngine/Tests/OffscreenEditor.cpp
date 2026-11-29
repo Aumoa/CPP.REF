@@ -1,6 +1,8 @@
 #include "ViewportWindows.h"
 #include "ScriptActorFactory.h"
 #include "ColorBlock.h"
+#include "CheckBox.h"
+#include "Slider.h"
 #include "BuildSettingsWindow.h"
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
@@ -101,7 +103,8 @@ namespace
         bool dirty = false;
         gameView->UpdateView(scene, dirty);
         std::vector<SlateColorRect> draws;
-        gameView->PaintContent(draws);
+        SlatePaintContext gameContext(draws, gameView->GetGeometry().GetVisibleBounds());
+        gameView->PaintContent(gameContext);
         Require(!draws.empty() && draws.front().X == 30 && draws.front().Width == 50 &&
             draws.front().Y == 20 && draws.front().Height == 30, "Editor HUD was not clipped to Game View.");
         Require(gameView->RouteUiInput(*scene, MouseButtonEvent
@@ -114,8 +117,50 @@ namespace
             Key::Space, true,
         }), "HUD keyboard focus failed.");
         draws.clear();
-        gameView->PaintContent(draws);
+        gameView->PaintContent(gameContext);
         Require(draws.front().Color[2] == 1, "Editor input did not reach the managed widget.");
+        const auto checkBox = MakeShared<CheckBox>();
+        viewport->AddWidgetAtOrder(checkBox, 2);
+        player.TickOffscreen(320, 180, kDeltaTime, {}, 2);
+        Require(viewport->GetGeometry().Scale == 2 && !viewport->HasPendingViewportPaint(),
+            "Standalone HUD must inherit DPI and retain clean draw caches.");
+        Require(viewport->RouteInput(MouseButtonEvent
+        {
+            MouseButton::Left, true, 100, 50,
+        }), "Native control did not capture routed pointer input.");
+        viewport->RouteInput(MouseButtonEvent
+        {
+            MouseButton::Right, false, 100, 50,
+        });
+        Require(viewport->RouteInput(MouseButtonEvent
+        {
+            MouseButton::Left, false, 100, 50,
+        }) && checkBox->IsChecked(), "DPI-scaled native checkbox activation failed.");
+        viewport->RouteInput(KeyEvent
+        {
+            Key::Space, true,
+        });
+        viewport->RouteInput(KeyEvent
+        {
+            Key::Space, false,
+        });
+        Require(!checkBox->IsChecked(), "Focused native checkbox keyboard activation failed.");
+        viewport->RemoveWidget(checkBox);
+        const auto slider = MakeShared<Slider>();
+        viewport->AddWidgetAtOrder(slider, 2);
+        player.TickOffscreen(320, 180, kDeltaTime, {}, 2);
+        slider->SetValue(0.25f);
+        viewport->RouteInput(MouseButtonEvent
+        {
+            MouseButton::Left, true, 160, 50,
+        });
+        Require(slider->GetValue() == 0.5f, "Slider input did not use logical geometry.");
+        viewport->RouteInput(FocusEvent
+        {
+            false,
+        });
+        Require(slider->GetValue() == 0.25f, "Routed capture loss did not restore the slider value.");
+        viewport->RemoveWidget(slider);
         scene->EndPlay();
         player.SetSimulationScene(nullptr);
         Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
@@ -1131,8 +1176,29 @@ namespace
             "Build Settings did not persist unique scene GUIDs in the selected order.");
 
         const auto reopened = makeSettings();
-        reopened->Click(20, 75, {}, {});
-        reopened->Click(185, 400, {}, {});
+        reopened->ArrangeGeometry(SlateGeometry
+        {
+            .LocalSize =
+            {
+                600, 420,
+            },
+            .Origin =
+            {
+                10, 20,
+            },
+            .Scale = 2,
+            .ClipRect =
+            {
+                10, 20, 1200, 840,
+            },
+        });
+        std::vector<SlateColorRect> settingsDraws;
+        SlatePaintContext settingsContext(settingsDraws, reopened->GetGeometry().GetVisibleBounds());
+        reopened->PaintTree(settingsContext);
+        Require(!reopened->HasPendingPaint(), "Build Settings cache did not settle.");
+        reopened->Click(50, 170, {}, {});
+        Require(reopened->HasPendingPaint(), "Build Settings selection did not invalidate drawing.");
+        reopened->Click(380, 820, {}, {});
         Require(readSettings() == "version: 1\nscenes:\n  - " + savedGuid + "\n" && fs::exists(secondScene),
             "Build Settings did not remove the scene from the list while preserving the source asset.");
     }

@@ -2452,7 +2452,7 @@ namespace libe
             bool HitsBuildSettings(float x, float y) const noexcept
             {
                 return m_buildSettings && m_buildSettings.Get() == m_inputLayout->Get() &&
-                    m_buildSettings->GetBounds().Contains(x, y);
+                    m_buildSettings->ContainsPoint(x, y);
             }
 
             bool ClickBuildSettings(float x, float y)
@@ -3926,7 +3926,10 @@ namespace libe
     {
         if (auto ui = scene.GetGameViewport())
         {
-            ui->Arrange(GetBounds());
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
             return ui->RouteInput(event);
         }
         return false;
@@ -3979,8 +3982,17 @@ namespace libe
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
         ClearInputView();
-        m_gameUi = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
-        paintDirty |= !m_gameUi.IsExpired();
+        const auto ui = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
+        paintDirty |= m_gameUi.Lock() != ui;
+        m_gameUi = ui;
+        if (ui)
+        {
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
+            paintDirty |= ui->HasPendingViewportPaint();
+        }
         const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
 
         if (viewport.IsEmpty())
@@ -4008,7 +4020,10 @@ namespace libe
     {
         if (auto ui = m_gameUi.Lock())
         {
-            ui->Arrange(GetBounds());
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
             ui->AppendViewportDraws(draws);
         }
         if (!m_hasCamera && m_noCameraLabel && m_gameUi.IsExpired())
@@ -4245,42 +4260,6 @@ namespace libe
         m_browser.Arrange(bounds, GetGeometry());
     }
 
-    static void PaintBrowserList(ListView& list, std::vector<SlateColorRect>& draws)
-    {
-        const auto first = list.GetFirstVisibleRow();
-        const auto visible = list.GetVisibleRowCount();
-        for (std::size_t row = first; row < first + visible; ++row)
-        {
-            auto rect = ToPixels(list.GetRowBounds(row));
-            if (list.GetSelectedRow() == row)
-            {
-                Fill(draws, rect, kRowHighlight);
-                Fill(draws, RhiViewport
-                {
-                    rect.X, rect.Y, 2, rect.Height,
-                }, kActiveHandleColor);
-            }
-            const auto inset = static_cast<uint32_t>(list.GetTextInset(row));
-            if (rect.Width > inset + 4)
-            {
-                rect.Width -= 4;
-                PaintLabel(draws, list.GetLabel(row), rect, rect.Y + 3, inset);
-            }
-        }
-
-        const auto total = list.GetRowCount();
-        const auto bounds = ToPixels(list.GetBounds());
-        if (visible && visible < total && bounds.Width >= 3)
-        {
-            const auto height = std::max(4u, static_cast<uint32_t>(bounds.Height * visible / total));
-            const auto offset = static_cast<uint32_t>((bounds.Height - height) * first / (total - visible));
-            Fill(draws, RhiViewport
-            {
-                bounds.X + bounds.Width - 3, bounds.Y + offset, 3, height,
-            }, kHandleColor);
-        }
-    }
-
     BuildSettingsWindow::BuildSettingsWindow(const std::filesystem::path& projectRoot,
         const SharedPtr<EditorBuildService>& buildService)
         : m_projectRoot(projectRoot)
@@ -4367,13 +4346,20 @@ namespace libe
         {
             arrangeButtons(5, 2, std::max(buildY, editY + kLineHeight + kGap), 120.0f);
         }
-        m_list->Arrange(SlateRect
+        const SlateRect listBounds
         {
             x, listY, width, std::max(0.0f, editY - listY - kGap),
+        };
+        m_list->ArrangeGeometry(GetGeometry().MakeChild(SlateRect
+        {
+            listBounds.X - bounds.X, listBounds.Y - bounds.Y, listBounds.Width, listBounds.Height,
+        }), SlatePoint
+        {
+            listBounds.X, listBounds.Y,
         });
     }
 
-    void BuildSettingsWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void BuildSettingsWindow::PaintContent(SlatePaintContext& draws) const
     {
         Fill(draws, ToPixels(GetBounds()), kTabBarColor);
         const auto status = ToPixels(m_statusBounds);
@@ -4383,18 +4369,11 @@ namespace libe
             const auto bounds = ToPixels(m_buttons[index]);
             const bool enabled = CanEdit(static_cast<Action>(index));
             Fill(draws, bounds, enabled ? kTabColor : kFieldColor);
-            const auto firstGlyph = draws.size();
-            PaintLabel(draws, *m_labels[index], bounds, bounds.Y + 3, 5);
-            if (!enabled)
-            {
-                for (auto& glyph : std::span(draws).subspan(firstGlyph))
-                {
-                    glyph.Color[3] *= 0.45f;
-                }
-            }
+            auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
+            PaintLabel(labelContext, *m_labels[index], bounds, bounds.Y + 3, 5);
         }
         Fill(draws, ToPixels(m_list->GetBounds()), kFieldColor);
-        PaintBrowserList(*m_list, draws);
+        m_list->PaintTree(draws);
     }
 
     void ProjectBrowserWindow::PaintContent(SlatePaintContext& draws) const

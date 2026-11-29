@@ -12,7 +12,7 @@ public sealed class Slate : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PrivateDependencies = ["ThirdParty.Abel"],
+        PrivateDependencies = ["ThirdParty.Abel", "libe.Platform"],
         PublicDependencies = ["libe.SlateCore", "libe.Core"],
     };
 }

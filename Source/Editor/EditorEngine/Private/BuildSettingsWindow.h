@@ -40,7 +40,7 @@ namespace libe
         bool Scroll(float vertical) noexcept;
         void RefreshScenePaths();
         virtual void OnOpen() override;
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     protected:
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;

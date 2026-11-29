@@ -1,4 +1,5 @@
 #include "Button.h"
+#include "PlatformEvent.h"
 #include <algorithm>
 
 namespace libe
@@ -6,6 +7,58 @@ namespace libe
     Button::Button()
     {
         SetPadding(8, 4);
+    }
+
+    bool Button::OnPointerButton(int button, float x, float y, bool isDown)
+    {
+        if (button != static_cast<int>(MouseButton::Left))
+        {
+            return false;
+        }
+        const auto root = GetGeometry().LocalToRoot(SlatePoint
+        {
+            x, y,
+        });
+        if (isDown)
+        {
+            return BeginPress(root.X, root.Y);
+        }
+        const bool handled = m_pressed;
+        EndPress(root.X, root.Y);
+        return handled;
+    }
+
+    bool Button::OnPointerMove(float x, float y)
+    {
+        const auto root = GetGeometry().LocalToRoot(SlatePoint
+        {
+            x, y,
+        });
+        MovePointer(root.X, root.Y);
+        return m_enabled && ContainsPoint(root.X, root.Y);
+    }
+
+    bool Button::OnKey(int key, bool isDown)
+    {
+        if (!m_enabled || (key != static_cast<int>(Key::Space) && key != static_cast<int>(Key::Enter)))
+        {
+            return false;
+        }
+        if (isDown)
+        {
+            m_activationKey = key;
+        }
+        else if (m_activationKey == key)
+        {
+            m_activationKey = -1;
+            Activate();
+        }
+        return true;
+    }
+
+    void Button::OnInputCanceled()
+    {
+        CancelPress();
     }
 
     bool Button::IsEnabled() const noexcept
@@ -62,6 +115,7 @@ namespace libe
 
     void Button::CancelPress() noexcept
     {
+        m_activationKey = -1;
         if (m_pressed || m_hovered)
         {
             m_pressed = false;

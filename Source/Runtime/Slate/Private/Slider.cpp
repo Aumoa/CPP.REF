@@ -1,10 +1,77 @@
 #include "Slider.h"
+#include "PlatformEvent.h"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace libe
 {
+    bool Slider::OnPointerButton(int button, float x, float y, bool isDown)
+    {
+        if (button != static_cast<int>(MouseButton::Left))
+        {
+            return false;
+        }
+        const auto root = GetGeometry().LocalToRoot(SlatePoint
+        {
+            x, y,
+        });
+        if (isDown)
+        {
+            return BeginDrag(root.X, root.Y);
+        }
+        const bool handled = m_dragging;
+        if (handled)
+        {
+            DragTo(root.X, root.Y);
+            EndDrag();
+        }
+        return handled;
+    }
+
+    bool Slider::OnPointerMove(float x, float y)
+    {
+        const auto root = GetGeometry().LocalToRoot(SlatePoint
+        {
+            x, y,
+        });
+        const bool dragging = m_dragging;
+        if (dragging)
+        {
+            DragTo(root.X, root.Y);
+        }
+        return dragging || (m_enabled && ContainsPoint(root.X, root.Y));
+    }
+
+    bool Slider::OnKey(int key, bool isDown)
+    {
+        if (!m_enabled)
+        {
+            return false;
+        }
+        const bool decrease = key == static_cast<int>(Key::Left);
+        const bool increase = key == static_cast<int>(Key::Right);
+        if (!decrease && !increase)
+        {
+            return false;
+        }
+        if (isDown)
+        {
+            const float previous = m_value;
+            SetValue(m_value + (increase ? 0.01f : -0.01f));
+            if (m_value != previous)
+            {
+                OnValueChanged(m_value);
+            }
+        }
+        return true;
+    }
+
+    void Slider::OnInputCanceled()
+    {
+        CancelDrag();
+    }
+
     float Slider::GetValue() const noexcept
     {
         return m_value;

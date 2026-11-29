@@ -24,6 +24,10 @@ namespace libe
         LIBEFUNCTION()
         void RemoveWidget(const SharedRef<Widget>& widget);
         void AppendViewportDraws(std::vector<SlateColorRect>& draws);
+        void AppendViewportDraws(SlatePaintContext& context);
+        // Ends active input when the output transform or clipping changes.
+        void ArrangeViewport(const SlateGeometry& geometry, SlatePoint layoutOrigin = {});
+        bool HasPendingViewportPaint() const noexcept;
         bool RouteInput(const PlatformEvent& event);
         void CancelInput();
 
@@ -37,7 +41,10 @@ namespace libe
             int ZOrder;
         };
         std::vector<Layer> m_layers;
+        std::size_t m_paintedChildCount = static_cast<std::size_t>(-1);
+        WeakPtr<Widget> m_hover;
         WeakPtr<Widget> m_capture;
+        MouseButton m_captureButton = MouseButton::Left;
         WeakPtr<Widget> m_focus;
     };
 }

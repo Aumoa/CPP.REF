@@ -59,7 +59,7 @@ namespace libe
 
         // Draw coordinates use the arranged root coordinate system.
         virtual void AppendDraws(std::vector<SlateColorRect>& draws) const;
-        // Pointer coordinates are local to this widget. A handled press captures the pointer.
+        // Pointer coordinates are logical units local to this widget. A handled press captures the pointer.
         LIBEFUNCTION()
         virtual bool OnPointerButton(int button, float x, float y, bool isDown);
         LIBEFUNCTION()

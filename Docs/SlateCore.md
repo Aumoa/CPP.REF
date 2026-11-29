@@ -118,10 +118,10 @@ arrange descendants normally. Rendering clips texture and glyph source coordinat
 game surface. Editor Game View uses its content rectangle, including detached windows,
 and standalone uses the client screen. UI remains available without a camera.
 
-Widget supplies native `AppendDraws` and reflected scalar virtual input hooks
+Widget supplies cached `Paint(SlatePaintContext&)` drawing, a compatibility `AppendDraws` hook and reflected scalar virtual input hooks
 `OnPointerButton`, `OnPointerMove`, `OnKey`, `OnText` and `OnInputCanceled`.
 C# subclasses can override the input hooks through existing proxy bindings. Pointer
-coordinates are local to the receiving widget in backing pixels. Buttons and keys use
+coordinates are logical units local to the receiving widget, using its Geometry. Buttons and keys use
 native MouseButton/Key ordinal values. A handled press captures pointer movement and
 release, and gives keyboard focus. Returning false lets unhandled input reach gameplay.
 Cancel input on focus loss, deactivation and removal. Text hooks receive Unicode scalars;
@@ -136,3 +136,9 @@ TextBlock exposes a parameterless runtime constructor using the embedded Abel fo
 the public ScriptText value mapping. Native callers can still construct TextBlock with
 an explicit face, size and color. Slate owns the embedded default-font dependency so
 standalone games use the same text path as editor-hosted Game View.
+
+### Game UI integration with cached widgets
+
+GameViewport arranges its layers using the host Geometry, including DPI, output origin and clipping. Each Z-ordered layer uses PaintTree; unchanged layers retain their drawing data. HasPendingViewportPaint exposes structural/layout/descendant changes without requiring a repaint merely because a viewport exists. Existing AppendDraws overrides are adapted by Widget.Paint from logical layout coordinates into the paint context. New native widgets should override Paint directly. Game UI remains owned and updated on the owner thread; render packets copy prepared draw records and retain immutable resources for the render worker.
+
+Button, CheckBox and Slider implement Widget's routed pointer, keyboard and cancellation hooks. GameViewport routes hover as well as capture and focus; a focused button activates on Space/Enter release and sliders support Left/Right adjustment. A Geometry change cancels active viewport input. The explicit BeginPress/BeginDrag APIs remain available to other hosts. Build Settings uses the same context, clipped list Geometry and cache invalidation for selection, status and build-state updates.
