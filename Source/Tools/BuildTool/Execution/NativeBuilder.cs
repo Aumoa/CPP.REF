@@ -12,7 +12,8 @@ internal sealed record BuildResult(int Compiled, int Archived, int Linked, int M
 internal static class NativeBuilder
 {
     public static async Task<BuildResult> ExecuteAsync(EvaluatedProject project, BuildConfiguration configurationName,
-        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken, TextWriter? output = null)
+        string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken,
+        TextWriter? output = null, string? packageOutput = null)
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
@@ -24,6 +25,14 @@ internal static class NativeBuilder
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
+        var package = operation == "package";
+        if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
+            project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
+            configuration.Modules.Values.Any(module => module.Definition.Role == ModuleRole.Editor) ||
+            configurationName is not (BuildConfiguration.Development or BuildConfiguration.Release)))
+        {
+            throw new InvalidOperationException("package requires a whole standalone game executable in Development or Release.");
+        }
         if (project.Platform != "MacOS" && configuration.Modules.Values.Any(module =>
             !module.Definition.Frameworks.IsEmpty || module.Sources.Any(source =>
                 Path.GetExtension(source).Equals(".mm", StringComparison.OrdinalIgnoreCase))))
@@ -39,6 +48,12 @@ internal static class NativeBuilder
         var partition = Path.Combine(project.Target.Name, project.Platform, project.Architecture, configurationName.ToString());
         var objectRoot = Path.Combine(project.Root, "Artifacts", "Obj", partition);
         var binaryRoot = Path.Combine(project.Root, "Artifacts", "Bin", partition);
+        var packageDestination = packageOutput is null ? Path.Combine(project.Root, "Artifacts", "Packages", partition)
+            : Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageOutput));
+        if (package && packageOutput is not null)
+        {
+            ValidateExplicitPackagePath(packageDestination);
+        }
         var lockPath = Path.Combine(project.Root, "Artifacts", "Obj", ".Locks", partition.Replace(Path.DirectorySeparatorChar, '_') + ".lock");
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
         await using var buildLock = await AcquireLockAsync(lockPath, cancellationToken);
@@ -175,17 +190,30 @@ internal static class NativeBuilder
                 objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
         }
 
-        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken);
+        List<string>? packageFiles = package ? [] : null;
+        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles);
         var deployments = new List<FileDeployment>();
+        GameContent? gameContent = null;
         if (entry is not null)
         {
+            packageFiles?.Add(Binary(entry));
             if (await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken) is { } host)
             {
                 deployments.Add(host);
             }
+            if (project.Target.ScriptEntryPoint is not null)
+            {
+                packageFiles?.Add(ManagedHostDeployment.OutputPath(project, configurationName));
+            }
 
             var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
+            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") &&
+                !modules.Any(module => module.Definition.Role == ModuleRole.Editor))
+            {
+                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
+                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken);
+            }
             foreach (var module in modules)
             {
                 foreach (var asset in module.Definition.RuntimeAssets)
@@ -207,7 +235,13 @@ internal static class NativeBuilder
                         throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
                     }
 
+                    if (gameContent?.IncludeRuntimeAsset(source) == true)
+                    {
+                        continue;
+                    }
+
                     var destination = Path.Combine(executableDirectory, relative);
+                    packageFiles?.Add(destination);
                     var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
                     if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
                     {
@@ -215,6 +249,14 @@ internal static class NativeBuilder
                     }
                 }
             }
+            if (gameContent is not null && packageFiles is not null)
+            {
+                packageFiles.AddRange(gameContent.PackageFiles(executableDirectory, cancellationToken));
+            }
+        }
+        if (packageFiles is not null && entry is null)
+        {
+            throw new InvalidOperationException("The package target must produce a native executable.");
         }
         var total = shaders.Length + pendingCompilation.Length + archives.Count +
             (link is null ? 0 : 1) + managed.Length + deployments.Count;
@@ -312,6 +354,7 @@ internal static class NativeBuilder
             }
 
             await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
+            gameContent?.RemoveObsoleteAssets();
         }
         catch
         {
@@ -320,6 +363,21 @@ internal static class NativeBuilder
         }
 
         output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
+        if (packageFiles is not null)
+        {
+            if (packageOutput is null)
+            {
+                ValidateOutputTree(project.Root, packageDestination);
+            }
+            else
+            {
+                ValidateExplicitPackagePath(packageDestination);
+            }
+            var count = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
+                replaceExisting: packageOutput is null);
+            output.WriteLine($"Packaged {count} files in {packageDestination}.");
+            output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
+        }
         return new(compiled, archived, linked, managedCompiled);
     }
 
@@ -369,6 +427,15 @@ internal static class NativeBuilder
 
     private static void RemoveOutputTree(string root, string path)
     {
+        ValidateOutputTree(root, path);
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, recursive: true);
+        }
+    }
+
+    private static void ValidateOutputTree(string root, string path)
+    {
         var artifacts = Path.GetFullPath(Path.Combine(root, "Artifacts")) + Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(path);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -377,18 +444,27 @@ internal static class NativeBuilder
             throw new InvalidOperationException($"Output path escapes Artifacts: {full}");
         }
 
-        // Refuse redirected output trees, including redirected ancestors.
+        ValidateOutputAncestors(full);
+    }
+
+    private static void ValidateExplicitPackagePath(string path)
+    {
+        ValidateOutputAncestors(path);
+        if (path == Path.GetPathRoot(path) || File.Exists(path) ||
+            Directory.Exists(path) && Directory.EnumerateFileSystemEntries(path).Any())
+        {
+            throw new InvalidOperationException("Choose a new or empty output folder.");
+        }
+    }
+
+    private static void ValidateOutputAncestors(string full)
+    {
         for (var directory = new DirectoryInfo(full); directory is not null; directory = directory.Parent)
         {
             if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
-                throw new InvalidOperationException($"Refusing to clean a redirected output path: {directory.FullName}");
+                throw new InvalidOperationException($"Refusing to use a redirected output path: {directory.FullName}");
             }
-        }
-
-        if (Directory.Exists(full))
-        {
-            Directory.Delete(full, recursive: true);
         }
     }
 }

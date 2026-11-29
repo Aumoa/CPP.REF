@@ -57,7 +57,8 @@ namespace libe
         }
     }
 
-    SharedPtr<Scene> CreatePlayScene(const Scene& source, String& unsupportedType)
+    SharedPtr<Scene> CreatePlayScene(const Scene& source, String& unsupportedType,
+        const ScriptActorConstructor& constructor)
     {
         const auto target = MakeShared<Scene>();
         bool copied = true;
@@ -67,14 +68,14 @@ namespace libe
             {
                 return;
             }
-            if (typeid(actor) != typeid(Actor))
+            if (actor.GetScriptType().IsEmpty() && typeid(actor) != typeid(Actor))
             {
                 unsupportedType = DescribeType(actor, *Actor::StaticType());
                 copied = false;
                 return;
             }
 
-            const auto copy = target->CreateActor();
+            const auto copy = ConstructSceneActor(*target, actor.GetScriptType(), constructor);
             copy->SetName(actor.GetName());
             copy->SetTransform(actor.GetTransform());
             copy->SetActive(actor.IsActive());

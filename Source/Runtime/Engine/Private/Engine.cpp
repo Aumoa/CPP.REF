@@ -1,10 +1,12 @@
 #include "Engine.h"
+#include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace libe
@@ -94,9 +96,11 @@ namespace libe
             throw std::logic_error("The scene was destroyed during the offscreen frame.");
         }
 
-        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
+        const auto scene = GetScene();
+        std::optional<OverlayView> gameView;
+        const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws);
+        return m_renderer.RenderOffscreen(width, height, *scene, views, draws);
     }
 
     bool Engine::Tick()
@@ -147,10 +151,55 @@ namespace libe
             return true;
         }
 
-        const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
+        const auto scene = GetScene();
+        std::optional<OverlayView> gameView;
+        const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *GetScene(), views, draws);
+        m_renderer.Render(surface, *scene, views, draws);
         return true;
+    }
+
+    std::span<const OverlayView> Engine::GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
+        std::optional<OverlayView>& gameView)
+    {
+        if (m_overlay)
+        {
+            return m_overlay->UpdateViews(m_inputState, deltaTime);
+        }
+        if (width == 0 || height == 0)
+        {
+            return {};
+        }
+
+        auto camera = m_gameCamera.Lock();
+        const auto* owner = camera && camera->IsAttached() ? camera->GetOwner() : nullptr;
+        if (!owner || owner->GetScene() != &scene || !owner->IsActive())
+        {
+            camera.Reset();
+            std::as_const(scene).ForEachActor([&](const Actor& actor)
+            {
+                if (!camera && actor.IsActive())
+                {
+                    camera = actor.GetComponent<CameraComponent>();
+                }
+            });
+            m_gameCamera = camera;
+        }
+        if (!camera)
+        {
+            return {};
+        }
+
+        const RhiViewport viewport
+        {
+            .Width = width,
+            .Height = height,
+        };
+        gameView.emplace(OverlayView
+        {
+            .View = camera->CreateRenderView(viewport),
+        });
+        return std::span(&gameView.value(), 1);
     }
 
     void WindowRenderer::Initialize(const WindowSurface& surface)
@@ -242,6 +291,28 @@ namespace libe
         }
 
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        if (!m_overlay && !capture.Mouse)
+        {
+            const auto scene = m_simulationScene.Lock();
+            for (const auto& event : events)
+            {
+                const auto* button = std::get_if<MouseButtonEvent>(&event);
+                if (!scene || !button || !button->IsDown || button->Button != MouseButton::Left ||
+                    button->X < 0 || button->Y < 0 ||
+                    static_cast<uint32_t>(button->X) >= width || static_cast<uint32_t>(button->Y) >= height)
+                {
+                    continue;
+                }
+
+                std::optional<OverlayView> gameView;
+                if (!GetFrameViews(*scene, width, height, 0.0f, gameView).empty())
+                {
+                    const auto ray = gameView->View.UnprojectPixel(static_cast<float>(button->X),
+                        static_cast<float>(button->Y));
+                    scene->DispatchPointerPressed(ray.NearPoint, ray.FarPoint);
+                }
+            }
+        }
         return static_cast<bool>(m_scene);
     }
 
@@ -388,6 +459,7 @@ namespace libe
     {
         m_overlay.reset();
         m_simulationScene.Reset();
+        m_gameCamera.Reset();
         m_scene.Destroy();
         m_scene.Reset();
         m_renderer.Shutdown();

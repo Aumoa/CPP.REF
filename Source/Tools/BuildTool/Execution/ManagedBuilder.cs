@@ -14,7 +14,7 @@ internal sealed record ManagedBuildAction(string Output, string[] Inputs, string
 internal static class ManagedBuilder
 {
     public static async Task<ManagedBuildAction[]> PlanAsync(EvaluatedProject project, EvaluatedConfiguration configuration,
-        IEnumerable<EvaluatedModule> selected, CancellationToken cancellationToken)
+        IEnumerable<EvaluatedModule> selected, CancellationToken cancellationToken, List<string>? packageFiles = null)
     {
         var pairs = ManagedProjectModel.Create(project, configuration).ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var selectedIds = selected.Select(module => module.Id).Where(pairs.ContainsKey).ToArray();
@@ -83,7 +83,15 @@ internal static class ManagedBuilder
             {
                 outputs = [.. outputs, Path.ChangeExtension(binary, ".runtimeconfig.json")];
             }
-            var dependencies = DependencyManifest(pair, pairs);
+            var closure = DependencyClosure(pair, pairs);
+            var dependencies = DependencyManifest(closure, pairs);
+            if (runtimeConfiguration is not null && packageFiles is not null)
+            {
+                packageFiles.AddRange(closure.Values.Select(dependency =>
+                    ManagedPaths.Binary(project, configuration.Name, dependency)));
+                packageFiles.Add(Path.ChangeExtension(binary, ".deps.json"));
+                packageFiles.Add(Path.ChangeExtension(binary, ".runtimeconfig.json"));
+            }
             var manualTypes = pairs.Values.SelectMany(item => item.Module.Definition.BindingMappings)
                 .Where(mapping => mapping.ProviderModule.Equals(id, StringComparison.OrdinalIgnoreCase))
                 .Select(mapping => mapping.ManagedType.Replace("global::", ""))
@@ -114,7 +122,8 @@ internal static class ManagedBuilder
         return actions.ToArray();
     }
 
-    private static string DependencyManifest(ManagedProjectModel root, IReadOnlyDictionary<string, ManagedProjectModel> pairs)
+    private static SortedDictionary<string, ManagedProjectModel> DependencyClosure(ManagedProjectModel root,
+        IReadOnlyDictionary<string, ManagedProjectModel> pairs)
     {
         var closure = new SortedDictionary<string, ManagedProjectModel>(StringComparer.Ordinal);
         void Visit(ManagedProjectModel pair)
@@ -129,6 +138,12 @@ internal static class ManagedBuilder
             }
         }
         Visit(root);
+        return closure;
+    }
+
+    private static string DependencyManifest(SortedDictionary<string, ManagedProjectModel> closure,
+        IReadOnlyDictionary<string, ManagedProjectModel> pairs)
+    {
         var target = closure.ToDictionary(pair => pair.Key + "/1.0.0", pair => (object)new
         {
             dependencies = pair.Value.References.ToDictionary(id => pairs[id].AssemblyName, _ => "1.0.0", StringComparer.Ordinal),

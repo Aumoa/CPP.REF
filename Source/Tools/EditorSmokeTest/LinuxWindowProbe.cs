@@ -213,11 +213,40 @@ internal sealed class LinuxWindowProbe : WindowProbe
                 }
             }
 
-            return new(size.Width, size.Height, pixels);
+            return new(size.Width, size.Height, pixels, GetMenuBarHeight());
         }
         finally
         {
             XDestroyImage(image);
+        }
+    }
+
+    private int GetMenuBarHeight()
+    {
+        if (XQueryTree(display, window, out _, out _, out var children, out var count) == 0)
+        {
+            return 0;
+        }
+
+        try
+        {
+            for (var index = 0; index < count; ++index)
+            {
+                var child = (nuint)Marshal.ReadIntPtr(children, index * nint.Size);
+                if (XGetWindowAttributes(display, child, out var attributes) != 0 && attributes.MapState == 2 &&
+                    attributes.OverrideRedirect != 0 && attributes.X == 0 && attributes.Y == 0 && attributes.Height > 1)
+                {
+                    return attributes.Height;
+                }
+            }
+            return 0;
+        }
+        finally
+        {
+            if (children != 0)
+            {
+                XFree(children);
+            }
         }
     }
 

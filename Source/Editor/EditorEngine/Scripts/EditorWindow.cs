@@ -17,10 +17,9 @@ public readonly struct EditorText
 
     public static EditorText ToBoundary(EditorText value) => value;
 
-    public static EditorText FromBoundary(EditorText value)
-    {
-        throw new NotSupportedException("Editor text is an input-only argument.");
-    }
+    public static EditorText FromBoundary(EditorText value) => value;
+
+    internal unsafe string CopyText() => new((char*)m_address, 0, checked((int)m_length));
 }
 
 public partial class EditorWindow

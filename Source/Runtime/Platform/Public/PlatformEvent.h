@@ -80,6 +80,11 @@ namespace libe
     {
     };
 
+    struct MenuCommandEvent
+    {
+        uint16_t Command;
+    };
+
     using PlatformEvent = std::variant<KeyEvent, TextInputEvent, TextCompositionEvent, MouseMoveEvent, MouseButtonEvent,
-        MouseWheelEvent, MouseDeltaEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent>;
+        MouseWheelEvent, MouseDeltaEvent, FocusEvent, WindowResizeEvent, WindowCloseEvent, MenuCommandEvent>;
 }

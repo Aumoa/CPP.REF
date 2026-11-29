@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ActorInspector.h"
+#include "BuildSettingsWindow.h"
 #include "EditorTabGroup.h"
 #include "Panel.h"
 #include "PropertiesEditor.h"
@@ -88,6 +89,8 @@ namespace libe
         mutable int32_t m_textScroll = 0;
     };
 
+    class ScriptActorFactory;
+
     LIBECLASS()
     class EditorWorkspace final : public Object
     {
@@ -101,6 +104,10 @@ namespace libe
         LIBEFUNCTION()
         void SetProjectRoot(const EditorText& path);
         LIBEFUNCTION()
+        void SetBuildService(const SharedRef<EditorBuildService>& service);
+        LIBEFUNCTION()
+        void SetScriptActorFactory(const SharedRef<ScriptActorFactory>& factory);
+        LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
@@ -109,8 +116,10 @@ namespace libe
 
     private:
         ActorInspector m_inspector;
+        SharedPtr<ScriptActorFactory> m_scriptActorFactory;
         std::filesystem::path m_layoutPath;
         std::filesystem::path m_projectRoot;
+        SharedPtr<EditorBuildService> m_buildService;
     };
 
     void ConfigureEditorWorkspace(Engine& engine);

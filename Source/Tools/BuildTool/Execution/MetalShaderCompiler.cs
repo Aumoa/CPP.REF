@@ -54,7 +54,8 @@ internal static class MetalShaderCompiler
             var metalCommand = new NativeCommand(compiler,
             [
                 "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(metalSource), "-o", Relative(air),
-                .. usesDxc ? Array.Empty<string>() : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
+                // SPIRV-Cross can leave unused temporaries after lowering control flow.
+                .. usesDxc ? new[] { "-Wno-unused-variable" } : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
                 optimization,
                 .. isDebug ? new[] { "-gline-tables-only" } : [],
             ], project.Root, environment);
