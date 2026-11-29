@@ -436,7 +436,9 @@ namespace libe
                 extent.height = std::clamp(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
             }
 
-            if (extent.width == 0 || extent.height == 0)
+            // A queued frame can still describe the window before a resize.
+            // Its viewports and screen-space sampling require the captured extent.
+            if (extent.width != width || extent.height != height)
             {
                 return false;
             }
@@ -1605,7 +1607,7 @@ namespace libe
             return;
         }
 
-        throw std::runtime_error("Vulkan surface remained out of date after swapchain recreation.");
+        // A resize can invalidate each attempt. The next frame retries with a fresh extent.
     }
 
     void RhiSwapchain::Shutdown() noexcept

@@ -1,6 +1,7 @@
 #include "PlatformApplication.h"
 
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/CALayer.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <algorithm>
 #include <cmath>
@@ -211,6 +212,7 @@ namespace
 }
 - (void)windowDidChangeBackingProperties:(NSNotification*)notification
 {
+    [State->View layer].contentsScale = [State->Window backingScaleFactor];
     [self windowDidResize:notification];
 }
 - (void)windowDidMiniaturize:(NSNotification*)notification
@@ -726,7 +728,8 @@ namespace libe
             throw std::logic_error("No window exists.");
         }
         const NSRect bounds = [m_state->View convertRectToBacking:[m_state->View bounds]];
-        const bool visible = [m_state->Window isVisible] && ![m_state->Window isMiniaturized];
+        const bool visible = [m_state->Window isVisible] && ![m_state->Window isMiniaturized] &&
+            ![m_state->View isHiddenOrHasHiddenAncestor];
         return WindowSurface{.System = WindowSystem::Cocoa, .DisplayHandle = nullptr,
             .WindowHandle = reinterpret_cast<uintptr_t>(m_state->View),
             .Width = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.width)) : 0,

@@ -292,6 +292,12 @@ namespace libe
             throw std::invalid_argument("Invalid window description.");
         }
 
+        static const bool supportsThreads = XInitThreads() != 0;
+        if (!supportsThreads)
+        {
+            throw std::runtime_error("Cannot initialize concurrent X11 access.");
+        }
+
         auto state = std::make_unique<State>();
         state->DisplayHandle = XOpenDisplay(nullptr);
         if (state->DisplayHandle == nullptr)

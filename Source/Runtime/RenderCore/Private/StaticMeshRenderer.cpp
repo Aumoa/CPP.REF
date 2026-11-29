@@ -40,7 +40,7 @@ namespace libe
             const std::shared_ptr<RhiPipeline>& Pipeline;
             const std::shared_ptr<RhiPipeline>& DepthPipeline;
             uint32_t VertexCount;
-            const Material* MaterialAsset;
+            const StaticMeshSurface* Surface;
         };
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -136,13 +136,13 @@ namespace libe
             constants[19] = rotation.W;
             constexpr uint32_t kGeometryConstants = 24;
             static_assert(kGeometryConstants + kSurfacePropertySlots * 4 == RhiDrawConstants().size());
-            const auto reflectance = draw.MaterialAsset ? draw.MaterialAsset->GetReflectance() : SurfaceReflectance();
+            const auto reflectance = draw.Surface ? draw.Surface->Reflectance : SurfaceReflectance();
             const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
             const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
             constants[23] = static_cast<float>(roughness | (metallic << 8));
-            if (draw.MaterialAsset)
+            if (draw.Surface)
             {
-                const auto& properties = draw.MaterialAsset->GetValues();
+                const auto& properties = draw.Surface->Values;
                 for (std::size_t index = 0; index < properties.size(); ++index)
                 {
                     std::ranges::copy(properties[index], constants.begin() + kGeometryConstants + index * 4);
@@ -153,7 +153,7 @@ namespace libe
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = draw.MaterialAsset ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
+                .ConstantCount = draw.Surface ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
             });
@@ -164,28 +164,29 @@ namespace libe
     {
         std::erase_if(m_meshes, [](const auto& entry)
         {
-            return entry.second.Mesh.IsExpired();
+            return entry.second.Mesh.expired();
         });
         for (auto& entry : m_meshes)
         {
             std::erase_if(entry.second.Surfaces, [](const auto& surface)
             {
-                return surface.second.ShaderAsset.IsExpired();
+                return surface.second.PixelShader.expired();
             });
         }
     }
 
-    StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMesh& mesh)
+    StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device,
+        const std::shared_ptr<const StaticMeshData>& data)
     {
-        const auto* identity = mesh.GetReferencer();
+        const auto* identity = data.get();
         if (const auto found = m_meshes.find(identity); found != m_meshes.end())
         {
             return found->second;
         }
 
-        const auto positions = mesh.GetPositions();
-        const auto indices = mesh.GetIndices();
-        const auto normals = mesh.GetNormals();
+        const auto& positions = data->Positions;
+        const auto& indices = data->Indices;
+        const auto& normals = data->Normals;
         if (indices.size() > std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
@@ -257,6 +258,7 @@ namespace libe
         auto depthPipeline = std::make_shared<RhiPipeline>();
         depthPipeline->Initialize(device, RhiPipelineDesc
         {
+            .Vertices = std::span<const RhiVertex>(),
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshDepthVertex)),
             .PixelShader = std::span<const std::byte>(),
             .DepthTest = true,
@@ -268,7 +270,7 @@ namespace libe
         const auto vertexCount = static_cast<uint32_t>(vertices.size());
         return m_meshes.emplace(identity, MeshEntry
         {
-            .Mesh = mesh.AsRef(),
+            .Mesh = data,
             .Pipeline = std::move(pipeline),
             .DepthPipeline = std::move(depthPipeline),
             .Surfaces = {},
@@ -280,9 +282,9 @@ namespace libe
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
-        const Shader& shader)
+        const std::shared_ptr<const std::vector<std::byte>>& pixelShader)
     {
-        const auto* identity = shader.GetReferencer();
+        const auto* identity = pixelShader.get();
         if (const auto found = mesh.Surfaces.find(identity); found != mesh.Surfaces.end())
         {
             return found->second.Pipeline;
@@ -291,8 +293,9 @@ namespace libe
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
+            .Vertices = std::span<const RhiVertex>(),
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
-            .PixelShader = shader.GetPixelShader(),
+            .PixelShader = *pixelShader,
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
@@ -301,7 +304,7 @@ namespace libe
         });
         return mesh.Surfaces.emplace(identity, SurfacePipeline
         {
-            .ShaderAsset = shader.AsRef(),
+            .PixelShader = pixelShader,
             .Pipeline = std::move(pipeline),
         }).first->second.Pipeline;
     }
@@ -328,17 +331,16 @@ namespace libe
         draws.reserve(instances.size());
         for (const auto& instance : instances)
         {
-            auto& mesh = GetMesh(device, *instance.Mesh);
+            auto& mesh = GetMesh(device, instance.Mesh);
             const auto localToWorld = instance.Transform.GetMatrix();
             if (useDepthMap)
             {
                 ExtendLightBounds(localToWorld * worldToLight, mesh.BoundsMin, mesh.BoundsMax, minimum, maximum);
             }
-            const auto* material = instance.MaterialAsset.Get();
-            const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
+            const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             if (useRayQueries)
             {
-                const auto& color = shader ? material->GetReflectionTint() : kDefaultMeshColor;
+                const auto& color = surface ? surface->ReflectionTint : kDefaultMeshColor;
                 RhiRayInstance ray
                 {
                     .Geometry = mesh.Pipeline,
@@ -347,7 +349,8 @@ namespace libe
                     .NormalToWorld = {},
                     .BaseColorAndMetallic =
                     {
-                        color[0], color[1], color[2], shader && shader->IsUnlit() ? -1.0f : (shader ? material->GetReflectance().Metallic : 0.0f),
+                        color[0], color[1], color[2],
+                        surface ? (surface->IsUnlit ? -1.0f : surface->Reflectance.Metallic) : 0.0f,
                     },
                 };
                 const auto& scales = instance.Transform.Scale.Values;
@@ -376,10 +379,10 @@ namespace libe
             {
                 .LocalToWorld = localToWorld,
                 .Transform = instance.Transform,
-                .Pipeline = shader ? GetSurfacePipeline(device, mesh, *shader) : mesh.Pipeline,
+                .Pipeline = surface ? GetSurfacePipeline(device, mesh, surface->PixelShader) : mesh.Pipeline,
                 .DepthPipeline = mesh.DepthPipeline,
                 .VertexCount = mesh.VertexCount,
-                .MaterialAsset = shader ? material : nullptr,
+                .Surface = surface,
             });
         }
 

@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "DirectionalLightComponent.h"
+#include "RenderThread.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <chrono>
@@ -34,6 +35,74 @@ namespace libe
         }
     }
 
+    RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
+    {
+        RenderFrameData frame
+        {
+            .Width = width,
+            .Height = height,
+            .Views = std::vector<OverlayView>(views.begin(), views.end()),
+            .Draws = std::vector<SlateColorRect>(draws.begin(), draws.end()),
+            .Meshes = {},
+            .Light = {},
+            .AllowsRayTracing = allowRayTracing,
+        };
+        if (views.empty())
+        {
+            return frame;
+        }
+
+        frame.Light = FindDirectionalLight(scene);
+        scene.ForEachActor([&](const Actor& actor)
+        {
+            if (!actor.IsActive())
+            {
+                return;
+            }
+
+            actor.ForEachComponent([&](const Component& component)
+            {
+                const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component);
+                if (!staticMesh)
+                {
+                    return;
+                }
+
+                const auto mesh = staticMesh->GetMesh();
+                if (!mesh)
+                {
+                    return;
+                }
+
+                std::optional<StaticMeshSurface> surface;
+                if (const auto material = staticMesh->GetMaterial())
+                {
+                    if (const auto shader = material->GetShader().AsPtr())
+                    {
+                        surface = StaticMeshSurface
+                        {
+                            .PixelShader = shader->GetPixelShaderData(),
+                            .Values = material->GetValues(),
+                            .Reflectance = material->GetReflectance(),
+                            .ReflectionTint = material->GetReflectionTint(),
+                            .IsUnlit = shader->IsUnlit(),
+                        };
+                    }
+                }
+                frame.Meshes.push_back(StaticMeshInstance
+                {
+                    .Mesh = mesh->GetData(),
+                    .Transform = actor.GetTransform(),
+                    .Surface = std::move(surface),
+                });
+            });
+        });
+        return frame;
+    }
+
+    Engine::Engine() = default;
+
     Engine::~Engine() noexcept
     {
         Shutdown();
@@ -51,6 +120,7 @@ namespace libe
             }
 
             m_renderer.Initialize(m_application.GetWindowSurface());
+            m_renderThread = std::make_unique<RenderThread>();
             m_frameTimer.Reset();
             m_waitForEvents = false;
         }
@@ -96,12 +166,16 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws,
-            !m_overlay || m_overlay->AllowsRayTracing());
+        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *GetScene(), views, draws,
+            !m_overlay || m_overlay->AllowsRayTracing()));
     }
 
     bool Engine::Tick()
     {
+        if (m_renderThread)
+        {
+            m_renderThread->RethrowFailure();
+        }
         const bool waitForEvents = m_waitForEvents && !(m_overlay && m_overlay->HasAdditionalWindows());
         const bool isOpen = waitForEvents ? m_application.WaitForEvents() : m_application.PollEvents();
         const auto events = m_application.TakeEvents();
@@ -136,9 +210,15 @@ namespace libe
             return false;
         }
 
+        const bool isSuspended = surface.Width == 0 || surface.Height == 0;
+        if (isSuspended && !m_waitForEvents)
+        {
+            m_renderThread->Detach(m_renderer);
+        }
+
         const bool presentedAdditional = m_overlay && m_overlay->TickAdditionalWindows(deltaTime);
-        m_waitForEvents = surface.Width == 0 || surface.Height == 0;
-        if (m_waitForEvents)
+        m_waitForEvents = isSuspended;
+        if (isSuspended)
         {
             if (!presentedAdditional && m_overlay && m_overlay->HasAdditionalWindows())
             {
@@ -150,7 +230,8 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *GetScene(), views, draws, !m_overlay || m_overlay->AllowsRayTracing());
+        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *GetScene(), views, draws,
+            !m_overlay || m_overlay->AllowsRayTracing()));
         return true;
     }
 
@@ -172,8 +253,7 @@ namespace libe
         m_slateRenderer.Initialize(m_renderContext.GetDevice());
     }
 
-    void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-        std::span<const SlateColorRect> draws, bool allowRayTracing)
+    void WindowRenderer::Render(const RenderFrameData& frame)
     {
         const std::array<float, 4> color
         {
@@ -181,10 +261,10 @@ namespace libe
         };
 
         auto& target = m_renderContext.GetSwapchain();
-        target.BeginFrame(surface.Width, surface.Height, color);
+        target.BeginFrame(frame.Width, frame.Height, color);
         try
         {
-            RecordFrame(target, surface.Width, surface.Height, scene, views, draws, allowRayTracing);
+            RecordFrame(target, frame);
             target.Present();
         }
         catch (...)
@@ -194,8 +274,7 @@ namespace libe
         }
     }
 
-    std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
+    std::vector<uint8_t> WindowRenderer::RenderOffscreen(const RenderFrameData& frame)
     {
         const std::array<float, 4> color
         {
@@ -203,10 +282,10 @@ namespace libe
         };
 
         auto& target = m_renderContext.GetOffscreenTarget();
-        target.BeginFrame(width, height, color);
+        target.BeginFrame(frame.Width, frame.Height, color);
         try
         {
-            RecordFrame(target, width, height, scene, views, draws, allowRayTracing);
+            RecordFrame(target, frame);
             return target.ReadPixels();
         }
         catch (...)
@@ -246,18 +325,17 @@ namespace libe
         return static_cast<bool>(m_scene);
     }
 
-    void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
+    void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
-        if (!views.empty())
+        if (!frame.Views.empty())
         {
-            const auto light = FindDirectionalLight(scene);
+            const auto& light = frame.Light;
             auto& device = m_renderContext.GetDevice();
             std::vector<StaticMeshView> meshViews;
-            meshViews.reserve(views.size());
-            for (const auto& overlayView : views)
+            meshViews.reserve(frame.Views.size());
+            for (const auto& overlayView : frame.Views)
             {
                 const auto& view = overlayView.View;
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
@@ -275,34 +353,10 @@ namespace libe
                 });
             }
 
-            std::vector<StaticMeshInstance> instances;
-            scene.ForEachActor([&](const Actor& actor)
-            {
-                if (!actor.IsActive())
-                {
-                    return;
-                }
-
-                actor.ForEachComponent([&](const Component& component)
-                {
-                    if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
-                    {
-                        if (const auto mesh = staticMesh->GetMesh())
-                        {
-                            instances.push_back(StaticMeshInstance
-                            {
-                                .Mesh = mesh->AsRef(),
-                                .Transform = actor.GetTransform(),
-                                .MaterialAsset = staticMesh->GetMaterial(),
-                            });
-                        }
-                    }
-                });
-            });
-            m_staticMeshRenderer.Record(device, target, meshViews, instances, light, allowRayTracing);
+            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.AllowsRayTracing);
         }
 
-        m_slateRenderer.Record(&target, width, height, draws);
+        m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }
 
     SharedPtr<Scene> Engine::GetScene() noexcept
@@ -387,6 +441,7 @@ namespace libe
 
     void Engine::Shutdown() noexcept
     {
+        m_renderThread.reset();
         m_overlay.reset();
         m_simulationScene.Reset();
         m_scene.Destroy();
@@ -397,6 +452,26 @@ namespace libe
         m_inputRouter = InputRouter();
         m_routedInput = RoutedInput();
         m_inputHandler = nullptr;
+    }
+
+    void Engine::SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame)
+    {
+        if (m_renderThread)
+        {
+            m_renderThread->Submit(renderer, std::move(frame));
+        }
+        else
+        {
+            renderer.Render(frame);
+        }
+    }
+
+    void Engine::DetachWindowRenderer(WindowRenderer& renderer) noexcept
+    {
+        if (m_renderThread)
+        {
+            m_renderThread->Detach(renderer);
+        }
     }
 
     void WindowRenderer::Shutdown() noexcept
