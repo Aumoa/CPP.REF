@@ -51,6 +51,13 @@ public sealed record ReflectedParameter(string Type, string Name)
 
 public sealed record ReflectedFunction(string Name, int Line, bool IsConst = false, string ReturnType = "void")
 {
+    public int ArgumentWords => Parameters.Sum(parameter => GetWordCount(parameter.Conversion, parameter.ObjectConversion));
+
+    public int ResultWords => ReturnType == "void" ? 0 : GetWordCount(ReturnConversion, ReturnObject);
+
+    internal static int GetWordCount(ValueConversion? conversion, ObjectConversion? objectConversion) =>
+        objectConversion is not null ? 2 : conversion is null ? 1 : (conversion.BoundarySize + 3) / 4;
+
     public bool IsVirtual
     {
         get;

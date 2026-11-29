@@ -15,7 +15,22 @@ public abstract partial class Object : IDisposable
     {
         m_native = NativeObjectRuntime.Create(nativeType, this);
         m_isManagedDerived = NativeObjectRuntime.IsManagedDerived(GetType());
-        m_native.Runtime.RegisterWrapper(this, m_native);
+        try
+        {
+            m_native.Runtime.RegisterWrapper(this, m_native);
+        }
+        catch
+        {
+            try
+            {
+                m_native.Runtime.Query(m_native, destroy: true);
+            }
+            finally
+            {
+                m_native.Dispose();
+            }
+            throw;
+        }
     }
 
     /// <summary>Adopts an existing lease without constructing another native object.</summary>
@@ -37,13 +52,13 @@ public abstract partial class Object : IDisposable
         return false;
     }
 
-    protected NativeObjectArgument RetainNativeObject(Object? value, bool required)
+    private NativeObjectArgument RetainNativeObject(Object? value, bool required)
     {
         var receiver = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
         return receiver.Runtime.RetainArgument(value, required);
     }
 
-    protected T? ReceiveNativeObject<T>(nint lease, bool required) where T : Object
+    private T? ReceiveNativeObject<T>(nint lease, bool required) where T : Object
     {
         try
         {
@@ -88,7 +103,7 @@ public abstract partial class Object : IDisposable
     }
 
     /// <summary>Used by generated public instance method wrappers.</summary>
-    protected uint InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments = default)
+    private uint InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments)
     {
         try
         {
@@ -101,7 +116,7 @@ public abstract partial class Object : IDisposable
         }
     }
 
-    protected void InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments, Span<uint> result)
+    private void InvokeNativeFunction(NativeFunction function, ReadOnlySpan<uint> arguments, Span<uint> result)
     {
         try
         {

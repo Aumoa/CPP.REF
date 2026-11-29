@@ -33,7 +33,7 @@ public sealed class ObjectBindingTests
     [InlineData(BuildConfiguration.Release)]
     public async Task GeneratedConstructorsCreateAndReleaseRealNativeObjects(BuildConfiguration name)
     {
-        using var fixture = new GenerationFixture();
+        using var fixture = new GenerationFixture(shortPath: true);
         fixture.CopyEngineRuntime();
         var valuesRule = fixture.Module("Values", """
             GenerateReflection = true,
@@ -649,7 +649,8 @@ public sealed class ObjectBindingTests
             }
             """);
         Directory.CreateDirectory(Path.Combine(baseDirectory, "Scripts"));
-        File.WriteAllText(Path.Combine(baseDirectory, "Scripts", "Stale.cs"), """
+        var markBindingName = new HeaderTool.ReflectedFunction("Mark", 0).GetBindingName("bindings::test::Base");
+        File.WriteAllText(Path.Combine(baseDirectory, "Scripts", "Stale.cs"), $$"""
             namespace Bindings.Test;
 
             public partial class Base
@@ -657,7 +658,31 @@ public sealed class ObjectBindingTests
                 // Simulates an earlier generated wrapper for a now-changed native signature.
                 public void CallStaleSignature()
                 {
-                    base.InvokeNativeFunction(new global::libe.NativeFunction("LibeFn_stale", "bindings::test::Base::EchoInt() const->int"));
+                    InvokeNativeFunction(this,
+                        new global::libe.NativeFunction("LibeFn_stale", "bindings::test::Base::EchoInt() const->int", 0, 1), default);
+                }
+
+                [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method)]
+                private static extern uint InvokeNativeFunction(global::libe.Object receiver, global::libe.NativeFunction function,
+                    global::System.ReadOnlySpan<uint> arguments);
+
+            #if DEBUG
+                public void CallMarkWithExtraWord(bool inResult)
+                {
+                    global::System.Span<uint> extra = stackalloc uint[1];
+                    InvokeNativeFunction(this, s_{{markBindingName}}, inResult ? default : extra, inResult ? extra : default);
+                }
+
+                [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method)]
+                private static extern void InvokeNativeFunction(global::libe.Object receiver, global::libe.NativeFunction function,
+                    global::System.ReadOnlySpan<uint> arguments, global::System.Span<uint> result);
+            #endif
+            }
+
+            public sealed class Mismatched : Base
+            {
+                public Mismatched() : base("game::Manual")
+                {
                 }
             }
             """);
@@ -1168,6 +1193,17 @@ public sealed class ObjectBindingTests
                 }
 
                 using var runtime = NativeObjectRuntime.Initialize(api);
+                NativeObjectRuntime.RegisterType(typeof(Mismatched), "game::Manual");
+                try
+                {
+                    _ = new Mismatched();
+                    throw new InvalidOperationException("An incompatible native type was attached to a generated wrapper.");
+                }
+                catch (NativeException error)
+                {
+                    Require(error.Message.Contains("incompatible with its generated managed wrapper"),
+                        "Wrapper construction must reject incompatible native receivers before exposing a callable object.");
+                }
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 Volatile.Write(ref Derived.FinalizerCalls, 0);
@@ -1175,6 +1211,20 @@ public sealed class ObjectBindingTests
                 Base alias = first;
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
                 Require(stats(0) == 1 && stats(1) == 0, "An inheritance chain must construct the most-derived native type once.");
+            #if DEBUG
+                foreach (var inResult in new[] { false, true })
+                {
+                    try
+                    {
+                        first.CallMarkWithExtraWord(inResult);
+                        throw new InvalidOperationException("The binding accepted an unexpected buffer length.");
+                    }
+                    catch (ArgumentException error)
+                    {
+                        Require(error.Message.Contains("Expected 0 argument and 0 result words"), "Debug must validate both buffer lengths.");
+                    }
+                }
+            #endif
                 var visibility = new[] { "private", "protected", "public" };
                 foreach (var getter in visibility)
                 {
