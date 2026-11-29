@@ -81,8 +81,8 @@ The platform-declaration/curve-normalization refactor was also validated on 2026
 
 Use Scripts/BuildEditor.ps1 -Platform Windows|Linux -Configuration Debug -SmokeTest. Captures stay beneath Artifacts/Tests/EditorSmokeTest. WSL uses software Vulkan; it establishes correctness on that path, not hardware GPU performance. Real Korean fonts and production CJK workloads require further quality/performance validation; the bundled Abel diagnostic is Latin only.
 
-Metal uses SlateGlyph.metal with the same packed curve/band data, fill rules and coverage
-algorithm as the HLSL path. On 2026-11-21, liberty-MacBookPro passed the native CPU font
+Metal now builds SlateGlyph.hlsl using the same packed curve/band data, fill rules
+and coverage algorithm as the other backends. On 2026-11-21, the MacBook Pro passed the native CPU font
 and texture-format/update tests, plus Debug/Release editor window checks using the same
 C# WindowCapture validator as Windows/Linux. Those checks include A/O/S, the hinting
 comparison grid, thin strips and clipped/full glyph agreement, after resize and restore.

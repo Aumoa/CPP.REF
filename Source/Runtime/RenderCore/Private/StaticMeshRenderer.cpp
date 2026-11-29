@@ -1,10 +1,6 @@
 #include "StaticMeshRenderer.h"
-#include "PlatformDefines.h"
 #include "RhiFrame.h"
 #include "RhiDevice.h"
-#if PLATFORM_MACOS
-#include "StaticMeshLibrary.h"
-#else
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
 #include "DeferredRayLightingPixel.h"
@@ -12,7 +8,6 @@
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
 #include "StaticMeshDepthVertex.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +33,7 @@ namespace libe
             const std::shared_ptr<RhiPipeline>& Pipeline;
             const std::shared_ptr<RhiPipeline>& DepthPipeline;
             uint32_t VertexCount;
+            const SurfacePropertyValues* Properties;
         };
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -131,12 +127,21 @@ namespace libe
                 constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
             }
             constants[19] = rotation.W;
+            constexpr uint32_t kGeometryConstants = 24;
+            static_assert(kGeometryConstants + kSurfacePropertySlots * 4 == RhiDrawConstants().size());
+            if (draw.Properties)
+            {
+                for (std::size_t index = 0; index < draw.Properties->size(); ++index)
+                {
+                    std::ranges::copy((*draw.Properties)[index], constants.begin() + kGeometryConstants + index * 4);
+                }
+            }
 
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = 24,
+                .ConstantCount = draw.Properties ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
             });
@@ -149,9 +154,16 @@ namespace libe
         {
             return entry.second.Mesh.IsExpired();
         });
+        for (auto& entry : m_meshes)
+        {
+            std::erase_if(entry.second.Surfaces, [](const auto& surface)
+            {
+                return surface.second.ShaderAsset.IsExpired();
+            });
+        }
     }
 
-    const StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshAsset& mesh)
+    StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMesh& mesh)
     {
         const auto* identity = mesh.GetReferencer();
         if (const auto found = m_meshes.find(identity); found != m_meshes.end())
@@ -159,48 +171,62 @@ namespace libe
             return found->second;
         }
 
-        const auto source = mesh.GetVertices();
+        const auto positions = mesh.GetPositions();
         const auto indices = mesh.GetIndices();
+        const auto normals = mesh.GetNormals();
         if (indices.size() > std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
         }
 
         // Expand triangles once for the current RHI's immutable vertex input.
-        auto minimum = source[indices.front()].Position;
+        auto minimum = positions[indices.front()];
         auto maximum = minimum;
         std::vector<RhiVertex> vertices;
         vertices.reserve(indices.size());
-        for (const auto index : indices)
+        for (std::size_t triangle = 0; triangle < indices.size(); triangle += 3)
         {
-            const auto& vertex = source[index];
-            for (std::size_t axis = 0; axis < 3; ++axis)
+            Vector3f faceNormal;
+            if (normals.empty())
             {
-                minimum[axis] = std::min(minimum[axis], vertex.Position[axis]);
-                maximum[axis] = std::max(maximum[axis], vertex.Position[axis]);
-            }
-            vertices.push_back(
-            {
-                .Position = vertex.Position.Values,
-                .Color =
+                const auto& a = positions[indices[triangle]];
+                const auto& b = positions[indices[triangle + 1]];
+                const auto& c = positions[indices[triangle + 2]];
+                const auto cross = Vector3f::Cross(b - a, c - a);
+                const float length = cross.Length();
+                if (length > 0.0f && std::isfinite(length))
                 {
-                    0.72f, 0.22f, 0.055f,
-                },
-                .Normal = vertex.Normal.Values,
-            });
+                    faceNormal = cross / length;
+                }
+            }
+
+            for (std::size_t corner = 0; corner < 3; ++corner)
+            {
+                const auto index = indices[triangle + corner];
+                const auto& position = positions[index];
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    minimum[axis] = std::min(minimum[axis], position[axis]);
+                    maximum[axis] = std::max(maximum[axis], position[axis]);
+                }
+                vertices.push_back(
+                {
+                    .Position = position.Values,
+                    .Color =
+                    {
+                        0.72f, 0.22f, 0.055f,
+                    },
+                    .Normal = normals.empty() ? faceNormal.Values : normals[index].Values,
+                });
+            }
         }
 
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = vertices,
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-            .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
-#endif
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
@@ -208,27 +234,52 @@ namespace libe
         auto depthPipeline = std::make_shared<RhiPipeline>();
         depthPipeline->Initialize(device, RhiPipelineDesc
         {
-            .Vertices = vertices,
-#if PLATFORM_MACOS
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshDepthVertex)),
-#endif
             .PixelShader = std::span<const std::byte>(),
             .DepthTest = true,
             .DepthOnly = true,
             .VertexEntryPoint = "DepthVertex",
+            .GeometrySource = pipeline,
         });
 
+        const auto vertexCount = static_cast<uint32_t>(vertices.size());
         return m_meshes.emplace(identity, MeshEntry
         {
             .Mesh = mesh.AsRef(),
             .Pipeline = std::move(pipeline),
             .DepthPipeline = std::move(depthPipeline),
+            .Surfaces = {},
             .BoundsMin = minimum,
             .BoundsMax = maximum,
-            .VertexCount = static_cast<uint32_t>(vertices.size()),
+            .VertexCount = vertexCount,
         }).first->second;
+    }
+
+    const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
+        const Shader& shader)
+    {
+        const auto* identity = shader.GetReferencer();
+        if (const auto found = mesh.Surfaces.find(identity); found != mesh.Surfaces.end())
+        {
+            return found->second.Pipeline;
+        }
+
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, RhiPipelineDesc
+        {
+            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+            .PixelShader = shader.GetPixelShader(),
+            .DepthTest = true,
+            .UsesVertexNormal = true,
+            .WritesGBuffer = true,
+            .PixelEntryPoint = "GBufferPixel",
+            .GeometrySource = mesh.Pipeline,
+        });
+        return mesh.Surfaces.emplace(identity, SurfacePipeline
+        {
+            .ShaderAsset = shader.AsRef(),
+            .Pipeline = std::move(pipeline),
+        }).first->second.Pipeline;
     }
 
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
@@ -253,7 +304,7 @@ namespace libe
         draws.reserve(instances.size());
         for (const auto& instance : instances)
         {
-            const auto& mesh = GetMesh(device, *instance.Mesh);
+            auto& mesh = GetMesh(device, *instance.Mesh);
             const auto localToWorld = instance.Transform.GetMatrix();
             if (useDepthMap)
             {
@@ -277,13 +328,16 @@ namespace libe
                 }
                 target.AddRayInstance(ray);
             }
+            const auto* material = instance.MaterialAsset.Get();
+            const auto shader = material ? material->GetShader().AsPtr() : SharedPtr<Shader>();
             draws.push_back(MeshDraw
             {
                 .LocalToWorld = localToWorld,
                 .Transform = instance.Transform,
-                .Pipeline = mesh.Pipeline,
+                .Pipeline = shader ? GetSurfacePipeline(device, mesh, *shader) : mesh.Pipeline,
                 .DepthPipeline = mesh.DepthPipeline,
                 .VertexCount = mesh.VertexCount,
+                .Properties = shader ? &material->GetValues() : nullptr,
             });
         }
 
@@ -294,13 +348,8 @@ namespace libe
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
-                .VertexShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingVertex)),
-                .PixelShader = std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayVisibilityPixel)),
-#endif
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kDeferredRayVisibilityPixel)),
                 .SamplesGBuffer = true,
                 .SamplesRayScene = true,
                 .WritesRayVisibility = true,
@@ -315,14 +364,9 @@ namespace libe
             pipeline->Initialize(device, RhiPipelineDesc
             {
                 .Vertices = std::span<const RhiVertex>(),
-#if PLATFORM_MACOS
-                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshLibrary)),
-#else
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
                 .PixelShader = useRayQueries ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
                     : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
-#endif
                 .SamplesDepthMap = !useRayQueries,
                 .SamplesGBuffer = true,
                 .SamplesRayVisibility = useRayQueries,

@@ -1,7 +1,6 @@
 #include "StaticMeshFile.h"
 #include "AssetMetadata.h"
 
-#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -16,19 +15,28 @@ namespace libe
     namespace
     {
         // v1: LIBE, MESH, version, vertex count, index count, then eight float32
-        // components per vertex (position, normal, UV) and uint32 indices. All little endian.
+        // components per vertex (position, normal, UV) and uint32 indices.
+        // v2 adds a channel mask, then writes contiguous position, normal, UV, color and index arrays.
+        // Only present channels are written. All words are little endian.
         constexpr uint32_t kMagic = 0x4542494c;
         constexpr uint32_t kStaticMesh = 0x4853454d;
-        constexpr uint32_t kVersion = 1;
-        constexpr uint64_t kHeaderBytes = 20;
-        constexpr uint64_t kVertexBytes = 32;
-        constexpr uint64_t kIndexBytes = 4;
+        constexpr uint32_t kLegacyVersion = 1;
+        constexpr uint32_t kVersion = 2;
+        constexpr uint32_t kNormalChannel = 1u << 0;
+        constexpr uint32_t kUvChannel = 1u << 1;
+        constexpr uint32_t kColorChannel = 1u << 2;
+        constexpr uint32_t kKnownChannels = kNormalChannel | kUvChannel | kColorChannel;
+        constexpr uint64_t kWordBytes = 4;
+        constexpr uint64_t kLegacyHeaderBytes = 5 * kWordBytes;
+        constexpr uint64_t kHeaderBytes = 6 * kWordBytes;
         constexpr uint64_t kMaxFileBytes = 256 * 1024 * 1024;
         static_assert(sizeof(float) == sizeof(uint32_t) && std::numeric_limits<float>::is_iec559);
 
-        uint64_t FileSize(uint64_t vertexCount, uint64_t indexCount) noexcept
+        uint64_t FileSize(uint64_t headerBytes, uint64_t vertexCount, uint64_t indexCount, uint32_t channels) noexcept
         {
-            return kHeaderBytes + vertexCount * kVertexBytes + indexCount * kIndexBytes;
+            const uint64_t wordsPerVertex = 3 + ((channels & kNormalChannel) != 0 ? 3 : 0) +
+                ((channels & kUvChannel) != 0 ? 2 : 0) + ((channels & kColorChannel) != 0 ? 4 : 0);
+            return headerBytes + kWordBytes * (vertexCount * wordsPerVertex + indexCount);
         }
 
         std::runtime_error FileError(const std::filesystem::path& path, const char* reason)
@@ -71,6 +79,57 @@ namespace libe
             return words;
         }
 
+        template<std::size_t Count>
+        std::array<float, Count> ReadComponents(std::istream& stream, const std::filesystem::path& path)
+        {
+            const auto words = ReadWords<Count>(stream, path);
+            std::array<float, Count> values;
+            for (std::size_t index = 0; index < Count; ++index)
+            {
+                const float value = std::bit_cast<float>(words[index]);
+                if (!std::isfinite(value))
+                {
+                    throw FileError(path, "mesh contains a non-finite vertex component.");
+                }
+                values[index] = value;
+            }
+            return values;
+        }
+
+        template<std::size_t Count>
+        std::vector<Vector<float, Count>> ReadChannel(
+            std::istream& stream, const std::filesystem::path& path, uint32_t vertexCount)
+        {
+            std::vector<Vector<float, Count>> values;
+            values.reserve(vertexCount);
+            for (uint32_t vertex = 0; vertex < vertexCount; ++vertex)
+            {
+                Vector<float, Count> value;
+                value.Values = ReadComponents<Count>(stream, path);
+                values.push_back(value);
+            }
+            return values;
+        }
+
+        template<std::size_t Count>
+        void WriteChannel(
+            std::ostream& stream, const std::filesystem::path& path, std::span<const Vector<float, Count>> values)
+        {
+            for (const auto& value : values)
+            {
+                std::array<uint32_t, Count> words;
+                for (std::size_t index = 0; index < Count; ++index)
+                {
+                    if (!std::isfinite(value[index]))
+                    {
+                        throw FileError(path, "mesh contains a non-finite vertex component.");
+                    }
+                    words[index] = std::bit_cast<uint32_t>(value[index]);
+                }
+                WriteWords(stream, words);
+            }
+        }
+
         std::filesystem::path CreateTemporaryDirectory(const std::filesystem::path& path)
         {
             std::random_device random;
@@ -91,13 +150,18 @@ namespace libe
         }
     }
 
-    void SaveStaticMesh(const std::filesystem::path& path, const StaticMeshAsset& mesh)
+    void SaveStaticMesh(const std::filesystem::path& path, const StaticMesh& mesh)
     {
-        const auto vertices = mesh.GetVertices();
+        const auto positions = mesh.GetPositions();
         const auto indices = mesh.GetIndices();
-        if (vertices.size() > std::numeric_limits<uint32_t>::max() ||
+        const auto normals = mesh.GetNormals();
+        const auto uv0 = mesh.GetUv0();
+        const auto colors0 = mesh.GetColors0();
+        const uint32_t channels = (normals.empty() ? 0 : kNormalChannel) | (uv0.empty() ? 0 : kUvChannel) |
+            (colors0.empty() ? 0 : kColorChannel);
+        if (positions.size() > std::numeric_limits<uint32_t>::max() ||
             indices.size() > std::numeric_limits<uint32_t>::max() ||
-            FileSize(vertices.size(), indices.size()) > kMaxFileBytes)
+            FileSize(kHeaderBytes, positions.size(), indices.size(), channels) > kMaxFileBytes)
         {
             throw FileError(path, "mesh exceeds the file size limit.");
         }
@@ -114,26 +178,13 @@ namespace libe
             }
             WriteWords(stream, std::array
             {
-                kMagic, kStaticMesh, kVersion, static_cast<uint32_t>(vertices.size()), static_cast<uint32_t>(indices.size()),
+                kMagic, kStaticMesh, kVersion, static_cast<uint32_t>(positions.size()),
+                static_cast<uint32_t>(indices.size()), channels,
             });
-            for (const auto& vertex : vertices)
-            {
-                const std::array fields
-                {
-                    vertex.Position[0], vertex.Position[1], vertex.Position[2],
-                    vertex.Normal[0], vertex.Normal[1], vertex.Normal[2], vertex.Uv[0], vertex.Uv[1],
-                };
-                std::array<uint32_t, fields.size()> words;
-                for (std::size_t index = 0; index < fields.size(); ++index)
-                {
-                    if (!std::isfinite(fields[index]))
-                    {
-                        throw FileError(path, "mesh contains a non-finite vertex component.");
-                    }
-                    words[index] = std::bit_cast<uint32_t>(fields[index]);
-                }
-                WriteWords(stream, words);
-            }
+            WriteChannel(stream, path, positions);
+            WriteChannel(stream, path, normals);
+            WriteChannel(stream, path, uv0);
+            WriteChannel(stream, path, colors0);
             for (const auto index : indices)
             {
                 WriteWords(stream, std::array
@@ -162,7 +213,7 @@ namespace libe
         std::filesystem::remove(temporaryDirectory, ignored);
     }
 
-    SharedRef<StaticMeshAsset> LoadStaticMesh(const std::filesystem::path& path)
+    SharedRef<StaticMesh> LoadStaticMesh(const std::filesystem::path& path)
     {
         auto metadata = LoadAssetMetadata(path);
         if (metadata.Type != kStaticMeshAssetType)
@@ -176,53 +227,69 @@ namespace libe
             throw FileError(path, "could not open the file for reading.");
         }
         const auto size = static_cast<std::streamoff>(stream.tellg());
-        if (size < static_cast<std::streamoff>(kHeaderBytes) || size > static_cast<std::streamoff>(kMaxFileBytes))
+        if (size < static_cast<std::streamoff>(kLegacyHeaderBytes) ||
+            size > static_cast<std::streamoff>(kMaxFileBytes))
         {
             throw FileError(path, "file size is outside the supported range.");
         }
         stream.seekg(0);
         const auto [magic, kind, version, vertexCount, indexCount] = ReadWords<5>(stream, path);
-        if (magic != kMagic || kind != kStaticMesh || version != kVersion)
+        if (magic != kMagic || kind != kStaticMesh || (version != kLegacyVersion && version != kVersion))
         {
             throw FileError(path, "unsupported asset type or static mesh version.");
         }
+        const bool isLegacy = version == kLegacyVersion;
+        const auto channels = isLegacy ? kNormalChannel | kUvChannel : ReadWords<1>(stream, path)[0];
+        if ((channels & ~kKnownChannels) != 0)
+        {
+            throw FileError(path, "mesh contains unsupported vertex channels.");
+        }
         if (vertexCount == 0 || indexCount == 0 || indexCount % 3 != 0 ||
-            FileSize(vertexCount, indexCount) != static_cast<uint64_t>(size))
+            FileSize(isLegacy ? kLegacyHeaderBytes : kHeaderBytes, vertexCount, indexCount, channels) !=
+                static_cast<uint64_t>(size))
         {
             throw FileError(path, "vertex or index counts do not match a complete triangle list of this file size.");
         }
 
-        std::vector<StaticMeshVertex> vertices;
-        vertices.reserve(vertexCount);
-        for (uint32_t vertex = 0; vertex < vertexCount; ++vertex)
+        StaticMeshData data;
+        if (isLegacy)
         {
-            const auto words = ReadWords<8>(stream, path);
-            std::array<float, words.size()> values;
-            std::ranges::transform(words, values.begin(), std::bit_cast<float, uint32_t>);
-            if (!std::ranges::all_of(values, [](float value)
+            data.Positions.reserve(vertexCount);
+            data.Normals.reserve(vertexCount);
+            data.Uv0.reserve(vertexCount);
+            for (uint32_t vertex = 0; vertex < vertexCount; ++vertex)
             {
-                return std::isfinite(value);
-            }))
-            {
-                throw FileError(path, "mesh contains a non-finite vertex component.");
+                const auto values = ReadComponents<8>(stream, path);
+                data.Positions.emplace_back(values[0], values[1], values[2]);
+                data.Normals.emplace_back(values[3], values[4], values[5]);
+                data.Uv0.emplace_back(values[6], values[7]);
             }
-            vertices.push_back(
+        }
+        else
+        {
+            data.Positions = ReadChannel<3>(stream, path, vertexCount);
+            if ((channels & kNormalChannel) != 0)
             {
-                .Position = Vector3f(values[0], values[1], values[2]),
-                .Normal = Vector3f(values[3], values[4], values[5]),
-                .Uv = Vector2f(values[6], values[7]),
-            });
+                data.Normals = ReadChannel<3>(stream, path, vertexCount);
+            }
+            if ((channels & kUvChannel) != 0)
+            {
+                data.Uv0 = ReadChannel<2>(stream, path, vertexCount);
+            }
+            if ((channels & kColorChannel) != 0)
+            {
+                data.Colors0 = ReadChannel<4>(stream, path, vertexCount);
+            }
         }
 
-        std::vector<uint32_t> indices;
-        indices.reserve(indexCount);
+        data.Indices.reserve(indexCount);
         for (uint32_t index = 0; index < indexCount; ++index)
         {
-            indices.push_back(ReadWords<1>(stream, path)[0]);
+            data.Indices.push_back(ReadWords<1>(stream, path)[0]);
         }
         try
         {
-            return MakeShared<StaticMeshAsset>(std::move(vertices), std::move(indices), std::move(metadata.Guid));
+            return MakeShared<StaticMesh>(std::move(data), std::move(metadata.Guid));
         }
         catch (const std::invalid_argument& error)
         {

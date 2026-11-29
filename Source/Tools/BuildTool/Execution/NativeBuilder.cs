@@ -76,8 +76,9 @@ internal static class NativeBuilder
             }
         }
 
+        var buildsTarget = moduleId is null || moduleId.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
         Select(moduleId ?? project.Target.EntryModule);
-        if (moduleId is null || moduleId.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase))
+        if (buildsTarget)
         {
             foreach (var id in project.Target.AdditionalModules)
             {
@@ -87,8 +88,14 @@ internal static class NativeBuilder
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
-        var shaders = await ShaderCompiler.PlanAsync(project, modules, objectRoot, cancellationToken);
-        var shaderModules = shaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
+        var surfaceAssets = buildsTarget && project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
+            selected.ContainsKey("libe.RenderCore")
+            ? await SurfaceShaderAsset.PrepareAsync(project, configurationName, objectRoot,
+                Path.Combine(binaryRoot, project.Target.EntryModule), cancellationToken)
+            : [];
+        var shaders = await ShaderCompiler.PlanAsync(project, modules, objectRoot, surfaceAssets, cancellationToken);
+        var shaderHeaders = shaders.Where(shader => shader.Header is not null).ToArray();
+        var shaderModules = shaderHeaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
         var sharedSearchIdentity = ActionCache.SearchIdentity(installation.SystemIncludes.Append(Path.Combine(project.Root, "Source")), cancellationToken);
         var searchIdentities = modules.ToDictionary(module => module.Id, module => ActionCache.Hash(sharedSearchIdentity +
             ActionCache.SearchIdentity(ModuleSettings.For(configuration, module).Includes.Where(path => !path.StartsWith(objectRoot, StringComparison.Ordinal))
@@ -253,9 +260,9 @@ internal static class NativeBuilder
             }
             foreach (var shader in shaders)
             {
-                actions.Add(new(shader.Header, [], async token =>
+                actions.Add(new(shader.Output, [], async token =>
                 {
-                    await progress.RunAsync("Shader", Path.GetFileName(shader.Header),
+                    await progress.RunAsync("Shader", Path.GetFileName(shader.Asset?.DescriptorPath ?? shader.Output),
                         () => ShaderCompiler.ExecuteAsync(shader, token));
                     Interlocked.Increment(ref shadersCompiled);
                 }));
@@ -283,7 +290,7 @@ internal static class NativeBuilder
             {
                 var action = item.Action;
                 // Preserve the native shader-header barrier while independent managed actions run immediately.
-                actions.Add(new(action.Output, shaders.Select(shader => shader.Header).ToArray(), async token =>
+                actions.Add(new(action.Output, shaderHeaders.Select(shader => shader.Output).ToArray(), async token =>
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
                     var statePath = action.Output + ".state.json";

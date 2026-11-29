@@ -1,0 +1,242 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using BuildTool.ProjectModel;
+using BuildTool.Rules;
+
+namespace BuildTool.Execution;
+
+internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
+    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties)
+{
+    internal sealed record Property(string Name, bool IsColor, float[] Values);
+
+    private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
+        Dictionary<string, Declaration> Properties, string ShadingModel = "Lit");
+
+    private sealed record Declaration(string Type, JsonElement Default);
+
+    private sealed record Metadata(int Version, string Guid, string Type);
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
+    };
+
+    public static async Task<SurfaceShaderAsset[]> PrepareAsync(EvaluatedProject project, BuildConfiguration configuration, string objectRoot,
+        string executableDirectory, CancellationToken cancellationToken)
+    {
+        var results = new List<SurfaceShaderAsset>();
+        var ids = new HashSet<Guid>();
+        var engine = project.EngineRoot ?? project.Root;
+        var engineShaders = Path.Combine(engine, "Assets", "Shaders");
+        foreach (var root in new[] { project.Root, engine }.Distinct())
+        {
+            var assets = Path.Combine(root, "Assets");
+            if (!Directory.Exists(assets))
+            {
+                continue;
+            }
+
+            var assetConfiguration = configuration;
+            if (configuration == BuildConfiguration.DebugGame)
+            {
+                assetConfiguration = root == project.Root && project.Manifest.Owner == ProjectOwner.Game
+                    ? BuildConfiguration.Debug
+                    : BuildConfiguration.Development;
+            }
+
+            var paths = Directory.EnumerateFiles(assets, "*.shader.libeasset", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                IgnoreInaccessible = false,
+            }).Order(StringComparer.Ordinal);
+            foreach (var path in paths)
+            {
+                try
+                {
+                    var descriptor = await ReadAsync<Asset>(path, cancellationToken);
+                    var metadata = await ReadAsync<Metadata>(path + ".meta", cancellationToken);
+                    if (metadata.Version != 1 || metadata.Type != "Shader" ||
+                        !Guid.TryParseExact(metadata.Guid, "D", out var guid) || guid == Guid.Empty ||
+                        metadata.Guid != guid.ToString("D") ||
+                        descriptor.Version != 1 || descriptor.Domain != "OpaqueSurface" ||
+                        string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
+                        !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > 2)
+                    {
+                        throw new InvalidDataException("Expected a version 1 OpaqueSurface shader with up to two properties and a valid GUID.");
+                    }
+                    if (descriptor.ShadingModel is not ("Lit" or "Unlit"))
+                    {
+                        throw new InvalidDataException("Shading model must be Lit or Unlit.");
+                    }
+
+                    if (!ids.Add(guid))
+                    {
+                        throw new InvalidDataException($"Duplicate shader GUID {guid:D}.");
+                    }
+
+                    var sourceDirectory = Path.GetDirectoryName(path)!;
+                    if (Path.IsPathRooted(descriptor.Source) ||
+                        !Path.GetExtension(descriptor.Source).Equals(".hlsl", StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidDataException("Source must be a relative .hlsl path.");
+                    }
+
+                    var source = Manifest.InputPath(root,
+                        Path.GetRelativePath(root, Path.GetFullPath(descriptor.Source, sourceDirectory)));
+                    if (!Path.GetRelativePath(assets, source).StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                        File.Exists(source))
+                    {
+                        var properties = descriptor.Properties.Select(pair => ParseProperty(pair.Key, pair.Value)).ToArray();
+                        var directory = Path.Combine(objectRoot, "SurfaceShaders", guid.ToString("D"));
+                        Directory.CreateDirectory(directory);
+                        var wrapper = Path.Combine(directory, "Surface.hlsl");
+                        var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
+                            descriptor.ShadingModel == "Unlit");
+                        if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
+                        {
+                            await File.WriteAllTextAsync(wrapper, text, cancellationToken);
+                        }
+
+                        var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
+                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties));
+                        continue;
+                    }
+
+                    throw new InvalidDataException("Source must exist under the owning Assets directory.");
+                }
+                catch (Exception exception) when (exception is IOException or InvalidDataException or JsonException or
+                    ArgumentException or InvalidOperationException or FormatException)
+                {
+                    throw new InvalidOperationException($"Shader asset '{path}': {exception.Message}", exception);
+                }
+            }
+        }
+        return results.ToArray();
+    }
+
+    public ShaderDefinition Definition => new(WrapperPath, "GBufferPixel", "ps_6_0", "Surface");
+
+    public async Task WriteCompiledAsync(byte[] bytecode, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Output)!);
+        var temporary = Output + ".tmp";
+        try
+        {
+            await using (var file = File.Create(temporary))
+            {
+                using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
+                writer.Write(0x3153464c); // LFS1, little endian.
+                void WriteText(string text)
+                {
+                    var utf8 = Encoding.UTF8.GetBytes(text);
+                    writer.Write(utf8.Length);
+                    writer.Write(utf8);
+                }
+
+                WriteText(Name);
+                writer.Write(Properties.Length);
+                foreach (var property in Properties)
+                {
+                    WriteText(property.Name);
+                    writer.Write(property.IsColor ? 4 : 1);
+                    foreach (var value in property.Values)
+                    {
+                        writer.Write(value);
+                    }
+                }
+                writer.Write(bytecode.Length);
+                await file.WriteAsync(bytecode, cancellationToken);
+            }
+            File.Move(temporary, Output, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    private static async Task<T> ReadAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        await using var file = File.OpenRead(path);
+        if (file.Length > 64 * 1024)
+        {
+            throw new InvalidDataException("The descriptor exceeds 64 KiB.");
+        }
+        return await JsonSerializer.DeserializeAsync<T>(file, Json, cancellationToken)
+            ?? throw new InvalidDataException("Expected a JSON object.");
+    }
+
+    private static bool IsIdentifier(string name) => Regex.IsMatch(name, @"\A[A-Za-z][A-Za-z0-9_]{0,63}\z",
+        RegexOptions.CultureInvariant);
+
+    private static Property ParseProperty(string name, Declaration declaration)
+    {
+        if (!IsIdentifier(name) || declaration is null)
+        {
+            throw new InvalidDataException($"Invalid shader property '{name}'.");
+        }
+
+        var color = declaration.Type == "Color";
+        float[] values = declaration.Type switch
+        {
+            "Color" when declaration.Default.ValueKind == JsonValueKind.Array =>
+                declaration.Default.EnumerateArray().Select(value => value.GetSingle()).ToArray(),
+            "Float" => [declaration.Default.GetSingle()],
+            _ => throw new InvalidDataException($"Unsupported type or default for property '{name}'."),
+        };
+        if (values.Length != (color ? 4 : 1) || values.Any(value => !float.IsFinite(value)))
+        {
+            throw new InvalidDataException($"Invalid default for shader property '{name}'.");
+        }
+        return new(name, color, values);
+    }
+
+    private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
+        Property[] properties, bool unlit)
+    {
+        string Include(string path)
+        {
+            // Windows DXC can reject a deep relative include before normalizing its parent segments.
+            var include = (OperatingSystem.IsWindows() ? Path.GetFullPath(path) : Path.GetRelativePath(directory, path))
+                .Replace('\\', '/');
+            if (include.IndexOfAny(['"', '\r', '\n']) >= 0)
+            {
+                throw new InvalidDataException("Shader include paths cannot contain quotes or line breaks.");
+            }
+            return $"#include \"{include}\"";
+        }
+
+        var text = new StringBuilder();
+        text.AppendLine(Include(Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
+        text.AppendLine("struct MaterialParameters").AppendLine("{");
+        foreach (var property in properties)
+        {
+            text.AppendLine($"    {(property.IsColor ? "float4" : "float")} {property.Name};");
+        }
+        if (properties.Length == 0)
+        {
+            text.AppendLine("    float Unused;");
+        }
+        text.AppendLine("};");
+        text.AppendLine("MaterialParameters ReadMaterialParameters(float4 values[2])").AppendLine("{");
+        text.AppendLine("    MaterialParameters material = (MaterialParameters)0;");
+        for (var index = 0; index < properties.Length; ++index)
+        {
+            text.AppendLine($"    material.{properties[index].Name} = values[{index}]{(properties[index].IsColor ? "" : ".x")};");
+        }
+        text.AppendLine("    return material;").AppendLine("}");
+        text.AppendLine(Include(source));
+        text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
+        text.AppendLine($"#define LIBE_SURFACE_UNLIT {(unlit ? 1 : 0)}");
+        text.AppendLine(Include(Path.Combine(engineShaders, "SurfacePixel.hlsli")));
+        return text.ToString();
+    }
+}

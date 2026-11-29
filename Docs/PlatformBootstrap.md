@@ -67,8 +67,9 @@ A native Linux .NET 11 SDK can also bootstrap BuildTool and generate with `--pla
 
 ## Build and run on macOS
 
-An Apple-silicon Mac needs .NET 11, selected Xcode command-line tools, and the optional
-Metal Toolchain component. From the engine root:
+An Apple-silicon Mac needs .NET 11, selected Xcode command-line tools, the optional
+Metal Toolchain component, and DXC and SPIRV-Cross for the HLSL shaders.
+See [Metal shader tool discovery](Graphics.md#metal-libraries). From the engine root:
 
 ```sh
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --platform MacOS --architecture arm64
@@ -76,8 +77,8 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project 
 ./Artifacts/Bin/EditorEngine/MacOS/arm64/Debug/libe.EditorEngine/libe.EditorEngine
 ```
 
-The same commands accept Release. Shader compilation uses native MSL assets embedded
-as metallib bytes; running from another working directory requires no shader files.
+The same commands accept Release. BuildTool embeds metallib bytes, so running from
+another working directory requires no shader files.
 macOS generation emits a build plan without replacing the Windows editing solution.
 BuildEditor.ps1 and the external EditorSmokeTest executable remain Windows/WSL tools.
 

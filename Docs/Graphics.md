@@ -6,7 +6,7 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 ## Static meshes
 
-`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
+`StaticMeshComponent` holds a nullable `StaticMesh` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. Each view uses its own camera and the same scene lighting. On first use, the renderer expands the indexed positions and normals into immutable GPU data and fills in the current default base color. Meshes without normals get flat face normals generated during that upload. The renderer shares the cached GPU data across instances and releases it when the asset expires. UV0 and Color0 remain available on the asset for material support. Scene View picking reads only positions and indices.
 
 `DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 
@@ -29,6 +29,102 @@ The ray visibility pass reuses the G-buffer's reconstructed world position and n
 Ambient occlusion works with or without a Directional Light. Devices or scenes that cannot use the ray path keep the fixed ambient term, with PCSS for any active Directional Light.
 
 Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
+
+For the HLSL migration, the legacy MSL and translated shaders produced identical
+RG16Float visibility buffers and 42 final frames on an M2 Pro Mac mini. Measurements
+used the Development offscreen editor probe at 1281 × 756 with a Box over a Plane.
+Each binary ran three times in alternating order with 30 warm-up frames per workload
+and at least 294 valid samples per variant. Metal fragment-stage timestamps measured
+a median visibility pass of 1.017 ms before and 0.973 ms after for shadows plus AO.
+AO alone measured 0.389 ms before and 0.379 ms after. The offscreen command buffer
+including color readback measured 1.643 to 1.596 ms for shadows plus AO and
+1.010 to 0.999 ms for AO alone. These timings apply to the measured scene and GPU.
+
+## User surface shaders and materials
+
+The engine ships `libe/Lit` and `libe/Unlit` Shader assets and matching white
+Materials with a `Tint` property. A game's Project panel lists them under
+**Engine Assets**. Drag either Material onto a mesh, or reference the built-in
+Shader GUID from a game-owned Material to customize its tint.
+
+Both use the opaque surface and depth passes. Lit receives the scene's diffuse
+lighting, shadows and ambient occlusion. The lighting pass resolves Unlit
+directly from its base color and skips per-pixel shadow and AO ray queries on
+its surface. Its mesh can still occlude light and cast shadows on Lit meshes.
+
+An opaque static mesh component may reference a Material asset by GUID. The Material
+references a Shader GUID and stores named overrides. Meshes and shaders are shared
+across materials. The current scene format accepts an optional `material` alongside
+`mesh` in StaticMesh settings. Play In Editor preserves the references, and a
+component without a Material keeps the built-in surface appearance.
+
+Place a `*.shader.libeasset` descriptor and its HLSL source under the project's
+`Assets/` tree. Use JSON for the descriptor and its `.meta` file. The metadata uses
+the asset registry's usual version, GUID and type fields, for example
+`{"version":1,"guid":"ef95cd40-4827-4931-ad26-bcb47c1a4a64","type":"Shader"}`.
+
+```json
+{
+    "version": 1,
+    "name": "Example/Lit",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Lit",
+    "source": "Lit.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+    }
+}
+```
+
+The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`.
+BuildTool generates `MaterialParameters` from the descriptor. Author the
+surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
+the opaque pass packs base color and world normal into the existing G-buffer.
+
+```hlsl
+SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
+{
+    const SurfaceOutput surface =
+    {
+        material.Tint.rgb,
+        input.WorldNormal,
+    };
+    return surface;
+}
+```
+
+Create a `.libeasset` with metadata type `Material` and a unique GUID. Omitted
+properties take their Shader defaults. Drag the Material from the Project
+panel onto a mesh in Scene View, then save the scene to persist the assignment.
+The Static Mesh section in Properties shows the assigned Material.
+
+```yaml
+version: 1
+shader: "ef95cd40-4827-4931-ad26-bcb47c1a4a64"
+properties:
+  Tint: [0.88, 0.055, 0.36, 1]
+```
+
+A full target build discovers Shader assets in the game and engine asset trees.
+To share an engine-owned Shader across games, stage its descriptor and metadata
+with the module's existing runtime asset rules so the game registry can resolve it.
+It compiles the generated `GBufferPixel` entry using the existing desktop
+shader toolchains and stores the property schema and binary together under
+`Shaders/` beside the executable. DebugGame compiles game-owned Shaders as
+Debug and engine-owned Shaders as Development. The cache tracks the descriptor, source,
+includes, template and tool identities. Changing Material values requires
+reopening the scene. Changing HLSL or a Shader descriptor requires a target
+build and reopening the scene after refreshing assets. The compiled artifact is
+replaced only after compilation succeeds.
+
+Edit Tint and other overrides in the Material file. The first surface contract
+supports two `Float` or `Color` properties in the
+existing 128-byte draw constants. The user function receives the interpolated
+world normal. Material textures, additional vertex inputs, transparency and
+custom passes require separate renderer contracts. Draws using the same mesh
+and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
+pass and ray geometry reuse the mesh's immutable vertex data.
 
 ## Image decoding and texture upload
 
@@ -146,13 +242,13 @@ Pipeline ownership remains outside the swapchain. Recorded commands retain pipel
 until Present/CancelFrame. Present synchronously waits for command-buffer completion,
 so pipeline destruction has no outstanding GPU uses to wait on. Compatible resize or
 swapchain recreation reuses the existing pipeline; a future attachment format change
-would require rebuilding it. RenderCore and SlateRhiRenderer select their native MSL
-libraries on macOS and feed the same pipeline descriptors and draw constants to Metal.
-Triangle.metal preserves the Numerics row-vector transform; SlateColor.metal and
-SlateImage.metal preserve procedural geometry, clipped UVs and straight-alpha color.
-SlateGlyph.metal reads numeric float texels with integer coordinates and applies the same
-Bezier scanline integration and sixteen Y samples as SlateGlyph.hlsl. Both fill rules,
-thin strips, hinting comparisons and clipped outlines use the existing shared GPU cache.
+would require rebuilding it. RenderCore and SlateRhiRenderer feed the same pipeline
+descriptors and draw constants to Metal. Slate color, images and glyphs, the sky,
+the ground grid, and static mesh raster passes build from HLSL on all three backends.
+SlateGlyph.hlsl reads numeric float texels with integer coordinates and uses sixteen
+Bezier scanline samples along Y. Both fill rules and clipped outlines use the shared
+GPU cache. Metal also builds the ray visibility and lighting fragments from
+StaticMesh.hlsl.
 
 Run the headless Metal triangle probe on macOS:
 
@@ -205,10 +301,18 @@ D3D12 rendering now requires Shader Model 6.0 support in addition to the existin
 device feature-level minimum.
 
 The `ps_6_5` profile enables `LIBE_SHADER_RAY_QUERY` and targets Vulkan 1.2
-with `SPV_KHR_ray_query` on Linux. BuildTool embeds both lighting variants.
+SPIR-V with `SPV_KHR_ray_query` on Linux and on the Metal translation path.
+BuildTool embeds both lighting variants.
 The renderer creates the ray variant only on devices that report support.
 
-BuildTool passes `-D LIBE_SHADER_D3D12=1 -D LIBE_SHADER_VULKAN=0` for Windows and the inverse values for Linux, based on the requested target rather than the host OS. Other shader backends are explicitly unsupported. Both compile and dependency collection receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute include paths); local quoted includes retain precedence. `ShaderPlatform.hlsli` rejects missing/ambiguous backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)` and `LIBE_BINDING(Binding, Set)` to root-constant/CBV registers or Vulkan push-constant/binding attributes. Texture/sampler declarations retain their HLSL registers, with explicit Vulkan binding numbers where needed. This is a narrow declaration abstraction, not a complete shader-language portability layer.
+BuildTool defines `LIBE_SHADER_D3D12`, `LIBE_SHADER_VULKAN` and `LIBE_SHADER_METAL`
+as 0 or 1 based on the target backend. Both compile and dependency collection
+receive the same arguments. `Assets/Shaders/` beneath the owning project is supplied
+with `-I` as a project-relative path (older Linux DXC rejects non-ASCII absolute
+include paths). Local quoted includes retain precedence. `ShaderPlatform.hlsli`
+validates the backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)`
+and `LIBE_BINDING(Binding, Set)` to HLSL registers or Vulkan attributes.
+Texture and sampler declarations retain their HLSL registers.
 
 Include-directory membership covers both the source directory and the common root, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
 
@@ -230,7 +334,32 @@ configuration, compute stages or separate runtime asset packaging yet.
 
 ### Metal libraries
 
-On macOS, declare a native MSL library using the same module `Shaders` list:
+On macOS, `vs_6_0`, `ps_6_0` and `ps_6_5` HLSL declarations use the same source, entry point
+and output name as on Windows and Linux. BuildTool compiles each entry point
+with DXC to SPIR-V, translates it with SPIRV-Cross to Metal Shading Language, and
+compiles the generated MSL to a separate `.metallib` for each entry point.
+The raster pipelines map HLSL `b0`/`b1`, `t0`/`t1` and `s0` in space 0 to
+Metal buffers 1/2, textures 0/1 and sampler 0. DXC assigns separate intermediate
+descriptor sets per resource type, and SPIRV-Cross preserves the explicit binding
+numbers as per-type Metal indices. The ray visibility pass maps acceleration
+structure `t2` to Metal buffer 2 in its own SPIR-V descriptor set. This pass
+uses no shadow-map constant buffer. SPIRV-Cross lowers HLSL inline RayQuery to
+Metal's intersection_query.
+
+The two ray passes use `ps_6_5`. On macOS, BuildTool enables optimization in
+both DXC and the Metal compiler for these shaders in Debug, with Metal line
+tables enabled. Unoptimized translation caused GPU faults or inconsistent
+pixels in the offscreen probe.
+
+Install a SPIR-V-capable DXC and SPIRV-Cross for macOS builds that include these
+HLSL shaders. SPIRV-Cross needs Metal ray-query translation support.
+LunarG Vulkan SDK 1.4.350.1 provides a verified toolchain. BuildTool accepts
+`LIBE_DXC` and `LIBE_SPIRV_CROSS` overrides or discovers them on `PATH` and
+under `VULKAN_SDK`. Generated SPIR-V and MSL stay in the module's shader artifact
+directory. The action cache tracks the original HLSL include graph, tool identities
+and conversion commands. Metal uses HLSL clip-space Y without the Vulkan inversion.
+
+Modules can also declare native MSL libraries in the same `Shaders` list:
 
 ```csharp
 Shaders =
@@ -239,11 +368,8 @@ Shaders =
 ],
 ```
 
-A library contains all authored functions, so EntryPoint must be empty. `metal-library`
-is accepted only for MacOS; the HLSL profiles remain Windows/Linux inputs. Rules can
-select different shader definitions using `BuildContext.Platform`. This does not
-translate HLSL to MSL. RenderCore and SlateRhiRenderer declare native MSL assets explicitly
-for the macOS editor path.
+A native MSL library contains all authored functions, so its EntryPoint is empty.
+The `metal-library` profile is available on macOS for authored MSL.
 
 BuildTool discovers `metal`, `metallib`, and the macOS SDK through `xcrun --sdk macosx`.
 Install Xcode and its optional Metal Toolchain (`xcodebuild -downloadComponent metalToolchain`).

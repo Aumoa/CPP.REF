@@ -1,0 +1,40 @@
+#pragma once
+
+#include "Asset.h"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+#include "Shader.generated.h"
+
+namespace libe
+{
+    inline constexpr std::size_t kSurfacePropertySlots = 2;
+    using SurfacePropertyValues = std::array<std::array<float, 4>, kSurfacePropertySlots>;
+
+    struct SurfaceProperty
+    {
+        std::string Name;
+        uint32_t ComponentCount;
+        std::array<float, 4> Default;
+    };
+
+    LIBECLASS()
+    class Shader final : public Asset
+    {
+        GENERATED_BODY()
+
+    public:
+        Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader);
+
+        std::string_view GetName() const noexcept;
+        std::span<const SurfaceProperty> GetProperties() const noexcept;
+        std::span<const std::byte> GetPixelShader() const noexcept;
+
+    private:
+        std::string m_name;
+        std::vector<SurfaceProperty> m_properties;
+        std::vector<std::byte> m_pixelShader;
+    };
+}

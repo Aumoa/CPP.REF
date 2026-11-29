@@ -35,6 +35,7 @@ namespace libe
         VkDescriptorSetLayout GBufferLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout RaySceneLayout = VK_NULL_HANDLE;
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
+        std::shared_ptr<const RhiPipeline> GeometrySource;
         VkFormat Format = VK_FORMAT_UNDEFINED;
 
         ~State() noexcept
@@ -43,8 +44,11 @@ namespace libe
             {
                 vkDeviceWaitIdle(Device->Device);
                 vkDestroyPipeline(Device->Device, Pipeline, nullptr);
-                vkDestroyBuffer(Device->Device, VertexBuffer, nullptr);
-                vkFreeMemory(Device->Device, VertexMemory, nullptr);
+                if (!GeometrySource)
+                {
+                    vkDestroyBuffer(Device->Device, VertexBuffer, nullptr);
+                    vkFreeMemory(Device->Device, VertexMemory, nullptr);
+                }
                 vkDestroyShaderModule(Device->Device, VertexShader, nullptr);
                 vkDestroyShaderModule(Device->Device, PixelShader, nullptr);
                 vkDestroyPipelineLayout(Device->Device, Layout, nullptr);

@@ -1,7 +1,9 @@
 #pragma once
 
 #include "SharedRef.h"
-#include "StaticMeshAsset.h"
+#include "StaticMesh.h"
+#include "Material.h"
+#include "WeakPtr.h"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -16,14 +18,20 @@ namespace libe
     class AssetRegistry
     {
     public:
-        explicit AssetRegistry(std::vector<std::filesystem::path> roots);
+        explicit AssetRegistry(std::vector<std::filesystem::path> roots, std::filesystem::path compiledShaders = {});
 
         std::vector<std::string> Refresh();
         std::optional<std::filesystem::path> FindPath(std::string_view guid) const;
-        SharedRef<StaticMeshAsset> LoadStaticMesh(std::string_view guid) const;
+        SharedRef<StaticMesh> LoadStaticMesh(std::string_view guid) const;
+        SharedRef<Shader> LoadShader(std::string_view guid) const;
+        SharedRef<Material> LoadMaterial(std::string_view guid) const;
 
     private:
+        std::filesystem::path Resolve(std::string_view guid, std::string_view type) const;
+
         std::vector<std::filesystem::path> m_roots;
+        std::filesystem::path m_compiledShaders;
+        mutable std::map<std::string, WeakPtr<Shader>, std::less<>> m_shaders;
         // An empty path marks an ambiguous GUID.
         std::map<std::string, std::filesystem::path, std::less<>> m_paths;
     };

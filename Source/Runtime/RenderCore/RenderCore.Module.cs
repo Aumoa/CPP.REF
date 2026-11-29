@@ -12,12 +12,7 @@ public sealed class RenderCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi"],
-        Shaders = context.Platform == "MacOS" ?
-        [
-            new("../../../Assets/Shaders/Sky.metal", "", "metal-library", "SkyLibrary"),
-            new("../../../Assets/Shaders/GroundGrid.metal", "", "metal-library", "GroundGridLibrary"),
-            new("../../../Assets/Shaders/StaticMesh.metal", "", "metal-library", "StaticMeshLibrary"),
-        ] :
+        Shaders =
         [
             new("../../../Assets/Shaders/Sky.hlsl", "VertexMain", "vs_6_0", "SkyVertex"),
             new("../../../Assets/Shaders/Sky.hlsl", "PixelMain", "ps_6_0", "SkyPixel"),
@@ -29,7 +24,19 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingPixel", "ps_6_0", "DeferredLightingPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayVisibilityPixel", "ps_6_5", "DeferredRayVisibilityPixel"),
-            new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_0", "DeferredRayLightingPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_5", "DeferredRayLightingPixel"),
+        ],
+        RuntimeAssets =
+        [
+            "../../../Assets/BuiltIn/Shaders/SurfaceTint.hlsl",
+            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset",
+            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset.meta",
+            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset",
+            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/Lit.libeasset",
+            "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
+            "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
         ],
         PrivateDependencies = context.Platform switch
         {

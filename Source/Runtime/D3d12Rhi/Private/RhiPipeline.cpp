@@ -29,6 +29,13 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
+        const auto& geometry = desc.GeometrySource;
+        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
+            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
+        {
+            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
+        }
+        const bool hasVertices = geometry || !desc.Vertices.empty();
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
@@ -37,7 +44,7 @@ namespace libe
             (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
+            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
             (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->RayDevice)) ||
             desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
             desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
@@ -180,8 +187,8 @@ namespace libe
             },
             .InputLayout =
             {
-                .pInputElementDescs = desc.Vertices.empty() ? nullptr : elements,
-                .NumElements = desc.Vertices.empty() ? 0u : (desc.DepthOnly ? 1u : (desc.UsesVertexNormal ? 3u : 2u)),
+                .pInputElementDescs = hasVertices ? elements : nullptr,
+                .NumElements = hasVertices ? (desc.DepthOnly ? 1u : (desc.UsesVertexNormal ? 3u : 2u)) : 0u,
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
             .NumRenderTargets = desc.DepthOnly ? 0u : 1u,
@@ -211,7 +218,12 @@ namespace libe
         result->RootSignature = std::move(root);
         result->Pipeline = std::move(pipeline);
         result->DepthTest = desc.DepthTest;
-        if (!desc.Vertices.empty())
+        if (geometry)
+        {
+            result->VertexBuffer = geometry->m_state->VertexBuffer;
+            result->VertexView = geometry->m_state->VertexView;
+        }
+        else if (hasVertices)
         {
             ComPtr<ID3D12Resource> buffer;
             const D3D12_HEAP_PROPERTIES heap
@@ -259,7 +271,7 @@ namespace libe
         m_writesRayVisibility = desc.WritesRayVisibility;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
         m_deviceIdentity = device.m_state.get();
-        m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
+        m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);
     }
 

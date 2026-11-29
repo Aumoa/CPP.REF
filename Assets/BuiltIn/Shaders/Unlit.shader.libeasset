@@ -1,0 +1,11 @@
+{
+    "version": 1,
+    "name": "libe/Unlit",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Unlit",
+    "source": "SurfaceTint.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+    }
+}
