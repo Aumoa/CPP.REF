@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Component.h"
+#include "ScriptText.h"
 #include "Object.h"
 #include "ReflectionMacros.h"
 #include "Transform.h"
@@ -39,6 +40,29 @@ namespace libe
         LIBEFUNCTION(Property)
         void SetActive(bool active) noexcept;
 
+        // Invoked on the simulation instance after the full scene has been constructed.
+        LIBEFUNCTION()
+        virtual void BeginPlay();
+        LIBEFUNCTION()
+        virtual void EndPlay();
+        LIBEFUNCTION()
+        virtual void OnPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
+
+        LIBEFUNCTION()
+        SharedPtr<Scene> GetOwningScene() noexcept;
+        LIBEFUNCTION()
+        void SetScriptName(const ScriptText& name);
+
+        const String& GetScriptType() const noexcept
+        {
+            return m_scriptType;
+        }
+
+        void SetScriptType(String type) noexcept
+        {
+            m_scriptType = std::move(type);
+        }
+
         // Tick is disabled by default and receives elapsed seconds.
         LIBEFUNCTION()
         virtual void Tick(float deltaTime);
@@ -54,6 +78,11 @@ namespace libe
 
         Transformf& GetTransform() noexcept;
         const Transformf& GetTransform() const noexcept;
+        LIBEFUNCTION()
+        Transformf ReadTransform() const noexcept
+        {
+            return GetTransform();
+        }
         LIBEFUNCTION()
         void SetTransform(const Transformf& transform) noexcept;
 
@@ -164,6 +193,7 @@ namespace libe
 
     private:
         String m_name;
+        String m_scriptType;
         bool m_isActive = true;
         bool m_isTickEnabled = false;
         friend class Scene;

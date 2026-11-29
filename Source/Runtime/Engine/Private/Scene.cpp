@@ -1,5 +1,9 @@
 #include "Scene.h"
 
+#include "AssetRegistry.h"
+#include "StaticMeshComponent.h"
+#include <cstdio>
+
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -9,6 +13,30 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+
+        // Test both windings, matching the static mesh pipeline. The ray spans the view's depth range.
+        void IntersectTriangle(const Vector3f& origin, const Vector3f& ray,
+            const Vector3f& a, const Vector3f& b, const Vector3f& c, float& nearest) noexcept
+        {
+            const auto edge1 = b - a;
+            const auto edge2 = c - a;
+            const auto across = Vector3f::Cross(ray, edge2);
+            const float determinant = Vector3f::Dot(edge1, across);
+            if (determinant == 0.0f)
+            {
+                return;
+            }
+
+            const auto fromVertex = origin - a;
+            const float u = Vector3f::Dot(fromVertex, across) / determinant;
+            const auto offset = Vector3f::Cross(fromVertex, edge1);
+            const float v = Vector3f::Dot(ray, offset) / determinant;
+            const float distance = Vector3f::Dot(edge2, offset) / determinant;
+            if (u >= 0.0f && v >= 0.0f && u + v <= 1.0f && distance >= 0.0f && distance < nearest)
+            {
+                nearest = distance;
+            }
+        }
     }
 
     struct Scene::State
@@ -22,6 +50,8 @@ namespace libe
         };
 
         std::vector<Slot> Slots;
+        std::vector<SharedPtr<Actor>> PlayingActors;
+        std::shared_ptr<AssetRegistry> Assets;
         std::size_t ActorCount = 0;
         std::size_t IterationDepth = 0;
         uint32_t FirstFree = kInvalidIndex;
@@ -68,6 +98,120 @@ namespace libe
         {
             FlushPending();
         }
+    }
+
+    void Scene::BeginPlay()
+    {
+        ForEachActor([&](Actor& actor)
+        {
+            if (actor.IsActive())
+            {
+                auto& begun = m_state->PlayingActors.emplace_back(actor.AsRef());
+                begun->BeginPlay();
+            }
+        });
+    }
+
+    void Scene::EndPlay() noexcept
+    {
+        auto actors = std::move(m_state->PlayingActors);
+        for (auto it = actors.rbegin(); it != actors.rend(); ++it)
+        {
+            if (*it)
+            {
+                try
+                {
+                    (*it)->EndPlay();
+                }
+                catch (const std::exception& error)
+                {
+                    std::fprintf(stderr, "EndPlay failed: %s\n", error.what());
+                }
+                catch (...)
+                {
+                    std::fputs("EndPlay failed.\n", stderr);
+                }
+            }
+        }
+    }
+
+    void Scene::DispatchPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint)
+    {
+        for (const auto& actor : m_state->PlayingActors)
+        {
+            if (actor && actor->IsActive())
+            {
+                actor->OnPointerPressed(nearPoint, farPoint);
+            }
+        }
+    }
+
+    SharedPtr<Actor> Scene::PickMesh(const Vector3f& nearPoint, const Vector3f& farPoint)
+    {
+        float nearest = 1.0f;
+        return TraceMeshes(nearPoint, farPoint - nearPoint, nearest);
+    }
+
+    SharedPtr<Actor> Scene::TraceMeshes(const Vector3f& origin, const Vector3f& ray, float& nearest)
+    {
+        SharedPtr<Actor> selected;
+        ForEachActor([&](Actor& actor)
+        {
+            if (!actor.IsActive())
+            {
+                return;
+            }
+
+            const float previousNearest = nearest;
+            const auto model = actor.GetTransform().GetMatrix();
+            actor.ForEachComponent([&](const Component& component)
+            {
+                const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
+                const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMesh>();
+                if (!mesh)
+                {
+                    return;
+                }
+
+                const auto positions = mesh->GetPositions();
+                const auto indices = mesh->GetIndices();
+                for (std::size_t index = 0; index < indices.size(); index += 3)
+                {
+                    IntersectTriangle(origin, ray,
+                        model.TransformPoint(positions[indices[index]]),
+                        model.TransformPoint(positions[indices[index + 1]]),
+                        model.TransformPoint(positions[indices[index + 2]]), nearest);
+                }
+            });
+            if (nearest < previousNearest)
+            {
+                selected = actor.AsRef();
+            }
+        });
+        return selected;
+    }
+
+    void Scene::SetAssets(std::shared_ptr<AssetRegistry> assets) noexcept
+    {
+        m_state->Assets = std::move(assets);
+    }
+
+    SharedRef<StaticMesh> Scene::LoadMesh(const ScriptText& guid) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadStaticMesh(guid.ToAscii());
+    }
+
+    SharedRef<Material> Scene::LoadMaterial(const ScriptText& guid) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadMaterial(guid.ToAscii());
     }
 
     void Scene::EnsureCanCreate() const

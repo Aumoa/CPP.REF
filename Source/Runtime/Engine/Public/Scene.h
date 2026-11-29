@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Actor.h"
+#include "Material.h"
+#include "StaticMesh.h"
 #include "SharedRef.h"
 #include <concepts>
 #include <cstddef>
@@ -13,6 +15,10 @@
 
 namespace libe
 {
+    class AssetRegistry;
+    class Material;
+    class StaticMesh;
+
     // Single-threaded native owner of a flat actor list.
     LIBECLASS()
     class Scene final : public Object
@@ -59,6 +65,20 @@ namespace libe
         LIBEFUNCTION()
         void Tick(float deltaTime);
         bool HasTickableObjects() const;
+
+        void BeginPlay();
+        void EndPlay() noexcept;
+        void DispatchPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
+
+        LIBEFUNCTION()
+        SharedPtr<Actor> PickMesh(const Vector3f& nearPoint, const Vector3f& farPoint);
+        SharedPtr<Actor> TraceMeshes(const Vector3f& origin, const Vector3f& ray, float& nearest);
+
+        void SetAssets(std::shared_ptr<AssetRegistry> assets) noexcept;
+        LIBEFUNCTION()
+        SharedRef<StaticMesh> LoadMesh(const ScriptText& guid) const;
+        LIBEFUNCTION()
+        SharedRef<Material> LoadMaterial(const ScriptText& guid) const;
 
         template<class Visitor>
             requires std::invocable<Visitor&, Actor&>

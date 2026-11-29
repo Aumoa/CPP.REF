@@ -809,15 +809,22 @@ namespace
         const auto started = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
         const auto playScene = engine.GetScene();
         Require(playScene && playScene.Get() != &editorScene &&
-            playScene->GetActorCount() == editorScene.GetActorCount(), "Play did not create an independent scene.");
+            playScene->GetActorCount() == editorScene.GetActorCount() + 1,
+            "The external game did not start with an independent scene.");
         SharedPtr<Actor> playBox;
+        SharedPtr<Actor> sessionActor;
         playScene->ForEachActor([&](Actor& actor)
         {
             if (actor.GetName() == editorBox->GetName())
             {
                 playBox = actor.AsRef();
             }
+            if (actor.GetName() == String(u"PIE Probe"))
+            {
+                sessionActor = actor.AsRef();
+            }
         });
+        Require(static_cast<bool>(sessionActor), "The registered session did not add its runtime actor.");
         Require(playBox && playBox != editorBox && playBox->GetTransform().Position == editorBox->GetTransform().Position,
             "Play did not recreate the Box with its authored position.");
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
@@ -827,7 +834,13 @@ namespace
         Require(playRotator && playRotator != rotator && playRotator->IsTickEnabled(),
             "Play did not recreate the tick-enabled Rotator component.");
         constexpr float kExtraDelta = 0.5f;
-        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, play);
+        std::vector<PlatformEvent> pointerEvents;
+        AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
+        AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 115, 14);
+        AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
+        AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 4, 14);
+        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, pointerEvents);
+        Require(sessionActor->GetName() == String(u"PIE Probe Clicked"), "The Game View click did not reach the game.");
         const auto expectedRotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
             (kDeltaTime + kExtraDelta) * std::numbers::pi_v<float> / 2.0f) * authoredRotation;
         const Vector3f forward(0.0f, 0.0f, -1.0f);
@@ -837,7 +850,7 @@ namespace
             "The Rotator did not advance and render only in the play scene.");
 
         const auto stopped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, stop);
-        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator &&
+        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator && !sessionActor &&
             editorBox->GetTransform().Rotation == authoredRotation && stopped == editing,
             "Stop did not discard the play scene and restore the editor preview.");
         Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
@@ -1227,6 +1240,25 @@ namespace
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
             VerifySceneFiles(engine);
+
+            const auto editorScene = engine.GetScene();
+            const auto actorCount = editorScene->GetActorCount();
+            const auto click = Click(MouseButton::Left, kViewX, kMiddleY);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, click);
+            const std::array<PlatformEvent, 1> playAgain
+            {
+                KeyEvent
+                {
+                    .KeyCode = Key::F5,
+                    .IsDown = true,
+                },
+            };
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, playAgain);
+            const auto replayScene = engine.GetScene();
+            Require(replayScene != editorScene && replayScene->GetActorCount() == actorCount + 1 &&
+                editorScene->GetActorCount() == actorCount, "Restarting Play did not leave the editor scene intact.");
+            engine.Shutdown();
+            Require(!replayScene && !editorScene, "Shutting down did not discard both scenes.");
 
             return 0;
         }

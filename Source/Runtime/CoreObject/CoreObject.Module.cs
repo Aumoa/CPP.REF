@@ -17,6 +17,23 @@ public sealed class CoreObject : ModuleRules
         [
             new()
             {
+                NativeType = "libe::ScriptText",
+                ManagedType = "libe.ScriptText",
+                ProviderModule = "libe.CoreObject",
+                NativeHeader = "ScriptText.h",
+                NativeBoundaryType = "libe::bindings::ScriptTextArgument",
+                ManagedBoundaryType = "libe.ScriptText",
+                BoundarySize = 16,
+                NativeToBoundary = "libe::bindings::ScriptTextToBoundary",
+                NativeFromBoundary = "libe::bindings::ScriptTextFromBoundary",
+                ManagedToBoundary = "libe.ScriptText.ToBoundary",
+                ManagedFromBoundary = "libe.ScriptText.FromBoundary",
+                Ownership = BindingOwnership.Value,
+                Forms = BindingValueForms.ReadOnlyReference,
+                InputFiles = ["Public/ScriptText.h", "Scripts/ScriptText.cs"],
+            },
+            new()
+            {
                 NativeType = "libe::Type",
                 ManagedType = "System.Type",
                 ProviderModule = "libe.CoreObject",

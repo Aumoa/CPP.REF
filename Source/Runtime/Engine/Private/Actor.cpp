@@ -7,6 +7,28 @@
 
 namespace libe
 {
+    void Actor::BeginPlay()
+    {
+    }
+
+    void Actor::EndPlay()
+    {
+    }
+
+    void Actor::OnPointerPressed(const Vector3f&, const Vector3f&)
+    {
+    }
+
+    SharedPtr<Scene> Actor::GetOwningScene() noexcept
+    {
+        auto* scene = GetScene();
+        return scene ? scene->AsRef().AsPtr() : SharedPtr<Scene>();
+    }
+
+    void Actor::SetScriptName(const ScriptText& name)
+    {
+        SetName(name.Value);
+    }
     namespace
     {
         constexpr uint32_t kInvalidComponent = std::numeric_limits<uint32_t>::max();
