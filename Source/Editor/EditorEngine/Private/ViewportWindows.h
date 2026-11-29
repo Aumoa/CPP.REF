@@ -10,6 +10,7 @@ namespace libe
 {
     class Scene;
     class CameraComponent;
+    class PlaySession;
 
     LIBECLASS()
     class SceneViewWindow final : public EditorWindow
@@ -58,11 +59,15 @@ namespace libe
         void Prepare(const std::shared_ptr<FontFace>& font);
         void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
         std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
+        void ClearInputView() noexcept;
+        bool RoutePointer(PlaySession& session, const PlatformEvent& event, const MouseMoveEvent& pointer);
+        virtual void OnDeactivate() override;
         virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
 
     private:
         SharedPtr<const CameraComponent> FindCamera(const SharedPtr<Scene>& scene);
         WeakPtr<const CameraComponent> m_camera;
+        std::optional<RenderView> m_inputView;
         SharedPtr<TextBlock> m_noCameraLabel;
         bool m_hasCamera = false;
     };

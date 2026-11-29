@@ -32,6 +32,9 @@ BuildTool and the generated standalone native and Script projects default to `De
 
 ## Initialize an external game
 
+See [Connect a game's native Play session](PlayInEditor.md) to run game logic
+from an external project's editor target.
+
 Run BuildTool from the engine checkout and give it the path to an existing empty directory. Use `--name` to choose the game name when it differs from the directory name or the directory name contains spaces.
 
 ```powershell
