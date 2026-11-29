@@ -68,9 +68,58 @@ namespace
         bool& m_rejected;
     };
 
+    class LayoutProbe final : public libe::Widget
+    {
+    public:
+        int Measures = 0;
+        int Arrangements = 0;
+
+    protected:
+        virtual libe::SlateSize MeasureContent() noexcept override
+        {
+            ++Measures;
+            return libe::SlateSize
+            {
+                10, 10,
+            };
+        }
+
+        virtual void ArrangeChildren(const libe::SlateRect&) noexcept override
+        {
+            ++Arrangements;
+        }
+    };
+
     void TestLayout()
     {
         using namespace libe;
+
+        const auto cached = MakeShared<Overlay>();
+        const auto probe = MakeShared<LayoutProbe>();
+        cached->AddChild(probe);
+        const SlateRect bounds
+        {
+            0, 0, 100, 100,
+        };
+        cached->Arrange(bounds);
+        cached->Measure();
+        cached->Arrange(bounds);
+        Require(probe->Measures == 1 && probe->Arrangements == 1);
+        probe->InvalidateLayout(Widget::LayoutInvalidation::Arrange);
+        cached->Arrange(bounds);
+        Require(probe->Measures == 1 && probe->Arrangements == 2);
+        probe->InvalidateLayout();
+        cached->Arrange(bounds);
+        Require(probe->Measures == 2 && probe->Arrangements == 3);
+        const std::array<float, 4> color
+        {
+            1, 1, 1, 1,
+        };
+        const auto larger = MakeShared<ColorBlock>(200, 20, color);
+        cached->AddChild(larger);
+        Require(cached->Measure().Width == 200);
+        cached->RemoveChild(*larger);
+        Require(cached->Measure().Width == 10);
 
         const auto row = MakeShared<HorizontalBox>();
         const auto column = MakeShared<VerticalBox>();

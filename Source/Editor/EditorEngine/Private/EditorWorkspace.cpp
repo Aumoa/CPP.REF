@@ -997,6 +997,11 @@ namespace libe
             virtual std::span<const SlateColorRect> Paint() override
             {
                 RefreshProperties();
+                if (m_root->HasPendingLayout())
+                {
+                    m_root->Arrange(m_root->GetBounds());
+                    m_paintDirty = true;
+                }
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
                 if (m_paintDirty)
                 {
@@ -1134,6 +1139,7 @@ namespace libe
                     }
                     if (!window.IsClosing && surface.Width != 0 && surface.Height != 0)
                     {
+                        window.Root->Arrange(window.Root->GetBounds());
                         const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
@@ -4012,6 +4018,7 @@ namespace libe
 
     void EditorTabGroup::RefreshLayout() noexcept
     {
+        InvalidateLayout();
         Measure();
         Arrange(GetBounds());
         m_paintChanged = true;

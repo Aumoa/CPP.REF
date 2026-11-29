@@ -199,6 +199,7 @@ namespace libe
             }
             maxWidth = std::max(maxWidth, penX);
         }
+        InvalidateLayout();
         m_text = std::move(text);
         m_glyphs.swap(glyphs);
         glyphs.clear();

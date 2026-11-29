@@ -1,4 +1,5 @@
 #include "TextBlock.h"
+#include "Overlay.h"
 #include "FontFace.h"
 #include "SlateNullRenderer.h"
 #include <algorithm>
@@ -71,6 +72,18 @@ void RunChecks()
     const double lineHeight = std::max(metrics.LineHeight, metrics.Ascender - metrics.Descender) * size;
     Require(metrics.Ascender > 0 && metrics.Descender < 0 && lineHeight > 0);
     const auto text = libe::MakeShared<libe::TextBlock>(libe::String(u"AA g"), sharedFont, 24, kWhite);
+    const auto parent = libe::MakeShared<libe::Overlay>();
+    parent->AddChild(text);
+    const auto originalSize = parent->Measure();
+    parent->Arrange(libe::SlateRect
+    {
+        0, 0, 200, 100,
+    });
+    text->SetText(libe::String(u"AAAAAA"));
+    Require(parent->Measure().Width > originalSize.Width);
+    parent->Arrange(parent->GetBounds());
+    text->SetText(libe::String(u"AA g"));
+    Require(parent->Measure() == originalSize);
     const auto initialDraws = text->Paint(100, 100);
     const std::vector<libe::SlateColorRect> draws(initialDraws.begin(), initialDraws.end());
     Require(draws.size() == 3 && text->GetText() == libe::String(u"AA g"));

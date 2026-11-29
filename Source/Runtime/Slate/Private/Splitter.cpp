@@ -22,6 +22,7 @@ namespace libe
         {
             ResetHandle();
             m_horizontal = horizontal;
+            InvalidateLayout();
         }
     }
 
@@ -39,6 +40,7 @@ namespace libe
 
         ResetHandle();
         m_ratio = ratio;
+        InvalidateLayout(LayoutInvalidation::Arrange);
     }
 
     void Splitter::SetMinimumSizes(float first, float second)
@@ -51,6 +53,7 @@ namespace libe
         ResetHandle();
         m_firstMinimum = first;
         m_secondMinimum = second;
+        InvalidateLayout();
     }
 
     SlateSize Splitter::MeasureContent() noexcept
@@ -167,7 +170,8 @@ namespace libe
             m_ratio = length / usable;
         }
 
-        ArrangeChildren(bounds);
+        InvalidateLayout(LayoutInvalidation::Arrange);
+        Arrange(bounds);
         return true;
     }
 
@@ -182,7 +186,8 @@ namespace libe
         {
             m_ratio = m_drag->StartRatio;
             m_drag.reset();
-            ArrangeChildren(GetBounds());
+            InvalidateLayout(LayoutInvalidation::Arrange);
+            Arrange(GetBounds());
         }
     }
 

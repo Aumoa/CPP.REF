@@ -38,6 +38,7 @@ namespace libe
             child, result, layoutWeight,
         });
         result->m_parent = this;
+        InvalidateLayout();
         OnChildrenChanged();
         return child;
     }
@@ -89,6 +90,7 @@ namespace libe
         auto result = std::move(found->Value);
         child.m_parent = nullptr;
         m_children.erase(found);
+        InvalidateLayout();
         OnChildrenChanged();
         return result;
     }
@@ -108,6 +110,7 @@ namespace libe
         found->Value = replacement;
         found->Pointer = replacement.Get();
         found->Pointer->m_parent = this;
+        InvalidateLayout();
         OnChildrenChanged();
         return detached;
     }
@@ -135,6 +138,7 @@ namespace libe
             child.Pointer->m_parent = nullptr;
         }
 
+        InvalidateLayout();
         OnChildrenChanged();
         for (auto& child : children)
         {

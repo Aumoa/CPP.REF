@@ -25,10 +25,20 @@ namespace libe
         Panel* GetParent() noexcept;
         const Panel* GetParent() const noexcept;
 
+        enum class LayoutInvalidation
+        {
+            Measure,
+            Arrange,
+        };
+
+        // Setters invalidate layout; Arrange also refreshes pending measurement.
+        void InvalidateLayout(LayoutInvalidation reason = LayoutInvalidation::Measure) noexcept;
+
         // Measure the tree before arranging it, and measure again after content or tree changes.
         // Layout hooks must not mutate the tree. Bounds use root coordinates.
         SlateSize Measure() noexcept;
         void Arrange(const SlateRect& bounds) noexcept;
+        bool HasPendingLayout() const noexcept;
         SlateSize GetDesiredSize() const noexcept;
         SlateRect GetBounds() const noexcept;
 
@@ -44,5 +54,7 @@ namespace libe
         Panel* m_parent = nullptr;
         SlateSize m_desiredSize;
         SlateRect m_bounds;
+        bool m_measureDirty = true;
+        bool m_arrangeDirty = true;
     };
 }

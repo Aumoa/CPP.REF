@@ -28,9 +28,26 @@ namespace libe
         return m_parent;
     }
 
+    void Widget::InvalidateLayout(LayoutInvalidation reason) noexcept
+    {
+        for (Widget* widget = this; widget != nullptr; widget = widget->m_parent)
+        {
+            widget->m_arrangeDirty = true;
+            if (reason == LayoutInvalidation::Measure)
+            {
+                widget->m_measureDirty = true;
+            }
+        }
+    }
+
     SlateSize Widget::Measure() noexcept
     {
-        m_desiredSize = MeasureContent();
+        if (m_measureDirty)
+        {
+            m_desiredSize = MeasureContent();
+            m_measureDirty = false;
+        }
+
         return m_desiredSize;
     }
 
@@ -40,8 +57,18 @@ namespace libe
         check(std::isfinite(bounds.Width) && bounds.Width >= 0);
         check(std::isfinite(bounds.Height) && bounds.Height >= 0);
 
-        m_bounds = bounds;
-        ArrangeChildren(bounds);
+        Measure();
+        if (m_arrangeDirty || m_bounds != bounds)
+        {
+            m_bounds = bounds;
+            ArrangeChildren(bounds);
+            m_arrangeDirty = false;
+        }
+    }
+
+    bool Widget::HasPendingLayout() const noexcept
+    {
+        return m_measureDirty || m_arrangeDirty;
     }
 
     SlateSize Widget::GetDesiredSize() const noexcept
