@@ -79,7 +79,15 @@ namespace libe
         m_composition.clear();
     }
 
-    const TextBlock& TextBox::GetLabel()
+    void TextBox::Paint(SlatePaintContext& context) const
+    {
+        GetLabel().Paint(context, GetGeometry().MakeChild(SlateRect
+        {
+            5, 3, GetGeometry().LocalSize.Width, GetGeometry().LocalSize.Height,
+        }));
+    }
+
+    const TextBlock& TextBox::GetLabel() const
     {
         m_label->SetText(m_text.empty() && m_composition.empty() ? m_placeholder :
             TextBlock::ReplaceUnsupportedGlyphs(String(m_text + m_composition), *m_font, m_fallbackFonts));

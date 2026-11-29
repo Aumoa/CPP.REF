@@ -33,7 +33,7 @@ namespace libe
 
         std::optional<OverlayView> UpdateView(const InputState& input, float deltaTime,
             const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool& paintDirty);
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
         void MoveCamera(const KeyboardState& keyboard, float deltaTime);
@@ -62,7 +62,7 @@ namespace libe
         void ClearInputView() noexcept;
         bool RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer);
         virtual void OnDeactivate() override;
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
         SharedPtr<const CameraComponent> FindCamera(const SharedPtr<Scene>& scene);

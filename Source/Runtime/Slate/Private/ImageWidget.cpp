@@ -20,6 +20,14 @@ namespace libe
         };
     }
 
+    void ImageWidget::Paint(SlatePaintContext& context) const
+    {
+        context.AddRect(GetGeometry(), SlateRect
+        {
+            0, 0, static_cast<float>(m_width), static_cast<float>(m_height),
+        }, Paint(0, 0));
+    }
+
     SlateColorRect ImageWidget::Paint(uint32_t x, uint32_t y) const noexcept
     {
         return SlateColorRect

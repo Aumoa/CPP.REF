@@ -35,7 +35,7 @@ namespace libe
         void MoveTab(EditorWindow& window, EditorTabGroup& destination, std::size_t index);
         void CloseTab(float x, float y);
         bool ConsumePaintChange() noexcept;
-        void Paint(std::vector<SlateColorRect>& draws) const;
+        virtual void Paint(SlatePaintContext& draws) const override;
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;

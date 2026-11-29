@@ -8,17 +8,20 @@
 #include "WeakPtr.h"
 #include <cmath>
 #include <iostream>
+#include <format>
+#include <source_location>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 namespace
 {
-    void Require(bool value)
+    void Require(bool value, std::source_location location = std::source_location::current())
     {
         if (!value)
         {
-            throw std::runtime_error("Widget tree check failed.");
+            std::cerr << std::format("Widget check failed at line {}.\n", location.line());
+            throw std::runtime_error(std::format("Widget check failed at line {}.", location.line()));
         }
     }
 
@@ -90,9 +93,89 @@ namespace
         }
     };
 
+    void TestGeometry()
+    {
+        using namespace libe;
+        const auto root = MakeShared<Overlay>();
+        const std::array<float, 4> white
+        {
+            1, 1, 1, 1,
+        };
+        const auto block = MakeShared<ColorBlock>(20, 10, white);
+        root->AddChild(block);
+        SlateGeometry geometry
+        {
+            .LocalSize =
+            {
+                40, 20,
+            },
+            .Origin =
+            {
+                -10, 10,
+            },
+            .Scale = 2,
+            .ClipRect =
+            {
+                0, 0, 100, 100,
+            },
+        };
+        root->ArrangeGeometry(geometry);
+        Require(block->GetGeometry().RootToLocal(SlatePoint
+        {
+            10, 20,
+        }) == SlatePoint
+        {
+            10, 5,
+        });
+        Require(!block->ContainsPoint(-1, 15) && block->ContainsPoint(0, 15));
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, geometry.ClipRect);
+        block->Paint(context);
+        Require(draws.size() == 1 && draws[0].X == 0 && draws[0].Width == 30);
+        Require(draws[0].SourceBounds[0] == 0.25f);
+        geometry.Scale = 1;
+        root->ArrangeGeometry(geometry);
+        draws.clear();
+        block->Paint(context);
+        Require(draws.size() == 1 && draws[0].Width == 10);
+        Require(draws[0].SourceBounds[0] == 0.5f);
+        root->InvalidateLayout();
+        root->Arrange(root->GetBounds());
+        Require(block->GetGeometry().Scale == 1);
+
+        const auto splitter = MakeShared<Splitter>();
+        splitter->AddChild(MakeShared<Widget>());
+        splitter->AddChild(MakeShared<Widget>());
+        geometry.LocalSize = SlateSize
+        {
+            104, 20,
+        };
+        geometry.Origin = SlatePoint
+        {
+            10, 10,
+        };
+        geometry.Scale = 2;
+        geometry.ClipRect = SlateRect
+        {
+            0, 0, 300, 100,
+        };
+        splitter->ArrangeGeometry(geometry);
+        Require(splitter->BeginDrag(112, 20));
+        Require(splitter->DragTo(132, 20));
+        Require(std::abs(splitter->GetChild(0)->GetBounds().Width - 60) < 0.001f);
+        Require(splitter->GetGeometry().Scale == 2);
+        splitter->CancelDrag();
+        Require(splitter->GetChild(0)->GetBounds().Width == 50);
+        geometry.ClipRect.Width = 80;
+        splitter->ArrangeGeometry(geometry);
+        Require(!splitter->BeginDrag(112, 20));
+    }
+
     void TestLayout()
     {
         using namespace libe;
+
+        TestGeometry();
 
         const auto cached = MakeShared<Overlay>();
         const auto probe = MakeShared<LayoutProbe>();

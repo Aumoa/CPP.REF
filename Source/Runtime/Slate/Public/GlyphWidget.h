@@ -17,6 +17,7 @@ namespace libe
     public:
         GlyphWidget(std::shared_ptr<const GlyphOutline> outline, float pixelHeight,
             const std::array<float, 4>& color);
+        virtual void Paint(SlatePaintContext& context) const override;
         SlateColorRect Paint(uint32_t x, uint32_t y) const noexcept;
 
     protected:

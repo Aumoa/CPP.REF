@@ -1,5 +1,7 @@
 #include "TextBlock.h"
 #include "Overlay.h"
+#include "ListView.h"
+#include "TextBox.h"
 #include "FontFace.h"
 #include "SlateNullRenderer.h"
 #include <algorithm>
@@ -63,6 +65,47 @@ namespace
 void RunChecks()
 {
     auto sharedFont = std::make_shared<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
+    const auto list = libe::MakeShared<libe::ListView>(sharedFont);
+    list->SetRows(std::vector<libe::ListView::Row>
+    {
+        {
+            libe::String(u"First"), 6,
+        },
+        {
+            libe::String(u"Second"), 6,
+        },
+    });
+    libe::SlateGeometry geometry
+    {
+        .LocalSize =
+        {
+            120, 44,
+        },
+        .Origin =
+        {
+            -10, 10,
+        },
+        .Scale = 2,
+        .ClipRect =
+        {
+            0, 0, 150, 100,
+        },
+    };
+    list->ArrangeGeometry(geometry);
+    Require(list->HitTest(10, 20) == 0 && list->HitTest(10, 60) == 1);
+    Require(!list->HitTest(-1, 20) && !list->HitTest(151, 20));
+    std::vector<libe::SlateColorRect> uiDraws;
+    libe::SlatePaintContext paintContext(uiDraws, geometry.ClipRect);
+    list->Paint(paintContext);
+    Require(!uiDraws.empty());
+    for (const auto& draw : uiDraws)
+    {
+        Require(draw.X + draw.Width <= 150 && draw.Y + draw.Height <= 100);
+    }
+    const auto input = libe::MakeShared<libe::TextBox>(sharedFont, libe::String(u"Input"), 64);
+    input->ArrangeGeometry(geometry);
+    input->Insert(U'A');
+    input->Paint(paintContext);
     auto& font = *sharedFont;
     const auto metrics = font.GetMetrics();
     const double size = 24;

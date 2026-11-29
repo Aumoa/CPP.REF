@@ -124,7 +124,18 @@ namespace libe
 
     bool Splitter::BeginDrag(float x, float y) noexcept
     {
-        if (m_drag || !m_handleBounds.Contains(x, y))
+        if (m_drag || !ContainsPoint(x, y))
+        {
+            return false;
+        }
+
+        const auto local = GetGeometry().RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        x = local.X + GetBounds().X;
+        y = local.Y + GetBounds().Y;
+        if (!m_handleBounds.Contains(x, y))
         {
             return false;
         }
@@ -158,7 +169,11 @@ namespace libe
         const slate::LayoutAxis axis(m_horizontal);
         const auto bounds = GetBounds();
         const float usable = axis.Main(bounds.Width, bounds.Height) - kHandleSize;
-        const float delta = axis.Position(x, y) - m_drag->StartPosition;
+        const auto local = GetGeometry().RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        const float delta = axis.Position(local.X + bounds.X, local.Y + bounds.Y) - m_drag->StartPosition;
         if (delta == 0)
         {
             m_ratio = m_drag->StartRatio;

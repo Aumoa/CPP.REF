@@ -57,10 +57,13 @@ namespace libe
 
     std::optional<std::size_t> ListView::HitTest(float x, float y) const noexcept
     {
-        const auto bounds = GetBounds();
-        if (bounds.Contains(x, y))
+        const auto local = GetGeometry().RootToLocal(SlatePoint
         {
-            const auto offset = static_cast<std::size_t>((y - bounds.Y) / kRowHeight);
+            x, y,
+        });
+        if (ContainsPoint(x, y))
+        {
+            const auto offset = static_cast<std::size_t>(local.Y / kRowHeight);
             if (offset < GetVisibleRowCount())
             {
                 return m_first + offset;
@@ -103,7 +106,7 @@ namespace libe
         return m_rows[row].TextInset;
     }
 
-    const TextBlock& ListView::GetLabel(std::size_t row)
+    const TextBlock& ListView::GetLabel(std::size_t row) const
     {
         const auto slot = row - m_first;
         if (slot >= m_labels.size())
@@ -126,6 +129,67 @@ namespace libe
             label->SetText(text);
         }
         return *label;
+    }
+
+    void ListView::Paint(SlatePaintContext& context) const
+    {
+        const auto& geometry = GetGeometry();
+        const auto visible = GetVisibleRowCount();
+        const auto fill = [&](const SlateRect& rect, const std::array<float, 4>& color)
+        {
+            context.AddRect(geometry, rect, SlateColorRect
+            {
+                .Color = color,
+            });
+        };
+        for (std::size_t slot = 0; slot < visible; ++slot)
+        {
+            const auto row = m_first + slot;
+            const float top = static_cast<float>(slot) * kRowHeight;
+            if (m_selected == row)
+            {
+                fill(SlateRect
+                {
+                    0, top, geometry.LocalSize.Width, kRowHeight,
+                }, std::array<float, 4>
+                {
+                    0.045f, 0.13f, 0.24f, 1,
+                });
+                fill(SlateRect
+                {
+                    0, top, 2, kRowHeight,
+                }, std::array<float, 4>
+                {
+                    0.15f, 0.42f, 0.72f, 1,
+                });
+            }
+            const auto inset = GetTextInset(row);
+            if (geometry.LocalSize.Width > inset + 4)
+            {
+                const auto rowGeometry = geometry.MakeChild(SlateRect
+                {
+                    0, top, geometry.LocalSize.Width - 4, kRowHeight,
+                });
+                auto labelGeometry = rowGeometry.MakeChild(SlateRect
+                {
+                    inset, 3, geometry.LocalSize.Width, kRowHeight,
+                });
+                GetLabel(row).Paint(context, labelGeometry);
+            }
+        }
+        const auto total = GetRowCount();
+        if (visible && visible < total && geometry.LocalSize.Width >= 3)
+        {
+            const float height = std::max(4.0f, std::floor(geometry.LocalSize.Height * visible / total));
+            const float offset = std::floor((geometry.LocalSize.Height - height) * m_first / (total - visible));
+            fill(SlateRect
+            {
+                geometry.LocalSize.Width - 3, offset, 3, height,
+            }, std::array<float, 4>
+            {
+                0.18f, 0.18f, 0.18f, 1,
+            });
+        }
     }
 
     void ListView::ArrangeChildren(const SlateRect&) noexcept

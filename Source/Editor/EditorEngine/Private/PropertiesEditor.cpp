@@ -1,3 +1,4 @@
+#include "Widget.h"
 #include "PropertiesEditor.h"
 #include "EditorWorkspace.h"
 #include "KeyboardState.h"
@@ -679,6 +680,19 @@ namespace libe
         return std::nullopt;
     }
 
+    std::optional<PropertiesEditor::FieldHit> PropertiesEditor::GetFieldAt(const Widget& widget, float x, float y) const noexcept
+    {
+        if (!widget.ContainsPoint(x, y))
+        {
+            return std::nullopt;
+        }
+        const auto point = widget.RootToLayout(SlatePoint
+        {
+            x, y,
+        });
+        return GetFieldAt(widget.GetBounds(), point.X, point.Y);
+    }
+
     std::optional<PropertiesEditor::FieldHit> PropertiesEditor::GetFieldAt(
         const SlateRect& bounds, float x, float y) const noexcept
     {
@@ -710,6 +724,19 @@ namespace libe
             }
         }
         return {};
+    }
+
+    std::optional<std::size_t> PropertiesEditor::GetActionAt(const Widget& widget, float x, float y) const noexcept
+    {
+        if (!widget.ContainsPoint(x, y))
+        {
+            return std::nullopt;
+        }
+        const auto point = widget.RootToLayout(SlatePoint
+        {
+            x, y,
+        });
+        return GetActionAt(widget.GetBounds(), point.X, point.Y);
     }
 
     std::optional<std::size_t> PropertiesEditor::GetActionAt(const SlateRect& bounds, float x, float y) const noexcept

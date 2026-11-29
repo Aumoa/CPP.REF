@@ -61,6 +61,19 @@ namespace libe
         };
     }
 
+    void GlyphWidget::Paint(SlatePaintContext& context) const
+    {
+        if (m_outline->PixelHeight != 0 && GetGeometry().Scale != 1)
+        {
+            throw std::invalid_argument("Hinted outlines require an output scale of one.");
+        }
+
+        context.AddRect(GetGeometry(), SlateRect
+        {
+            0, 0, static_cast<float>(m_width), static_cast<float>(m_height),
+        }, Paint(0, 0));
+    }
+
     SlateColorRect GlyphWidget::Paint(uint32_t x, uint32_t y) const noexcept
     {
         return SlateColorRect

@@ -41,7 +41,7 @@ namespace libe
             std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void Refresh();
         void RevealFile(const std::filesystem::path& path);
-        void Arrange(const SlateRect& bounds) noexcept;
+        void Arrange(const SlateRect& bounds, const SlateGeometry& geometry) noexcept;
         ClickResult Click(float x, float y);
         bool Scroll(float x, float y, float vertical) noexcept;
         bool HandleKey(Key key);
@@ -99,6 +99,9 @@ namespace libe
         std::vector<Entry> m_entries;
         std::vector<FolderRow> m_folders;
         std::vector<std::size_t> m_visibleEntries;
+        bool ContainsRect(const SlateRect& rect, float x, float y) const noexcept;
+        SlateGeometry m_geometry;
+        SlateRect m_bounds;
         Layout m_layout;
         std::shared_ptr<FontFace> m_font;
         std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;

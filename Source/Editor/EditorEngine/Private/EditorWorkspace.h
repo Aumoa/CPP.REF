@@ -24,7 +24,7 @@ namespace libe
         ProjectBrowser& GetBrowser() noexcept;
         const ProjectBrowser& GetBrowser() const noexcept;
         virtual void OnDeactivate() override;
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     protected:
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
@@ -60,7 +60,7 @@ namespace libe
         bool ScrollRows(int rows) noexcept;
         bool RevealRow(std::size_t row) noexcept;
         void SetHighlightedRow(std::optional<std::size_t> row) noexcept;
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
         std::size_t GetVisibleRowCount() const noexcept;
@@ -80,7 +80,7 @@ namespace libe
         PropertiesEditor& GetEditor() noexcept;
         std::size_t FindTextCaret(std::u16string_view text, float fieldX, float clickX, bool alreadyFocused) const;
         virtual void OnDeactivate() override;
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
         PropertiesEditor m_editor;

@@ -34,7 +34,8 @@ namespace libe
         std::size_t GetRowCount() const noexcept;
         SlateRect GetRowBounds(std::size_t row) const noexcept;
         float GetTextInset(std::size_t row) const noexcept;
-        const TextBlock& GetLabel(std::size_t row);
+        const TextBlock& GetLabel(std::size_t row) const;
+        virtual void Paint(SlatePaintContext& context) const override;
 
     protected:
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
@@ -46,7 +47,7 @@ namespace libe
         std::shared_ptr<FontFace> m_font;
         std::vector<std::shared_ptr<FontFace>> m_fallbackFonts;
         std::vector<Row> m_rows;
-        std::vector<SharedPtr<TextBlock>> m_labels;
+        mutable std::vector<SharedPtr<TextBlock>> m_labels;
         std::optional<std::size_t> m_selected;
         std::size_t m_first = 0;
     };

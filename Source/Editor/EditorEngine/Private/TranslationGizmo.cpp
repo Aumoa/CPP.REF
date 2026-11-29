@@ -262,13 +262,14 @@ namespace libe
         m_drag.reset();
     }
 
-    void TranslationGizmo::Paint(std::vector<SlateColorRect>& draws) const
+    void TranslationGizmo::Paint(SlatePaintContext& context) const
     {
         if (!m_projection)
         {
             return;
         }
 
+        std::vector<SlateColorRect> draws;
         for (std::size_t index = 0; index < m_projection->Axes.size(); ++index)
         {
             const auto& axis = m_projection->Axes[index];
@@ -277,6 +278,10 @@ namespace libe
                 PaintHandle(draws, m_viewport, m_projection->Origin, axis.Direction,
                     m_highlight == index ? kHighlightColor : kAxisColors[index]);
             }
+        }
+        for (const auto& draw : draws)
+        {
+            context.AddRootRect(draw);
         }
     }
 }

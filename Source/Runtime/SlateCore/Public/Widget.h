@@ -1,7 +1,8 @@
 #pragma once
 
 #include "SharedRef.h"
-#include "SlateLayout.h"
+#include "SlateGeometry.h"
+#include "SlatePaintContext.h"
 #include "Widget.generated.h"
 
 namespace libe
@@ -38,6 +39,13 @@ namespace libe
         // Layout hooks must not mutate the tree. Bounds use root coordinates.
         SlateSize Measure() noexcept;
         void Arrange(const SlateRect& bounds) noexcept;
+        // Root entry point. Descendants inherit this output transform and clip.
+        void ArrangeGeometry(const SlateGeometry& geometry, SlatePoint layoutOrigin = {}) noexcept;
+        const SlateGeometry& GetGeometry() const noexcept;
+        virtual void Paint(SlatePaintContext& context) const;
+        bool ContainsRect(const SlateRect& layoutRect, float x, float y) const noexcept;
+        SlatePoint RootToLayout(SlatePoint point) const noexcept;
+        bool ContainsPoint(float x, float y) const noexcept;
         bool HasPendingLayout() const noexcept;
         SlateSize GetDesiredSize() const noexcept;
         SlateRect GetBounds() const noexcept;
@@ -51,9 +59,12 @@ namespace libe
         virtual void OnDestroy() noexcept final;
         // Infrastructure hook. Panels seal subtree cleanup; user lifecycle hooks are separate.
         virtual void DestroyChildren() noexcept;
+        void ArrangeInternal(const SlateRect& bounds, const SlateGeometry& geometry) noexcept;
+        SlateGeometry m_geometry;
         Panel* m_parent = nullptr;
         SlateSize m_desiredSize;
         SlateRect m_bounds;
+        bool m_hasRootGeometry = false;
         bool m_measureDirty = true;
         bool m_arrangeDirty = true;
     };

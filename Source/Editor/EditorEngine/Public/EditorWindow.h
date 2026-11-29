@@ -27,7 +27,8 @@ namespace libe
         virtual void OnClose();
 
         virtual void OnDeactivate();
-        virtual void PaintContent(std::vector<SlateColorRect>& draws) const;
+        virtual void Paint(SlatePaintContext& context) const override;
+        virtual void PaintContent(SlatePaintContext& draws) const;
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;
