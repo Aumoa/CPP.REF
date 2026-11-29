@@ -11,6 +11,39 @@ namespace libe
 {
     namespace
     {
+        std::shared_ptr<FontFace> GetDefaultFont()
+        {
+            static constexpr uint8_t kFont[]
+            {
+#include <AbelRegular.inc>
+            };
+            static const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kFont)));
+            return font;
+        }
+    }
+
+    TextBlock::TextBlock()
+        : TextBlock(String(), GetDefaultFont(), 24.0f, std::array<float, 4>
+        {
+            1, 1, 1, 1,
+        })
+    {
+    }
+
+    void TextBlock::SetTextValue(const ScriptText& text)
+    {
+        SetText(text.Value);
+    }
+
+    void TextBlock::AppendDraws(std::vector<SlateColorRect>& draws) const
+    {
+        const auto bounds = GetBounds();
+        const auto content = Paint(static_cast<int32_t>(bounds.X), static_cast<int32_t>(bounds.Y));
+        draws.insert(draws.end(), content.begin(), content.end());
+    }
+
+    namespace
+    {
         char32_t ReadScalar(std::u16string_view text, size_t& index)
         {
             const char32_t first = text[index++];

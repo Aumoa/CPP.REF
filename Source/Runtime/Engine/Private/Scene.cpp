@@ -10,6 +10,11 @@
 
 namespace libe
 {
+    SharedPtr<GameViewport> Scene::GetGameViewport() noexcept
+    {
+        return m_gameViewport.Lock();
+    }
+
     namespace
     {
         constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
@@ -98,6 +103,11 @@ namespace libe
         {
             FlushPending();
         }
+    }
+
+    void Scene::SetGameViewport(const SharedPtr<GameViewport>& viewport) noexcept
+    {
+        m_gameViewport = viewport;
     }
 
     void Scene::BeginPlay()

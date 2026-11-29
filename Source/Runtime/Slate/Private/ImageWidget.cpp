@@ -4,6 +4,12 @@
 #include <utility>
 namespace libe
 {
+    void ImageWidget::AppendDraws(std::vector<SlateColorRect>& draws) const
+    {
+        const auto bounds = GetBounds();
+        draws.push_back(Paint(static_cast<uint32_t>(bounds.X), static_cast<uint32_t>(bounds.Y)));
+    }
+
     ImageWidget::ImageWidget(std::shared_ptr<RhiTexture> texture, uint32_t width, uint32_t height)
         : m_texture(std::move(texture)), m_width(width), m_height(height)
     {

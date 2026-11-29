@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GameViewport.h"
+
 #include "Component.h"
 #include "ScriptText.h"
 #include "Object.h"
@@ -29,6 +31,9 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        LIBEFUNCTION()
+        SharedPtr<GameViewport> GetGameViewport() noexcept;
+
         Actor() noexcept;
         virtual ~Actor() noexcept override;
 

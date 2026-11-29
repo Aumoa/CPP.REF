@@ -2,6 +2,7 @@
 
 #include "Widget.h"
 #include "String_.h"
+#include "ScriptText.h"
 #include "SlateDrawData.h"
 #include <vector>
 #include <unordered_map>
@@ -20,6 +21,9 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        TextBlock();
+        LIBEFUNCTION()
+        void SetTextValue(const ScriptText& text);
         TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});
         void SetText(String text);
@@ -31,6 +35,8 @@ namespace libe
         // Origin is the top-left line box. Negative ink/origins are clipped at target zero.
         // Borrowed until a different-origin Paint, successful SetText, or destruction.
         std::span<const SlateColorRect> Paint(int32_t x, int32_t y) const;
+
+        virtual void AppendDraws(std::vector<SlateColorRect>& draws) const override;
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;
