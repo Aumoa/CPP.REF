@@ -169,7 +169,7 @@ namespace libe
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *GetScene(), views, draws));
+        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws));
     }
 
     bool Engine::Tick()
@@ -234,7 +234,7 @@ namespace libe
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *GetScene(), views, draws));
+        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws));
         return true;
     }
 
