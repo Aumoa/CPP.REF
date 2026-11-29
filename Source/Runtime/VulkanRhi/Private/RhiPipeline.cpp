@@ -28,6 +28,13 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
+        const auto& geometry = desc.GeometrySource;
+        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
+            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
+        {
+            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
+        }
+        const bool hasVertices = geometry || !desc.Vertices.empty();
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
@@ -36,7 +43,7 @@ namespace libe
             (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
+            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
             (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->SupportsRayQuery)) ||
             desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
             desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
@@ -49,12 +56,17 @@ namespace libe
         result->Device = device.m_state;
         const auto native = result->Device->Device;
         auto& pipeline = *result;
-        pipeline.HasVertices = !desc.Vertices.empty();
+        pipeline.HasVertices = hasVertices;
         pipeline.UsesVertexNormal = desc.UsesVertexNormal;
         pipeline.AlphaBlend = desc.AlphaBlend;
         pipeline.DepthTest = desc.DepthTest;
         pipeline.DepthOnly = desc.DepthOnly;
-        if (pipeline.HasVertices)
+        if (geometry)
+        {
+            pipeline.GeometrySource = geometry;
+            pipeline.VertexBuffer = geometry->m_state->VertexBuffer;
+        }
+        else if (hasVertices)
         {
             const bool rayInput = desc.WritesGBuffer && device.m_state->SupportsRayQuery;
             const VkBufferCreateInfo buffer
@@ -194,7 +206,7 @@ namespace libe
         m_writesRayVisibility = desc.WritesRayVisibility;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
         m_deviceIdentity = device.m_state.get();
-        m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
+        m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
         m_state = std::move(result);
     }
 

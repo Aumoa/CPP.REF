@@ -6,50 +6,75 @@ using BuildTool.Rules;
 
 namespace BuildTool.Execution;
 
-internal sealed record ShaderAction(string Module, string Source, string EntryPoint, string Binary, string Header,
+internal sealed record ShaderAction(string Module, string Source, string EntryPoint, string Binary, string? Header,
     string Dependencies, string StatePath, string Signature, NativeCommand Command, bool UsesDxc,
-    NativeCommand[] FollowupCommands);
+    NativeCommand[] FollowupCommands, SurfaceShaderAsset? Asset)
+{
+    public string Output => Header ?? Asset!.Output;
+    public string[] Outputs => [Binary, Output];
+    public string[] Inputs => Asset is null ? [Source] : [Source, Asset.SourcePath, Asset.DescriptorPath, Asset.DescriptorPath + ".meta"];
+}
 
 internal static class ShaderCompiler
 {
     public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedModule[] modules,
-        string objectRoot, CancellationToken cancellationToken)
+        string objectRoot, SurfaceShaderAsset[] assets, CancellationToken cancellationToken)
     {
-        if (modules.All(module => module.Definition.Shaders.IsEmpty))
+        var sources = GetSources(modules, objectRoot, assets).ToArray();
+        if (sources.Length == 0)
         {
             return [];
         }
 
         if (project.Platform == "MacOS")
         {
-            return await MetalShaderCompiler.PlanAsync(project, modules, objectRoot, cancellationToken);
+            return await MetalShaderCompiler.PlanAsync(project, sources, cancellationToken);
         }
 
         var (tool, identity) = await DiscoverDxcAsync(cancellationToken);
         var pending = new List<ShaderAction>();
-        foreach (var module in modules)
+        foreach (var (module, shader, directory, asset) in sources)
         {
-            foreach (var shader in module.Definition.Shaders)
+            Directory.CreateDirectory(directory);
+            var source = Path.GetFullPath(shader.Source, module.Directory);
+            var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
+            var header = asset is null ? Path.Combine(directory, shader.Name + ".h") : null;
+            var command = CreateDxcCommand(project, module, shader, asset?.Configuration ?? module.Configuration,
+                tool, source, binary);
+            var search = SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken);
+            var signature = ActionCache.Signature(command, identity, search +
+                (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v1:" + asset.Output));
+            var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, binary + ".d",
+                binary + ".state.json", signature, command, true, [], asset);
+            if (!await ActionCache.IsCurrentAsync(action.StatePath, signature, action.Inputs, action.Outputs, cancellationToken))
             {
-                var directory = Path.Combine(objectRoot, module.Id, "Shaders");
-                Directory.CreateDirectory(directory);
-                var source = Path.GetFullPath(shader.Source, module.Directory);
-                var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
-                var header = Path.Combine(directory, shader.Name + ".h");
-                var dependencies = binary + ".d";
-                var command = CreateDxcCommand(project, module, shader, tool, source, binary);
-                var search = SearchIdentity(module, source, cancellationToken);
-                var signature = ActionCache.Signature(command, identity, search + "embedded-header-v2:" + shader.Name);
-                var state = binary + ".state.json";
-                if (!await ActionCache.IsCurrentAsync(state, signature, [source], [binary, header], cancellationToken))
-                {
-                    pending.Add(new(module.Id, source, shader.EntryPoint, binary, header, dependencies, state, signature,
-                        command, true, []));
-                }
+                pending.Add(action);
             }
         }
 
         return pending.ToArray();
+    }
+
+    internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory, SurfaceShaderAsset? Asset);
+
+    private static IEnumerable<SourceDefinition> GetSources(EvaluatedModule[] modules, string objectRoot, SurfaceShaderAsset[] assets)
+    {
+        foreach (var module in modules)
+        {
+            foreach (var shader in module.Definition.Shaders)
+            {
+                yield return new(module, shader, Path.Combine(objectRoot, module.Id, "Shaders"), null);
+            }
+        }
+
+        if (assets.Length != 0)
+        {
+            var renderer = modules.Single(module => module.Id == "libe.RenderCore");
+            foreach (var asset in assets)
+            {
+                yield return new(renderer, asset.Definition, Path.GetDirectoryName(asset.WrapperPath)!, asset);
+            }
+        }
     }
 
     internal static async Task<(string Tool, string Identity)> DiscoverDxcAsync(CancellationToken cancellationToken)
@@ -77,7 +102,7 @@ internal static class ShaderCompiler
             cancellationToken);
 
     internal static NativeCommand CreateDxcCommand(EvaluatedProject project, EvaluatedModule module,
-        ShaderDefinition shader, string tool, string source, string output)
+        ShaderDefinition shader, BuildConfiguration configuration, string tool, string source, string output)
     {
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var arguments = new List<string>
@@ -97,7 +122,7 @@ internal static class ShaderCompiler
         }
 
         // The Metal ray path needs optimized SPIR-V even when the native target is Debug.
-        var useDebugFlags = module.Configuration == BuildConfiguration.Debug &&
+        var useDebugFlags = configuration == BuildConfiguration.Debug &&
             !(project.Platform == "MacOS" && isRayProfile);
         arguments.AddRange(useDebugFlags
             ? project.Platform == "Windows" ? ["-Od", "-Zi", "-Qembed_debug"] : new[] { "-Od" }
@@ -142,7 +167,10 @@ internal static class ShaderCompiler
     public static async Task<string> ExecuteAsync(ShaderAction action, CancellationToken cancellationToken)
     {
         File.Delete(action.StatePath);
-        File.Delete(action.Header);
+        if (action.Header is { } header)
+        {
+            File.Delete(header);
+        }
         File.Delete(action.Binary);
         File.Delete(action.Dependencies);
         var diagnostics = await action.Command.RunAsync(cancellationToken);
@@ -174,7 +202,25 @@ internal static class ShaderCompiler
             throw new InvalidOperationException($"Invalid compiled shader: {action.Binary}");
         }
 
-        var name = Path.GetFileNameWithoutExtension(action.Header);
+        if (action.Asset is { } asset)
+        {
+            await asset.WriteCompiledAsync(bytes, cancellationToken);
+        }
+        else
+        {
+            await WriteHeaderAsync(action.Header!, bytes, cancellationToken);
+        }
+
+        var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
+        var inputs = (action.UsesDxc ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
+            .Select(path => Path.GetFullPath(path, action.Command.WorkingDirectory)).Concat(action.Inputs);
+        await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, action.Outputs, cancellationToken);
+        return diagnostics;
+    }
+
+    private static async Task WriteHeaderAsync(string header, byte[] bytes, CancellationToken cancellationToken)
+    {
+        var name = Path.GetFileNameWithoutExtension(header);
         var text = new StringBuilder("#pragma once\n\nnamespace libe::shaders\n{\n");
         text.Append("    alignas(4) constexpr unsigned char k").Append(name).Append("[] =\n    {\n");
         foreach (var row in bytes.Chunk(16))
@@ -183,14 +229,9 @@ internal static class ShaderCompiler
         }
 
         text.Append("    };\n}\n");
-        var temporary = action.Header + ".tmp";
+        var temporary = header + ".tmp";
         await File.WriteAllTextAsync(temporary, text.ToString(), cancellationToken);
-        File.Move(temporary, action.Header, overwrite: true);
-        var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
-        var inputs = (action.UsesDxc ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
-            .Select(path => Path.GetFullPath(path, action.Command.WorkingDirectory)).Append(action.Source);
-        await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, [action.Binary, action.Header], cancellationToken);
-        return diagnostics;
+        File.Move(temporary, header, overwrite: true);
     }
 
     internal static string? FindShaderTool(string variable, string name)

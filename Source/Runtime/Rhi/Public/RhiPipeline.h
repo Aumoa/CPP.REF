@@ -11,6 +11,7 @@ namespace libe
 {
     class RhiDevice;
     class RhiSwapchain;
+    class RhiPipeline;
 
     struct RhiVertex
     {
@@ -39,6 +40,8 @@ namespace libe
         bool SamplesRayVisibility = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
+        // Reuse another same-device pipeline's immutable vertex input in place of Vertices.
+        std::shared_ptr<const RhiPipeline> GeometrySource = nullptr;
     };
 
     // Native resources retain the device; recorded draw commands retain this object.

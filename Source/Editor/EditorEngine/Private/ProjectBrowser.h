@@ -36,7 +36,7 @@ namespace libe
             SaveSceneAs,
         };
 
-        explicit ProjectBrowser(const std::filesystem::path& projectRoot);
+        ProjectBrowser(const std::filesystem::path& projectRoot, std::filesystem::path builtInRoot);
         void Prepare(const std::shared_ptr<FontFace>& font,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts);
         void Refresh();
@@ -80,6 +80,7 @@ namespace libe
         };
 
         bool IsBrowsableDirectory(const std::filesystem::path& path) const;
+        bool IsBuiltInDirectory(const std::filesystem::path& path) const;
         std::vector<Entry> ReadDirectory(const std::filesystem::path& path, bool directoriesOnly, bool& failed) const;
         void Open(const std::filesystem::path& folder, const std::filesystem::path& selectedFile = {});
         void RebuildTree();
@@ -90,6 +91,8 @@ namespace libe
 
         std::filesystem::path m_root;
         std::filesystem::path m_canonicalRoot;
+        std::filesystem::path m_builtInRoot;
+        std::filesystem::path m_canonicalBuiltInRoot;
         std::filesystem::path m_directory;
         std::filesystem::path m_selection;
         std::set<std::filesystem::path> m_expanded;

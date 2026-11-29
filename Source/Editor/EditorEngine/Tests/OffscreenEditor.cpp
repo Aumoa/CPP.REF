@@ -891,6 +891,124 @@ namespace
             "Saving should reveal and select the scene in its folder so Open can load it again.");
     }
 
+    void VerifySurfaceMaterials(Engine& engine, Scene& scene)
+    {
+        std::vector<SharedPtr<StaticMeshComponent>> meshes;
+        scene.ForEachActor([&](Actor& actor)
+        {
+            if (const auto mesh = actor.GetComponent<StaticMeshComponent>(); mesh && mesh->GetMaterial())
+            {
+                meshes.push_back(mesh);
+            }
+        });
+        Require(meshes.size() == 2, "The Material scene should restore two material-bearing meshes.");
+        const auto first = meshes[0]->GetMaterial();
+        const auto second = meshes[1]->GetMaterial();
+        Require(first != second && first->GetShader().AsPtr() == second->GetShader().AsPtr() &&
+            meshes[0]->GetMesh() == meshes[1]->GetMesh(), "The two materials should share one Shader and mesh.");
+        Require(first->GetValues()[1][0] == 1.0f && second->GetValues()[1][0] == 1.0f,
+            "The Shader default was not applied to a missing Material override.");
+
+        const auto assertTints = [](std::span<const uint8_t> pixels)
+        {
+            std::size_t rose = 0;
+            std::size_t lime = 0;
+            for (int32_t y = 35; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft + 1; x < kRightHandle; ++x)
+                {
+                    const auto offset = 4 * (static_cast<std::size_t>(y) * kWidth + x);
+                    const auto r = pixels[offset];
+                    const auto g = pixels[offset + 1];
+                    const auto b = pixels[offset + 2];
+                    rose += r > g + 35 && b > g + 20;
+                    lime += g > r + 35 && g > b + 40;
+                }
+            }
+            Require(rose > 100 && lime > 100, "The viewport did not render both Material tints.");
+        };
+
+        const auto game = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        assertTints(game);
+        const auto switchView = Click(MouseButton::Left, kViewLeft + 115, 14);
+        const auto sceneView = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, switchView);
+        assertTints(sceneView);
+        Require(game != sceneView, "Scene View did not replace the Game View frame.");
+        const auto executable = PlatformProcess::GetExecutablePath().parent_path();
+        AssetRegistry assets({executable / "Assets", std::filesystem::current_path() / "Assets"}, executable / "Shaders");
+        Require(assets.Refresh().empty(), "The Material fixture contains invalid asset metadata.");
+        SaveScene("Assets/RoundTripMaterial.libeasset", scene);
+        Require(assets.Refresh().empty(), "The saved Material scene was not indexed.");
+        const auto reloaded = LoadScene("Assets/RoundTripMaterial.libeasset", assets);
+        Require(SerializeScene(*reloaded) == SerializeScene(scene), "Saving and reopening changed the Material references.");
+
+        constexpr std::string_view kLit = "17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca";
+        constexpr std::string_view kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";
+        const auto lit = assets.LoadMaterial(kLit);
+        const auto unlit = assets.LoadMaterial(kUnlit);
+        Require(lit->GetShader()->GetName() == "libe/Lit" && unlit->GetShader()->GetName() == "libe/Unlit",
+            "The external project did not resolve both engine shaders.");
+        meshes[0]->SetMaterial(lit);
+
+        // Open Engine Assets, enter Materials, and drag Unlit onto the right Box.
+        const auto rightBox = FindViewportPixel(sceneView, [](int r, int g, int b)
+        {
+            return g > r + 35 && g > b + 40;
+        });
+        constexpr int32_t kFirstAssetY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
+        constexpr int32_t kSecondAssetY = kFirstAssetY + 22;
+        constexpr int32_t kAssetX = 170;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kAssetX, kFirstAssetY));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kSecondAssetY,
+            rightBox.X - kAssetX - 8, rightBox.Y - kSecondAssetY + 18));
+        Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Dragging the built-in Unlit Material did not apply it.");
+
+        const auto light = scene.CreateActor();
+        light->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.4f);
+        light->AddComponent<DirectionalLightComponent>()->SetIntensity(0.45f);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
+
+        const auto verifyLightResponse = [&]()
+        {
+            const auto withLight = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+            light->SetActive(false);
+            const auto withoutLight = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+            light->SetActive(true);
+
+            int litPixels = 0;
+            int unlitPixels = 0;
+            for (int32_t y = 70; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft + 1; x < kRightHandle; ++x)
+                {
+                    const auto offset = 4 * (static_cast<std::size_t>(y) * kWidth + x);
+                    const auto before = withoutLight[offset];
+                    const auto after = withLight[offset];
+                    if (x > kViewX && before == 255 && withoutLight[offset + 1] == 255 && withoutLight[offset + 2] == 255)
+                    {
+                        Require(after == before && withLight[offset + 1] == 255 && withLight[offset + 2] == 255,
+                            "Lighting changed the Unlit surface.");
+                        ++unlitPixels;
+                    }
+                    else if (x < kViewX && before >= 95 && before <= 139 &&
+                        withoutLight[offset + 1] == before && withoutLight[offset + 2] == before && after > before + 20)
+                    {
+                        ++litPixels;
+                    }
+                }
+            }
+            Require(litPixels > 100 && unlitPixels > 100, "The built-in Lit and Unlit materials did not render as expected.");
+        };
+        verifyLightResponse();
+
+        // A singular instance selects the shadow-map path on devices that support ray queries.
+        const auto singular = scene.CreateActor();
+        singular->GetTransform().Scale = Vector3f(0.0f);
+        singular->AddComponent<StaticMeshComponent>()->SetMesh(meshes[0]->GetMesh());
+        verifyLightResponse();
+    }
+
     struct Probe
     {
         Engine Instance;
@@ -908,6 +1026,11 @@ namespace
             GetApplicationDesc().Configure(engine);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "materials")
+            {
+                VerifySurfaceMaterials(engine, *scene);
+                return 0;
+            }
             if (probe.Mode == "restore")
             {
                 std::ifstream saved("Assets/Scenes/RenamedScene.libeasset", std::ios::binary);

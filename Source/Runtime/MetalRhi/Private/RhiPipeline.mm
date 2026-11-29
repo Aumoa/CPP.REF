@@ -59,6 +59,13 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
+        const auto& geometry = desc.GeometrySource;
+        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
+            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
+        {
+            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
+        }
+        const bool hasVertices = geometry || !desc.Vertices.empty();
         if (desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
             (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
             (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
@@ -66,7 +73,7 @@ namespace libe
                 (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
                 (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
                     desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-                (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || !desc.Vertices.empty())) ||
+                (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
                 (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap ||
                     !device.m_state->Device.supportsRaytracingFromRender)) ||
             desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
@@ -109,7 +116,7 @@ namespace libe
                 color.alphaBlendOperation = MTLBlendOperationAdd;
                 color.writeMask = MTLColorWriteMaskAll;
             }
-            if (!desc.Vertices.empty())
+            if (hasVertices)
             {
                 MTLVertexDescriptor* layout = [MTLVertexDescriptor vertexDescriptor];
                 layout.attributes[0].format = MTLVertexFormatFloat3;
@@ -130,8 +137,9 @@ namespace libe
                 layout.layouts[0].stride = sizeof(RhiVertex);
                 layout.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
                 pipeline.vertexDescriptor = layout;
-                state->VertexBuffer = [native newBufferWithBytes:desc.Vertices.data()
-                    length:desc.Vertices.size_bytes() options:MTLResourceStorageModeShared];
+                state->VertexBuffer = geometry ? [geometry->m_state->VertexBuffer retain]
+                    : [native newBufferWithBytes:desc.Vertices.data()
+                        length:desc.Vertices.size_bytes() options:MTLResourceStorageModeShared];
                 if (state->VertexBuffer == nil)
                 {
                     throw std::runtime_error("Cannot allocate Metal vertex buffer.");
@@ -154,7 +162,7 @@ namespace libe
                 throw std::runtime_error("Cannot create Metal depth state.");
             }
 
-            m_vertexCount = static_cast<uint32_t>(desc.Vertices.size());
+            m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
             m_samplesTexture = desc.SamplesTexture;
             m_depthOnly = desc.DepthOnly;
             m_samplesDepthMap = desc.SamplesDepthMap;

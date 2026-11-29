@@ -34,6 +34,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(launchRule, rule[..begin] + "        SourceDirectories = [\"Private\"],\n" + rule[end..]);
         File.Copy(Path.Combine(editor, "Tests", "OffscreenEditor.cpp"), Path.Combine(editor, "Private", "Main.cpp"));
 
+        var materialDirectory = Path.Combine(fixture.Root, "Artifacts", "MaterialOffscreen");
+        var sceneId = await WriteSurfaceFixture(fixture.Root, materialDirectory);
         var manifest = fixture.WriteDefinitions();
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
@@ -58,13 +60,17 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
         }
 
-        var result = await new NativeCommand(binary, [], runDirectory, environment).RunAsync(timeout.Token);
-        output.WriteLine(result);
-        Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("VUID-", result, StringComparison.Ordinal);
-        Assert.DoesNotContain("SYNC-HAZARD", result, StringComparison.Ordinal);
-        Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+        async Task Run(string directory, params string[] arguments)
+        {
+            var result = await new NativeCommand(binary, arguments, directory, environment).RunAsync(timeout.Token);
+            output.WriteLine(result);
+            Assert.DoesNotContain("Validation Error", result, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("VUID-", result, StringComparison.Ordinal);
+            Assert.DoesNotContain("SYNC-HAZARD", result, StringComparison.Ordinal);
+            Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
+        }
 
+        await Run(runDirectory);
         await VerifyWorkspace(runDirectory, timeout.Token);
 
         var saved = Path.Combine(runDirectory, "Assets", "Scenes", "RoundTrip.libeasset");
@@ -76,6 +82,98 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         File.Delete(renamed);
         File.Delete(renamed + ".meta");
         await new NativeCommand(binary, ["Game.libeproj", "missing"], runDirectory, environment).RunAsync(timeout.Token);
+
+        var state = Path.Combine(materialDirectory, "Artifacts", "Editor");
+        Directory.CreateDirectory(state);
+        await File.WriteAllTextAsync(Path.Combine(state, $"Game.{platform}.last-scene"), sceneId, timeout.Token);
+        await Run(materialDirectory, "Game.libeproj", "materials");
+    }
+
+    private static async Task<string> WriteSurfaceFixture(string engineDirectory, string projectDirectory)
+    {
+        const string shader = "f0e3d1ed-aac1-4697-bf23-3713a3ed392f";
+        const string scene = "2ec8b34e-c079-4fc0-9a8a-eb6b870da136";
+        const string box = "149344ad-a87f-45c9-bdf5-56beae41e9f6";
+        var assets = Path.Combine(projectDirectory, "Assets");
+        Directory.CreateDirectory(assets);
+        await File.WriteAllTextAsync(Path.Combine(projectDirectory, "Game.libeproj"), """
+            { "schemaVersion": 3, "name": "Offscreen", "owner": "Game" }
+            """);
+        var shaders = Path.Combine(engineDirectory, "Assets", "Shaders");
+        await File.WriteAllTextAsync(Path.Combine(shaders, "TestSurface.hlsl"), """
+            SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
+            {
+                const SurfaceOutput surface = { material.Tint.rgb * material.Gain, input.WorldNormal };
+                return surface;
+            }
+            """);
+        var descriptor = """
+            {
+                "version": 1,
+                "name": "Test Surface",
+                "domain": "OpaqueSurface",
+                "source": "TestSurface.hlsl",
+                "entry": "EvaluateSurface",
+                "properties": {
+                    "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
+                    "Gain": { "type": "Float", "default": 1 }
+                }
+            }
+            """;
+        await WriteAssetAsync(Path.Combine(shaders, "TestSurface.shader.libeasset"), shader, "Shader", descriptor, jsonMetadata: true);
+        // The standalone editor opens an external asset root. It must resolve the source asset by GUID as well.
+        await WriteAssetAsync(Path.Combine(assets, "TestSurface.shader.libeasset"), shader, "Shader", descriptor, jsonMetadata: true);
+
+        var sceneText = """
+            version: 1
+            actors:
+              - name: Camera
+                active: true
+                tick: false
+                position: [0, 1.6, 5]
+                rotation: [-0.08715574, 0, 0, 0.9961947]
+                scale: [1, 1, 1]
+                components:
+                  - type: Camera
+                    tick: false
+                    settings: {projection: Perspective, fov: 0.85, height: 10, near: 0.1, far: 1000}
+            """ + "\n";
+        foreach (var (name, id, color, position) in new[]
+        {
+            ("Rose", "c6a81be6-ee3f-46ef-94db-120d4d1821eb", "[0.88, 0.055, 0.36, 1]", "-1.05"),
+            ("Lime", "2fb854a5-c2f8-4585-bfdd-739d5ef47ab4", "[0.12, 0.8, 0.055, 1]", "1.05"),
+        })
+        {
+            await WriteAssetAsync(Path.Combine(assets, name + ".libeasset"), id, "Material", $$"""
+                version: 1
+                shader: "{{shader}}"
+                properties:
+                  Tint: {{color}}
+                """);
+            sceneText += $$"""
+                  - name: "{{name}} Box"
+                    active: true
+                    tick: false
+                    position: [{{position}}, 0.5, 0]
+                    rotation: [0, 0, 0, 1]
+                    scale: [1, 1, 1]
+                    components:
+                      - type: StaticMesh
+                        tick: false
+                        settings: {mesh: "{{box}}", material: "{{id}}"}
+                """ + "\n";
+        }
+
+        await WriteAssetAsync(Path.Combine(assets, "MaterialScene.libeasset"), scene, "Scene", sceneText);
+        return scene;
+    }
+
+    private static async Task WriteAssetAsync(string path, string id, string type, string contents, bool jsonMetadata = false)
+    {
+        await File.WriteAllTextAsync(path, contents);
+        await File.WriteAllTextAsync(path + ".meta", jsonMetadata
+            ? $$"""{"version": 1, "guid": "{{id}}", "type": "{{type}}"}"""
+            : $"version: 1\nguid: {id}\ntype: {type}\n");
     }
 
     private static async Task VerifyWorkspace(string directory, CancellationToken cancellationToken)

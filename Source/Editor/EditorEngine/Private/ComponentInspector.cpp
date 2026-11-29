@@ -155,6 +155,21 @@ namespace libe
                 },
                 .Write = {},
             });
+            view.AddReadOnlyText(String(u"Material"),
+            {
+                .Read = [target]
+                {
+                    if (const auto mesh = target.Lock())
+                    {
+                        if (const auto material = mesh->GetMaterial())
+                        {
+                            return material->GetName();
+                        }
+                    }
+                    return String(u"Default");
+                },
+                .Write = {},
+            });
         }
     }
 

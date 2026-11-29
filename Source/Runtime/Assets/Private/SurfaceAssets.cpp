@@ -1,0 +1,284 @@
+#include "SurfaceAssets.h"
+#include "AssetRegistry.h"
+#include "AssetYaml.h"
+
+#include <algorithm>
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <fstream>
+#include <stdexcept>
+
+namespace libe
+{
+    namespace
+    {
+        std::runtime_error AssetError(const std::filesystem::path& path, std::string_view reason)
+        {
+            const auto name = path.u8string();
+            return std::runtime_error("Asset '" + std::string(name.begin(), name.end()) + "': " + std::string(reason));
+        }
+
+        class ShaderReader
+        {
+        public:
+            explicit ShaderReader(const std::filesystem::path& path)
+                : m_path(path), m_file(path, std::ios::binary)
+            {
+                if (!m_file)
+                {
+                    throw AssetError(path, "compiled Shader is missing. Build the target first.");
+                }
+            }
+
+            void Read(void* buffer, std::size_t size)
+            {
+                if (!m_file.read(static_cast<char*>(buffer), static_cast<std::streamsize>(size)))
+                {
+                    throw AssetError(m_path, "truncated compiled Shader.");
+                }
+            }
+
+            uint32_t Word()
+            {
+                std::array<uint8_t, 4> bytes;
+                Read(bytes.data(), bytes.size());
+                return uint32_t(bytes[0]) | (uint32_t(bytes[1]) << 8) |
+                    (uint32_t(bytes[2]) << 16) | (uint32_t(bytes[3]) << 24);
+            }
+
+            std::string Text()
+            {
+                const auto size = Word();
+                if (size < 1 || size > 256)
+                {
+                    throw AssetError(m_path, "invalid compiled Shader string length.");
+                }
+                std::string text(size, '\0');
+                Read(text.data(), size);
+                return text;
+            }
+
+            bool IsAtEnd()
+            {
+                return m_file.peek() == std::ifstream::traits_type::eof();
+            }
+
+        private:
+            const std::filesystem::path& m_path;
+            std::ifstream m_file;
+        };
+
+        std::string_view Scalar(const YamlNode& node)
+        {
+            if (node.Type != YamlKind::Scalar)
+            {
+                throw std::runtime_error("expected a scalar Material value.");
+            }
+            return node.Text;
+        }
+
+        std::span<const YamlNode> Mapping(const YamlNode& node)
+        {
+            if (node.Type != YamlKind::Mapping)
+            {
+                throw std::runtime_error("expected a Material mapping.");
+            }
+            return node.Children;
+        }
+
+        float ReadNumber(const YamlNode& node)
+        {
+            const auto text = Scalar(node);
+            float value;
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (error != std::errc() || end != text.data() + text.size() || !std::isfinite(value))
+            {
+                throw std::runtime_error("expected a finite Material property value.");
+            }
+            return value;
+        }
+    }
+
+    Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
+        std::vector<std::byte> pixelShader)
+        : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
+        m_pixelShader(std::move(pixelShader))
+    {
+    }
+
+    std::string_view Shader::GetName() const noexcept
+    {
+        return m_name;
+    }
+
+    std::span<const SurfaceProperty> Shader::GetProperties() const noexcept
+    {
+        return m_properties;
+    }
+
+    std::span<const std::byte> Shader::GetPixelShader() const noexcept
+    {
+        return m_pixelShader;
+    }
+
+    Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values)
+        : Asset(std::move(guid)), m_name(std::move(name)), m_shader(std::move(shader)), m_values(values)
+    {
+    }
+
+    const String& Material::GetName() const noexcept
+    {
+        return m_name;
+    }
+
+    const SharedRef<Shader>& Material::GetShader() const noexcept
+    {
+        return m_shader;
+    }
+
+    const SurfacePropertyValues& Material::GetValues() const noexcept
+    {
+        return m_values;
+    }
+
+    SharedRef<Shader> LoadCompiledSurfaceShader(const std::filesystem::path& path, std::string guid)
+    {
+        ShaderReader reader(path);
+        constexpr uint32_t kFormat = 0x3153464c;
+        if (reader.Word() != kFormat)
+        {
+            throw AssetError(path, "unknown compiled Shader format.");
+        }
+        auto name = reader.Text();
+        const auto count = reader.Word();
+        if (count > kSurfacePropertySlots)
+        {
+            throw AssetError(path, "too many compiled Shader properties.");
+        }
+
+        std::vector<SurfaceProperty> properties;
+        properties.reserve(count);
+        for (uint32_t index = 0; index < count; ++index)
+        {
+            SurfaceProperty property
+            {
+                .Name = reader.Text(),
+                .ComponentCount = reader.Word(),
+                .Default = {},
+            };
+            if ((property.ComponentCount != 1 && property.ComponentCount != 4) ||
+                std::ranges::find(properties, property.Name, &SurfaceProperty::Name) != properties.end())
+            {
+                throw AssetError(path, "invalid compiled Shader property.");
+            }
+            for (uint32_t channel = 0; channel < property.ComponentCount; ++channel)
+            {
+                const float value = std::bit_cast<float>(reader.Word());
+                if (!std::isfinite(value))
+                {
+                    throw AssetError(path, "invalid compiled Shader property default.");
+                }
+                property.Default[channel] = value;
+            }
+            properties.push_back(std::move(property));
+        }
+
+        const auto size = reader.Word();
+        if (size < 1 || size > 16 * 1024 * 1024)
+        {
+            throw AssetError(path, "invalid compiled Shader bytecode length.");
+        }
+        std::vector<std::byte> bytecode(size);
+        reader.Read(bytecode.data(), bytecode.size());
+        if (!reader.IsAtEnd())
+        {
+            throw AssetError(path, "unexpected trailing compiled Shader data.");
+        }
+        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode));
+    }
+
+    SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,
+        const AssetRegistry& registry)
+    {
+        try
+        {
+            std::ifstream file(path, std::ios::binary | std::ios::ate);
+            const auto size = file.tellg();
+            if (size < 1 || size > 64 * 1024)
+            {
+                throw std::runtime_error("invalid Material document size.");
+            }
+            std::string contents(static_cast<std::size_t>(size), '\0');
+            file.seekg(0);
+            if (!file.read(contents.data(), static_cast<std::streamsize>(size)))
+            {
+                throw std::runtime_error("could not read Material.");
+            }
+
+            const auto document = ParseAssetYaml(contents);
+            std::map<std::string_view, const YamlNode*> fields;
+            const auto entries = Mapping(document);
+            for (std::size_t entry = 0; entry < entries.size(); entry += 2)
+            {
+                const auto key = Scalar(entries[entry]);
+                if ((key != "version" && key != "shader" && key != "properties") ||
+                    !fields.emplace(key, &entries[entry + 1]).second)
+                {
+                    throw std::runtime_error("unknown or duplicate Material field.");
+                }
+            }
+            if (!fields.contains("version") || Scalar(*fields.at("version")) != "1" || !fields.contains("shader"))
+            {
+                throw std::runtime_error("expected a version 1 Material and a Shader GUID.");
+            }
+
+            auto shader = registry.LoadShader(Scalar(*fields.at("shader")));
+            const auto properties = shader->GetProperties();
+            SurfacePropertyValues values{};
+            for (std::size_t index = 0; index < properties.size(); ++index)
+            {
+                values[index] = properties[index].Default;
+            }
+            if (const auto overrides = fields.find("properties"); overrides != fields.end())
+            {
+                std::array<bool, kSurfacePropertySlots> seen{};
+                const auto parameters = Mapping(*overrides->second);
+                for (std::size_t entry = 0; entry < parameters.size(); entry += 2)
+                {
+                    const auto key = Scalar(parameters[entry]);
+                    const auto property = std::ranges::find(properties, key, &SurfaceProperty::Name);
+                    if (property == properties.end())
+                    {
+                        throw std::runtime_error("unknown Material property '" + std::string(key) + "'.");
+                    }
+                    const auto index = static_cast<std::size_t>(property - properties.begin());
+                    if (seen[index])
+                    {
+                        throw std::runtime_error("duplicate Material property '" + std::string(key) + "'.");
+                    }
+                    seen[index] = true;
+                    const auto& node = parameters[entry + 1];
+                    if (property->ComponentCount == 1)
+                    {
+                        values[index][0] = ReadNumber(node);
+                        continue;
+                    }
+                    if (node.Type != YamlKind::Sequence || node.Children.size() != 4)
+                    {
+                        throw std::runtime_error("expected four components for Material color '" + std::string(key) + "'.");
+                    }
+                    for (std::size_t channel = 0; channel < 4; ++channel)
+                    {
+                        values[index][channel] = ReadNumber(node.Children[channel]);
+                    }
+                }
+            }
+            return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), std::move(shader), values);
+        }
+        catch (const std::runtime_error& error)
+        {
+            throw AssetError(path, error.what());
+        }
+    }
+}

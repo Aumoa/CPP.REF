@@ -38,7 +38,9 @@ namespace libe
             if (type == typeid(StaticMeshComponent))
             {
                 const auto copy = target.AddComponent<StaticMeshComponent>();
-                copy->SetMesh(static_cast<const StaticMeshComponent&>(source).GetMesh());
+                const auto& mesh = static_cast<const StaticMeshComponent&>(source);
+                copy->SetMesh(mesh.GetMesh());
+                copy->SetMaterial(mesh.GetMaterial());
                 return copy;
             }
             return {};

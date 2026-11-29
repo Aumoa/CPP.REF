@@ -1,7 +1,15 @@
-// One RGBA32F texel stores octahedral world normal, RGB8 linear albedo, and device depth.
+// One RGBA32F texel stores octahedral world normal or an Unlit marker, RGB8 linear albedo, and device depth.
+static const float kUnlitSurface = 3.0;
+
 float2 OctSign(float2 value)
 {
     return float2(value.x < 0.0 ? -1.0 : 1.0, value.y < 0.0 ? -1.0 : 1.0);
+}
+
+float PackAlbedo(float3 color)
+{
+    const uint3 rgb = uint3(round(saturate(color) * 255.0));
+    return float(rgb.x | (rgb.y << 8) | (rgb.z << 16));
 }
 
 float4 PackSurface(float3 normal, float3 color, float depth)
@@ -9,9 +17,17 @@ float4 PackSurface(float3 normal, float3 color, float depth)
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
     const float2 oct = n.z < 0.0 ? (1.0 - abs(n.yx)) * OctSign(n.xy) : n.xy;
-    const uint3 rgb = uint3(round(saturate(color) * 255.0));
-    const uint packed = rgb.x | (rgb.y << 8) | (rgb.z << 16);
-    return float4(sum > 0.0 ? oct : float2(2.0, 2.0), float(packed), depth);
+    return float4(sum > 0.0 ? oct : float2(2.0, 2.0), PackAlbedo(color), depth);
+}
+
+float4 PackUnlitSurface(float3 color, float depth)
+{
+    return float4(kUnlitSurface, 0.0, PackAlbedo(color), depth);
+}
+
+bool IsUnlitSurface(float4 surface)
+{
+    return surface.x == kUnlitSurface;
 }
 
 float3 UnpackNormal(float2 oct)

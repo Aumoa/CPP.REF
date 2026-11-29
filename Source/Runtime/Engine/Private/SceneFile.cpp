@@ -2,6 +2,7 @@
 #include "Actor.h"
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
+#include "AssetYaml.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
@@ -11,13 +12,11 @@
 #include "Type.h"
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <yaml.h>
 #include <array>
 #include <charconv>
 #include <cmath>
 #include <fstream>
 #include <map>
-#include <new>
 #include <random>
 #include <span>
 #include <stdexcept>
@@ -32,128 +31,9 @@ namespace libe
 
         constexpr std::size_t kMaxSceneBytes = 32 * 1024 * 1024;
 
-        struct YamlNode
-        {
-            yaml_event_type_t Type;
-            std::string Text;
-            std::vector<YamlNode> Children;
-        };
-
-        class YamlReader final
-        {
-        public:
-            explicit YamlReader(std::string_view contents)
-            {
-                if (!yaml_parser_initialize(&m_parser))
-                {
-                    throw std::bad_alloc();
-                }
-                yaml_parser_set_encoding(&m_parser, YAML_UTF8_ENCODING);
-                yaml_parser_set_input_string(&m_parser,
-                    reinterpret_cast<const unsigned char*>(contents.data()), contents.size());
-            }
-
-            ~YamlReader()
-            {
-                yaml_event_delete(&m_event);
-                yaml_parser_delete(&m_parser);
-            }
-
-            YamlReader(const YamlReader&) = delete;
-            YamlReader& operator=(const YamlReader&) = delete;
-
-            YamlNode Read()
-            {
-                Require(Next(), YAML_STREAM_START_EVENT);
-                Require(Next(), YAML_DOCUMENT_START_EVENT);
-                Next();
-                auto root = ReadNode(0);
-                Require(m_event.type, YAML_DOCUMENT_END_EVENT);
-                Require(Next(), YAML_STREAM_END_EVENT);
-                return root;
-            }
-
-        private:
-            static void Require(yaml_event_type_t actual, yaml_event_type_t expected)
-            {
-                if (actual != expected)
-                {
-                    throw std::runtime_error("Expected exactly one complete scene YAML document.");
-                }
-            }
-
-            yaml_event_type_t Next()
-            {
-                yaml_event_delete(&m_event);
-                if (!yaml_parser_parse(&m_parser, &m_event))
-                {
-                    throw std::runtime_error(fmt::format("Invalid scene YAML at line {}.", m_parser.problem_mark.line + 1));
-                }
-                return m_event.type;
-            }
-
-            YamlNode ReadNode(unsigned depth)
-            {
-                constexpr unsigned kMaxDepth = 12;
-                if (depth == kMaxDepth)
-                {
-                    throw std::runtime_error("Scene YAML is nested too deeply.");
-                }
-
-                YamlNode node
-                {
-                    .Type = m_event.type,
-                    .Text = {},
-                    .Children = {},
-                };
-                if (m_event.type == YAML_SCALAR_EVENT)
-                {
-                    const auto& scalar = m_event.data.scalar;
-                    RequirePlainType(scalar.anchor, scalar.tag);
-                    node.Text.assign(reinterpret_cast<const char*>(scalar.value), scalar.length);
-                    Next();
-                    return node;
-                }
-
-                yaml_event_type_t end;
-                switch (m_event.type)
-                {
-                case YAML_MAPPING_START_EVENT:
-                    RequirePlainType(m_event.data.mapping_start.anchor, m_event.data.mapping_start.tag);
-                    end = YAML_MAPPING_END_EVENT;
-                    break;
-                case YAML_SEQUENCE_START_EVENT:
-                    RequirePlainType(m_event.data.sequence_start.anchor, m_event.data.sequence_start.tag);
-                    end = YAML_SEQUENCE_END_EVENT;
-                    break;
-                default:
-                    throw std::runtime_error("Expected a scene value. YAML aliases are unsupported.");
-                }
-
-                Next();
-                while (m_event.type != end)
-                {
-                    node.Children.push_back(ReadNode(depth + 1));
-                }
-                Next();
-                return node;
-            }
-
-            static void RequirePlainType(const yaml_char_t* anchor, const yaml_char_t* tag)
-            {
-                if (anchor || tag)
-                {
-                    throw std::runtime_error("YAML anchors and tags are unsupported.");
-                }
-            }
-
-            yaml_parser_t m_parser;
-            yaml_event_t m_event{};
-        };
-
         std::string_view Scalar(const YamlNode& node)
         {
-            if (node.Type != YAML_SCALAR_EVENT)
+            if (node.Type != YamlKind::Scalar)
             {
                 throw std::runtime_error("Expected a scalar value.");
             }
@@ -162,7 +42,7 @@ namespace libe
 
         std::span<const YamlNode> Sequence(const YamlNode& node)
         {
-            if (node.Type != YAML_SEQUENCE_START_EVENT)
+            if (node.Type != YamlKind::Sequence)
             {
                 throw std::runtime_error("Expected a sequence.");
             }
@@ -174,7 +54,7 @@ namespace libe
         public:
             Record(const YamlNode& node, std::size_t fieldCount) : m_fields(node.Children)
             {
-                if (node.Type != YAML_MAPPING_START_EVENT || m_fields.size() != fieldCount * 2)
+                if (node.Type != YamlKind::Mapping || m_fields.size() != fieldCount * 2)
                 {
                     throw std::runtime_error("Unexpected scene record fields.");
                 }
@@ -356,6 +236,7 @@ namespace libe
         {
             const AssetRegistry& Assets;
             std::map<std::string, SharedPtr<StaticMesh>, std::less<>> Meshes;
+            std::map<std::string, SharedPtr<Material>, std::less<>> Materials;
         };
 
         template<typename T>
@@ -383,16 +264,22 @@ namespace libe
         std::string WriteSettings(const StaticMeshComponent& component)
         {
             const auto mesh = component.GetMesh();
-            if (!mesh)
+            const auto material = component.GetMaterial();
+            const auto assetGuid = [](const Asset& asset)
             {
-                return "{mesh: null}";
-            }
-            const auto& guid = mesh->GetGuid();
-            if (!IsAssetGuid(guid))
+                const auto guid = asset.GetGuid();
+                if (!IsAssetGuid(guid))
+                {
+                    throw std::runtime_error("The mesh or material has no valid asset GUID.");
+                }
+                return fmt::format("\"{}\"", guid);
+            };
+            const auto meshGuid = mesh ? assetGuid(*mesh) : "null";
+            if (material)
             {
-                throw std::runtime_error("The mesh has no valid asset GUID.");
+                return fmt::format("{{mesh: {}, material: {}}}", meshGuid, assetGuid(*material));
             }
-            return fmt::format("{{mesh: \"{}\"}}", guid);
+            return fmt::format("{{mesh: {}}}", meshGuid);
         }
 
         template<typename T>
@@ -430,19 +317,32 @@ namespace libe
 
         void ReadSettings(StaticMeshComponent& component, ComponentLoadContext& context, const YamlNode& node)
         {
-            const Record settings(node, 1);
+            const bool hasMaterial = node.Children.size() == 4;
+            const Record settings(node, hasMaterial ? 2 : 1);
             const auto guid = Scalar(settings.Get("mesh"));
-            if (guid == "null")
+            if (guid != "null")
             {
-                return;
+                auto mesh = context.Meshes.find(guid);
+                if (mesh == context.Meshes.end())
+                {
+                    mesh = context.Meshes.emplace(std::string(guid), context.Assets.LoadStaticMesh(guid)).first;
+                }
+                component.SetMesh(mesh->second);
             }
-
-            auto mesh = context.Meshes.find(guid);
-            if (mesh == context.Meshes.end())
+            if (hasMaterial)
             {
-                mesh = context.Meshes.emplace(std::string(guid), context.Assets.LoadStaticMesh(guid)).first;
+                const auto materialGuid = Scalar(settings.Get("material"));
+                if (materialGuid != "null")
+                {
+                    auto material = context.Materials.find(materialGuid);
+                    if (material == context.Materials.end())
+                    {
+                        material = context.Materials.emplace(std::string(materialGuid),
+                            context.Assets.LoadMaterial(materialGuid)).first;
+                    }
+                    component.SetMaterial(material->second);
+                }
             }
-            component.SetMesh(mesh->second);
         }
 
         struct ComponentCodec
@@ -687,7 +587,7 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
-        const auto yaml = YamlReader(contents).Read();
+        const auto yaml = ParseAssetYaml(contents);
         const Record root(yaml, 2);
         if (Scalar(root.Get("version")) != "1")
         {
@@ -699,6 +599,7 @@ namespace libe
         {
             .Assets = assets,
             .Meshes = {},
+            .Materials = {},
         };
         for (const auto& actor : Sequence(root.Get("actors")))
         {

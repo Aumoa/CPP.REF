@@ -1,5 +1,6 @@
 #include "ShaderPlatform.hlsli"
 #include "GBuffer.inc"
+#include "SurfaceTypes.hlsli"
 
 struct PassConstants
 {
@@ -20,13 +21,6 @@ float4 DepthVertex(float3 position : POSITION) : SV_Position
 {
     return TransformPosition(float4(position, 1.0), Pass.Rows);
 }
-
-struct VertexOutput
-{
-    float4 Position : SV_Position;
-    float3 Color : COLOR;
-    float3 Normal : NORMAL;
-};
 
 VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3 normal : NORMAL)
 {
@@ -91,6 +85,10 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
     {
         discard;
     }
+    if (IsUnlitSurface(surface))
+    {
+        return float4(UnpackAlbedo(surface.z), 1.0);
+    }
 
     const float diffuse = saturate(dot(UnpackNormal(surface.xy), Pass.RotationOrLight.xyz));
     float visibility = 1.0;
@@ -126,7 +124,7 @@ float2 RayVisibilityPixel(LightingVertexOutput input) : SV_Target0
 {
     const uint2 pixel = uint2(input.Position.xy);
     const float4 surface = Geometry.Load(int3(pixel, 0));
-    if (surface.w < 0.0)
+    if (surface.w < 0.0 || IsUnlitSurface(surface))
     {
         discard;
     }
@@ -195,6 +193,10 @@ float4 RayLightingPixel(LightingVertexOutput input) : SV_Target0
     if (surface.w < 0.0)
     {
         discard;
+    }
+    if (IsUnlitSurface(surface))
+    {
+        return float4(UnpackAlbedo(surface.z), 1.0);
     }
 
     const float3 normal = UnpackNormal(surface.xy);

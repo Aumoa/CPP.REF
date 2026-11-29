@@ -21,8 +21,9 @@ namespace libe
         }
     }
 
-    ProjectBrowser::ProjectBrowser(const std::filesystem::path& projectRoot)
+    ProjectBrowser::ProjectBrowser(const std::filesystem::path& projectRoot, std::filesystem::path builtInRoot)
         : m_root(projectRoot.empty() ? std::filesystem::path() : projectRoot / "Assets")
+        , m_builtInRoot(std::move(builtInRoot))
         , m_directory(m_root)
         , m_expanded
         {
@@ -69,12 +70,21 @@ namespace libe
 
         std::error_code error;
         m_canonicalRoot = std::filesystem::canonical(m_root, error);
+        m_canonicalBuiltInRoot = std::filesystem::canonical(m_builtInRoot, error);
         while (m_directory != m_root && !IsBrowsableDirectory(m_directory))
         {
-            m_directory = m_directory.parent_path();
+            m_directory = m_directory == m_builtInRoot ? m_root : m_directory.parent_path();
         }
         m_readError = false;
         m_entries = ReadDirectory(m_directory, false, m_readError);
+        if (m_directory == m_root && IsBrowsableDirectory(m_builtInRoot))
+        {
+            m_entries.push_back(Entry
+            {
+                .Path = m_builtInRoot,
+                .IsDirectory = true,
+            });
+        }
         if (std::ranges::find(m_entries, m_selection, &Entry::Path) == m_entries.end())
         {
             m_selection.clear();
@@ -84,19 +94,28 @@ namespace libe
         RebuildContents();
     }
 
+    bool ProjectBrowser::IsBuiltInDirectory(const std::filesystem::path& path) const
+    {
+        const auto relative = path.lexically_relative(m_builtInRoot);
+        return !m_builtInRoot.empty() && !relative.empty() && *relative.begin() != "..";
+    }
+
     bool ProjectBrowser::IsBrowsableDirectory(const std::filesystem::path& path) const
     {
-        if (m_canonicalRoot.empty())
+        const bool builtIn = IsBuiltInDirectory(path);
+        const auto& root = builtIn ? m_builtInRoot : m_root;
+        const auto& canonicalRoot = builtIn ? m_canonicalBuiltInRoot : m_canonicalRoot;
+        if (canonicalRoot.empty())
         {
             return false;
         }
 
         std::error_code error;
         const auto resolved = std::filesystem::canonical(path, error);
-        const auto relative = path.lexically_relative(m_root);
+        const auto relative = path.lexically_relative(root);
         // Compare the resolved destination to the expected path to exclude junctions and symlinks.
         return !error && !relative.empty() && *relative.begin() != ".." &&
-            (path == m_root ? resolved == m_canonicalRoot : resolved == m_canonicalRoot / relative) &&
+            (path == root ? resolved == canonicalRoot : resolved == canonicalRoot / relative) &&
             std::filesystem::is_directory(resolved, error);
     }
 
@@ -141,7 +160,7 @@ namespace libe
 
     void ProjectBrowser::Open(const std::filesystem::path& folder, const std::filesystem::path& selectedFile)
     {
-        if (!IsBrowsableDirectory(folder) || (folder == m_directory && selectedFile.empty()))
+        if ((folder != m_root && !IsBrowsableDirectory(folder)) || (folder == m_directory && selectedFile.empty()))
         {
             return;
         }
@@ -149,11 +168,12 @@ namespace libe
         if (folder != m_directory)
         {
             m_directory = folder;
-            for (auto parent = folder; parent != m_root; parent = parent.parent_path())
+            const auto& root = IsBuiltInDirectory(folder) ? m_builtInRoot : m_root;
+            for (auto parent = folder; parent != root; parent = parent.parent_path())
             {
                 m_expanded.insert(parent);
             }
-            m_expanded.insert(m_root);
+            m_expanded.insert(root);
             m_contents->ScrollToStart();
         }
         m_selection = selectedFile;
@@ -192,6 +212,10 @@ namespace libe
         std::vector<ListView::Row> rows;
         std::optional<std::size_t> selected;
         AppendFolders(m_root, 0, rows, selected);
+        if (IsBrowsableDirectory(m_builtInRoot))
+        {
+            AppendFolders(m_builtInRoot, 0, rows, selected);
+        }
         m_tree->SetRows(std::move(rows));
         m_tree->SetSelectedRow(selected);
     }
@@ -206,7 +230,7 @@ namespace libe
         {
             selected = rows.size();
         }
-        const auto filename = directory.filename().u16string();
+        const auto filename = directory == m_builtInRoot ? u"Engine Assets" : directory.filename().u16string();
         m_folders.push_back(FolderRow
         {
             directory, inset,
@@ -236,7 +260,7 @@ namespace libe
         for (std::size_t index = 0; index < m_entries.size(); ++index)
         {
             const auto& entry = m_entries[index];
-            auto name = entry.Path.filename().u16string();
+            auto name = entry.Path == m_builtInRoot ? u"Engine Assets" : entry.Path.filename().u16string();
             if (!Matches(name, query))
             {
                 continue;
@@ -259,7 +283,16 @@ namespace libe
 
         m_contents->SetRows(std::move(rows));
         m_contents->SetSelectedRow(selected);
-        m_pathLabel->SetText(Display(String(m_directory.lexically_relative(m_root.parent_path()).generic_u16string())));
+        auto displayPath = m_directory.lexically_relative(m_root.parent_path());
+        if (IsBuiltInDirectory(m_directory))
+        {
+            displayPath = "Engine Assets";
+            if (m_directory != m_builtInRoot)
+            {
+                displayPath /= m_directory.lexically_relative(m_builtInRoot);
+            }
+        }
+        m_pathLabel->SetText(Display(String(displayPath.generic_u16string())));
         if (m_readError)
         {
             m_statusLabel->SetText(String(u"Folder unavailable"));
@@ -345,7 +378,7 @@ namespace libe
         }
         if (m_layout.Up.Contains(x, y) && CanGoUp())
         {
-            Open(m_directory.parent_path());
+            Open(m_directory == m_builtInRoot ? m_root : m_directory.parent_path());
         }
         else if (m_layout.Refresh.Contains(x, y))
         {
@@ -438,7 +471,8 @@ namespace libe
 
     std::filesystem::path ProjectBrowser::GetSceneSaveDirectory()
     {
-        if (!m_root.empty() && m_directory == m_root && !std::filesystem::exists(m_root))
+        const auto& directory = IsBuiltInDirectory(m_directory) ? m_root : m_directory;
+        if (!m_root.empty() && directory == m_root && !std::filesystem::exists(m_root))
         {
             std::filesystem::create_directory(m_root);
         }
@@ -446,11 +480,11 @@ namespace libe
         {
             Refresh();
         }
-        if (!IsBrowsableDirectory(m_directory))
+        if (!IsBrowsableDirectory(directory))
         {
             throw std::runtime_error("Browse to a writable project Assets folder.");
         }
-        return m_directory;
+        return directory;
     }
 
     void ProjectBrowser::SetSceneStatus(const String& status)

@@ -11,4 +11,14 @@ namespace libe
     {
         m_mesh = mesh;
     }
+
+    SharedPtr<Material> StaticMeshComponent::GetMaterial() const noexcept
+    {
+        return m_material;
+    }
+
+    void StaticMeshComponent::SetMaterial(const SharedPtr<Material>& material) noexcept
+    {
+        m_material = material;
+    }
 }

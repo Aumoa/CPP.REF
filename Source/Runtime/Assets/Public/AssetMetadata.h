@@ -9,6 +9,8 @@
 namespace libe
 {
     inline constexpr std::string_view kStaticMeshAssetType = "StaticMesh";
+    inline constexpr std::string_view kShaderAssetType = "Shader";
+    inline constexpr std::string_view kMaterialAssetType = "Material";
 
     struct AssetMetadata
     {

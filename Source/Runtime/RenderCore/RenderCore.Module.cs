@@ -26,6 +26,18 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayVisibilityPixel", "ps_6_5", "DeferredRayVisibilityPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_5", "DeferredRayLightingPixel"),
         ],
+        RuntimeAssets =
+        [
+            "../../../Assets/BuiltIn/Shaders/SurfaceTint.hlsl",
+            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset",
+            "../../../Assets/BuiltIn/Shaders/Lit.shader.libeasset.meta",
+            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset",
+            "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/Lit.libeasset",
+            "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
+            "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
+        ],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.D3d12Rhi", "libe.Image"],

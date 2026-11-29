@@ -415,7 +415,7 @@ namespace libe
                 , m_assets(
                 {
                     PlatformProcess::GetExecutablePath().parent_path() / "Assets", project->GetBrowser().GetRoot(),
-                })
+                }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders")
                 , m_inspector(inspector)
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
@@ -1916,7 +1916,7 @@ namespace libe
                         try
                         {
                             auto metadata = LoadAssetMetadata(path);
-                            if (metadata.Type == kStaticMeshAssetType)
+                            if (metadata.Type == kStaticMeshAssetType || metadata.Type == kMaterialAssetType)
                             {
                                 m_projectAssetDrag.emplace(ProjectAssetDrag
                                 {
@@ -1924,6 +1924,7 @@ namespace libe
                                     .Name = String(path.stem().u16string()),
                                     .Start = Vector2f(x, y),
                                     .Source = m_inputApplication,
+                                    .IsMaterial = metadata.Type == kMaterialAssetType,
                                 });
                             }
                         }
@@ -2027,7 +2028,16 @@ namespace libe
                         const auto drop = FindAssetDrop(point);
                         if (drop.IsScene)
                         {
-                            PlaceProjectMesh(drag, static_cast<int32_t>(drop.Point.X), static_cast<int32_t>(drop.Point.Y));
+                            const auto x = static_cast<int32_t>(drop.Point.X);
+                            const auto y = static_cast<int32_t>(drop.Point.Y);
+                            if (drag.IsMaterial)
+                            {
+                                ApplyProjectMaterial(drag.Guid, x, y);
+                            }
+                            else
+                            {
+                                PlaceProjectMesh(drag, x, y);
+                            }
                         }
                     }
                 }
@@ -2082,6 +2092,35 @@ namespace libe
                 catch (const std::runtime_error& error)
                 {
                     PlatformProcess::WriteError(error.what());
+                }
+            }
+
+            void ApplyProjectMaterial(std::string_view guid, int32_t x, int32_t y)
+            {
+                const auto scene = m_gameScene.Lock();
+                if (!scene)
+                {
+                    return;
+                }
+                const auto picked = m_sceneView->Pick(*scene, nullptr, x, y);
+                if (!picked || !*picked)
+                {
+                    return;
+                }
+                const auto mesh = (*picked)->GetComponent<StaticMeshComponent>();
+                if (!mesh)
+                {
+                    return;
+                }
+
+                try
+                {
+                    mesh->SetMaterial(m_assets.LoadMaterial(guid));
+                    SelectActor(picked->AsRef());
+                }
+                catch (const std::runtime_error& error)
+                {
+                    ReportSceneError(u"Material could not be applied. See the editor log.", error);
                 }
             }
 
@@ -3139,6 +3178,7 @@ namespace libe
                 String Name;
                 Vector2f Start;
                 const PlatformApplication* Source;
+                bool IsMaterial = false;
                 const PlatformApplication* Target = nullptr;
                 bool IsActive = false;
             };
@@ -3458,7 +3498,7 @@ namespace libe
     }
 
     ProjectBrowserWindow::ProjectBrowserWindow(const std::filesystem::path& projectRoot)
-        : m_browser(projectRoot)
+        : m_browser(projectRoot, PlatformProcess::GetExecutablePath().parent_path() / "Assets" / "BuiltIn")
     {
         m_browser.Prepare(GetEditorFont(), GetEditorFallbackFonts());
     }

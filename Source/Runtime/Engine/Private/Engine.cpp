@@ -291,6 +291,7 @@ namespace libe
                             {
                                 .Mesh = mesh->AsRef(),
                                 .Transform = actor.GetTransform(),
+                                .MaterialAsset = staticMesh->GetMaterial(),
                             });
                         }
                     }

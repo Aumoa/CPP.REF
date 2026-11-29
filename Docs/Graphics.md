@@ -40,6 +40,92 @@ AO alone measured 0.389 ms before and 0.379 ms after. The offscreen command buff
 including color readback measured 1.643 to 1.596 ms for shadows plus AO and
 1.010 to 0.999 ms for AO alone. These timings apply to the measured scene and GPU.
 
+## User surface shaders and materials
+
+The engine ships `libe/Lit` and `libe/Unlit` Shader assets and matching white
+Materials with a `Tint` property. A game's Project panel lists them under
+**Engine Assets**. Drag either Material onto a mesh, or reference the built-in
+Shader GUID from a game-owned Material to customize its tint.
+
+Both use the opaque surface and depth passes. Lit receives the scene's diffuse
+lighting, shadows and ambient occlusion. The lighting pass resolves Unlit
+directly from its base color and skips per-pixel shadow and AO ray queries on
+its surface. Its mesh can still occlude light and cast shadows on Lit meshes.
+
+An opaque static mesh component may reference a Material asset by GUID. The Material
+references a Shader GUID and stores named overrides. Meshes and shaders are shared
+across materials. The current scene format accepts an optional `material` alongside
+`mesh` in StaticMesh settings. Play In Editor preserves the references, and a
+component without a Material keeps the built-in surface appearance.
+
+Place a `*.shader.libeasset` descriptor and its HLSL source under the project's
+`Assets/` tree. Use JSON for the descriptor and its `.meta` file. The metadata uses
+the asset registry's usual version, GUID and type fields, for example
+`{"version":1,"guid":"ef95cd40-4827-4931-ad26-bcb47c1a4a64","type":"Shader"}`.
+
+```json
+{
+    "version": 1,
+    "name": "Example/Lit",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Lit",
+    "source": "Lit.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+    }
+}
+```
+
+The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`.
+BuildTool generates `MaterialParameters` from the descriptor. Author the
+surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
+the opaque pass packs base color and world normal into the existing G-buffer.
+
+```hlsl
+SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
+{
+    const SurfaceOutput surface =
+    {
+        material.Tint.rgb,
+        input.WorldNormal,
+    };
+    return surface;
+}
+```
+
+Create a `.libeasset` with metadata type `Material` and a unique GUID. Omitted
+properties take their Shader defaults. Drag the Material from the Project
+panel onto a mesh in Scene View, then save the scene to persist the assignment.
+The Static Mesh section in Properties shows the assigned Material.
+
+```yaml
+version: 1
+shader: "ef95cd40-4827-4931-ad26-bcb47c1a4a64"
+properties:
+  Tint: [0.88, 0.055, 0.36, 1]
+```
+
+A full target build discovers Shader assets in the game and engine asset trees.
+To share an engine-owned Shader across games, stage its descriptor and metadata
+with the module's existing runtime asset rules so the game registry can resolve it.
+It compiles the generated `GBufferPixel` entry using the existing desktop
+shader toolchains and stores the property schema and binary together under
+`Shaders/` beside the executable. DebugGame compiles game-owned Shaders as
+Debug and engine-owned Shaders as Development. The cache tracks the descriptor, source,
+includes, template and tool identities. Changing Material values requires
+reopening the scene. Changing HLSL or a Shader descriptor requires a target
+build and reopening the scene after refreshing assets. The compiled artifact is
+replaced only after compilation succeeds.
+
+Edit Tint and other overrides in the Material file. The first surface contract
+supports two `Float` or `Color` properties in the
+existing 128-byte draw constants. The user function receives the interpolated
+world normal. Material textures, additional vertex inputs, transparency and
+custom passes require separate renderer contracts. Draws using the same mesh
+and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
+pass and ray geometry reuse the mesh's immutable vertex data.
+
 ## Image decoding and texture upload
 
 `Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. The Image module uses pinned stb_image to decode PNG, JPEG and TGA into tightly packed, top-to-bottom RGBA8 with straight alpha; malformed or unsupported inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The decoded-image texture assumes sRGB and uses a single RGBA8 SRGB mip (RGB is decoded to linear on sampling; alpha is unchanged), and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.

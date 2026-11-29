@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Matrix.h"
+#include "Material.h"
 #include "Renderer.h"
 #include "RhiViewport.h"
 #include "StaticMesh.h"
@@ -31,6 +32,7 @@ namespace libe
     {
         SharedRef<const StaticMesh> Mesh;
         Transformf Transform;
+        SharedPtr<Material> MaterialAsset = nullptr;
     };
 
     class StaticMeshRenderer final : public Renderer
@@ -43,17 +45,25 @@ namespace libe
         virtual void Shutdown() noexcept override;
 
     private:
+        struct SurfacePipeline
+        {
+            WeakPtr<const Shader> ShaderAsset;
+            std::shared_ptr<RhiPipeline> Pipeline;
+        };
+
         struct MeshEntry
         {
             WeakPtr<const StaticMesh> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
             std::shared_ptr<RhiPipeline> DepthPipeline;
+            std::unordered_map<const ObjectReferencer*, SurfacePipeline> Surfaces;
             Vector3f BoundsMin;
             Vector3f BoundsMax;
             uint32_t VertexCount;
         };
 
-        const MeshEntry& GetMesh(RhiDevice& device, const StaticMesh& mesh);
+        MeshEntry& GetMesh(RhiDevice& device, const StaticMesh& mesh);
+        static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh, const Shader& shader);
 
         std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
