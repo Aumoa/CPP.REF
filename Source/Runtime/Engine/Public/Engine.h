@@ -8,10 +8,13 @@
 #include "WindowRenderer.h"
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace libe
 {
+    class CameraComponent;
+
     class Engine final
     {
     public:
@@ -40,6 +43,8 @@ namespace libe
         void Shutdown() noexcept;
 
     private:
+        std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
+            std::optional<OverlayView>& gameView);
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed);
         void TickSimulation(float deltaTime);
         SharedPtr<Scene> GetPresentedScene() const noexcept;
@@ -49,6 +54,7 @@ namespace libe
         std::unique_ptr<EngineOverlay> m_overlay;
         SharedPtr<Scene> m_scene = MakeShared<Scene>();
         WeakPtr<Scene> m_simulationScene = m_scene;
+        WeakPtr<const CameraComponent> m_gameCamera;
         FrameTimer m_frameTimer;
         InputState m_inputState;
         InputRouter m_inputRouter;

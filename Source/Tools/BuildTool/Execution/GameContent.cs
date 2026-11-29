@@ -1,0 +1,247 @@
+using BuildTool.ProjectModel;
+using YamlDotNet.RepresentationModel;
+
+namespace BuildTool.Execution;
+
+internal sealed class GameContent(string directory)
+{
+    private sealed record Asset(string Type, string Source, string Output);
+
+    private static readonly EnumerationOptions AssetEnumeration = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = false,
+    };
+
+    private readonly HashSet<string> m_outputs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Asset> m_assets = new(StringComparer.Ordinal);
+    private string[] m_scenes = [];
+
+    public async Task PrepareAsync(EvaluatedProject project, string objectRoot, List<FileDeployment> deployments,
+        CancellationToken cancellationToken)
+    {
+        var settings = Path.Combine(project.Root, "ProjectSettings", "BuildSettings.yaml");
+        if (!File.Exists(settings))
+        {
+            settings = Path.Combine(project.Root, "Build", "Scenes.yaml");
+        }
+        m_scenes = File.Exists(settings) ? ReadSceneList(settings) : [];
+        var selected = m_scenes.ToHashSet();
+        var missing = m_scenes.ToHashSet();
+
+        async Task StageAsync(string source, string relative)
+        {
+            var output = Path.Combine(directory, relative);
+            if (!m_outputs.Add(output))
+            {
+                throw new InvalidDataException($"Duplicate game content output '{relative}'.");
+            }
+            var state = Path.Combine(objectRoot, "GameContent", "State", relative + ".json");
+            if (await FileDeployment.PlanAsync(source, output, state, cancellationToken) is { } action)
+            {
+                deployments.Add(action);
+            }
+        }
+
+        async Task CollectAsync(string root, string owner, bool game)
+        {
+            var assets = Path.Combine(root, "Assets");
+            if (!Directory.Exists(assets) || (File.GetAttributes(assets) & FileAttributes.ReparsePoint) != 0)
+            {
+                return;
+            }
+            foreach (var asset in Directory.EnumerateFiles(assets, "*.libeasset", AssetEnumeration).Order(StringComparer.Ordinal))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var metadata = ReadMapping(asset + ".meta", 64 * 1024);
+                var guid = ReadScalar(metadata, "guid");
+                var type = ReadScalar(metadata, "type");
+                if (ReadScalar(metadata, "version") != "1" || guid is null || !IsGuid(guid) || string.IsNullOrEmpty(type))
+                {
+                    throw new InvalidDataException($"Invalid asset metadata at '{asset}.meta'. Expected version 1, a GUID and a type.");
+                }
+                if (type == "Scene" && (!game || !selected.Contains(guid)))
+                {
+                    continue;
+                }
+                var relative = Path.Combine("Assets", owner, Path.GetRelativePath(assets, asset));
+                if (!m_assets.TryAdd(guid, new(type, asset, Path.Combine(directory, relative))))
+                {
+                    throw new InvalidDataException($"Duplicate asset GUID '{guid}' in '{asset}' and '{m_assets[guid].Source}'.");
+                }
+                if (type == "Scene")
+                {
+                    missing.Remove(guid);
+                }
+                await StageAsync(asset, relative);
+                await StageAsync(asset + ".meta", relative + ".meta");
+            }
+        }
+
+        await CollectAsync(project.Root, "Game", true);
+        if (project.EngineRoot is { } engine)
+        {
+            await CollectAsync(engine, "Engine", false);
+        }
+        if (missing.Count != 0)
+        {
+            throw new InvalidDataException($"Build Settings '{settings}' references missing game scenes: {string.Join(", ", m_scenes.Where(missing.Contains))}.");
+        }
+
+        var index = Path.Combine(objectRoot, "GameContent", "Scenes.txt");
+        var contents = string.Concat(m_scenes.Select(guid => guid + "\n"));
+        Directory.CreateDirectory(Path.GetDirectoryName(index)!);
+        if (!File.Exists(index) || await File.ReadAllTextAsync(index, cancellationToken) != contents)
+        {
+            await File.WriteAllTextAsync(index, contents, cancellationToken);
+        }
+        await StageAsync(index, "Scenes.txt");
+    }
+
+    public IEnumerable<string> PackageFiles(string executableDirectory, CancellationToken cancellationToken)
+    {
+        var included = new HashSet<string>(StringComparer.Ordinal);
+        var files = new List<string>
+        {
+            Path.Combine(directory, "Scenes.txt"),
+        };
+
+        void Include(string guid, string type, string referencedBy)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!m_assets.TryGetValue(guid, out var asset) || asset.Type != type)
+            {
+                throw new InvalidDataException($"'{referencedBy}' references missing {type} asset '{guid}'.");
+            }
+            if (!included.Add(guid))
+            {
+                return;
+            }
+
+            files.Add(asset.Output);
+            files.Add(asset.Output + ".meta");
+            if (type == "Shader")
+            {
+                files.Add(Path.Combine(executableDirectory, "Shaders", guid + ".bin"));
+            }
+            else if (type == "Material")
+            {
+                var material = ReadMapping(asset.Source, 64 * 1024);
+                Include(ReadScalar(material, "shader") ?? "", "Shader", asset.Source);
+            }
+            else if (type == "Scene")
+            {
+                var scene = ReadMapping(asset.Source, 32 * 1024 * 1024);
+                foreach (var actor in ReadSequence(scene, "actors", asset.Source))
+                {
+                    foreach (var component in ReadSequence(actor, "components", asset.Source))
+                    {
+                        if (ReadScalar(component, "type") != "StaticMesh")
+                        {
+                            continue;
+                        }
+                        if (ReadField(component, "settings") is not YamlMappingNode settings)
+                        {
+                            throw new InvalidDataException($"Expected StaticMesh settings in '{asset.Source}'.");
+                        }
+                        if (ReadScalar(settings, "mesh") is not "null")
+                        {
+                            Include(ReadScalar(settings, "mesh") ?? "", "StaticMesh", asset.Source);
+                        }
+                        if (ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
+                        {
+                            Include(ReadScalar(settings, "material") ?? "", "Material", asset.Source);
+                        }
+                    }
+                }
+            }
+        }
+
+        foreach (var guid in m_scenes)
+        {
+            Include(guid, "Scene", "Build Settings");
+        }
+        return files;
+    }
+
+    private static IEnumerable<YamlMappingNode> ReadSequence(YamlMappingNode mapping, string key, string path)
+    {
+        if (ReadField(mapping, key) is not YamlSequenceNode sequence)
+        {
+            throw new InvalidDataException($"Expected a '{key}' sequence in '{path}'.");
+        }
+        foreach (var node in sequence.Children)
+        {
+            yield return node as YamlMappingNode ?? throw new InvalidDataException($"Expected a '{key}' entry in '{path}'.");
+        }
+    }
+
+    public void RemoveObsoleteAssets()
+    {
+        if (!Directory.Exists(directory))
+        {
+            return;
+        }
+        foreach (var path in Directory.EnumerateFiles(directory, "*", AssetEnumeration))
+        {
+            if (!m_outputs.Contains(path) &&
+                (path.EndsWith(".libeasset", StringComparison.OrdinalIgnoreCase) ||
+                    path.EndsWith(".libeasset.meta", StringComparison.OrdinalIgnoreCase)))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static string[] ReadSceneList(string path)
+    {
+        var settings = ReadMapping(path, 1024 * 1024);
+        if (settings.Children.Count != 2 || ReadScalar(settings, "version") != "1" ||
+            !settings.Children.TryGetValue(new YamlScalarNode("scenes"), out var value) ||
+            value is not YamlSequenceNode sequence || sequence.Children.Count > 4096)
+        {
+            throw new InvalidDataException($"Expected version 1 and a bounded scene list in '{path}'.");
+        }
+        var scenes = sequence.Children.Select(node => (node as YamlScalarNode)?.Value ?? "").ToArray();
+        if (scenes.Any(guid => !IsGuid(guid)) || scenes.Distinct(StringComparer.Ordinal).Count() != scenes.Length)
+        {
+            throw new InvalidDataException($"Expected unique scene GUIDs in '{path}'.");
+        }
+        return scenes;
+    }
+
+    private static YamlMappingNode ReadMapping(string path, long maxBytes)
+    {
+        if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidDataException($"Expected a regular file at '{path}'.");
+        }
+        using var file = File.OpenRead(path);
+        if (file.Length is 0 || file.Length > maxBytes)
+        {
+            throw new InvalidDataException($"Unexpected YAML file size at '{path}'.");
+        }
+        using var reader = new StreamReader(file);
+        var yaml = new YamlStream();
+        try
+        {
+            yaml.Load(reader);
+        }
+        catch (YamlDotNet.Core.YamlException error)
+        {
+            throw new InvalidDataException($"Invalid YAML in '{path}': {error.Message}", error);
+        }
+        return yaml.Documents.Count == 1 && yaml.Documents[0].RootNode is YamlMappingNode mapping
+            ? mapping : throw new InvalidDataException($"Expected a single YAML mapping in '{path}'.");
+    }
+
+    private static YamlNode? ReadField(YamlMappingNode mapping, string key) =>
+        mapping.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node : null;
+
+    private static string? ReadScalar(YamlMappingNode mapping, string key) =>
+        (ReadField(mapping, key) as YamlScalarNode)?.Value;
+
+    private static bool IsGuid(string? value) =>
+        Guid.TryParseExact(value, "D", out var guid) && guid != Guid.Empty && guid.ToString("D") == value;
+}

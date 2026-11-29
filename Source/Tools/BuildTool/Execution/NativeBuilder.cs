@@ -24,6 +24,14 @@ internal static class NativeBuilder
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
+        var package = operation == "package";
+        if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
+            project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
+            configuration.Modules.Values.Any(module => module.Definition.Role == ModuleRole.Editor) ||
+            configurationName is not (BuildConfiguration.Development or BuildConfiguration.Release)))
+        {
+            throw new InvalidOperationException("package requires a whole standalone game executable in Development or Release.");
+        }
         if (project.Platform != "MacOS" && configuration.Modules.Values.Any(module =>
             !module.Definition.Frameworks.IsEmpty || module.Sources.Any(source =>
                 Path.GetExtension(source).Equals(".mm", StringComparison.OrdinalIgnoreCase))))
@@ -175,17 +183,34 @@ internal static class NativeBuilder
                 objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
         }
 
-        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken);
+        List<string>? packageFiles = package ? [] : null;
+        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles);
         var deployments = new List<FileDeployment>();
+        GameContent? gameContent = null;
         if (entry is not null)
         {
+            packageFiles?.Add(Binary(entry));
             if (await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken) is { } host)
             {
                 deployments.Add(host);
             }
+            if (project.Target.ScriptEntryPoint is not null)
+            {
+                packageFiles?.Add(ManagedHostDeployment.OutputPath(project, configurationName));
+            }
 
             var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
+            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") &&
+                !modules.Any(module => module.Definition.Role == ModuleRole.Editor))
+            {
+                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
+                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken);
+                if (packageFiles is not null)
+                {
+                    packageFiles.AddRange(gameContent.PackageFiles(executableDirectory, cancellationToken));
+                }
+            }
             foreach (var module in modules)
             {
                 foreach (var asset in module.Definition.RuntimeAssets)
@@ -208,6 +233,7 @@ internal static class NativeBuilder
                     }
 
                     var destination = Path.Combine(executableDirectory, relative);
+                    packageFiles?.Add(destination);
                     var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
                     if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
                     {
@@ -215,6 +241,10 @@ internal static class NativeBuilder
                     }
                 }
             }
+        }
+        if (packageFiles is not null && entry is null)
+        {
+            throw new InvalidOperationException("The package target must produce a native executable.");
         }
         var total = shaders.Length + pendingCompilation.Length + archives.Count +
             (link is null ? 0 : 1) + managed.Length + deployments.Count;
@@ -312,6 +342,7 @@ internal static class NativeBuilder
             }
 
             await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
+            gameContent?.RemoveObsoleteAssets();
         }
         catch
         {
@@ -320,6 +351,13 @@ internal static class NativeBuilder
         }
 
         output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
+        if (packageFiles is not null)
+        {
+            var destination = Path.Combine(project.Root, "Artifacts", "Packages", partition);
+            ValidateOutputTree(project.Root, destination);
+            var count = await GamePackage.WriteAsync(binaryRoot, destination, packageFiles, cancellationToken);
+            output.WriteLine($"Packaged {count} files in {destination}.");
+        }
         return new(compiled, archived, linked, managedCompiled);
     }
 
@@ -369,6 +407,15 @@ internal static class NativeBuilder
 
     private static void RemoveOutputTree(string root, string path)
     {
+        ValidateOutputTree(root, path);
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, recursive: true);
+        }
+    }
+
+    private static void ValidateOutputTree(string root, string path)
+    {
         var artifacts = Path.GetFullPath(Path.Combine(root, "Artifacts")) + Path.DirectorySeparatorChar;
         var full = Path.GetFullPath(path);
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -382,13 +429,8 @@ internal static class NativeBuilder
         {
             if (directory.Exists && directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
             {
-                throw new InvalidOperationException($"Refusing to clean a redirected output path: {directory.FullName}");
+                throw new InvalidOperationException($"Refusing to use a redirected output path: {directory.FullName}");
             }
-        }
-
-        if (Directory.Exists(full))
-        {
-            Directory.Delete(full, recursive: true);
         }
     }
 }

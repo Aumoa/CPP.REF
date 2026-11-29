@@ -33,16 +33,17 @@ internal static class Program
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
             output.WriteLine("BuildTool init --project <empty directory> [--name <game name>]");
-            output.WriteLine("BuildTool generate|build|rebuild|clean --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
+            output.WriteLine("BuildTool generate|build|rebuild|clean|package --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
             output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
             output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
+            output.WriteLine("Package options: --configuration Development|Release (default Release) --compiler default|clang|gcc --jobs <count>");
             return args.Length == 0 ? 1 : 0;
         }
 
         try
         {
-            if (args[0] is not ("init" or "generate" or "build" or "rebuild" or "clean"))
+            if (args[0] is not ("init" or "generate" or "build" or "rebuild" or "clean" or "package"))
             {
                 throw new InvalidOperationException($"Unknown command '{args[0]}'. Use --help.");
             }
@@ -98,7 +99,8 @@ internal static class Program
                 platform,
                 options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
                 cancellationToken, options.TryGetValue("--engine", out var engine) ? Manifest.ResolvePath(engine) : null);
-            var name = options.GetValueOrDefault("--configuration", nameof(BuildConfiguration.Development));
+            var name = options.GetValueOrDefault("--configuration",
+                args[0] == "package" ? nameof(BuildConfiguration.Release) : nameof(BuildConfiguration.Development));
             if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
             {
                 throw new InvalidOperationException("--configuration must be Debug, DebugGame, Development, or Release.");

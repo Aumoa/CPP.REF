@@ -205,5 +205,16 @@ scenes:
 
 The list starts empty if the file is absent. Move or rename a scene together
 with its `.meta` file to preserve the GUID. The editor retains unresolved
-entries so they can be restored or removed. Build Settings records the scene
-selection for packaging. BuildTool does not consume this file yet.
+entries so they can be restored or removed.
+
+BuildTool consumes this list for standalone game executables that depend on
+Launch. It stages the selected scene files and their metadata, plus non-scene
+game and engine assets, in `GameContent/Assets` beside the executable. Unresolved
+scene GUIDs fail the build. A rebuild removes staged scenes that are no longer
+listed. Non-scene assets are staged without pruning their dependencies.
+
+Launch opens the first scene in the generated `GameContent/Scenes.txt` order
+before the product's native Configure callback and the first frame. The game
+uses an active scene camera at full window size. An empty scene list starts
+with the engine's empty scene. Run the executable from any working directory
+with its staged content and shaders beside it.
