@@ -53,7 +53,7 @@ namespace libe
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,
-            const DirectionalLight& light, bool allowRayTracing = true);
+            const DirectionalLight& light);
         virtual void Shutdown() noexcept override;
 
     private:
@@ -67,11 +67,8 @@ namespace libe
         {
             std::weak_ptr<const StaticMeshData> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
-            std::shared_ptr<RhiPipeline> DepthPipeline;
             std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
-            Vector3f BoundsMin;
-            Vector3f BoundsMax;
             uint32_t VertexCount;
         };
 
@@ -83,7 +80,5 @@ namespace libe
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_rayLighting;
         std::shared_ptr<RhiPipeline> m_rayVisibility;
-        std::shared_ptr<RhiPipeline> m_depthHierarchy;
-        std::shared_ptr<RhiPipeline> m_sceneColor;
     };
 }

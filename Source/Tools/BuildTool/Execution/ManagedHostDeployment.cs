@@ -5,6 +5,18 @@ namespace BuildTool.Execution;
 
 internal static class ManagedHostDeployment
 {
+    public static string OutputPath(EvaluatedProject project, BuildConfiguration configuration)
+    {
+        var name = project.Platform switch
+        {
+            "Windows" => "nethost.dll",
+            "MacOS" => "libnethost.dylib",
+            _ => "libnethost.so",
+        };
+        return Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, project.Platform,
+            project.Architecture, configuration.ToString(), project.Target.EntryModule, name);
+    }
+
     public static async Task<FileDeployment?> PlanAsync(EvaluatedProject project, BuildConfiguration configuration,
         CancellationToken cancellationToken)
     {
@@ -19,12 +31,8 @@ internal static class ManagedHostDeployment
             "MacOS" => "osx-" + project.Architecture,
             _ => throw new NotSupportedException("Desktop .NET hosting is unavailable for " + project.Platform),
         };
-        var name = project.Platform switch
-        {
-            "Windows" => "nethost.dll",
-            "MacOS" => "libnethost.dylib",
-            _ => "libnethost.so",
-        };
+        var output = OutputPath(project, configuration);
+        var name = Path.GetFileName(output);
         var framework = ManagedFramework.Discover();
         var root = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(framework.Paths[0])!, "..", "..", "..", "..", ".."));
         var pack = Path.Combine(root, "packs", "Microsoft.NETCore.App.Host." + rid);
@@ -37,7 +45,6 @@ internal static class ManagedHostDeployment
             throw new InvalidOperationException($"Desktop hosting requires the installed .NET 11 host pack: {pack}");
         }
         var partition = Path.Combine(project.Target.Name, project.Platform, project.Architecture, configuration.ToString());
-        var output = Path.Combine(project.Root, "Artifacts", "Bin", partition, project.Target.EntryModule, name);
         var state = Path.Combine(project.Root, "Artifacts", "Obj", partition, "ManagedHost", "deploy.state.json");
         return await FileDeployment.PlanAsync(source, output, state, cancellationToken);
     }

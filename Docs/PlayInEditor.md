@@ -35,6 +35,16 @@ For example, Chess includes the controller in its runtime Script assembly.
 The scene record is the gameplay entry. The editor starts its standard Script
 entrypoint, and the game requires no Editor module or static registration.
 
+Standalone players use the same actor factory. A player target that loads
+scenes containing C# actors declares its own `scriptEntryPoint`. Its
+`public static void Start()` calls
+`new SceneActorFactory().RegisterForPlayerStartup();` before Launch loads
+the first build scene. Launch runs `BeginPlay()` after loading and configuring
+the scene and `EndPlay()` before shutting down the managed session. Left clicks
+in the standalone camera view use the same world-space callback as PIE.
+Declare assets looked up by gameplay code in the module's `RuntimeAssets`
+so BuildTool can include them and their dependencies in the package.
+
 ## Native Play session factory
 
 An external game's Editor module can register one native Play session factory

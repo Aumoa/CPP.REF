@@ -1,4 +1,5 @@
 #include "PlatformApplication.h"
+#include "LinuxMenuBar.h"
 
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -199,6 +200,7 @@ namespace libe
         Atom DeleteWindow = 0;
         bool IsClosing = false;
         std::vector<PlatformEvent> Events;
+        std::unique_ptr<LinuxMenuBar> MenuBar;
         KeyboardState Keyboard;
         XIM InputMethod = nullptr;
         XIC InputContext = nullptr;
@@ -255,6 +257,7 @@ namespace libe
             if (DisplayHandle != nullptr)
             {
                 StopMouseLook();
+                MenuBar.reset();
                 if (InputContext != nullptr)
                 {
                     XDestroyIC(InputContext);
@@ -459,6 +462,41 @@ namespace libe
         m_state.reset();
     }
 
+    void PlatformApplication::ActivateWindow() const noexcept
+    {
+        const auto display = m_state->DisplayHandle;
+        const auto window = m_state->WindowHandle;
+        XEvent request{};
+        request.xclient.type = ClientMessage;
+        request.xclient.window = window;
+        request.xclient.message_type = XInternAtom(display, "_NET_ACTIVE_WINDOW", False);
+        request.xclient.format = 32;
+        request.xclient.data.l[0] = 1;
+        XSendEvent(display, DefaultRootWindow(display), False,
+            SubstructureNotifyMask | SubstructureRedirectMask, &request);
+        XMapRaised(display, window);
+        XFlush(display);
+    }
+
+    void PlatformApplication::SetMenuBar(std::span<const MenuBarItem> items) const
+    {
+        m_state->MenuBar = std::make_unique<LinuxMenuBar>(m_state->DisplayHandle, m_state->WindowHandle,
+            items, m_state->Events);
+    }
+
+    void PlatformApplication::SetMenuItemEnabled(uint16_t command, bool enabled) const noexcept
+    {
+        if (m_state->MenuBar)
+        {
+            m_state->MenuBar->SetEnabled(command, enabled);
+        }
+    }
+
+    uint32_t PlatformApplication::GetMenuBarHeight() const noexcept
+    {
+        return m_state && m_state->MenuBar ? m_state->MenuBar->GetHeight() : 0;
+    }
+
     void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept
     {
         if (!m_state || m_state->InputArea == area)
@@ -603,6 +641,10 @@ namespace libe
             return false;
         }
 
+        if (m_state->MenuBar)
+        {
+            m_state->MenuBar->Poll();
+        }
         while (XPending(m_state->DisplayHandle) > 0)
         {
             XEvent event;
@@ -779,6 +821,10 @@ namespace libe
             }
             else if (event.type == ConfigureNotify)
             {
+                if (m_state->MenuBar)
+                {
+                    m_state->MenuBar->Resize(event.xconfigure.width);
+                }
                 m_state->Events.emplace_back(WindowResizeEvent
                 {
                     static_cast<uint32_t>(event.xconfigure.width), static_cast<uint32_t>(event.xconfigure.height),

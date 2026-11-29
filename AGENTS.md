@@ -31,7 +31,8 @@ When source files are added, removed, renamed, or moved, or another change affec
 - `Source/Tools/<Tool>/` contains development tools, including BuildTool and the future HeaderTool. Tools may use C# or C++. Put C# tool test projects in sibling `Source/Tools/<Tool>.Tests/` directories.
 - `Source/Editor/` is reserved for editor source. Do not create placeholder projects or empty directories before they are needed.
 - `ThirdParty/` holds external dependency definitions, patches, licenses, and deliberately vendored source. Download caches and compiled dependencies belong under `Artifacts/`.
-- `Build/` holds authored build definitions and configuration; it is not an output directory.
+- `Build/` holds authored build definitions and toolchain configuration; it is not an output directory.
+- `ProjectSettings/` holds shared, source-controlled project settings such as the build scene list.
 - `Scripts/` holds user-facing convenience scripts, including tool bootstrap, build, run, and validation entry points.
 - `Targets/` holds authored `*.Target.json` product definitions discovered by BuildTool.
 - `Assets/` holds engine-owned shaders and resources; `Samples/` holds games using the same project format and build path as external games.

@@ -9,7 +9,7 @@ namespace libe
     namespace
     {
         // Load GTK on demand so headless tools and games do not require a desktop toolkit.
-        struct GtkSaveDialogApi
+        struct GtkFileDialogApi
         {
             PlatformLibrary Library{"libgtk-3.so.0"};
             int (*Initialize)(int*, char***) = Load<decltype(Initialize)>("gtk_init_check");
@@ -34,19 +34,33 @@ namespace libe
                 return reinterpret_cast<T>(Library.GetSymbol(name));
             }
         };
+
+        std::optional<std::filesystem::path> ReadDialogPath(const GtkFileDialogApi& gtk, void* dialog)
+        {
+            constexpr int kGtkResponseAccept = -3;
+            if (gtk.Run(dialog) != kGtkResponseAccept)
+            {
+                return std::nullopt;
+            }
+            const std::unique_ptr<char, decltype(gtk.Free)> path(gtk.GetPath(dialog), gtk.Free);
+            if (!path)
+            {
+                throw std::runtime_error("GTK file dialog returned no path.");
+            }
+            return std::filesystem::path(path.get());
+        }
     }
 
     std::optional<std::filesystem::path> PlatformApplication::ShowSaveFileDialog(
         const std::filesystem::path& suggestedPath) const
     {
-        static const GtkSaveDialogApi gtk;
+        static const GtkFileDialogApi gtk;
         if (!gtk.Initialize(nullptr, nullptr))
         {
             throw std::runtime_error("Could not initialize GTK for the save dialog.");
         }
 
         constexpr int kGtkFileChooserActionSave = 1;
-        constexpr int kGtkResponseAccept = -3;
         const std::unique_ptr<void, decltype(gtk.Release)> dialog(
             gtk.Create("Save As", nullptr, kGtkFileChooserActionSave, nullptr, nullptr), gtk.Release);
         if (!dialog)
@@ -73,15 +87,25 @@ namespace libe
             gtk.AddFilter(dialog.get(), filter);
         }
 
-        if (gtk.Run(dialog.get()) != kGtkResponseAccept)
+        return ReadDialogPath(gtk, dialog.get());
+    }
+
+    std::optional<std::filesystem::path> PlatformApplication::ShowBuildFolderDialog(
+        const std::filesystem::path& initialFolder) const
+    {
+        static const GtkFileDialogApi gtk;
+        constexpr int kGtkFileChooserActionSelectFolder = 2;
+        if (!gtk.Initialize(nullptr, nullptr))
         {
-            return std::nullopt;
+            throw std::runtime_error("Could not initialize GTK for the folder picker.");
         }
-        const std::unique_ptr<char, decltype(gtk.Free)> path(gtk.GetPath(dialog.get()), gtk.Free);
-        if (!path)
+        const std::unique_ptr<void, decltype(gtk.Release)> dialog(gtk.Create("Choose an empty build folder", nullptr,
+            kGtkFileChooserActionSelectFolder, "Select", nullptr), gtk.Release);
+        if (!dialog || !gtk.SetFolder(dialog.get(), initialFolder.c_str()))
         {
-            throw std::runtime_error("GTK save dialog returned no file path.");
+            throw std::runtime_error("Could not open the initial build folder.");
         }
-        return std::filesystem::path(path.get());
+        gtk.SetModal(dialog.get(), true);
+        return ReadDialogPath(gtk, dialog.get());
     }
 }

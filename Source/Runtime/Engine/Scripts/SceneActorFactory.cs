@@ -3,7 +3,8 @@ using System.Runtime.Loader;
 
 namespace libe;
 
-internal sealed class SceneActorFactory : ScriptActorFactory
+/// <summary>Constructs the managed Actor types named by authored scenes.</summary>
+public sealed class SceneActorFactory : ScriptActorFactory
 {
     public override void Create(ScriptText type)
     {

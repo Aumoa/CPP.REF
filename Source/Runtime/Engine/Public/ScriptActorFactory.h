@@ -20,6 +20,11 @@ namespace libe
         LIBEFUNCTION()
         void Submit(const SharedRef<Actor>& actor);
 
+        // The next standalone Launch consumes this owner-thread registration.
+        LIBEFUNCTION()
+        void RegisterForPlayerStartup();
+        static SharedPtr<ScriptActorFactory> TakePlayerStartupFactory() noexcept;
+
     private:
         SharedPtr<Actor> m_result;
     };

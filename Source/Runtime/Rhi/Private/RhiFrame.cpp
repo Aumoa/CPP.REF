@@ -56,24 +56,6 @@ namespace libe
         m_recording = true;
     }
 
-    uint32_t RhiFrame::AddDepthMapTransform(const RhiDepthMapTransform& transform)
-    {
-        check(m_recording);
-        auto& transforms = m_scenePasses.DepthMap.SampleTransforms;
-        const auto index = transforms.size();
-        if (index == std::numeric_limits<uint32_t>::max())
-        {
-            throw std::length_error("Too many depth map transforms in this frame.");
-        }
-        transforms.push_back(transform);
-        return static_cast<uint32_t>(index);
-    }
-
-    RhiViewport RhiFrame::GetDepthHierarchyViewport() const noexcept
-    {
-        return RhiDepthHierarchyPass::GetViewport(m_width, m_height);
-    }
-
     void RhiFrame::Draw(const RhiDrawCommand& draw)
     {
         check(m_recording);
@@ -91,42 +73,30 @@ namespace libe
         {
             throw std::logic_error("Draw texture must belong to the same device.");
         }
-        const bool depthOnly = draw.Pipeline->m_depthOnly;
-        const auto& depthMap = m_scenePasses.DepthMap;
-        if ((depthOnly && !depthMap.IsEnabled()) ||
-            (draw.Pipeline->m_samplesDepthMap && draw.DepthMapTransformIndex >= depthMap.SampleTransforms.size()))
-        {
-            throw std::logic_error("Draw requires a registered depth map transform.");
-        }
         if (draw.Pipeline->m_samplesGBuffer && m_scenePasses.Geometry.empty())
         {
             throw std::logic_error("Lighting requires recorded G-buffer geometry.");
         }
         if (draw.Pipeline->m_samplesRayScene && m_scenePasses.RayInstances.empty())
         {
-            throw std::logic_error("Ray queries require recorded scene instances.");
+            throw std::logic_error("Ray tracing requires recorded scene instances.");
         }
-        if (draw.Pipeline->m_samplesRayVisibility && m_scenePasses.RayVisibility.empty())
+        const auto& visibility = m_scenePasses.RayVisibility;
+        if (draw.Pipeline->m_samplesRayVisibility && (visibility.empty() ||
+            draw.Pipeline->m_samplesRayReflections != visibility.back().Pipeline->m_dispatchesRays))
         {
-            throw std::logic_error("Lighting requires a recorded ray visibility pass.");
+            throw std::logic_error("Lighting requires a compatible ray visibility pass.");
         }
-        if (draw.Pipeline->m_samplesDepthHierarchy && m_scenePasses.DepthHierarchy.empty())
+        if (draw.Pipeline->m_writesRayVisibility && !visibility.empty() &&
+            draw.Pipeline->m_dispatchesRays != visibility.back().Pipeline->m_dispatchesRays)
         {
-            throw std::logic_error("Lighting requires a recorded depth hierarchy pass.");
+            throw std::logic_error("Ray visibility must use the same tracing path across views.");
         }
-        if (draw.Pipeline->m_samplesSceneColor && m_scenePasses.SceneColor.empty())
-        {
-            throw std::logic_error("Lighting requires a recorded scene color pass.");
-        }
-        const auto hierarchy = GetDepthHierarchyViewport();
-        const auto width = depthOnly ? RhiDepthMapPass::kResolution :
-            (draw.Pipeline->m_writesDepthHierarchy ? hierarchy.Width : m_width);
-        const auto height = depthOnly ? RhiDepthMapPass::kResolution :
-            (draw.Pipeline->m_writesDepthHierarchy ? hierarchy.Height : m_height);
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
+            (draw.Pipeline->m_dispatchesRays && draw.ConstantCount != draw.Constants.size()) ||
             (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
-            !draw.Viewport.Fits(width, height) ||
+            !draw.Viewport.Fits(m_width, m_height) ||
             draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
             draw.Viewport.Y + draw.Viewport.Height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
         {
@@ -139,11 +109,8 @@ namespace libe
                 throw std::invalid_argument("Draw constants must be finite.");
             }
         }
-        auto& commands = depthOnly ? m_scenePasses.DepthMap.Commands :
-            (draw.Pipeline->m_writesGBuffer ? m_scenePasses.Geometry :
-                (draw.Pipeline->m_writesRayVisibility ? m_scenePasses.RayVisibility :
-                    (draw.Pipeline->m_writesDepthHierarchy ? m_scenePasses.DepthHierarchy :
-                        (draw.Pipeline->m_writesSceneColor ? m_scenePasses.SceneColor : m_commands))));
+        auto& commands = draw.Pipeline->m_writesGBuffer ? m_scenePasses.Geometry :
+            (draw.Pipeline->m_writesRayVisibility ? m_scenePasses.RayVisibility : m_commands);
         commands.push_back(draw);
     }
 
@@ -172,12 +139,8 @@ namespace libe
     void RhiFrame::CancelFrame() noexcept
     {
         m_commands.clear();
-        m_scenePasses.DepthMap.Commands.clear();
-        m_scenePasses.DepthMap.SampleTransforms.clear();
         m_scenePasses.Geometry.clear();
         m_scenePasses.RayVisibility.clear();
-        m_scenePasses.DepthHierarchy.clear();
-        m_scenePasses.SceneColor.clear();
         m_scenePasses.RayInstances.clear();
         m_recording = false;
     }

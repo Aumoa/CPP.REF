@@ -44,10 +44,6 @@ namespace libe
         {
             return false;
         }
-        virtual bool AllowsRayTracing() const noexcept
-        {
-            return true;
-        }
         virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
         {
             return std::nullopt;

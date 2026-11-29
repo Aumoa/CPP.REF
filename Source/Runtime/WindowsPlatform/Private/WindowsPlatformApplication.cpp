@@ -131,6 +131,7 @@ namespace libe
     struct PlatformApplication::State
     {
         HWND WindowHandle = nullptr;
+        HMENU MenuBar = nullptr;
         HWND DragPreview = nullptr;
         WindowGeometry RestoredGeometry;
         HCURSOR ClientCursor = nullptr;
@@ -298,6 +299,14 @@ namespace libe
 
             if (state != nullptr)
             {
+                if (message == WM_COMMAND && lParam == 0 && HIWORD(wParam) == 0 && state->MenuBar)
+                {
+                    state->Push(MenuCommandEvent
+                    {
+                        .Command = LOWORD(wParam),
+                    });
+                    return 0;
+                }
                 if (message == WM_SETCURSOR && state->MouseLookOrigin)
                 {
                     ::SetCursor(nullptr);
@@ -638,6 +647,81 @@ namespace libe
     void PlatformApplication::CloseWindow() noexcept
     {
         m_state.reset();
+    }
+
+    void PlatformApplication::ActivateWindow() const noexcept
+    {
+        if (IsIconic(m_state->WindowHandle))
+        {
+            ShowWindow(m_state->WindowHandle, SW_RESTORE);
+        }
+        SetForegroundWindow(m_state->WindowHandle);
+    }
+
+    void PlatformApplication::SetMenuBar(std::span<const MenuBarItem> items) const
+    {
+        const auto menu = CreateMenu();
+        if (!menu)
+        {
+            ThrowWindowsError("CreateMenu");
+        }
+
+        try
+        {
+            std::string_view current;
+            HMENU submenu = nullptr;
+            for (const auto& item : items)
+            {
+                if (item.Menu != current)
+                {
+                    current = item.Menu;
+                    const auto title = ToWide("&" + std::string(current));
+                    submenu = CreatePopupMenu();
+                    if (!submenu || !AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), title.c_str()))
+                    {
+                        if (submenu)
+                        {
+                            DestroyMenu(submenu);
+                        }
+                        ThrowWindowsError("Create editor submenu");
+                    }
+                }
+
+                const auto label = ToWide(std::string(item.Label));
+                if (!AppendMenuW(submenu, MF_STRING | (item.IsEnabled ? MF_ENABLED : MF_GRAYED), item.Command, label.c_str()))
+                {
+                    ThrowWindowsError("AppendMenuW");
+                }
+            }
+
+            if (!SetMenu(m_state->WindowHandle, menu))
+            {
+                ThrowWindowsError("SetMenu");
+            }
+        }
+        catch (...)
+        {
+            DestroyMenu(menu);
+            throw;
+        }
+        if (const auto previous = std::exchange(m_state->MenuBar, menu))
+        {
+            DestroyMenu(previous);
+        }
+        DrawMenuBar(m_state->WindowHandle);
+    }
+
+    void PlatformApplication::SetMenuItemEnabled(uint16_t command, bool enabled) const noexcept
+    {
+        if (m_state->MenuBar)
+        {
+            EnableMenuItem(m_state->MenuBar, command, MF_BYCOMMAND | (enabled ? MF_ENABLED : MF_GRAYED));
+        }
+    }
+
+    uint32_t PlatformApplication::GetMenuBarHeight() const noexcept
+    {
+        return 0;
     }
 
     void PlatformApplication::SetTextInputArea(std::optional<TextInputArea> area) noexcept

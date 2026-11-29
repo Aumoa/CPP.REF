@@ -18,24 +18,32 @@ namespace libe
             throw std::invalid_argument("Invalid source for shared pipeline geometry.");
         }
         const bool hasVertices = geometry || !desc.Vertices.empty();
+        const bool dispatchesRays = !desc.RayTracingLibrary.empty();
+        if (dispatchesRays)
+        {
+            if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||
+                !desc.WritesRayVisibility || desc.WritesGBuffer || desc.SamplesRayVisibility || desc.SamplesRayReflections ||
+                hasVertices || !desc.VertexShader.empty() || !desc.PixelShader.empty() ||
+                desc.AlphaBlend || desc.SamplesTexture || desc.DepthTest ||
+                desc.RayEntryPoint.empty() || desc.RayEntryPoint.find('\0') != std::string_view::npos)
+            {
+                throw std::invalid_argument("Invalid ray dispatch pipeline description.");
+            }
+            return;
+        }
+
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
-            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
+            desc.VertexShader.empty() || desc.PixelShader.empty() ||
+            (desc.SamplesTexture && desc.SamplesGBuffer) ||
             (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.WritesRayVisibility)) ||
-            (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
-                desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
-            (desc.WritesDepthHierarchy && (!desc.SamplesGBuffer || desc.AlphaBlend ||
-                desc.SamplesDepthHierarchy || desc.SamplesDepthMap || desc.SamplesRayScene || desc.SamplesRayVisibility)) ||
-            (desc.SamplesDepthHierarchy && (!desc.SamplesGBuffer || desc.SamplesRayScene)) ||
-            (desc.WritesSceneColor && (!desc.SamplesGBuffer || !desc.SamplesDepthMap || desc.AlphaBlend ||
-                desc.SamplesSceneColor || desc.WritesDepthHierarchy)) ||
-            (desc.SamplesSceneColor && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene ||
-                desc.SamplesRayVisibility || desc.WritesDepthHierarchy)) ||
-            (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.GetInfo().SupportsRayQuery)) ||
-            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
+            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.WritesRayVisibility)) ||
+            (desc.SamplesRayReflections &&
+                (!device.GetInfo().SupportsRayDispatch || !desc.SamplesRayVisibility || desc.SamplesRayScene)) ||
+            (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||
+                desc.SamplesTexture || desc.SamplesGBuffer)) ||
+            (desc.SamplesGBuffer && (desc.DepthTest || hasVertices)) ||
+            (desc.SamplesRayScene && (!desc.SamplesGBuffer || !device.GetInfo().SupportsRayQuery)) ||
+            desc.VertexEntryPoint.empty() || desc.PixelEntryPoint.empty() ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
             desc.PixelEntryPoint.find('\0') != std::string_view::npos)
         {
@@ -49,16 +57,12 @@ namespace libe
         m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
             static_cast<uint32_t>(desc.Vertices.size());
         m_samplesTexture = desc.SamplesTexture;
-        m_depthOnly = desc.DepthOnly;
-        m_samplesDepthMap = desc.SamplesDepthMap;
         m_writesGBuffer = desc.WritesGBuffer;
         m_samplesGBuffer = desc.SamplesGBuffer;
         m_samplesRayScene = desc.SamplesRayScene;
         m_writesRayVisibility = desc.WritesRayVisibility;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
-        m_writesDepthHierarchy = desc.WritesDepthHierarchy;
-        m_samplesDepthHierarchy = desc.SamplesDepthHierarchy;
-        m_writesSceneColor = desc.WritesSceneColor;
-        m_samplesSceneColor = desc.SamplesSceneColor;
+        m_samplesRayReflections = desc.SamplesRayReflections;
+        m_dispatchesRays = !desc.RayTracingLibrary.empty();
     }
 }
