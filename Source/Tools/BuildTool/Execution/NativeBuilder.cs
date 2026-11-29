@@ -213,10 +213,6 @@ internal static class NativeBuilder
             {
                 gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
                 await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken);
-                if (packageFiles is not null)
-                {
-                    packageFiles.AddRange(gameContent.PackageFiles(executableDirectory, cancellationToken));
-                }
             }
             foreach (var module in modules)
             {
@@ -239,6 +235,11 @@ internal static class NativeBuilder
                         throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
                     }
 
+                    if (gameContent?.IncludeRuntimeAsset(source) == true)
+                    {
+                        continue;
+                    }
+
                     var destination = Path.Combine(executableDirectory, relative);
                     packageFiles?.Add(destination);
                     var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
@@ -247,6 +248,10 @@ internal static class NativeBuilder
                         deployments.Add(assetDeployment);
                     }
                 }
+            }
+            if (gameContent is not null && packageFiles is not null)
+            {
+                packageFiles.AddRange(gameContent.PackageFiles(executableDirectory, cancellationToken));
             }
         }
         if (packageFiles is not null && entry is null)

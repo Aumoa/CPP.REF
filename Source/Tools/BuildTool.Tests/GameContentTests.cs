@@ -34,11 +34,15 @@ public sealed class GameContentTests
             await File.WriteAllTextAsync(asset + ".meta", $"version: 1\nguid: {guid}\ntype: {type}\n");
         }
 
-        async Task StageAsync()
+        async Task StageAsync(string? runtimeAsset = null)
         {
             var content = new GameContent(output);
             var deployments = new List<FileDeployment>();
             await content.PrepareAsync(project, objects, deployments, CancellationToken.None);
+            if (runtimeAsset is not null)
+            {
+                Assert.True(content.IncludeRuntimeAsset(Path.Combine(fixture.Root, "Assets", runtimeAsset)));
+            }
             foreach (var deployment in deployments)
             {
                 await deployment.ExecuteAsync(CancellationToken.None);
@@ -98,8 +102,14 @@ public sealed class GameContentTests
         Assert.Single(Directory.GetFiles(packagedAssets, "*.libeasset"));
         Assert.False(Directory.Exists(Path.Combine(player, "Shaders")));
 
+        await StageAsync("Material.libeasset");
+        Assert.False(File.Exists(Path.Combine(packagedAssets, "Mesh.libeasset")));
+        Assert.True(File.Exists(Path.Combine(packagedAssets, "Material.libeasset.meta")));
+        Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset")));
+        Assert.True(File.Exists(Path.Combine(player, "Shaders", shader + ".bin")));
+
         await File.WriteAllTextAsync(settings, $"version: 1\nscenes:\n  - {mesh}\n");
-        var error = await Assert.ThrowsAsync<InvalidDataException>(StageAsync);
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => StageAsync());
         Assert.Contains(mesh, error.Message);
         Assert.Equal(new[] { first }, await File.ReadAllLinesAsync(index));
     }

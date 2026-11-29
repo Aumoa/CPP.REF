@@ -16,6 +16,9 @@ internal sealed class GameContent(string directory)
 
     private readonly HashSet<string> m_outputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Asset> m_assets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> m_assetGuidsByPath = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
 
     public async Task PrepareAsync(EvaluatedProject project, string objectRoot, List<FileDeployment> deployments,
@@ -70,6 +73,7 @@ internal sealed class GameContent(string directory)
                 {
                     throw new InvalidDataException($"Duplicate asset GUID '{guid}' in '{asset}' and '{m_assets[guid].Source}'.");
                 }
+                m_assetGuidsByPath.Add(asset, guid);
                 if (type == "Scene")
                 {
                     missing.Remove(guid);
@@ -97,6 +101,18 @@ internal sealed class GameContent(string directory)
             await File.WriteAllTextAsync(index, contents, cancellationToken);
         }
         await StageAsync(index, "Scenes.txt");
+    }
+
+    public bool IncludeRuntimeAsset(string path)
+    {
+        var assetPath = path.EndsWith(".libeasset.meta", StringComparison.OrdinalIgnoreCase) ? path[..^5] : path;
+        if (!m_assetGuidsByPath.TryGetValue(assetPath, out var guid))
+        {
+            return false;
+        }
+
+        m_runtimeAssetGuids.Add(guid);
+        return true;
     }
 
     public IEnumerable<string> PackageFiles(string executableDirectory, CancellationToken cancellationToken)
@@ -161,6 +177,11 @@ internal sealed class GameContent(string directory)
         foreach (var guid in m_scenes)
         {
             Include(guid, "Scene", "Build Settings");
+        }
+        foreach (var guid in m_runtimeAssetGuids.Order(StringComparer.Ordinal))
+        {
+            var asset = m_assets[guid];
+            Include(guid, asset.Type, asset.Source);
         }
         return files;
     }
