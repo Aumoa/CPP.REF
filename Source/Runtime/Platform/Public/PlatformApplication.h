@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace libe
@@ -26,6 +28,14 @@ namespace libe
         bool operator==(const TextInputArea&) const noexcept = default;
     };
 
+    struct MenuBarItem
+    {
+        std::string_view Menu;
+        std::string_view Label;
+        uint16_t Command;
+        bool IsEnabled;
+    };
+
     // Main-thread-only single-window bootstrap. The selected backend supplies these symbols.
     // No virtual dispatch; opaque state is allocated once when the window is created.
     class PlatformApplication final
@@ -41,6 +51,7 @@ namespace libe
 
         void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
+        void ActivateWindow() const noexcept;
         bool HasWindow() const noexcept
         {
             return static_cast<bool>(m_state);
@@ -50,6 +61,11 @@ namespace libe
         // While a right-button drag is held, hide the cursor and report relative motion.
         void SetMouseLook(bool enabled) noexcept;
         void SetTextInputArea(std::optional<TextInputArea> area) noexcept;
+        // Items in a top-level menu are contiguous. Selection arrives as a MenuCommandEvent.
+        void SetMenuBar(std::span<const MenuBarItem> items) const;
+        void SetMenuItemEnabled(uint16_t command, bool enabled) const noexcept;
+        // In-client space used by toolkits whose menu bar is inside the drawable.
+        uint32_t GetMenuBarHeight() const noexcept;
         WindowSurface GetWindowSurface() const;
         WindowGeometry GetWindowGeometry() const noexcept;
         WindowPoint ToScreen(WindowPoint client) const noexcept;

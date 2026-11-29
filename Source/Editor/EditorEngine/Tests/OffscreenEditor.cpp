@@ -1,3 +1,4 @@
+#include "BuildSettingsWindow.h"
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
 #include "CameraComponent.h"
@@ -207,6 +208,17 @@ namespace
         events.insert(events.end(), click.begin(), click.end());
     }
 
+    std::vector<PlatformEvent> MainMenuAction(int32_t menu, int32_t row)
+    {
+        return std::vector<PlatformEvent>
+        {
+            MenuCommandEvent
+            {
+                .Command = static_cast<uint16_t>(1 + menu * 32 + row),
+            },
+        };
+    }
+
     std::vector<PlatformEvent> EditName(std::u32string_view text, Key finish)
     {
         std::vector<PlatformEvent> events;
@@ -277,7 +289,11 @@ namespace
     void VerifyViews(Engine& engine, Actor& box)
     {
         Capture(engine, "before");
-        Capture(engine, "scene-view", Click(MouseButton::Left, kViewLeft + 115, 14));
+        std::vector<PlatformEvent> reopenSceneView;
+        AppendClick(reopenSceneView, MouseButton::Middle, kViewLeft + 115, 14);
+        const auto openWindowMenu = MainMenuAction(3, 3);
+        reopenSceneView.insert(reopenSceneView.end(), openWindowMenu.begin(), openWindowMenu.end());
+        Capture(engine, "scene-view", reopenSceneView);
         VerifyPickingAndGizmo(engine, box);
         const std::array<PlatformEvent, 2> strafe
         {
@@ -703,7 +719,9 @@ namespace
         Require(playRotator && playRotator != rotator && playRotator->IsTickEnabled(),
             "Play did not recreate the tick-enabled Rotator component.");
         constexpr float kExtraDelta = 0.5f;
-        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, play);
+        const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, MainMenuAction(2, 0));
+        Require(playScene->GetActorCount() == 3 && editorScene.GetActorCount() == 3,
+            "An Actor menu command edited the scene during Play.");
         const auto expectedRotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
             (kDeltaTime + kExtraDelta) * std::numbers::pi_v<float> / 2.0f) * authoredRotation;
         const Vector3f forward(0.0f, 0.0f, -1.0f);
@@ -820,7 +838,8 @@ namespace
         fs::rename(originalMesh, relocated);
         fs::rename(GetAssetMetadataPath(originalMesh), GetAssetMetadataPath(relocated));
         click(55, kSearchY);
-        click(kProjectWidth / 8, kCommandY);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
+        Require(engine.GetScene() == initial, "File > New Scene discarded unsaved changes on the first request.");
         click(kProjectWidth / 8, kCommandY);
         const auto open = [&]
         {
@@ -868,27 +887,55 @@ namespace
         click(16, kSearchY);
         click(kContentsX, kSearchY);
         enter(U"hidden");
-        const std::array<PlatformEvent, 2> save
-        {
-            KeyEvent
-            {
-                .KeyCode = Key::S,
-                .IsDown = true,
-                .HasShortcutModifier = true,
-            },
-            KeyEvent
-            {
-                .KeyCode = Key::S,
-                .IsDown = false,
-            },
-        };
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, save);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 2));
         Require(LoadAssetMetadata(scenePath).Guid == savedGuid, "Saving again changed the scene GUID.");
         Require(assets.Refresh().empty() && SerializeScene(*LoadScene(scenePath, assets)) == edited,
             "Saving again did not write the edited scene.");
         open();
         Require(!loaded && SerializeScene(*engine.GetScene()) == edited,
             "Saving should reveal and select the scene in its folder so Open can load it again.");
+
+        const auto secondScene = scenes / "000-Second.libeasset";
+        SaveScene(secondScene, *engine.GetScene());
+        const auto secondGuid = LoadAssetMetadata(secondScene).Guid;
+        const auto settingsPath = fs::current_path() / "ProjectSettings" / "BuildSettings.yaml";
+        const auto legacyPath = fs::current_path() / "Build" / "Scenes.yaml";
+        fs::create_directories(legacyPath.parent_path());
+        {
+            std::ofstream file(legacyPath);
+            file << "version: 1\nscenes:\n  - " << savedGuid << '\n';
+        }
+        const auto readSettings = [&]
+        {
+            std::ifstream file(settingsPath);
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        };
+
+        const auto makeSettings = [&]
+        {
+            const auto settings = MakeShared<BuildSettingsWindow>(fs::current_path());
+            settings->OnOpen();
+            settings->Arrange(SlateRect
+            {
+                .Width = 600,
+                .Height = 420,
+            });
+            return settings;
+        };
+
+        const auto settings = makeSettings();
+        settings->Click(20, 45, scenePath, {});
+        Require(!fs::exists(settingsPath), "Opening legacy Build Settings or adding a duplicate should not write settings.");
+        settings->Click(170, 45, {}, secondScene);
+        settings->Click(20, 400, {}, {});
+        Require(readSettings() == "version: 1\nscenes:\n  - " + secondGuid + "\n  - " + savedGuid + "\n",
+            "Build Settings did not persist unique scene GUIDs in the selected order.");
+
+        const auto reopened = makeSettings();
+        reopened->Click(20, 75, {}, {});
+        reopened->Click(185, 400, {}, {});
+        Require(readSettings() == "version: 1\nscenes:\n  - " + savedGuid + "\n" && fs::exists(secondScene),
+            "Build Settings did not remove the scene from the list while preserving the source asset.");
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)
@@ -1063,7 +1110,7 @@ namespace
 
             VerifySlateImage();
 
-            auto createBox = MenuAction(142, 156);
+            auto createBox = MainMenuAction(2, 0);
             AppendClick(createBox, MouseButton::Left, 36, 142);
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, createBox);
             SharedPtr<Actor> box;
@@ -1074,7 +1121,7 @@ namespace
                     box = actor.AsRef();
                 }
             });
-            Require(box && scene->GetActorCount() == 3, "The editor did not create a Box from the Outliner.");
+            Require(box && scene->GetActorCount() == 3, "Actor > Create Box did not create a Box.");
             box->GetTransform().Position[0] = 1.0f;
             box->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), -0.35f);
 

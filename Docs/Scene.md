@@ -183,3 +183,27 @@ detached Scene before returning. The editor installs it through `Engine::Replace
 on the owner thread, invalidating old scene and actor handles. An invalid file or unresolved
 mesh GUID leaves the current scene and its edits intact. The version 1 reader rejects
 unknown fields, unsupported types and YAML aliases, anchors and explicit tags.
+
+## Scenes in Build
+
+Choose **File → Build Settings** in a game project to open a separate window.
+Selecting the command again activates that window. Use **Add Open Scene** for
+the current saved scene or **Add Selected Scene** for the scene selected in the
+Project panel. Select a row to move it up or down, or remove it from the build
+list. Removing a row leaves the scene asset on disk.
+
+Changes save immediately to the game project's tracked `ProjectSettings/BuildSettings.yaml`.
+If the new file is absent, the editor reads an existing `Build/Scenes.yaml` and saves
+the list to the new location on the next edit.
+The version 1 format contains an ordered list of scene asset GUIDs.
+
+```yaml
+version: 1
+scenes:
+  - 241f9ddf-8bbb-4ee9-a6aa-40fa0984a833
+```
+
+The list starts empty if the file is absent. Move or rename a scene together
+with its `.meta` file to preserve the GUID. The editor retains unresolved
+entries so they can be restored or removed. Build Settings records the scene
+selection for packaging. BuildTool does not consume this file yet.
