@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <chrono>
 #include <cstdio>
+#include <cmath>
 #include <variant>
 
 namespace
@@ -68,7 +69,9 @@ int main()
             timestamp:0 windowNumber:[window windowNumber] context:nil characters:@"a"
             charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
         [NSApp postEvent:keyUp atStart:NO];
-        NSEvent* mouse = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(40, 50)
+        const auto scale = window.backingScaleFactor;
+        const NSPoint mouseLocation = [view convertPoint:NSMakePoint(40, 50) toView:nil];
+        NSEvent* mouse = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:mouseLocation
             modifierFlags:0 timestamp:0 windowNumber:[window windowNumber] context:nil eventNumber:1 clickCount:1 pressure:1];
         [view mouseDown:mouse];
         app.PollEvents();
@@ -82,10 +85,19 @@ int main()
             }
             if (const auto* value = std::get_if<libe::MouseButtonEvent>(&event))
             {
-                mousePressed |= value->Button == libe::MouseButton::Left && value->IsDown;
+                mousePressed |= value->Button == libe::MouseButton::Left && value->IsDown &&
+                    value->X == static_cast<int32_t>(40 * scale) &&
+                    value->Y == static_cast<int32_t>(50 * scale);
             }
         }
         Require(keyReleased && mousePressed);
+
+        const libe::WindowPoint client{40 * scale, 50 * scale};
+        const auto screen = app.ToScreen(client);
+        const auto cocoaScreen = [window convertPointToScreen:mouseLocation];
+        Require(std::abs(screen.X - cocoaScreen.x) < 0.01 && std::abs(screen.Y - cocoaScreen.y) < 0.01);
+        const auto restored = app.FromScreen(screen);
+        Require(std::abs(restored.X - client.X) < 0.01 && std::abs(restored.Y - client.Y) < 0.01);
 
         [(id<NSTextInputClient>)view insertText:@"\U0001F600" replacementRange:NSMakeRange(NSNotFound, 0)];
         const auto queuedStart = std::chrono::steady_clock::now();
