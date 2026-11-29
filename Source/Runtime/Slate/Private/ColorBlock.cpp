@@ -19,10 +19,15 @@ namespace libe
 
     void ColorBlock::SetColor(float red, float green, float blue, float alpha)
     {
-        m_color =
+        const std::array<float, 4> color
         {
             red, green, blue, alpha,
         };
+        if (m_color != color)
+        {
+            m_color = color;
+            InvalidatePaint();
+        }
     }
 
     void ColorBlock::SetSize(int width, int height)
@@ -31,8 +36,12 @@ namespace libe
         {
             throw std::invalid_argument("ColorBlock size must be positive.");
         }
-        m_width = static_cast<uint32_t>(width);
-        m_height = static_cast<uint32_t>(height);
+        if (m_width != static_cast<uint32_t>(width) || m_height != static_cast<uint32_t>(height))
+        {
+            m_width = static_cast<uint32_t>(width);
+            m_height = static_cast<uint32_t>(height);
+            InvalidateLayout();
+        }
     }
 
     ColorBlock::ColorBlock(uint32_t width, uint32_t height, const std::array<float, 4>& color)
@@ -59,6 +68,14 @@ namespace libe
         {
             static_cast<float>(m_width), static_cast<float>(m_height),
         };
+    }
+
+    void ColorBlock::Paint(SlatePaintContext& context) const
+    {
+        context.AddRect(GetGeometry(), SlateRect
+        {
+            0, 0, static_cast<float>(m_width), static_cast<float>(m_height),
+        }, Paint(0, 0));
     }
 
     SlateColorRect ColorBlock::Paint(uint32_t x, uint32_t y) const noexcept

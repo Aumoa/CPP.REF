@@ -481,6 +481,14 @@ namespace libe
                         message == WM_MOUSEWHEEL ? amount : 0.0f,
                     });
                 }
+                else if (message == WM_DPICHANGED)
+                {
+                    const auto& suggested = *reinterpret_cast<const RECT*>(lParam);
+                    SetWindowPos(window, nullptr, suggested.left, suggested.top,
+                        suggested.right - suggested.left, suggested.bottom - suggested.top,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+                    return 0;
+                }
                 else if (message == WM_SIZE)
                 {
                     state->Push(WindowResizeEvent
@@ -534,6 +542,10 @@ namespace libe
             throw std::invalid_argument("Invalid window description.");
         }
 
+        if (!SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        {
+            ThrowWindowsError("SetThreadDpiAwarenessContext");
+        }
         const auto title = ToWide(desc.Title);
         const auto instance = GetModuleHandleW(nullptr);
         const WNDCLASSEXW windowClass
@@ -818,6 +830,7 @@ namespace libe
             .WindowHandle = reinterpret_cast<uintptr_t>(m_state->WindowHandle),
             .Width = visible ? static_cast<uint32_t>(rectangle.right - rectangle.left) : 0,
             .Height = visible ? static_cast<uint32_t>(rectangle.bottom - rectangle.top) : 0,
+            .DpiScale = static_cast<float>(GetDpiForWindow(m_state->WindowHandle)) / USER_DEFAULT_SCREEN_DPI,
         };
     }
 

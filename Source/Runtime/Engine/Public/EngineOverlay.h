@@ -22,7 +22,7 @@ namespace libe
         virtual void OnMainWindowClose() noexcept
         {
         }
-        virtual void Arrange(uint32_t width, uint32_t height) noexcept = 0;
+        virtual void Arrange(uint32_t width, uint32_t height, float dpiScale = 1) noexcept = 0;
         virtual InputCapture HandleInput(std::span<const PlatformEvent> events) = 0;
         virtual std::span<const OverlayView> UpdateViews(const InputState&, float)
         {

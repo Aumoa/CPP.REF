@@ -33,7 +33,11 @@ namespace libe
             throw std::invalid_argument("Box spacing must be finite and nonnegative.");
         }
 
-        m_spacing = spacing;
+        if (m_spacing != spacing)
+        {
+            m_spacing = spacing;
+            InvalidateLayout();
+        }
     }
 
     SlateSize BoxPanel::MeasureContent() noexcept

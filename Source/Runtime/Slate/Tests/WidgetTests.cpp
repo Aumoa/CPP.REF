@@ -1,3 +1,7 @@
+#include "Button.h"
+#include "CheckBox.h"
+#include "Slider.h"
+#include "Spacer.h"
 #include "ColorBlock.h"
 #include "GlyphWidget.h"
 #include "HorizontalBox.h"
@@ -8,17 +12,20 @@
 #include "WeakPtr.h"
 #include <cmath>
 #include <iostream>
+#include <format>
+#include <source_location>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 namespace
 {
-    void Require(bool value)
+    void Require(bool value, std::source_location location = std::source_location::current())
     {
         if (!value)
         {
-            throw std::runtime_error("Widget tree check failed.");
+            std::cerr << std::format("Widget check failed at line {}.\n", location.line());
+            throw std::runtime_error(std::format("Widget check failed at line {}.", location.line()));
         }
     }
 
@@ -68,9 +75,370 @@ namespace
         bool& m_rejected;
     };
 
+    class LayoutProbe final : public libe::Widget
+    {
+    public:
+        int Measures = 0;
+        int Arrangements = 0;
+
+    protected:
+        virtual libe::SlateSize MeasureContent() noexcept override
+        {
+            ++Measures;
+            return libe::SlateSize
+            {
+                10, 10,
+            };
+        }
+
+        virtual void ArrangeChildren(const libe::SlateRect&) noexcept override
+        {
+            ++Arrangements;
+        }
+    };
+
+    class PaintProbe final : public libe::Panel
+    {
+    public:
+        mutable int Paints = 0;
+        mutable bool Fail = false;
+        mutable bool InvalidateDuringPaint = false;
+        float Red = 0;
+
+        virtual void Paint(libe::SlatePaintContext& context) const override
+        {
+            ++Paints;
+            context.AddRect(GetGeometry(), libe::SlateRect
+            {
+                0, 0, 20, 20,
+            }, libe::SlateColorRect
+            {
+                .Color =
+                {
+                    Red, 0, 0, 1,
+                },
+            });
+            if (Fail)
+            {
+                throw std::runtime_error("Expected paint failure.");
+            }
+            if (InvalidateDuringPaint)
+            {
+                InvalidateDuringPaint = false;
+                InvalidatePaint();
+            }
+        }
+
+    protected:
+        virtual void ArrangeChildren(const libe::SlateRect& bounds) noexcept override
+        {
+            for (std::size_t index = 0; index < GetChildCount(); ++index)
+            {
+                GetChild(index)->Arrange(bounds);
+            }
+        }
+    };
+
+    void TestPaintCache()
+    {
+        using namespace libe;
+        const auto root = MakeShared<PaintProbe>();
+        const auto first = MakeShared<PaintProbe>();
+        const auto second = MakeShared<PaintProbe>();
+        first->Red = 0.2f;
+        second->Red = 0.4f;
+        root->AddChild(first);
+        root->AddChild(second);
+        const SlateRect bounds
+        {
+            0, 0, 100, 100,
+        };
+        root->Arrange(bounds);
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, bounds);
+        root->PaintTree(context);
+        Require(draws.size() == 3 && !root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(context);
+        Require(root->Paints == 1 && first->Paints == 1 && second->Paints == 1);
+        first->Red = 0.6f;
+        first->InvalidatePaint();
+        Require(root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(context);
+        Require(root->Paints == 1 && first->Paints == 2 && second->Paints == 1);
+        Require(draws.size() == 3 && draws[1].Color[0] == 0.6f && draws[2].Color[0] == 0.4f);
+        auto faded = context.WithOpacity(0.5f);
+        draws.clear();
+        root->PaintTree(faded);
+        Require(root->Paints == 2 && second->Paints == 2 && draws[2].Color[3] == 0.5f);
+        auto clipped = faded.WithClip(SlateRect
+        {
+            5, 5, 10, 10,
+        });
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(draws[1].X == 5 && draws[1].Width == 10);
+        first->Fail = true;
+        first->InvalidatePaint();
+        try
+        {
+            root->PaintTree(clipped);
+            Require(false);
+        }
+        catch (const std::runtime_error&)
+        {
+            Require(root->HasPendingPaint());
+        }
+        first->Fail = false;
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(!root->HasPendingPaint());
+        first->InvalidateDuringPaint = true;
+        first->InvalidatePaint();
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(root->HasPendingPaint());
+        draws.clear();
+        root->PaintTree(clipped);
+        Require(!root->HasPendingPaint());
+        const auto retained = root->RemoveChild(*first);
+        root->AddChild(retained.AsRef());
+        root->Arrange(bounds);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws.size() == 3 && draws[1].Color[0] == 0.4f && draws[2].Color[0] == 0.6f);
+        first->Destroy();
+        root->Arrange(bounds);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws.size() == 2 && draws[1].Color[0] == 0.4f);
+        auto geometry = root->GetGeometry();
+        geometry.Scale = 2;
+        root->ArrangeGeometry(geometry);
+        draws.clear();
+        root->PaintTree(context);
+        Require(draws[1].Width == 40);
+    }
+
+    void TestGeometry()
+    {
+        using namespace libe;
+        const auto root = MakeShared<Overlay>();
+        const std::array<float, 4> white
+        {
+            1, 1, 1, 1,
+        };
+        const auto block = MakeShared<ColorBlock>(20, 10, white);
+        root->AddChild(block);
+        SlateGeometry geometry
+        {
+            .LocalSize =
+            {
+                40, 20,
+            },
+            .Origin =
+            {
+                -10, 10,
+            },
+            .Scale = 2,
+            .ClipRect =
+            {
+                0, 0, 100, 100,
+            },
+        };
+        root->ArrangeGeometry(geometry);
+        Require(block->GetGeometry().RootToLocal(SlatePoint
+        {
+            10, 20,
+        }) == SlatePoint
+        {
+            10, 5,
+        });
+        Require(!block->ContainsPoint(-1, 15) && block->ContainsPoint(0, 15));
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, geometry.ClipRect);
+        block->Paint(context);
+        Require(draws.size() == 1 && draws[0].X == 0 && draws[0].Width == 30);
+        Require(draws[0].SourceBounds[0] == 0.25f);
+        geometry.Scale = 1;
+        root->ArrangeGeometry(geometry);
+        draws.clear();
+        block->Paint(context);
+        Require(draws.size() == 1 && draws[0].Width == 10);
+        Require(draws[0].SourceBounds[0] == 0.5f);
+        root->InvalidateLayout();
+        root->Arrange(root->GetBounds());
+        Require(block->GetGeometry().Scale == 1);
+
+        const auto splitter = MakeShared<Splitter>();
+        splitter->AddChild(MakeShared<Widget>());
+        splitter->AddChild(MakeShared<Widget>());
+        geometry.LocalSize = SlateSize
+        {
+            104, 20,
+        };
+        geometry.Origin = SlatePoint
+        {
+            10, 10,
+        };
+        geometry.Scale = 2;
+        geometry.ClipRect = SlateRect
+        {
+            0, 0, 300, 100,
+        };
+        splitter->ArrangeGeometry(geometry);
+        Require(splitter->BeginDrag(112, 20));
+        Require(splitter->DragTo(132, 20));
+        Require(std::abs(splitter->GetChild(0)->GetBounds().Width - 60) < 0.001f);
+        Require(splitter->GetGeometry().Scale == 2);
+        splitter->CancelDrag();
+        Require(splitter->GetChild(0)->GetBounds().Width == 50);
+        geometry.ClipRect.Width = 80;
+        splitter->ArrangeGeometry(geometry);
+        Require(!splitter->BeginDrag(112, 20));
+    }
+
+    class ClickProbe final : public libe::Button
+    {
+    public:
+        int Clicks = 0;
+        virtual void OnClicked() override
+        {
+            ++Clicks;
+        }
+    };
+
+    class SliderProbe final : public libe::Slider
+    {
+    public:
+        int Changes = 0;
+        virtual void OnValueChanged(float) override
+        {
+            ++Changes;
+        }
+    };
+
+    void TestControls()
+    {
+        using namespace libe;
+        const auto button = MakeShared<ClickProbe>();
+        const auto content = MakeShared<Spacer>();
+        content->SetSize(40, 16);
+        button->AddChild(content);
+        Require(button->Measure() == SlateSize(56, 24));
+        SlateGeometry geometry
+        {
+            .LocalSize =
+            {
+                100, 24,
+            },
+            .Origin =
+            {
+                20, 10,
+            },
+            .Scale = 2,
+            .ClipRect =
+            {
+                20, 10, 160, 48,
+            },
+        };
+        button->ArrangeGeometry(geometry);
+        Require(content->GetBounds() == SlateRect(8, 4, 84, 16));
+        Require(!button->BeginPress(190, 20)); // Clipped, though inside the allocation.
+        Require(button->BeginPress(30, 20));
+        button->MovePointer(300, 20);
+        Require(!button->EndPress(300, 20) && button->Clicks == 0);
+        Require(button->BeginPress(30, 20));
+        button->MovePointer(300, 20);
+        button->MovePointer(30, 20);
+        Require(button->EndPress(30, 20) && button->Clicks == 1);
+        Require(button->BeginPress(30, 20));
+        button->CancelPress();
+        Require(!button->EndPress(30, 20) && button->Clicks == 1);
+        Require(button->BeginPress(30, 20));
+        button->SetEnabled(false);
+        Require(!button->IsPressed() && !button->Activate());
+        button->SetEnabled(true);
+
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, geometry.ClipRect);
+        button->PaintTree(context);
+        Require(!button->HasPendingPaint());
+        button->MovePointer(30, 20);
+        Require(button->HasPendingPaint());
+        const auto checkBox = MakeShared<CheckBox>();
+        Require(checkBox->Activate() && checkBox->IsChecked());
+        checkBox->SetChecked(false);
+        checkBox->SetEnabled(false);
+        Require(!checkBox->Activate() && !checkBox->IsChecked());
+
+        const auto slider = MakeShared<SliderProbe>();
+        slider->ArrangeGeometry(geometry);
+        slider->SetValue(0.25f);
+        Require(slider->Changes == 0);
+        Require(slider->BeginDrag(120, 20) && slider->GetValue() == 0.5f);
+        Require(slider->DragTo(500, 20) && slider->GetValue() == 1);
+        slider->CancelDrag();
+        Require(slider->GetValue() == 0.25f && slider->Changes == 3);
+        Require(!slider->DragTo(100, 20));
+        Require(slider->BeginDrag(30, 20));
+        slider->EndDrag();
+        slider->SetEnabled(false);
+        Require(!slider->BeginDrag(30, 20));
+        slider->PaintTree(context);
+        Require(!slider->HasPendingPaint());
+        slider->SetValue(0.75f);
+        Require(slider->HasPendingPaint());
+
+        const auto border = MakeShared<Border>();
+        border->SetPadding(5, 6);
+        auto detached = button->DetachChild(content);
+        border->AddChild(detached.AsRef());
+        Require(border->Measure() == SlateSize(50, 28));
+        border->Arrange(SlateRect
+        {
+            0, 0, 4, 4,
+        });
+        Require(content->GetBounds() == SlateRect(2, 2, 0, 0));
+        content->SetSize(60, 20);
+        Require(border->HasPendingLayout() && border->Measure() == SlateSize(70, 32));
+    }
+
     void TestLayout()
     {
         using namespace libe;
+
+        TestControls();
+        TestPaintCache();
+        TestGeometry();
+
+        const auto cached = MakeShared<Overlay>();
+        const auto probe = MakeShared<LayoutProbe>();
+        cached->AddChild(probe);
+        const SlateRect bounds
+        {
+            0, 0, 100, 100,
+        };
+        cached->Arrange(bounds);
+        cached->Measure();
+        cached->Arrange(bounds);
+        Require(probe->Measures == 1 && probe->Arrangements == 1);
+        probe->InvalidateLayout(Widget::LayoutInvalidation::Arrange);
+        cached->Arrange(bounds);
+        Require(probe->Measures == 1 && probe->Arrangements == 2);
+        probe->InvalidateLayout();
+        cached->Arrange(bounds);
+        Require(probe->Measures == 2 && probe->Arrangements == 3);
+        const std::array<float, 4> color
+        {
+            1, 1, 1, 1,
+        };
+        const auto larger = MakeShared<ColorBlock>(200, 20, color);
+        cached->AddChild(larger);
+        Require(cached->Measure().Width == 200);
+        cached->RemoveChild(*larger);
+        Require(cached->Measure().Width == 10);
 
         const auto row = MakeShared<HorizontalBox>();
         const auto column = MakeShared<VerticalBox>();

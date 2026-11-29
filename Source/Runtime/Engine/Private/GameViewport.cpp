@@ -16,49 +16,9 @@ namespace libe
             return current == &viewport;
         }
 
-        void PaintTree(Widget& widget, const SlateRect& clip, std::vector<SlateColorRect>& draws)
-        {
-            const auto start = draws.size();
-            widget.AppendDraws(draws);
-            for (auto index = start; index < draws.size(); ++index)
-            {
-                auto& draw = draws[index];
-                const float left = std::max(static_cast<float>(draw.X), clip.X);
-                const float top = std::max(static_cast<float>(draw.Y), clip.Y);
-                const float right = std::min(static_cast<float>(draw.X + draw.Width), clip.X + clip.Width);
-                const float bottom = std::min(static_cast<float>(draw.Y + draw.Height), clip.Y + clip.Height);
-                if (right <= left || bottom <= top)
-                {
-                    draw.Width = 0;
-                    draw.Height = 0;
-                    continue;
-                }
-                const auto source = draw.SourceBounds;
-                draw.SourceBounds =
-                {
-                    std::lerp(source[0], source[2], (left - draw.X) / draw.Width),
-                    std::lerp(source[1], source[3], (top - draw.Y) / draw.Height),
-                    std::lerp(source[0], source[2], (right - draw.X) / draw.Width),
-                    std::lerp(source[1], source[3], (bottom - draw.Y) / draw.Height),
-                };
-                draw.X = static_cast<uint32_t>(left);
-                draw.Y = static_cast<uint32_t>(top);
-                draw.Width = static_cast<uint32_t>(right - left);
-                draw.Height = static_cast<uint32_t>(bottom - top);
-            }
-            if (auto* panel = dynamic_cast<Panel*>(&widget))
-            {
-                for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
-                {
-                    PaintTree(*panel->GetChild(index), clip, draws);
-                }
-            }
-        }
-
         SharedPtr<Widget> RouteButton(const SharedRef<Widget>& widget, const MouseButtonEvent& button)
         {
-            const auto bounds = widget->GetBounds();
-            if (!bounds.Contains(static_cast<float>(button.X), static_cast<float>(button.Y)))
+            if (!widget->ContainsPoint(static_cast<float>(button.X), static_cast<float>(button.Y)))
             {
                 return nullptr;
             }
@@ -80,8 +40,46 @@ namespace libe
                     }
                 }
             }
-            if (widget && widget->OnPointerButton(static_cast<int>(button.Button),
-                button.X - bounds.X, button.Y - bounds.Y, button.IsDown))
+            const auto local = widget->GetGeometry().RootToLocal(SlatePoint
+            {
+                static_cast<float>(button.X), static_cast<float>(button.Y),
+            });
+            if (widget && widget->OnPointerButton(static_cast<int>(button.Button), local.X, local.Y, button.IsDown))
+            {
+                return widget.AsPtr();
+            }
+            return nullptr;
+        }
+
+        SharedPtr<Widget> RouteMove(const SharedRef<Widget>& widget, const MouseMoveEvent& move)
+        {
+            if (!widget->ContainsPoint(static_cast<float>(move.X), static_cast<float>(move.Y)))
+            {
+                return nullptr;
+            }
+            std::vector<SharedPtr<Widget>> children;
+            if (auto* panel = dynamic_cast<Panel*>(widget.Get()))
+            {
+                for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
+                {
+                    children.push_back(panel->GetChild(index)->AsRef());
+                }
+            }
+            for (auto it = children.rbegin(); it != children.rend(); ++it)
+            {
+                if (*it)
+                {
+                    if (auto handled = RouteMove(it->AsRef(), move))
+                    {
+                        return handled;
+                    }
+                }
+            }
+            const auto local = widget->GetGeometry().RootToLocal(SlatePoint
+            {
+                static_cast<float>(move.X), static_cast<float>(move.Y),
+            });
+            if (widget->OnPointerMove(local.X, local.Y))
             {
                 return widget.AsPtr();
             }
@@ -117,6 +115,15 @@ namespace libe
         });
     }
 
+    void GameViewport::ArrangeViewport(const SlateGeometry& geometry, SlatePoint layoutOrigin)
+    {
+        if (GetGeometry() != geometry)
+        {
+            CancelInput();
+        }
+        ArrangeGeometry(geometry, layoutOrigin);
+    }
+
     void GameViewport::ArrangeChildren(const SlateRect& bounds) noexcept
     {
         for (std::size_t index = 0; index < GetChildCount(); ++index)
@@ -129,22 +136,47 @@ namespace libe
 
     void GameViewport::AppendViewportDraws(std::vector<SlateColorRect>& draws)
     {
+        SlatePaintContext context(draws, GetGeometry().GetVisibleBounds());
+        AppendViewportDraws(context);
+    }
+
+    bool GameViewport::HasPendingViewportPaint() const noexcept
+    {
+        if (m_paintedChildCount != GetChildCount() || HasPendingLayout())
+        {
+            return true;
+        }
+        for (const auto& layer : m_layers)
+        {
+            if (auto widget = layer.Content.Lock(); widget && widget->GetParent() == this && widget->HasPendingPaint())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void GameViewport::AppendViewportDraws(SlatePaintContext& context)
+    {
         const auto layers = m_layers;
         for (const auto& layer : layers)
         {
             if (auto widget = layer.Content.Lock(); widget && widget->GetParent() == this)
             {
-                PaintTree(*widget, GetBounds(), draws);
+                widget->PaintTree(context);
             }
         }
+        m_paintedChildCount = GetChildCount();
     }
 
     void GameViewport::CancelInput()
     {
         auto capture = m_capture.Lock();
         auto focus = m_focus.Lock();
+        auto hover = m_hover.Lock();
         m_capture.Reset();
         m_focus.Reset();
+        m_hover.Reset();
         if (capture)
         {
             capture->OnInputCanceled();
@@ -152,6 +184,10 @@ namespace libe
         if (focus && focus != capture)
         {
             focus->OnInputCanceled();
+        }
+        if (hover && hover != capture && hover != focus)
+        {
+            hover->OnInputCanceled();
         }
     }
 
@@ -179,16 +215,19 @@ namespace libe
             }
             if (auto captured = m_capture.Lock())
             {
-                const auto bounds = captured->GetBounds();
-                if (!button->IsDown)
+                const auto local = captured->GetGeometry().RootToLocal(SlatePoint
+                {
+                    static_cast<float>(button->X), static_cast<float>(button->Y),
+                });
+                if (!button->IsDown && button->Button == m_captureButton)
                 {
                     m_capture.Reset();
                 }
                 captured->OnPointerButton(static_cast<int>(button->Button),
-                    button->X - bounds.X, button->Y - bounds.Y, button->IsDown);
+                    local.X, local.Y, button->IsDown);
                 return true;
             }
-            if (!GetBounds().Contains(static_cast<float>(button->X), static_cast<float>(button->Y)))
+            if (!ContainsPoint(static_cast<float>(button->X), static_cast<float>(button->Y)))
             {
                 return false;
             }
@@ -208,6 +247,7 @@ namespace libe
                         if (button->IsDown)
                         {
                             m_capture = handled;
+                            m_captureButton = button->Button;
                         }
                         return true;
                     }
@@ -219,10 +259,33 @@ namespace libe
         {
             if (auto captured = m_capture.Lock())
             {
-                const auto bounds = captured->GetBounds();
-                captured->OnPointerMove(move->X - bounds.X, move->Y - bounds.Y);
+                const auto local = captured->GetGeometry().RootToLocal(SlatePoint
+                {
+                    static_cast<float>(move->X), static_cast<float>(move->Y),
+                });
+                captured->OnPointerMove(local.X, local.Y);
                 return true;
             }
+            SharedPtr<Widget> hovered;
+            const auto layers = m_layers;
+            for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+            {
+                if (auto widget = it->Content.Lock(); widget && widget->GetParent() == this)
+                {
+                    hovered = RouteMove(widget.AsRef(), *move);
+                    if (hovered)
+                    {
+                        break;
+                    }
+                }
+            }
+            auto previous = m_hover.Lock();
+            m_hover = hovered;
+            if (previous && previous != hovered)
+            {
+                previous->OnInputCanceled();
+            }
+            return static_cast<bool>(hovered);
         }
         if (auto focus = m_focus.Lock())
         {

@@ -840,7 +840,9 @@ namespace libe
         return WindowSurface{.System = WindowSystem::Cocoa, .DisplayHandle = nullptr,
             .WindowHandle = reinterpret_cast<uintptr_t>(m_state->View),
             .Width = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.width)) : 0,
-            .Height = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.height)) : 0};
+            .Height = visible ? static_cast<uint32_t>(std::max(0.0, bounds.size.height)) : 0,
+            .DpiScale = static_cast<float>([m_state->Window backingScaleFactor]),
+        };
     }
 
     std::vector<PlatformEvent> PlatformApplication::TakeEvents()

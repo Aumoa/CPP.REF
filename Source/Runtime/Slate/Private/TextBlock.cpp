@@ -232,6 +232,7 @@ namespace libe
             }
             maxWidth = std::max(maxWidth, penX);
         }
+        InvalidateLayout();
         m_text = std::move(text);
         m_glyphs.swap(glyphs);
         glyphs.clear();
@@ -259,6 +260,40 @@ namespace libe
     std::array<float, 2> TextBlock::GetSize() const noexcept
     {
         return m_size;
+    }
+
+    void TextBlock::Paint(SlatePaintContext& context) const
+    {
+        Paint(context, GetGeometry());
+    }
+
+    void TextBlock::Paint(SlatePaintContext& context, const SlateGeometry& geometry) const
+    {
+        for (const auto& glyph : m_glyphs)
+        {
+            const auto& bounds = glyph.Outline->Bounds;
+            const double left = std::floor((glyph.X + bounds[0] * m_pixelHeight) * geometry.Scale) - 1;
+            const double top = std::floor((glyph.Baseline + bounds[1] * m_pixelHeight) * geometry.Scale) - 1;
+            const double right = std::ceil((glyph.X + bounds[2] * m_pixelHeight) * geometry.Scale) + 1;
+            const double bottom = std::ceil((glyph.Baseline + bounds[3] * m_pixelHeight) * geometry.Scale) + 1;
+            const float scale = geometry.Scale;
+            context.AddRect(geometry, SlateRect
+            {
+                static_cast<float>(left / scale), static_cast<float>(top / scale),
+                static_cast<float>((right - left) / scale), static_cast<float>((bottom - top) / scale),
+            }, SlateColorRect
+            {
+                .Color = m_color,
+                .Outline = glyph.Outline,
+                .SourceBounds =
+                {
+                    static_cast<float>((left / scale - glyph.X) / m_pixelHeight),
+                    static_cast<float>((top / scale - glyph.Baseline) / m_pixelHeight),
+                    static_cast<float>((right / scale - glyph.X) / m_pixelHeight),
+                    static_cast<float>((bottom / scale - glyph.Baseline) / m_pixelHeight),
+                },
+            });
+        }
     }
 
     std::span<const SlateColorRect> TextBlock::Paint(int32_t x, int32_t y) const

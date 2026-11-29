@@ -154,9 +154,9 @@ namespace libe
     }
 
     std::vector<uint8_t> Engine::TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
-        std::span<const PlatformEvent> events)
+        std::span<const PlatformEvent> events, float dpiScale)
     {
-        if (!m_scene || !ApplyFrameInput(width, height, events, false))
+        if (!m_scene || !ApplyFrameInput(width, height, events, false, dpiScale))
         {
             throw std::logic_error("An offscreen frame requires a live scene.");
         }
@@ -173,9 +173,17 @@ namespace libe
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(width), static_cast<float>(height),
+                .LocalSize =
+                {
+                    static_cast<float>(width) / dpiScale, static_cast<float>(height) / dpiScale,
+                },
+                .Scale = dpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(width), static_cast<float>(height),
+                },
             });
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
@@ -206,7 +214,7 @@ namespace libe
         }
 
         const auto surface = m_application.GetWindowSurface();
-        if (!ApplyFrameInput(surface.Width, surface.Height, events, true))
+        if (!ApplyFrameInput(surface.Width, surface.Height, events, true, surface.DpiScale))
         {
             return false;
         }
@@ -247,9 +255,17 @@ namespace libe
         m_frameDraws.clear();
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+                .LocalSize =
+                {
+                    static_cast<float>(surface.Width) / surface.DpiScale, static_cast<float>(surface.Height) / surface.DpiScale,
+                },
+                .Scale = surface.DpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+                },
             });
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
@@ -361,11 +377,11 @@ namespace libe
         }
     }
 
-    bool Engine::ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed)
+    bool Engine::ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale)
     {
         if (m_overlay)
         {
-            m_overlay->Arrange(width, height);
+            m_overlay->Arrange(width, height, dpiScale);
         }
 
         m_inputState.BeginFrame();
@@ -389,9 +405,17 @@ namespace libe
 
         if (!m_overlay && m_gameViewport)
         {
-            m_gameViewport->Arrange(SlateRect
+            m_gameViewport->ArrangeViewport(SlateGeometry
             {
-                0, 0, static_cast<float>(width), static_cast<float>(height),
+                .LocalSize =
+                {
+                    static_cast<float>(width) / dpiScale, static_cast<float>(height) / dpiScale,
+                },
+                .Scale = dpiScale,
+                .ClipRect =
+                {
+                    0, 0, static_cast<float>(width), static_cast<float>(height),
+                },
             });
             for (const auto& event : events)
             {

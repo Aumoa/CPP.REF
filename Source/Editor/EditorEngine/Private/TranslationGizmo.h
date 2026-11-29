@@ -2,7 +2,7 @@
 
 #include "Actor.h"
 #include "RenderView.h"
-#include "SlateDrawData.h"
+#include "SlatePaintContext.h"
 #include "WeakPtr.h"
 #include <array>
 #include <optional>
@@ -19,7 +19,7 @@ namespace libe
         bool IsDragging() const noexcept;
         void DragTo(const Vector2f& pointer) noexcept;
         void FinishDrag(bool cancel) noexcept;
-        void Paint(std::vector<SlateColorRect>& draws) const;
+        void Paint(SlatePaintContext& context) const;
 
     private:
         struct AxisProjection

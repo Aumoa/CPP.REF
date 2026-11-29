@@ -34,6 +34,8 @@ namespace libe
         std::array<float, 2> GetSize() const noexcept;
         // Origin is the top-left line box. Negative ink/origins are clipped at target zero.
         // Borrowed until a different-origin Paint, successful SetText, or destruction.
+        virtual void Paint(SlatePaintContext& context) const override;
+        void Paint(SlatePaintContext& context, const SlateGeometry& geometry) const;
         std::span<const SlateColorRect> Paint(int32_t x, int32_t y) const;
 
         virtual void AppendDraws(std::vector<SlateColorRect>& draws) const override;

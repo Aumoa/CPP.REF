@@ -1,4 +1,7 @@
 #include "TextBlock.h"
+#include "Overlay.h"
+#include "ListView.h"
+#include "TextBox.h"
 #include "FontFace.h"
 #include "SlateNullRenderer.h"
 #include <algorithm>
@@ -62,6 +65,47 @@ namespace
 void RunChecks()
 {
     auto sharedFont = std::make_shared<libe::FontFace>(std::as_bytes(std::span(kFontBytes)));
+    const auto list = libe::MakeShared<libe::ListView>(sharedFont);
+    list->SetRows(std::vector<libe::ListView::Row>
+    {
+        {
+            libe::String(u"First"), 6,
+        },
+        {
+            libe::String(u"Second"), 6,
+        },
+    });
+    libe::SlateGeometry geometry
+    {
+        .LocalSize =
+        {
+            120, 44,
+        },
+        .Origin =
+        {
+            -10, 10,
+        },
+        .Scale = 2,
+        .ClipRect =
+        {
+            0, 0, 150, 100,
+        },
+    };
+    list->ArrangeGeometry(geometry);
+    Require(list->HitTest(10, 20) == 0 && list->HitTest(10, 60) == 1);
+    Require(!list->HitTest(-1, 20) && !list->HitTest(151, 20));
+    std::vector<libe::SlateColorRect> uiDraws;
+    libe::SlatePaintContext paintContext(uiDraws, geometry.ClipRect);
+    list->Paint(paintContext);
+    Require(!uiDraws.empty());
+    for (const auto& draw : uiDraws)
+    {
+        Require(draw.X + draw.Width <= 150 && draw.Y + draw.Height <= 100);
+    }
+    const auto input = libe::MakeShared<libe::TextBox>(sharedFont, libe::String(u"Input"), 64);
+    input->ArrangeGeometry(geometry);
+    input->Insert(U'A');
+    input->Paint(paintContext);
     auto& font = *sharedFont;
     const auto metrics = font.GetMetrics();
     const double size = 24;
@@ -71,6 +115,18 @@ void RunChecks()
     const double lineHeight = std::max(metrics.LineHeight, metrics.Ascender - metrics.Descender) * size;
     Require(metrics.Ascender > 0 && metrics.Descender < 0 && lineHeight > 0);
     const auto text = libe::MakeShared<libe::TextBlock>(libe::String(u"AA g"), sharedFont, 24, kWhite);
+    const auto parent = libe::MakeShared<libe::Overlay>();
+    parent->AddChild(text);
+    const auto originalSize = parent->Measure();
+    parent->Arrange(libe::SlateRect
+    {
+        0, 0, 200, 100,
+    });
+    text->SetText(libe::String(u"AAAAAA"));
+    Require(parent->Measure().Width > originalSize.Width);
+    parent->Arrange(parent->GetBounds());
+    text->SetText(libe::String(u"AA g"));
+    Require(parent->Measure() == originalSize);
     const auto initialDraws = text->Paint(100, 100);
     const std::vector<libe::SlateColorRect> draws(initialDraws.begin(), initialDraws.end());
     Require(draws.size() == 3 && text->GetText() == libe::String(u"AA g"));

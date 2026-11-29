@@ -38,6 +38,7 @@ namespace libe
         void CancelDrag() noexcept;
 
     protected:
+        virtual void PaintOverlay(SlatePaintContext& context) const override;
         virtual SlateSize MeasureContent() noexcept override;
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
         virtual void OnChildrenChanged() noexcept override;

@@ -10,7 +10,7 @@ Widget trees and borrowed pointers are confined to the owning UI thread. MakeSha
 
 ## Layout
 
-The host calls `Measure()` at the root to collect intrinsic sizes bottom-up, then `Arrange(bounds)` to assign rectangles top-down. Rectangles use root coordinates with finite, nonnegative extents. Repeat measurement after tree or content changes. Reuse the measured values when only the allocated bounds change. Keep the tree unchanged during either pass. Panels assign geometry through their layout policy, and leaves such as TextBlock report their existing content sizes.
+The host calls `Measure()` at the root to collect intrinsic sizes bottom-up, then `Arrange(bounds)` to assign rectangles top-down. Rectangles use root coordinates with finite, nonnegative extents. Measure and Arrange cache their results. Setters call InvalidateLayout with Measure for intrinsic-size changes or Arrange for allocation-only changes. Both propagate to ancestors, so a cached parent still visits a changed descendant. Panel insertion, removal, replacement and clearing invalidate measurement before child-change hooks. Custom widgets must invalidate when their layout inputs change. Arrange refreshes pending measurement and skips child arrangement when both the allocation and layout state are unchanged. HasPendingLayout lets hosts schedule layout and repaint after content changes. Reuse the measured values when only the allocated bounds change. Keep the tree unchanged during either pass. Panels assign geometry through their layout policy, and leaves such as TextBlock report their existing content sizes.
 
 - `HorizontalBox` and `VerticalBox` share `BoxPanel`. Content slots reserve their desired main-axis sizes. Stretch slots divide the remaining space by positive weights. If space runs out, spacing is capped to fit and content sizes shrink proportionally. All slots fill the cross axis.
 - `Overlay` measures the largest width and height requested by its children and assigns them the same rectangle in insertion order.
@@ -40,6 +40,42 @@ The C# configurator can register a managed layout override. When requested, it s
 
 Pressing a handle captures the drag for that Splitter, even while the pointer is outside the handle. Motion updates its pane sizes. Release commits the ratio, and Escape, focus loss or window resize cancels the drag.
 
+## Geometry and paint context
+
+Widget retains SlateGeometry alongside the existing logical root-coordinate bounds. LocalSize uses logical units. Origin, ClipRect, and pointer positions use output pixels. Scale is a finite positive accumulated DPI scale. LocalToRoot and RootToLocal convert points, and MakeChild composes a logical child offset with its parent transform. GetVisibleBounds intersects the allocated output bounds with the inherited clip. Each widget bounds its descendants' visible area.
+
+Hosts can call ArrangeGeometry on a detached root to supply logical size, output origin, DPI scale and output clip. Descendant Arrange calls retain the existing logical-root-coordinate panel contract and derive geometry automatically. Transform and clip changes participate in the arrangement cache identity even when logical bounds remain unchanged. Subsequent Arrange calls on that root retain the explicit output transform and clip. Call ArrangeGeometry again to update them.
+
+SlatePaintContext appends transformed, clipped rectangles to the existing draw list. WithClip intersects an additional output clip. AddRect accepts local float bounds and preserves texture/glyph source coordinates when clipping. AddRootRect bridges existing output-pixel draws. The current integer rectangle format snaps the visible area inward to whole pixels and clips negative output coordinates. Subpixel rasterization and nonrectangular clipping are future work.
+
+Widget exposes virtual Paint(SlatePaintContext&). ColorBlock, ImageWidget, GlyphWidget, TextBlock, ListView and TextBox implement this contract. Editor tree traversal invokes it for leaves, tab groups and EditorWindow, whose Paint forwards to its PaintContent override. Custom editor painters receive SlatePaintContext rather than mutable draw-list storage. The host retains the final vector and paint cache.
+
+WithGeometry binds the context to a widget geometry and its logical layout origin. AddLayoutRect and WithLayoutClip adapt existing root-logical editor layout calculations to that transform. AddRootRect is reserved for already projected output pixels such as the scene gizmo. WithOpacity creates a derived context without editing previously emitted draws. TextBlock's context entry emits glyph-local bounds directly and preserves negative overhang until output clipping. Its older origin-based borrowed-span API remains available for existing callers.
+
+Widget.ContainsPoint, ContainsRect and RootToLayout provide shared clip-aware hit testing and logical-coordinate conversion. ListView, Splitter, tabs, Outliner rows, Project Browser controls and Properties field/action lookup use these contracts. Project Browser's detached internal widgets inherit their owner geometry through ArrangeGeometry with a logical layout origin. Generalized event routing remains future work.
+
+## Partial paint caching
+
+Use Widget.PaintTree as the cached tree entry point. Paint is the uncached virtual content hook; PaintOverlay records decorations after children. Splitter uses the overlay hook for its handle. The traversal preserves Panel child insertion order.
+
+Each widget retains its own prepared content and overlay draws. InvalidatePaint marks that widget's drawing dirty and propagates a subtree-dirty flag to ancestors. Dirty ancestors visit their direct children, while unchanged branches skip cache generation. A paint-only child change reuses the ancestor's own content. The final frame collects retained records in tree order. This collection copies records into the existing renderer input vector; it does not rerun unchanged widget painting or retain a flattened copy at every ancestor.
+
+Cache identity includes effective geometry, inherited clipping, logical layout origin and opacity. Layout setters invalidate their own painting; changed allocations invalidate affected children as arrangement reaches them. A panel that is arranged again also refreshes its own drawing, which may depend on child bounds. Panel mutations invalidate ordering through the same path. Text, list selection/scroll, text input and splitter drag changes invalidate the owning widget. Custom widget setters and C# code can call InvalidatePaint explicitly when their drawing inputs change. Hidden editor tabs retain caches and rebuild against their new geometry when shown.
+
+Custom drawing publishes new buffers only after content and overlay recording succeed. Failure leaves the previous buffers retained and the path dirty for retry. Invalidation requested during painting remains pending for the next call. Keep the tree unchanged during cache generation and collection. Cached draws retain texture and outline references, and explicit Widget destruction releases its buffers. Texture pixel updates keep the existing draw-resource contract and are observed at submission.
+
+Editor windows, tab groups and generic children use this traversal. Properties refresh, Outliner rows and selection, Project Browser actions and scene gizmo changes invalidate their corresponding widgets. Window-level toolbar, menu and docking feedback are composed outside subtree caches. The existing whole-frame draw vector remains reusable when no window or widget drawing is dirty. This is a CPU draw-data cache; rendering still submits the current frame through the existing RHI path.
+
+## Window DPI
+
+WindowSurface.DpiScale reports output pixels per logical UI unit for each window. Engine passes it to EngineOverlay.Arrange. The editor divides backing dimensions by this scale and supplies root Geometry for both the workspace and window-level controls. Main and floating windows compare the complete geometry, so a scale-only change also reflows and repaints. Pointer events stay in backing pixels. Menu placement and hit testing, viewport rectangles and IME candidate anchors use the same transform. Active splitter, camera-look and tab drags end when their window geometry changes; scale changes also cancel active Properties edits.
+
+Windows creates Per-Monitor V2 windows and applies the suggested WM_DPICHANGED rectangle. GetDpiForWindow selects their current scale. macOS reads each NSWindow backingScaleFactor alongside backing-pixel surface dimensions. The existing Cocoa pointer conversion already supplies backing pixels.
+
+The X11 backend uses Xft.dpi when explicitly configured. Otherwise, RandR 1.5 monitor pixel and millimetre sizes select a scale for the monitor with the largest window overlap, limited to 1–4. Missing monitor information falls back to 1. Configure, RandR and root resource-property changes refresh the cached scale. Xft.dpi is a desktop-wide preference. Physical monitor metadata is a fallback and cannot reconstruct every compositor's fractional or per-monitor logical scaling policy. Native Wayland integration is future work. Linux builds require the Xrandr development library in addition to X11.
+
+TickOffscreen accepts an optional dpiScale for host-independent scale-transition verification. The editor regression exercises a scale-only change and 2x drawing/input, then returns to 1x.
+
 ## Rendering
 
 ColorBlock in Slate emits a fixed-size, top-left pixel rectangle with straight-alpha color. SlateCore defines the abstract SlateRenderer contract and prepares clipped draw data. SlateRhiRenderer owns the UI shaders and records two shader-generated triangles per prepared rectangle. SlateNullRenderer performs the same CPU preparation without a GPU target, retaining the most recently prepared draws for headless use. Engine records the Slate draws over the frame clear and presents once. ImageWidget in Slate supplies a texture rectangle; SlateRhiRenderer samples it with nearest/clamp filtering. CPU preparation clips both geometry and UV bounds, preserving draw order with ColorBlock. GlyphWidget supplies shared cached outlines and em-space source bounds. SlateRhiRenderer evaluates curves directly on the GPU; SlateNullRenderer retains and clips the same CPU draw data without GPU work. Glyphs use no bitmap/SDF atlas; see [Font.md](Font.md). TextBlock in Slate accepts String and prepares multiple outline draws using font metrics, advances, legacy kerning and explicit line breaks; see [Font.md](Font.md#textblock-string-layout) for UTF-16 handling and layout limits. UI vertex/index buffers, batching, automatic wrapping and general clipping remain future work.
@@ -51,6 +87,20 @@ GlyphWidget can also consume a size-specific FontFace::GetHintedOutline result. 
 Validated on 2026-11-21: HeaderTool's 11 tests passed, and Windows MSVC plus WSL Linux Clang each passed all 11 selected Widget-tree, TextBlock, Scene/Engine-owner, Actor and reflection checks across Debug/Release where parameterized. The expanded widget probe covers retained const/mutable/weak views, live detach/reparent, cycle/parent rejection, direct raw Destroy of a solely tree-owned child, subtree invalidation, child borrows outliving parents, cleanup reentry and final parent release from a child destructor. The Scene probe also verifies retained root Scene invalidation after explicit Engine shutdown and implicit Engine destruction without initializing a window.
 
 During the diagnostic scene phase, GCC 14 ASan/UBSan with leak detection passed the widget probe with Object, ObjectReferencer, Widget, Panel and the probe instrumented. Both actual EditorEngine Debug builds passed visible-window pixel, FPS, resize x3, suspend/restore, camera movement, idle-wait and normal-close checks. Captures remain under ignored Artifacts/Tests/EditorSmokeTest/Windows/Debug and Linux/Debug. Windows Visual Studio and Linux VS Code editing projects were regenerated. These results describe the earlier native workspace.
+
+## Basic controls
+
+Slate provides Button, CheckBox, Slider, Border and Spacer. They are reflected Objects using the same layout, Geometry, clipping and partial-paint cache as other widgets.
+
+- Border accepts one child. SetPadding(horizontal, vertical) reserves symmetric logical padding; SetBackground supplies a native straight-alpha color array. Padding compresses when space runs out.
+- Button inherits Border. Its child supplies text, an image or a layout containing both. Normal, hovered, pressed and disabled states affect its background. Default padding is 8 by 4, with a minimum desired size of 32 by 24. Override OnClicked in C++ or C# for actions.
+- CheckBox inherits Button, draws a square indicator and allows an optional child label. Activation toggles Checked, then invokes OnCheckedChanged(bool). An OnClicked override must call its base implementation to retain toggling.
+- Slider edits a normalized float in [0, 1]. SetValue clamps finite inputs; callers map to application units. OnValueChanged(float) reports user edits. CancelDrag restores the starting value and reports that change. EndDrag commits; disabling commits and ends a drag. Programmatic SetValue and SetChecked do not invoke change callbacks.
+- Spacer draws nothing and supplies its desired size through SetSize. A zero-size Spacer in a box stretch slot consumes remaining space.
+
+Input routing remains explicit, as for Splitter. Button.BeginPress accepts output-pixel coordinates and returns true to request capture. Forward MovePointer and EndPress even outside the widget. Moving outside and back before release permits activation. Forward hover movement without capture too, including movement outside so the highlight clears. CancelPress handles capture/focus loss and geometry changes. Activate supports keyboard or accessibility activation and respects Enabled. Slider uses BeginDrag, DragTo, EndDrag and CancelDrag with the same capture convention; captured movement beyond the track clamps. The host chooses commit or cancel on focus/capture/geometry loss. These widgets do not install OS capture or a tree-wide input/focus dispatcher.
+
+Primitive setters, input methods and virtual action callbacks have generated Script bindings. Styling with Border.SetBackground currently uses the native color array. A C# subclass can override OnClicked or OnCheckedChanged, and use AddChild to supply a label. Native activation reaches those managed overrides. Callbacks execute synchronously on the UI thread; retain the receiver through routed calls. Do not mutate the tree during layout or painting. Setters invalidate their owning widget; unchanged setters preserve caches. Content follows ordinary Panel ownership and can be detached and reparented.
 
 ## Game viewport UI
 
@@ -68,10 +118,10 @@ arrange descendants normally. Rendering clips texture and glyph source coordinat
 game surface. Editor Game View uses its content rectangle, including detached windows,
 and standalone uses the client screen. UI remains available without a camera.
 
-Widget supplies native `AppendDraws` and reflected scalar virtual input hooks
+Widget supplies cached `Paint(SlatePaintContext&)` drawing, a compatibility `AppendDraws` hook and reflected scalar virtual input hooks
 `OnPointerButton`, `OnPointerMove`, `OnKey`, `OnText` and `OnInputCanceled`.
 C# subclasses can override the input hooks through existing proxy bindings. Pointer
-coordinates are local to the receiving widget in backing pixels. Buttons and keys use
+coordinates are logical units local to the receiving widget, using its Geometry. Buttons and keys use
 native MouseButton/Key ordinal values. A handled press captures pointer movement and
 release, and gives keyboard focus. Returning false lets unhandled input reach gameplay.
 Cancel input on focus loss, deactivation and removal. Text hooks receive Unicode scalars;
@@ -86,3 +136,9 @@ TextBlock exposes a parameterless runtime constructor using the embedded Abel fo
 the public ScriptText value mapping. Native callers can still construct TextBlock with
 an explicit face, size and color. Slate owns the embedded default-font dependency so
 standalone games use the same text path as editor-hosted Game View.
+
+### Game UI integration with cached widgets
+
+GameViewport arranges its layers using the host Geometry, including DPI, output origin and clipping. Each Z-ordered layer uses PaintTree; unchanged layers retain their drawing data. HasPendingViewportPaint exposes structural/layout/descendant changes without requiring a repaint merely because a viewport exists. Existing AppendDraws overrides are adapted by Widget.Paint from logical layout coordinates into the paint context. New native widgets should override Paint directly. Game UI remains owned and updated on the owner thread; render packets copy prepared draw records and retain immutable resources for the render worker.
+
+Button, CheckBox and Slider implement Widget's routed pointer, keyboard and cancellation hooks. GameViewport routes hover as well as capture and focus; a focused button activates on Space/Enter release and sliders support Left/Right adjustment. A Geometry change cancels active viewport input. The explicit BeginPress/BeginDrag APIs remain available to other hosts. Build Settings uses the same context, clipped list Geometry and cache invalidation for selection, status and build-state updates.

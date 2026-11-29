@@ -345,11 +345,55 @@ namespace libe
             };
         }
 
-        void Fill(std::vector<SlateColorRect>& draws, const RhiViewport& bounds, const std::array<float, 4>& color)
+        SlateGeometry GetWindowUiGeometry(const Widget& root) noexcept
+        {
+            const auto bounds = root.GetBounds();
+            const auto& geometry = root.GetGeometry();
+            return SlateGeometry
+            {
+                .LocalSize =
+                {
+                    bounds.X + bounds.Width, bounds.Y + bounds.Height,
+                },
+                .Origin =
+                {
+                    geometry.Origin.X - bounds.X * geometry.Scale,
+                    geometry.Origin.Y - bounds.Y * geometry.Scale,
+                },
+                .Scale = geometry.Scale,
+                .ClipRect = geometry.ClipRect,
+            };
+        }
+
+        bool HitsWindowControl(const Widget& root, const SlateRect& rect, float x, float y) noexcept
+        {
+            const auto geometry = GetWindowUiGeometry(root);
+            const SlatePoint point
+            {
+                x, y,
+            };
+            const auto local = geometry.RootToLocal(point);
+            return geometry.Contains(point) && rect.Contains(local.X, local.Y);
+        }
+
+        TextInputArea ToTextInputArea(const Widget& widget, const SlateRect& rect, float inset) noexcept
+        {
+            const auto bounds = widget.GetBounds();
+            const auto point = widget.GetGeometry().LocalToRoot(SlatePoint
+            {
+                rect.X - bounds.X + inset, rect.Y - bounds.Y + rect.Height,
+            });
+            return TextInputArea
+            {
+                static_cast<int32_t>(std::lround(point.X)), static_cast<int32_t>(std::lround(point.Y)),
+            };
+        }
+
+        void Fill(SlatePaintContext& draws, const RhiViewport& bounds, const std::array<float, 4>& color)
         {
             if (!bounds.IsEmpty())
             {
-                draws.push_back(SlateColorRect
+                draws.AddLayoutRect(SlateColorRect
                 {
                     .X = bounds.X,
                     .Y = bounds.Y,
@@ -360,34 +404,7 @@ namespace libe
             }
         }
 
-        void AppendClipped(std::vector<SlateColorRect>& draws, const SlateColorRect& draw, const RhiViewport& clip)
-        {
-            const auto left = std::max(draw.X, clip.X);
-            const auto top = std::max(draw.Y, clip.Y);
-            const auto right = std::min(draw.X + draw.Width, clip.X + clip.Width);
-            const auto bottom = std::min(draw.Y + draw.Height, clip.Y + clip.Height);
-            if (left >= right || top >= bottom)
-            {
-                return;
-            }
-
-            const auto& uv = draw.SourceBounds;
-            auto cropped = draw;
-            cropped.X = left;
-            cropped.Y = top;
-            cropped.Width = right - left;
-            cropped.Height = bottom - top;
-            cropped.SourceBounds =
-            {
-                std::lerp(uv[0], uv[2], static_cast<float>(left - draw.X) / draw.Width),
-                std::lerp(uv[1], uv[3], static_cast<float>(top - draw.Y) / draw.Height),
-                std::lerp(uv[0], uv[2], static_cast<float>(right - draw.X) / draw.Width),
-                std::lerp(uv[1], uv[3], static_cast<float>(bottom - draw.Y) / draw.Height),
-            };
-            draws.push_back(std::move(cropped));
-        }
-
-        void PaintCheckbox(std::vector<SlateColorRect>& draws, const SlateRect& rect, uint32_t bottom, bool isChecked)
+        void PaintCheckbox(SlatePaintContext& draws, const SlateRect& rect, uint32_t bottom, bool isChecked)
         {
             auto box = ToPixels(rect);
             if (box.IsEmpty() || box.Y >= bottom)
@@ -422,18 +439,24 @@ namespace libe
             }
         }
 
-        void PaintLabel(std::vector<SlateColorRect>& draws, const TextBlock& text,
+        void PaintLabel(SlatePaintContext& draws, const TextBlock& text,
             const RhiViewport& clip, uint32_t y, int32_t inset = kInset)
         {
-            for (const auto& glyph : text.Paint(static_cast<int32_t>(clip.X) + inset, static_cast<int32_t>(y)))
+            auto context = draws.WithLayoutClip(SlateRect
             {
-                AppendClipped(draws, glyph, clip);
-            }
+                static_cast<float>(clip.X), static_cast<float>(clip.Y),
+                static_cast<float>(clip.Width), static_cast<float>(clip.Height),
+            });
+            text.Paint(context, context.GetLayoutGeometry(SlateRect
+            {
+                static_cast<float>(clip.X) + inset, static_cast<float>(y),
+                static_cast<float>(clip.Width), static_cast<float>(clip.Height),
+            }));
         }
 
         EditorTabGroup* FindTabGroup(Widget& widget, float x, float y) noexcept
         {
-            if (!widget.GetBounds().Contains(x, y))
+            if (!widget.ContainsPoint(x, y))
             {
                 return nullptr;
             }
@@ -492,7 +515,7 @@ namespace libe
 
         Splitter* FindSplitterHandle(Widget& widget, float x, float y) noexcept
         {
-            if (!widget.GetBounds().Contains(x, y))
+            if (!widget.ContainsPoint(x, y))
             {
                 return nullptr;
             }
@@ -506,7 +529,7 @@ namespace libe
                         return splitter;
                     }
                 }
-                if (auto* splitter = dynamic_cast<Splitter*>(panel); splitter && splitter->GetHandleBounds().Contains(x, y))
+                if (auto* splitter = dynamic_cast<Splitter*>(panel); splitter && splitter->ContainsRect(splitter->GetHandleBounds(), x, y))
                 {
                     return splitter;
                 }
@@ -654,26 +677,52 @@ namespace libe
                 }
             }
 
-            virtual void Arrange(uint32_t width, uint32_t height) noexcept override
+            virtual void Arrange(uint32_t width, uint32_t height, float dpiScale = 1) noexcept override
             {
-                const auto menuHeight = std::min(height, m_mainApplication->GetMenuBarHeight());
-                const auto toolbarHeight = std::min(height - menuHeight, kToolbarHeight);
-                const auto workspaceTop = menuHeight + toolbarHeight;
+                check(std::isfinite(dpiScale) && dpiScale > 0);
+                m_outputWidth = width;
+                m_outputHeight = height;
+                m_dpiScale = dpiScale;
+                const float logicalWidth = width / dpiScale;
+                const float logicalHeight = height / dpiScale;
+                const float menuHeight = std::min(logicalHeight, m_mainApplication->GetMenuBarHeight() / dpiScale);
+                const float toolbarHeight = std::min(logicalHeight - menuHeight, static_cast<float>(kToolbarHeight));
                 m_toolbarBounds = SlateRect
                 {
-                    .Y = static_cast<float>(menuHeight),
-                    .Width = static_cast<float>(width),
-                    .Height = static_cast<float>(toolbarHeight),
+                    .Y = menuHeight,
+                    .Width = logicalWidth,
+                    .Height = toolbarHeight,
                 };
                 const SlateRect bounds
                 {
-                    .Y = static_cast<float>(workspaceTop),
-                    .Width = static_cast<float>(width),
-                    .Height = static_cast<float>(height - workspaceTop),
+                    .Y = menuHeight + toolbarHeight,
+                    .Width = logicalWidth,
+                    .Height = logicalHeight - menuHeight - toolbarHeight,
+
                 };
-                if (m_root.Get() != nullptr && m_root->GetBounds() != bounds)
+                const SlateGeometry geometry
+                {
+                    .LocalSize =
+                    {
+                        bounds.Width, bounds.Height,
+                    },
+                    .Origin =
+                    {
+                        0, toolbarHeight * dpiScale,
+                    },
+                    .Scale = dpiScale,
+                    .ClipRect =
+                    {
+                        0, 0, static_cast<float>(width), static_cast<float>(height),
+                    },
+                };
+                if (m_root.Get() != nullptr && (m_root->GetBounds() != bounds || m_root->GetGeometry() != geometry))
                 {
                     FinishDrag(true);
+                    if (m_root->GetGeometry().Scale != dpiScale)
+                    {
+                        m_properties->GetEditor().FinishEdit(true);
+                    }
                     CancelTabDrag();
                     m_sceneView->ResetGizmo();
                     CloseMenu();
@@ -681,7 +730,11 @@ namespace libe
                     {
                         m_sceneView->EndLook();
                     }
-                    m_root->Arrange(bounds);
+                    m_root->ArrangeGeometry(geometry, SlatePoint
+                    {
+                        bounds.X, bounds.Y,
+                    });
+                    m_pointer.reset();
                     m_outlinerRegion->ScrollRows(0);
                     m_paintDirty = true;
                     m_cursorDirty = true;
@@ -782,18 +835,19 @@ namespace libe
                     {
                         const auto x = static_cast<float>(button->X);
                         const auto y = static_cast<float>(button->Y);
-                        if (m_toolbarBounds.Contains(x, y))
+                        if (HitsWindowControl(*m_root, m_toolbarBounds, x, y))
                         {
                             CloseMenu();
                             capture.Mouse = true;
                             if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
 
+
                             {
-                                if (!m_playScene && GetPlayControl(false).Contains(x, y))
+                                if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
                                 {
                                     playRequested = true;
                                 }
-                                else if (m_playScene && GetPlayControl(true).Contains(x, y))
+                                else if (m_playScene && HitsWindowControl(*m_root, GetPlayControl(true), x, y))
                                 {
                                     playRequested = false;
                                 }
@@ -841,7 +895,7 @@ namespace libe
                         }
                         else if (IsSceneView() && m_captured.IsExpired() && m_sceneView->BeginLook(*button))
                         {
-                            m_properties->GetEditor().FinishEdit(false);
+                            m_properties->GetEditor().FinishEdit(true);
                             m_pointer = MouseMoveEvent{button->X, button->Y};
                         }
                         capture.Keyboard |= wasLooking || WantsMouseLook(*layout);
@@ -854,7 +908,7 @@ namespace libe
                         {
                             if (m_properties->GetEditor().IsDragging())
                             {
-                                m_properties->GetEditor().FinishEdit(false);
+                                m_properties->GetEditor().FinishEdit(true);
                             }
                             FinishDrag(false);
                             m_editorClick = false;
@@ -865,14 +919,14 @@ namespace libe
                             const auto y = static_cast<float>(button->Y);
                             m_outlinerFocused = false;
                             auto& browser = m_project->GetBrowser();
-                            if (!BrowserHasFocus(*layout) || !browser.GetLayout().Search.Contains(x, y))
+                            if (!BrowserHasFocus(*layout) || !m_project->ContainsRect(browser.GetLayout().Search, x, y))
                             {
                                 m_paintDirty |= browser.Blur();
                             }
                             const auto properties = m_properties;
                             if (IsInLayout(*properties, *layout) && IsActiveTab(*properties) && m_properties->GetEditor().GetTextField())
                             {
-                                const auto hit = m_properties->GetEditor().GetFieldAt(properties->GetBounds(), x, y);
+                                const auto hit = m_properties->GetEditor().GetFieldAt(*properties, x, y);
                                 if (hit && hit->Index == m_properties->GetEditor().GetTextField())
                                 {
                                     PlaceTextCaret(*properties, hit->Index, x, true);
@@ -883,7 +937,7 @@ namespace libe
                                 }
                             }
 
-                            m_properties->GetEditor().FinishEdit(false);
+                            m_properties->GetEditor().FinishEdit(true);
                             if (auto* splitter = FindSplitterHandle(*m_inputLayout->Get(), x, y); splitter && splitter->BeginDrag(x, y))
                             {
                                 m_captured = splitter->AsRef().AsPtr();
@@ -931,21 +985,22 @@ namespace libe
                             capture.Mouse = true;
                         }
                         else if (IsActiveTab(*m_project) && IsInLayout(*m_project, *layout) &&
-                            m_project->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                            m_project->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+
                         {
                             m_paintDirty |= m_project->GetBrowser().Scroll(static_cast<float>(m_pointer->X),
                                 static_cast<float>(m_pointer->Y), wheel->Vertical);
                             capture.Mouse = true;
                         }
                         else if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, *layout) && IsActiveTab(*outliner) &&
-                            outliner->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                            outliner->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
                         {
                             const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
                             m_paintDirty |= outliner->ScrollRows(-steps);
                             capture.Mouse = true;
                         }
                         else if (const auto properties = m_properties; IsInLayout(*properties, *layout) && IsActiveTab(*properties) &&
-                            properties->GetBounds().Contains(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
+                            properties->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
                         {
                             if (!m_properties->GetEditor().GetEditedField())
                             {
@@ -996,7 +1051,7 @@ namespace libe
                         }
                         else if (key->KeyCode == Key::S && key->HasShortcutModifier && !key->IsRepeat && !m_gameScene.IsExpired())
                         {
-                            m_properties->GetEditor().FinishEdit(false);
+                            m_properties->GetEditor().FinishEdit(true);
                             m_project->GetBrowser().Blur();
                             const bool saveAs = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
                             HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
@@ -1075,11 +1130,7 @@ namespace libe
                 if (BrowserHasFocus(root))
                 {
                     const auto search = m_project->GetBrowser().GetLayout().Search;
-                    return TextInputArea
-                    {
-                        static_cast<int32_t>(search.X + 5),
-                        static_cast<int32_t>(search.Y + search.Height),
-                    };
+                    return ToTextInputArea(*m_project, search, 5);
                 }
                 const auto properties = m_properties;
                 const auto index = m_properties->GetEditor().GetTextField();
@@ -1090,11 +1141,7 @@ namespace libe
 
                 const auto row = m_properties->GetEditor().GetRowLayout(properties->GetBounds(), index->Row);
                 const auto field = m_properties->GetEditor().GetFieldLayout(row, *index);
-                return TextInputArea
-                {
-                    static_cast<int32_t>(field.Value.X + 4),
-                    static_cast<int32_t>(field.Value.Y + field.Value.Height),
-                };
+                return ToTextInputArea(*properties, field.Value, 4);
             }
 
             virtual MouseCursor GetMouseCursor() const noexcept override
@@ -1114,6 +1161,7 @@ namespace libe
 
             virtual std::span<const OverlayView> UpdateViews(const InputState& input, float deltaTime) override
             {
+                Arrange(m_outputWidth, m_outputHeight, m_dpiScale);
                 return UpdateWindowViews(*m_root, *m_mainApplication, input, deltaTime);
             }
 
@@ -1126,19 +1174,32 @@ namespace libe
                     const auto pointer = m_pointerApplication == &application && m_pointer && !m_menu && !m_tabDrag
                         ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
                     const auto selected = m_playScene ? SharedPtr<Actor>() : m_selection.GetActor();
-                    if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, m_paintDirty))
+                    bool changed = false;
+                    if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, changed))
                     {
                         m_views.push_back(std::move(*view));
+                    }
+                    if (changed)
+                    {
+                        m_sceneView->InvalidatePaint();
+                        m_paintDirty = true;
                     }
                 }
                 if (IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, root))
                 {
                     const auto scene = m_playScene ? m_playScene : m_gameScene.Lock();
                     m_gameViewApplication = &application;
-                    if (auto view = m_gameView->UpdateView(scene, m_paintDirty))
+                    bool changed = false;
+                    if (auto view = m_gameView->UpdateView(scene, changed))
+
                     {
                         m_gameViewApplication = &application;
                         m_views.push_back(std::move(*view));
+                    }
+                    if (changed)
+                    {
+                        m_gameView->InvalidatePaint();
+                        m_paintDirty = true;
                     }
                 }
                 return m_views;
@@ -1147,8 +1208,14 @@ namespace libe
             virtual std::span<const SlateColorRect> Paint() override
             {
                 RefreshProperties();
+                if (m_root->HasPendingLayout())
+                {
+                    m_root->Arrange(m_root->GetBounds());
+                    m_paintDirty = true;
+                }
                 m_paintDirty |= ConsumeLayoutPaintChange(*m_root);
-                if (m_paintDirty || m_playScene)
+                if (m_paintDirty || m_root->HasPendingPaint() || m_playScene)
+
                 {
                     PaintWindow(*m_root, *m_mainApplication, m_draws);
                     m_paintDirty = false;
@@ -1156,12 +1223,14 @@ namespace libe
                 return m_draws;
             }
 
-            void PaintWindow(const Widget& root, const PlatformApplication& application, std::vector<SlateColorRect>& draws)
+            void PaintWindow(const Widget& root, const PlatformApplication& application, std::vector<SlateColorRect>& output)
             {
-                draws.clear();
-                const auto captured = m_captured.Lock();
+                output.clear();
+                const auto windowGeometry = GetWindowUiGeometry(root);
+                SlatePaintContext target(output, windowGeometry.ClipRect);
+                auto draws = target.WithGeometry(windowGeometry, SlatePoint());
                 m_outlinerRegion->SetHighlightedRow(FindOutlinerRow(m_selection.GetActor()));
-                PaintTree(root, captured.Get(), ToPixels(root.GetBounds()), draws);
+                root.PaintTree(draws);
                 if (&application == m_mainApplication)
                 {
                     PaintToolbar(draws);
@@ -1255,10 +1324,22 @@ namespace libe
                     const auto surface = window.Application.GetWindowSurface();
                     const SlateRect bounds
                     {
-                        .Width = static_cast<float>(surface.Width),
-                        .Height = static_cast<float>(surface.Height),
+                        .Width = surface.Width / surface.DpiScale,
+                        .Height = surface.Height / surface.DpiScale,
                     };
-                    if (window.Root->GetBounds() != bounds)
+                    const SlateGeometry geometry
+                    {
+                        .LocalSize =
+                        {
+                            bounds.Width, bounds.Height,
+                        },
+                        .Scale = surface.DpiScale,
+                        .ClipRect =
+                        {
+                            0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
+                        },
+                    };
+                    if (window.Root->GetGeometry() != geometry)
                     {
                         if (WantsMouseLook(*window.Root))
                         {
@@ -1269,7 +1350,11 @@ namespace libe
                             FinishDrag(true);
                             CancelTabDrag();
                         }
-                        window.Root->Arrange(bounds);
+                        FinishDrag(true);
+                        m_properties->GetEditor().FinishEdit(true);
+                        CloseMenu();
+                        window.Root->ArrangeGeometry(geometry);
+                        m_pointer.reset();
                         m_outlinerRegion->ScrollRows(0);
                     }
 
@@ -1291,6 +1376,7 @@ namespace libe
                     }
                     if (!window.IsClosing && surface.Width != 0 && surface.Height != 0)
                     {
+                        window.Root->ArrangeGeometry(geometry);
                         const auto views = UpdateWindowViews(*window.Root, window.Application, window.Input, deltaTime);
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
@@ -1367,7 +1453,8 @@ namespace libe
                 };
             }
 
-            void PaintToolbar(std::vector<SlateColorRect>& draws) const
+            void PaintToolbar(SlatePaintContext& draws) const
+
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
                 const auto play = ToPixels(GetPlayControl(false));
@@ -1380,16 +1467,9 @@ namespace libe
                 const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool active)
                 {
                     Fill(draws, bounds, active ? kActiveHandleColor : kFieldColor);
-                    const auto firstGlyph = draws.size();
                     const auto inset = static_cast<int32_t>((static_cast<float>(bounds.Width) - label.GetSize()[0]) * 0.5f);
-                    PaintLabel(draws, label, bounds, bounds.Y + 4, inset);
-                    if (!enabled)
-                    {
-                        for (auto& glyph : std::span(draws).subspan(firstGlyph))
-                        {
-                            glyph.Color[3] *= 0.45f;
-                        }
-                    }
+                    auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
+                    PaintLabel(labelContext, label, bounds, bounds.Y + 4, inset);
                 };
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
@@ -1448,7 +1528,7 @@ namespace libe
                 {
                     m_outlinerFocused = false;
                     m_paintDirty |= m_project->GetBrowser().Blur();
-                    m_properties->GetEditor().FinishEdit(false);
+                    m_properties->GetEditor().FinishEdit(true);
                 }
                 return true;
             }
@@ -1629,12 +1709,12 @@ namespace libe
                 const auto x = static_cast<float>(button.X);
                 const auto y = static_cast<float>(button.Y);
                 if (m_playScene || m_gameScene.IsExpired() || !outliner || !IsInLayout(*outliner, **m_inputLayout) ||
-                    !IsActiveTab(*outliner) || !outliner->GetBounds().Contains(x, y))
+                    !IsActiveTab(*outliner) || !outliner->ContainsPoint(x, y))
                 {
                     return false;
                 }
 
-                m_properties->GetEditor().FinishEdit(false);
+                m_properties->GetEditor().FinishEdit(true);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
                 OpenMenu(button.X, button.Y, MenuKind::Outliner, kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0));
@@ -1643,6 +1723,10 @@ namespace libe
 
             void OpenMenu(int32_t x, int32_t y, MenuKind kind, std::size_t rowCount, WeakPtr<Component> target = {})
             {
+                const auto point = (*m_inputLayout)->RootToLayout(SlatePoint
+                {
+                    static_cast<float>(x), static_cast<float>(y),
+                });
                 const auto root = ToPixels((*m_inputLayout)->GetBounds());
                 const uint32_t height = static_cast<uint32_t>(rowCount) * kRowHeight + 2 * kMenuPadding;
                 if (rowCount == 0 || root.Width < kMenuWidth || root.Height < height)
@@ -1654,8 +1738,8 @@ namespace libe
                 {
                     .Bounds =
                     {
-                        .X = std::clamp(static_cast<uint32_t>(x), root.X, root.X + root.Width - kMenuWidth),
-                        .Y = std::clamp(static_cast<uint32_t>(y), root.Y, root.Y + root.Height - height),
+                        .X = std::clamp(static_cast<uint32_t>(std::max(0.0f, point.X)), root.X, root.X + root.Width - kMenuWidth),
+                        .Y = std::clamp(static_cast<uint32_t>(std::max(0.0f, point.Y)), root.Y, root.Y + root.Height - height),
                         .Width = kMenuWidth,
                         .Height = height,
                     },
@@ -1669,6 +1753,12 @@ namespace libe
 
             std::optional<std::size_t> GetMenuRowAt(int32_t x, int32_t y) const noexcept
             {
+                const auto point = (*m_inputLayout)->RootToLayout(SlatePoint
+                {
+                    static_cast<float>(x), static_cast<float>(y),
+                });
+                x = static_cast<int32_t>(point.X);
+                y = static_cast<int32_t>(point.Y);
                 const auto& menu = m_menu->Bounds;
                 const auto left = static_cast<int32_t>(menu.X + kMenuPadding);
                 const auto top = static_cast<int32_t>(menu.Y + kMenuPadding);
@@ -1986,7 +2076,7 @@ namespace libe
                 }
             }
 
-            void PaintMenu(std::vector<SlateColorRect>& draws)
+            void PaintMenu(SlatePaintContext& draws)
             {
                 if (!m_menu)
                 {
@@ -2362,7 +2452,7 @@ namespace libe
             bool HitsBuildSettings(float x, float y) const noexcept
             {
                 return m_buildSettings && m_buildSettings.Get() == m_inputLayout->Get() &&
-                    m_buildSettings->GetBounds().Contains(x, y);
+                    m_buildSettings->ContainsPoint(x, y);
             }
 
             bool ClickBuildSettings(float x, float y)
@@ -2380,7 +2470,7 @@ namespace libe
             bool ClickProjectBrowser(float x, float y)
             {
                 if (!IsActiveTab(*m_project) || !IsInLayout(*m_project, **m_inputLayout) ||
-                    !m_project->GetBounds().Contains(x, y))
+                    !m_project->ContainsPoint(x, y))
                 {
                     m_pendingSceneChange.reset();
                     return false;
@@ -2446,7 +2536,7 @@ namespace libe
                     const auto point = application.HasWindow() ? application.FromScreen(screen) : screen;
                     const auto x = static_cast<float>(point.X);
                     const auto y = static_cast<float>(point.Y);
-                    if (!layout.GetBounds().Contains(x, y))
+                    if (!layout.ContainsPoint(x, y))
                     {
                         return AssetDrop();
                     }
@@ -2455,7 +2545,7 @@ namespace libe
                         .Application = &application,
                         .Point = point,
                         .IsScene = IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, layout) &&
-                            m_sceneView->GetBounds().Contains(x, y),
+                            m_sceneView->ContainsPoint(x, y),
                     };
                 };
 
@@ -2678,8 +2768,12 @@ namespace libe
                 if (!group->HitsTabBar(x, y) && group->GetActiveWindow() &&
                     (group != &source || source.GetChildCount() > 1))
                 {
-                    const auto left = (x - bounds.X) / bounds.Width;
-                    const auto top = (y - bounds.Y) / bounds.Height;
+                    const auto local = group->GetGeometry().RootToLocal(SlatePoint
+                    {
+                        x, y,
+                    });
+                    const auto left = local.X / bounds.Width;
+                    const auto top = local.Y / bounds.Height;
                     auto nearest = 0.2f;
                     const auto consider = [&](float distance, DockEdge candidate)
                     {
@@ -2747,9 +2841,9 @@ namespace libe
                     const auto point = application.HasWindow() ? application.FromScreen(screen) : screen;
                     const auto x = static_cast<float>(point.X);
                     const auto y = static_cast<float>(point.Y);
-                    if (!layout->GetBounds().Contains(x, y))
+                    if (!layout->ContainsPoint(x, y))
                     {
-                        if (&application == m_mainApplication && m_toolbarBounds.Contains(x, y))
+                        if (&application == m_mainApplication && HitsWindowControl(*m_root, m_toolbarBounds, x, y))
                         {
                             return TabDrop
                             {
@@ -3436,7 +3530,7 @@ namespace libe
                 }
                 if (const auto properties = m_properties; IsInLayout(*properties, **m_inputLayout) && IsActiveTab(*properties))
                 {
-                    const auto field = m_properties->GetEditor().GetFieldAt(properties->GetBounds(), x, y);
+                    const auto field = m_properties->GetEditor().GetFieldAt(*properties, x, y);
                     if (field && field->IsLabel && m_properties->GetEditor().IsFieldDraggable(field->Index))
                     {
                         return MouseCursor::ResizeHorizontal;
@@ -3520,7 +3614,7 @@ namespace libe
 
             bool ClickSceneView(int32_t x, int32_t y)
             {
-                if (!IsSceneView() || !m_sceneView->GetBounds().Contains(static_cast<float>(x), static_cast<float>(y)))
+                if (!IsSceneView() || !m_sceneView->ContainsPoint(static_cast<float>(x), static_cast<float>(y)))
                 {
                     return false;
                 }
@@ -3548,7 +3642,10 @@ namespace libe
                 const auto row = m_properties->GetEditor().GetRowLayout(region.GetBounds(), index.Row);
                 const auto layout = m_properties->GetEditor().GetFieldLayout(row, index);
                 const auto offset = region.FindTextCaret(m_properties->GetEditor().GetTextEditBuffer(), layout.Value.X,
-                    x, alreadyFocused);
+                    region.RootToLayout(SlatePoint
+                    {
+                        x, 0,
+                    }).X, alreadyFocused);
                 m_properties->GetEditor().PlaceTextCaret(offset);
             }
 
@@ -3556,7 +3653,7 @@ namespace libe
             {
                 const auto x = static_cast<float>(mouseX);
                 const auto y = static_cast<float>(mouseY);
-                if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, **m_inputLayout) && IsActiveTab(*outliner) && outliner->GetBounds().Contains(x, y))
+                if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, **m_inputLayout) && IsActiveTab(*outliner) && outliner->ContainsPoint(x, y))
                 {
                     m_outlinerFocused = true;
                     m_outlinerFocused = true;
@@ -3564,14 +3661,14 @@ namespace libe
                     return true;
                 }
 
-                if (const auto properties = m_properties; IsInLayout(*properties, **m_inputLayout) && IsActiveTab(*properties) && properties->GetBounds().Contains(x, y))
+                if (const auto properties = m_properties; IsInLayout(*properties, **m_inputLayout) && IsActiveTab(*properties) && properties->ContainsPoint(x, y))
                 {
                     if (m_playScene)
                     {
                         return true;
                     }
                     const auto& bounds = properties->GetBounds();
-                    if (const auto action = m_properties->GetEditor().GetActionAt(bounds, x, y))
+                    if (const auto action = m_properties->GetEditor().GetActionAt(*properties, x, y))
                     {
                         const auto layout = m_properties->GetEditor().GetRowLayout(bounds, *action);
                         if (layout.Kind == PropertiesEditor::RowKind::Button)
@@ -3583,7 +3680,7 @@ namespace libe
                             OpenMenu(mouseX, mouseY, MenuKind::RemoveComponent, 1, component);
                         }
                     }
-                    else if (const auto field = m_properties->GetEditor().GetFieldAt(bounds, x, y))
+                    else if (const auto field = m_properties->GetEditor().GetFieldAt(*properties, x, y))
                     {
                         m_properties->GetEditor().BeginEdit(field->Index, field->IsLabel ? std::optional(mouseX) : std::nullopt);
                         if (m_properties->GetEditor().GetTextField())
@@ -3599,6 +3696,11 @@ namespace libe
 
             void RefreshProperties()
             {
+                if (m_project->GetBrowser().ConsumePaintChange())
+                {
+                    m_project->InvalidatePaint();
+                    m_paintDirty = true;
+                }
                 if (const auto actor = m_selection.GetActor())
                 {
                     if (m_componentRevision != actor->GetComponentRevision())
@@ -3625,7 +3727,11 @@ namespace libe
 
                 if (auto properties = m_properties)
                 {
-                    m_paintDirty |= m_properties->GetEditor().Refresh(*properties);
+                    if (m_properties->GetEditor().Refresh(*properties))
+                    {
+                        properties->InvalidatePaint();
+                        m_paintDirty = true;
+                    }
                 }
             }
 
@@ -3662,50 +3768,6 @@ namespace libe
                     }
                 }
                 return changed;
-            }
-
-            void PaintTree(const Widget& widget, const Splitter* captured, const RhiViewport& clip,
-                std::vector<SlateColorRect>& draws)
-            {
-                const auto bounds = ToPixels(widget.GetBounds());
-                if (bounds.IsEmpty())
-                {
-                    return;
-                }
-
-                if (const auto* window = dynamic_cast<const EditorWindow*>(&widget))
-                {
-                    window->PaintContent(draws);
-                }
-                else if (const auto* group = dynamic_cast<const EditorTabGroup*>(&widget))
-                {
-                    group->Paint(draws);
-                }
-                else if (const auto* text = dynamic_cast<const TextBlock*>(&widget))
-                {
-                    for (const auto& draw : text->Paint(bounds.X, bounds.Y))
-                    {
-                        AppendClipped(draws, draw, clip);
-                    }
-                }
-                else if (const auto* block = dynamic_cast<const ColorBlock*>(&widget))
-                {
-                    AppendClipped(draws, block->Paint(bounds.X, bounds.Y), clip);
-                }
-
-                if (const auto* panel = dynamic_cast<const Panel*>(&widget))
-                {
-                    const auto& contentClip = dynamic_cast<const EditorWindow*>(panel) ? bounds : clip;
-                    for (std::size_t index = 0; index < panel->GetChildCount(); ++index)
-                    {
-                        PaintTree(*panel->GetChild(index), captured, contentClip, draws);
-                    }
-                    if (const auto* splitter = dynamic_cast<const Splitter*>(panel))
-                    {
-                        Fill(draws, ToPixels(splitter->GetHandleBounds()),
-                            splitter == captured ? kActiveHandleColor : kHandleColor);
-                    }
-                }
             }
 
             struct TabDrag
@@ -3811,6 +3873,9 @@ namespace libe
             KeyboardState m_editKeys;
             bool m_outlinerFocused = false;
             bool m_editorClick = false;
+            uint32_t m_outputWidth = 0;
+            uint32_t m_outputHeight = 0;
+            float m_dpiScale = 1;
             bool m_paintDirty = true;
         };
 
@@ -3861,7 +3926,10 @@ namespace libe
     {
         if (auto ui = scene.GetGameViewport())
         {
-            ui->Arrange(GetBounds());
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
             return ui->RouteInput(event);
         }
         return false;
@@ -3873,7 +3941,7 @@ namespace libe
         {
             return false;
         }
-        const auto current = ToPixels(GetBounds());
+        const auto current = ToPixels(GetGeometry().GetVisibleBounds());
         const auto& viewport = m_inputView->GetViewport();
         const auto x = static_cast<uint32_t>(pointer.X);
         const auto y = static_cast<uint32_t>(pointer.Y);
@@ -3914,9 +3982,19 @@ namespace libe
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
         ClearInputView();
-        m_gameUi = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
-        paintDirty |= !m_gameUi.IsExpired();
-        const auto viewport = ToPixels(GetBounds());
+        const auto ui = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
+        paintDirty |= m_gameUi.Lock() != ui;
+        m_gameUi = ui;
+        if (ui)
+        {
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
+            paintDirty |= ui->HasPendingViewportPaint();
+        }
+        const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
+
         if (viewport.IsEmpty())
         {
             return std::nullopt;
@@ -3938,11 +4016,14 @@ namespace libe
         };
     }
 
-    void GameViewWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void GameViewWindow::PaintContent(SlatePaintContext& draws) const
     {
         if (auto ui = m_gameUi.Lock())
         {
-            ui->Arrange(GetBounds());
+            ui->ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
             ui->AppendViewportDraws(draws);
         }
         if (!m_hasCamera && m_noCameraLabel && m_gameUi.IsExpired())
@@ -3954,7 +4035,7 @@ namespace libe
 
     bool SceneViewWindow::BeginLook(const MouseButtonEvent& button) noexcept
     {
-        if (!GetBounds().Contains(static_cast<float>(button.X), static_cast<float>(button.Y)))
+        if (!ContainsPoint(static_cast<float>(button.X), static_cast<float>(button.Y)))
         {
             return false;
         }
@@ -3982,7 +4063,10 @@ namespace libe
     void SceneViewWindow::ResetGizmo() noexcept
     {
         m_gizmo.FinishDrag(true);
-        m_gizmo.Hide();
+        if (m_gizmo.Hide())
+        {
+            InvalidatePaint();
+        }
     }
 
     void SceneViewWindow::OnDeactivate()
@@ -3994,7 +4078,7 @@ namespace libe
     std::optional<OverlayView> SceneViewWindow::UpdateView(const InputState& input, float deltaTime,
         const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool& paintDirty)
     {
-        const auto viewport = ToPixels(GetBounds());
+        const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
         if (viewport.IsEmpty())
         {
             paintDirty |= m_gizmo.Hide();
@@ -4023,7 +4107,7 @@ namespace libe
     std::optional<SharedPtr<Actor>> SceneViewWindow::Pick(Scene& scene, const SharedPtr<Actor>& selected,
         int32_t x, int32_t y)
     {
-        const auto viewport = ToPixels(GetBounds());
+        const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
         if (viewport.IsEmpty() || x < 0 || y < 0 ||
             static_cast<uint32_t>(x) < viewport.X || static_cast<uint32_t>(x) >= viewport.X + viewport.Width ||
             static_cast<uint32_t>(y) < viewport.Y || static_cast<uint32_t>(y) >= viewport.Y + viewport.Height)
@@ -4040,14 +4124,14 @@ namespace libe
         return PickSceneActor(scene, view, x, y);
     }
 
-    void SceneViewWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void SceneViewWindow::PaintContent(SlatePaintContext& draws) const
     {
         m_gizmo.Paint(draws);
     }
 
     std::optional<Vector3f> SceneViewWindow::FindPlacement(Scene& scene, int32_t x, int32_t y) const
     {
-        const auto viewport = ToPixels(GetBounds());
+        const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
         if (viewport.IsEmpty() || x < 0 || y < 0 ||
             static_cast<uint32_t>(x) < viewport.X || static_cast<uint32_t>(x) >= viewport.X + viewport.Width ||
             static_cast<uint32_t>(y) < viewport.Y || static_cast<uint32_t>(y) >= viewport.Y + viewport.Height)
@@ -4173,43 +4257,7 @@ namespace libe
 
     void ProjectBrowserWindow::ArrangeChildren(const SlateRect& bounds) noexcept
     {
-        m_browser.Arrange(bounds);
-    }
-
-    static void PaintBrowserList(ListView& list, std::vector<SlateColorRect>& draws)
-    {
-        const auto first = list.GetFirstVisibleRow();
-        const auto visible = list.GetVisibleRowCount();
-        for (std::size_t row = first; row < first + visible; ++row)
-        {
-            auto rect = ToPixels(list.GetRowBounds(row));
-            if (list.GetSelectedRow() == row)
-            {
-                Fill(draws, rect, kRowHighlight);
-                Fill(draws, RhiViewport
-                {
-                    rect.X, rect.Y, 2, rect.Height,
-                }, kActiveHandleColor);
-            }
-            const auto inset = static_cast<uint32_t>(list.GetTextInset(row));
-            if (rect.Width > inset + 4)
-            {
-                rect.Width -= 4;
-                PaintLabel(draws, list.GetLabel(row), rect, rect.Y + 3, inset);
-            }
-        }
-
-        const auto total = list.GetRowCount();
-        const auto bounds = ToPixels(list.GetBounds());
-        if (visible && visible < total && bounds.Width >= 3)
-        {
-            const auto height = std::max(4u, static_cast<uint32_t>(bounds.Height * visible / total));
-            const auto offset = static_cast<uint32_t>((bounds.Height - height) * first / (total - visible));
-            Fill(draws, RhiViewport
-            {
-                bounds.X + bounds.Width - 3, bounds.Y + offset, 3, height,
-            }, kHandleColor);
-        }
+        m_browser.Arrange(bounds, GetGeometry());
     }
 
     BuildSettingsWindow::BuildSettingsWindow(const std::filesystem::path& projectRoot,
@@ -4298,13 +4346,20 @@ namespace libe
         {
             arrangeButtons(5, 2, std::max(buildY, editY + kLineHeight + kGap), 120.0f);
         }
-        m_list->Arrange(SlateRect
+        const SlateRect listBounds
         {
             x, listY, width, std::max(0.0f, editY - listY - kGap),
+        };
+        m_list->ArrangeGeometry(GetGeometry().MakeChild(SlateRect
+        {
+            listBounds.X - bounds.X, listBounds.Y - bounds.Y, listBounds.Width, listBounds.Height,
+        }), SlatePoint
+        {
+            listBounds.X, listBounds.Y,
         });
     }
 
-    void BuildSettingsWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void BuildSettingsWindow::PaintContent(SlatePaintContext& draws) const
     {
         Fill(draws, ToPixels(GetBounds()), kTabBarColor);
         const auto status = ToPixels(m_statusBounds);
@@ -4314,21 +4369,15 @@ namespace libe
             const auto bounds = ToPixels(m_buttons[index]);
             const bool enabled = CanEdit(static_cast<Action>(index));
             Fill(draws, bounds, enabled ? kTabColor : kFieldColor);
-            const auto firstGlyph = draws.size();
-            PaintLabel(draws, *m_labels[index], bounds, bounds.Y + 3, 5);
-            if (!enabled)
-            {
-                for (auto& glyph : std::span(draws).subspan(firstGlyph))
-                {
-                    glyph.Color[3] *= 0.45f;
-                }
-            }
+            auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
+            PaintLabel(labelContext, *m_labels[index], bounds, bounds.Y + 3, 5);
         }
         Fill(draws, ToPixels(m_list->GetBounds()), kFieldColor);
-        PaintBrowserList(*m_list, draws);
+        m_list->PaintTree(draws);
     }
 
-    void ProjectBrowserWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void ProjectBrowserWindow::PaintContent(SlatePaintContext& draws) const
+
     {
         const auto bounds = GetBounds();
         constexpr std::array<float, 4> kBrowserBackground
@@ -4377,9 +4426,9 @@ namespace libe
         }
         Fill(draws, ToPixels(layout.Tree), kTreeBackground);
         Fill(draws, ToPixels(layout.Contents), kTabBarColor);
-        PaintBrowserList(m_browser.GetTree(), draws);
+        m_browser.GetTree().PaintTree(draws);
         auto& contents = m_browser.GetContents();
-        PaintBrowserList(contents, draws);
+        contents.PaintTree(draws);
         if (!contents.GetRowCount())
         {
             const auto clip = ToPixels(layout.Contents);
@@ -4415,7 +4464,12 @@ namespace libe
     {
     }
 
-    void EditorWindow::PaintContent(std::vector<SlateColorRect>&) const
+    void EditorWindow::Paint(SlatePaintContext& context) const
+    {
+        PaintContent(context);
+    }
+
+    void EditorWindow::PaintContent(SlatePaintContext&) const
     {
     }
 
@@ -4561,6 +4615,7 @@ namespace libe
 
     void EditorTabGroup::RefreshLayout() noexcept
     {
+        InvalidateLayout();
         Measure();
         Arrange(GetBounds());
         m_paintChanged = true;
@@ -4676,14 +4731,14 @@ namespace libe
 
     bool EditorTabGroup::HitsTabBar(float x, float y) const noexcept
     {
-        return m_tabBar.Contains(x, y);
+        return ContainsRect(m_tabBar, x, y);
     }
 
     EditorWindow* EditorTabGroup::GetTabAt(float x, float y) const noexcept
     {
         for (const auto& tab : m_tabs)
         {
-            if (tab.Button.Contains(x, y) && IsOpen(tab))
+            if (ContainsRect(tab.Button, x, y) && IsOpen(tab))
             {
                 return tab.Window.Get();
             }
@@ -4705,10 +4760,14 @@ namespace libe
     {
         if (HitsTabBar(x, y))
         {
+            const auto point = RootToLayout(SlatePoint
+            {
+                x, y,
+            });
             for (std::size_t index = 0; index < m_tabs.size(); ++index)
             {
                 const auto& tab = m_tabs[index];
-                if (IsOpen(tab) && x < tab.Button.X + tab.Button.Width * 0.5f)
+                if (IsOpen(tab) && point.X < tab.Button.X + tab.Button.Width * 0.5f)
                 {
                     return index;
                 }
@@ -4821,7 +4880,7 @@ namespace libe
     {
         for (const auto& tab : m_tabs)
         {
-            if (tab.Button.Contains(x, y) && IsOpen(tab))
+            if (ContainsRect(tab.Button, x, y) && IsOpen(tab))
             {
                 Open(tab.Id);
                 return;
@@ -4833,7 +4892,7 @@ namespace libe
     {
         for (const auto& tab : m_tabs)
         {
-            if (tab.Button.Contains(x, y) && IsOpen(tab))
+            if (ContainsRect(tab.Button, x, y) && IsOpen(tab))
             {
                 Close(tab.Id);
                 return;
@@ -4841,7 +4900,7 @@ namespace libe
         }
     }
 
-    void EditorTabGroup::Paint(std::vector<SlateColorRect>& draws) const
+    void EditorTabGroup::Paint(SlatePaintContext& draws) const
     {
         if (GetChildCount() == 0)
         {
@@ -4876,6 +4935,11 @@ namespace libe
     {
         text = TextBlock::ReplaceUnsupportedGlyphs(text, *GetEditorFont(), GetEditorFallbackFonts());
         check(index <= m_rows.size());
+        if (index < m_rows.size() && m_rows[index]->GetText() == text)
+        {
+            return;
+        }
+        InvalidatePaint();
         if (index == m_rows.size())
         {
             m_rows.emplace_back(MakeShared<TextBlock>(std::move(text), GetEditorFont(), 16.0f, kTextColor, GetEditorFallbackFonts()));
@@ -4888,6 +4952,7 @@ namespace libe
 
     void EditorRowsWindow::ClearRows() noexcept
     {
+        InvalidatePaint();
         m_rows.clear();
     }
 
@@ -4898,10 +4963,15 @@ namespace libe
         auto caption = TextBlock::ReplaceUnsupportedGlyphs(name, *font, fallbacks);
         if (m_sceneLabel)
         {
-            m_sceneLabel->SetText(std::move(caption));
+            if (m_sceneLabel->GetText() != caption)
+            {
+                InvalidatePaint();
+                m_sceneLabel->SetText(std::move(caption));
+            }
         }
         else
         {
+            InvalidatePaint();
             m_sceneLabel = MakeShared<TextBlock>(std::move(caption), font, 16.0f, kTextColor, fallbacks);
         }
     }
@@ -4919,6 +4989,10 @@ namespace libe
         const auto limit = GetRows().size() > visible ? GetRows().size() - visible : 0;
         m_firstVisibleRow = static_cast<std::size_t>(std::clamp(
             static_cast<int64_t>(previous) + rows, int64_t{0}, static_cast<int64_t>(limit)));
+        if (previous != m_firstVisibleRow)
+        {
+            InvalidatePaint();
+        }
         return previous != m_firstVisibleRow;
     }
 
@@ -4934,6 +5008,10 @@ namespace libe
         {
             m_firstVisibleRow = row - visible + 1;
         }
+        if (previous != m_firstVisibleRow)
+        {
+            InvalidatePaint();
+        }
         return previous != m_firstVisibleRow;
     }
 
@@ -4941,6 +5019,16 @@ namespace libe
     {
         const auto bounds = ToPixels(GetBounds());
         const auto rowTop = bounds.Y + kOutlinerActorTop;
+        if (!ContainsPoint(x, y))
+        {
+            return std::nullopt;
+        }
+        const auto point = RootToLayout(SlatePoint
+        {
+            x, y,
+        });
+        x = point.X;
+        y = point.Y;
         if (!GetBounds().Contains(x, y) || y < rowTop)
         {
             return {};
@@ -4957,7 +5045,11 @@ namespace libe
 
     void OutlinerWindow::SetHighlightedRow(std::optional<std::size_t> row) noexcept
     {
-        m_highlighted = row;
+        if (m_highlighted != row)
+        {
+            m_highlighted = row;
+            InvalidatePaint();
+        }
     }
 
     void PropertiesWindow::Prepare()
@@ -5017,7 +5109,7 @@ namespace libe
         m_editor.FinishEdit(true);
     }
 
-    void PropertiesWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void PropertiesWindow::PaintContent(SlatePaintContext& draws) const
     {
         const auto& rows = GetRows();
         const auto bounds = ToPixels(GetBounds());
@@ -5175,7 +5267,7 @@ namespace libe
         }
     }
 
-    void OutlinerWindow::PaintContent(std::vector<SlateColorRect>& draws) const
+    void OutlinerWindow::PaintContent(SlatePaintContext& draws) const
     {
         const auto& rows = GetRows();
         const auto bounds = ToPixels(GetBounds());

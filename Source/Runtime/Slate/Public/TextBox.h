@@ -20,7 +20,8 @@ namespace libe
         bool SetComposition(std::u16string_view composition);
         void ClearComposition() noexcept;
         std::u16string_view GetText() const noexcept;
-        const TextBlock& GetLabel();
+        const TextBlock& GetLabel() const;
+        virtual void Paint(SlatePaintContext& context) const override;
 
     private:
         std::shared_ptr<FontFace> m_font;

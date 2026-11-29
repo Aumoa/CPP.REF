@@ -22,6 +22,7 @@ namespace libe
         {
             ResetHandle();
             m_horizontal = horizontal;
+            InvalidateLayout();
         }
     }
 
@@ -39,6 +40,7 @@ namespace libe
 
         ResetHandle();
         m_ratio = ratio;
+        InvalidateLayout(LayoutInvalidation::Arrange);
     }
 
     void Splitter::SetMinimumSizes(float first, float second)
@@ -51,6 +53,32 @@ namespace libe
         ResetHandle();
         m_firstMinimum = first;
         m_secondMinimum = second;
+        InvalidateLayout();
+    }
+
+    void Splitter::PaintOverlay(SlatePaintContext& context) const
+    {
+        const auto bounds = context.GetLayoutGeometry(m_handleBounds).GetRootBounds();
+        const auto x = std::lround(bounds.X);
+        const auto y = std::lround(bounds.Y);
+        const auto left = std::max(0L, x);
+        const auto top = std::max(0L, y);
+        const auto right = std::max(left, x + std::lround(bounds.Width));
+        const auto bottom = std::max(top, y + std::lround(bounds.Height));
+        context.AddRootRect(SlateColorRect
+        {
+            .X = static_cast<uint32_t>(left),
+            .Y = static_cast<uint32_t>(top),
+            .Width = static_cast<uint32_t>(right - left),
+            .Height = static_cast<uint32_t>(bottom - top),
+            .Color = m_drag ? std::array<float, 4>
+            {
+                0.15f, 0.42f, 0.72f, 1,
+            } : std::array<float, 4>
+            {
+                0.18f, 0.18f, 0.18f, 1,
+            },
+        });
     }
 
     SlateSize Splitter::MeasureContent() noexcept
@@ -121,7 +149,18 @@ namespace libe
 
     bool Splitter::BeginDrag(float x, float y) noexcept
     {
-        if (m_drag || !m_handleBounds.Contains(x, y))
+        if (m_drag || !ContainsPoint(x, y))
+        {
+            return false;
+        }
+
+        const auto local = GetGeometry().RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        x = local.X + GetBounds().X;
+        y = local.Y + GetBounds().Y;
+        if (!m_handleBounds.Contains(x, y))
         {
             return false;
         }
@@ -142,6 +181,7 @@ namespace libe
             .StartLength = axis.Main(first.Width, first.Height),
             .StartRatio = m_ratio,
         };
+        InvalidatePaint();
         return true;
     }
 
@@ -155,7 +195,11 @@ namespace libe
         const slate::LayoutAxis axis(m_horizontal);
         const auto bounds = GetBounds();
         const float usable = axis.Main(bounds.Width, bounds.Height) - kHandleSize;
-        const float delta = axis.Position(x, y) - m_drag->StartPosition;
+        const auto local = GetGeometry().RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        const float delta = axis.Position(local.X + bounds.X, local.Y + bounds.Y) - m_drag->StartPosition;
         if (delta == 0)
         {
             m_ratio = m_drag->StartRatio;
@@ -167,13 +211,15 @@ namespace libe
             m_ratio = length / usable;
         }
 
-        ArrangeChildren(bounds);
+        InvalidateLayout(LayoutInvalidation::Arrange);
+        Arrange(bounds);
         return true;
     }
 
     void Splitter::EndDrag() noexcept
     {
         m_drag.reset();
+        InvalidatePaint();
     }
 
     void Splitter::CancelDrag() noexcept
@@ -182,7 +228,8 @@ namespace libe
         {
             m_ratio = m_drag->StartRatio;
             m_drag.reset();
-            ArrangeChildren(GetBounds());
+            InvalidateLayout(LayoutInvalidation::Arrange);
+            Arrange(GetBounds());
         }
     }
 

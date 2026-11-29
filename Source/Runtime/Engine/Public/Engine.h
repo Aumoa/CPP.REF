@@ -27,7 +27,7 @@ namespace libe
         void InitializeOffscreen();
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
         std::vector<uint8_t> TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
-            std::span<const PlatformEvent> events = std::span<const PlatformEvent>());
+            std::span<const PlatformEvent> events = std::span<const PlatformEvent>(), float dpiScale = 1);
         // Returns the live simulation scene when it is set, otherwise the engine-owned edit/default scene.
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
@@ -51,7 +51,8 @@ namespace libe
     private:
         std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
             std::optional<OverlayView>& gameView);
-        bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed);
+        bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);
+
         void TickSimulation(float deltaTime);
         SharedPtr<Scene> GetPresentedScene() const noexcept;
 

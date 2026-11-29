@@ -62,6 +62,7 @@ namespace libe
 
     void ProjectBrowser::Refresh()
     {
+        m_paintChanged = true;
         if (m_root.empty())
         {
             m_statusLabel->SetText(String(u"Open a game project to browse assets"));
@@ -182,6 +183,7 @@ namespace libe
 
     void ProjectBrowser::RevealFile(const std::filesystem::path& path)
     {
+        m_paintChanged = true;
         std::error_code error;
         const auto parent = std::filesystem::canonical(path.parent_path(), error);
         const auto relative = parent.lexically_relative(m_canonicalRoot);
@@ -303,8 +305,22 @@ namespace libe
         }
     }
 
-    void ProjectBrowser::Arrange(const SlateRect& bounds) noexcept
+    bool ProjectBrowser::ContainsRect(const SlateRect& rect, float x, float y) const noexcept
     {
+        const auto point = m_geometry.RootToLocal(SlatePoint
+        {
+            x, y,
+        });
+        return m_geometry.Contains(SlatePoint
+        {
+            x, y,
+        }) && rect.Contains(point.X + m_bounds.X, point.Y + m_bounds.Y);
+    }
+
+    void ProjectBrowser::Arrange(const SlateRect& bounds, const SlateGeometry& geometry) noexcept
+    {
+        m_geometry = geometry;
+        m_bounds = bounds;
         const float x = bounds.X + 6;
         const float y = bounds.Y + 6;
         const float width = std::max(0.0f, bounds.Width - 12);
@@ -352,14 +368,36 @@ namespace libe
                 x + commandWidth * command, y + 45, std::max(0.0f, commandWidth - 3.0f), 21,
             };
         }
-        m_tree->Arrange(m_layout.Tree);
-        m_contents->Arrange(m_layout.Contents);
-        m_filter->Arrange(m_layout.Search);
+        m_tree->ArrangeGeometry(geometry.MakeChild(SlateRect
+        {
+            m_layout.Tree.X - bounds.X, m_layout.Tree.Y - bounds.Y,
+            m_layout.Tree.Width, m_layout.Tree.Height,
+        }), SlatePoint
+        {
+            m_layout.Tree.X, m_layout.Tree.Y,
+        });
+        m_contents->ArrangeGeometry(geometry.MakeChild(SlateRect
+        {
+            m_layout.Contents.X - bounds.X, m_layout.Contents.Y - bounds.Y,
+            m_layout.Contents.Width, m_layout.Contents.Height,
+        }), SlatePoint
+        {
+            m_layout.Contents.X, m_layout.Contents.Y,
+        });
+        m_filter->ArrangeGeometry(geometry.MakeChild(SlateRect
+        {
+            m_layout.Search.X - bounds.X, m_layout.Search.Y - bounds.Y,
+            m_layout.Search.Width, m_layout.Search.Height,
+        }), SlatePoint
+        {
+            m_layout.Search.X, m_layout.Search.Y,
+        });
     }
 
     ProjectBrowser::ClickResult ProjectBrowser::Click(float x, float y)
     {
-        m_filterFocused = !m_root.empty() && m_layout.Search.Contains(x, y);
+        m_paintChanged = true;
+        m_filterFocused = !m_root.empty() && ContainsRect(m_layout.Search, x, y);
         if (m_root.empty() || m_filterFocused)
         {
             return ClickResult::Handled;
@@ -371,16 +409,16 @@ namespace libe
         };
         for (std::size_t command = 0; command < commands.size(); ++command)
         {
-            if (m_layout.SceneCommands[command].Contains(x, y))
+            if (ContainsRect(m_layout.SceneCommands[command], x, y))
             {
                 return commands[command];
             }
         }
-        if (m_layout.Up.Contains(x, y) && CanGoUp())
+        if (ContainsRect(m_layout.Up, x, y) && CanGoUp())
         {
             Open(m_directory == m_builtInRoot ? m_root : m_directory.parent_path());
         }
-        else if (m_layout.Refresh.Contains(x, y))
+        else if (ContainsRect(m_layout.Refresh, x, y))
         {
             Refresh();
             return ClickResult::Refresh;
@@ -388,8 +426,12 @@ namespace libe
         else if (const auto folderRow = m_tree->HitTest(x, y))
         {
             const auto folder = m_folders[*folderRow];
-            if (x >= m_layout.Tree.X + folder.ExpanderInset - 3 &&
-                x < m_layout.Tree.X + folder.ExpanderInset + 13)
+            const auto point = m_tree->RootToLayout(SlatePoint
+            {
+                x, y,
+            });
+            if (point.X >= m_layout.Tree.X + folder.ExpanderInset - 3 &&
+                point.X < m_layout.Tree.X + folder.ExpanderInset + 13)
             {
                 if (!m_expanded.erase(folder.Path))
                 {
@@ -421,15 +463,20 @@ namespace libe
 
     bool ProjectBrowser::Scroll(float x, float y, float vertical) noexcept
     {
-        if (m_layout.Tree.Contains(x, y))
-        {
-            return m_tree->Scroll(vertical);
-        }
-        return m_layout.Contents.Contains(x, y) && m_contents->Scroll(vertical);
+        const bool changed = ContainsRect(m_layout.Tree, x, y) ?
+            m_tree->Scroll(vertical) : ContainsRect(m_layout.Contents, x, y) && m_contents->Scroll(vertical);
+        m_paintChanged |= changed;
+        return changed;
+    }
+
+    bool ProjectBrowser::ConsumePaintChange() noexcept
+    {
+        return std::exchange(m_paintChanged, false);
     }
 
     bool ProjectBrowser::HandleKey(Key key)
     {
+        m_paintChanged = true;
         if (key == Key::Enter)
         {
             return Blur();
@@ -445,6 +492,7 @@ namespace libe
 
     bool ProjectBrowser::HandleText(char32_t scalar)
     {
+        m_paintChanged = true;
         if (!m_filter->Insert(scalar))
         {
             return false;
@@ -459,6 +507,7 @@ namespace libe
     {
         if (m_filterFocused)
         {
+            m_paintChanged = true;
             m_filter->ClearComposition();
         }
         return std::exchange(m_filterFocused, false);
@@ -466,7 +515,9 @@ namespace libe
 
     bool ProjectBrowser::SetComposition(std::u16string_view composition)
     {
-        return m_filter->SetComposition(composition);
+        const bool changed = m_filter->SetComposition(composition);
+        m_paintChanged |= changed;
+        return changed;
     }
 
     std::filesystem::path ProjectBrowser::GetSceneSaveDirectory()
@@ -489,7 +540,12 @@ namespace libe
 
     void ProjectBrowser::SetSceneStatus(const String& status)
     {
-        m_sceneStatusLabel->SetText(Display(status));
+        const auto text = Display(status);
+        if (m_sceneStatusLabel->GetText() != text)
+        {
+            m_paintChanged = true;
+            m_sceneStatusLabel->SetText(text);
+        }
     }
 
     String ProjectBrowser::Display(String text) const

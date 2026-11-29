@@ -22,5 +22,7 @@ namespace libe
         uintptr_t WindowHandle = 0;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        // Output pixels per logical UI unit, selected for this window.
+        float DpiScale = 1;
     };
 }

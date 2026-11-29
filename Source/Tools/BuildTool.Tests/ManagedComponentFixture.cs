@@ -299,8 +299,42 @@ internal static class ManagedComponentFixture
                 throw new InvalidOperationException("Expected " + typeof(T).Name);
             }
 
+            private sealed class ScriptButton : Button
+            {
+                public int Clicks;
+                public override void OnClicked()
+                {
+                    ++Clicks;
+                }
+            }
+
+            private sealed class ScriptCheckBox : CheckBox
+            {
+                public bool LastValue;
+                public override void OnCheckedChanged(bool value)
+                {
+                    LastValue = value;
+                }
+            }
+
             private static void CheckSlateLayoutBindings()
             {
+                using var button = new ScriptButton();
+                using var spacer = new Spacer();
+                spacer.SetSize(40, 16);
+                button.AddChild(spacer);
+                Require(button.Activate() && button.Clicks == 1,
+                    "Native button activation must reach the C# override.");
+                button.Enabled = false;
+                Require(!button.Activate() && button.Clicks == 1,
+                    "Disabled button activation must not invoke callbacks.");
+                using var checkBox = new ScriptCheckBox();
+                Require(checkBox.Activate() && checkBox.Checked && checkBox.LastValue,
+                    "Inherited native activation must toggle and invoke the managed change callback.");
+                using var slider = new Slider();
+                slider.Value = 0.75f;
+                Require(slider.Value == 0.75f, "Slider values must cross generated bindings.");
+
                 using var column = new VerticalBox
                 {
                     Spacing = 4,

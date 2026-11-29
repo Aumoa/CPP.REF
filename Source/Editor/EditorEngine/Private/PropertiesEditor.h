@@ -12,6 +12,7 @@
 
 namespace libe
 {
+    class Widget;
     class PropertiesWindow;
     enum class Key;
 
@@ -116,7 +117,9 @@ namespace libe
         FieldLayout GetFieldLayout(const RowLayout& row, FieldIndex index) const noexcept;
         std::optional<bool> GetCheckboxValue(FieldIndex index) const;
         std::optional<FieldHit> GetFieldAt(const SlateRect& bounds, float x, float y) const noexcept;
+        std::optional<FieldHit> GetFieldAt(const Widget& widget, float x, float y) const noexcept;
         std::optional<std::size_t> GetActionAt(const SlateRect& bounds, float x, float y) const noexcept;
+        std::optional<std::size_t> GetActionAt(const Widget& widget, float x, float y) const noexcept;
         std::optional<FieldIndex> GetEditedField() const noexcept;
         bool Refresh(PropertiesWindow& region);
 

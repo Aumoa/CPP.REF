@@ -1,9 +1,9 @@
 #pragma once
 
 #include "SharedRef.h"
-#include "SlateLayout.h"
-#include "SlateDrawData.h"
-#include <vector>
+#include "SlateGeometry.h"
+#include "SlatePaintContext.h"
+
 #include "Widget.generated.h"
 
 namespace libe
@@ -27,16 +27,39 @@ namespace libe
         Panel* GetParent() noexcept;
         const Panel* GetParent() const noexcept;
 
+        enum class LayoutInvalidation
+        {
+            Measure,
+            Arrange,
+        };
+
+        // Setters invalidate layout; Arrange also refreshes pending measurement.
+        void InvalidateLayout(LayoutInvalidation reason = LayoutInvalidation::Measure) noexcept;
+
         // Measure the tree before arranging it, and measure again after content or tree changes.
         // Layout hooks must not mutate the tree. Bounds use root coordinates.
         SlateSize Measure() noexcept;
         void Arrange(const SlateRect& bounds) noexcept;
+        // Root entry point. Descendants inherit this output transform and clip.
+        void ArrangeGeometry(const SlateGeometry& geometry, SlatePoint layoutOrigin = {}) noexcept;
+        const SlateGeometry& GetGeometry() const noexcept;
+        virtual void Paint(SlatePaintContext& context) const;
+        // Changes to custom drawing inputs must invalidate this widget.
+        LIBEFUNCTION()
+        void InvalidatePaint() const noexcept;
+        bool HasPendingPaint() const noexcept;
+        // Updates only dirty cache branches, then appends retained draws in tree order.
+        void PaintTree(SlatePaintContext& context) const;
+        bool ContainsRect(const SlateRect& layoutRect, float x, float y) const noexcept;
+        SlatePoint RootToLayout(SlatePoint point) const noexcept;
+        bool ContainsPoint(float x, float y) const noexcept;
+        bool HasPendingLayout() const noexcept;
         SlateSize GetDesiredSize() const noexcept;
         SlateRect GetBounds() const noexcept;
 
         // Draw coordinates use the arranged root coordinate system.
         virtual void AppendDraws(std::vector<SlateColorRect>& draws) const;
-        // Pointer coordinates are local to this widget. A handled press captures the pointer.
+        // Pointer coordinates are logical units local to this widget. A handled press captures the pointer.
         LIBEFUNCTION()
         virtual bool OnPointerButton(int button, float x, float y, bool isDown);
         LIBEFUNCTION()
@@ -49,6 +72,7 @@ namespace libe
         virtual void OnInputCanceled();
 
     protected:
+        virtual void PaintOverlay(SlatePaintContext& context) const;
         virtual SlateSize MeasureContent() noexcept;
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept;
 
@@ -57,8 +81,20 @@ namespace libe
         virtual void OnDestroy() noexcept final;
         // Infrastructure hook. Panels seal subtree cleanup; user lifecycle hooks are separate.
         virtual void DestroyChildren() noexcept;
+        void ArrangeInternal(const SlateRect& bounds, const SlateGeometry& geometry) noexcept;
+        void UpdatePaintCache(const SlatePaintContext& context) const;
+        void AppendPaintCache(SlatePaintContext& context) const;
+        mutable std::vector<SlateColorRect> m_paintCache;
+        mutable std::vector<SlateColorRect> m_overlayCache;
+        mutable SlatePaintContext::State m_paintState;
+        mutable bool m_paintDirty = true;
+        mutable bool m_subtreePaintDirty = true;
+        SlateGeometry m_geometry;
         Panel* m_parent = nullptr;
         SlateSize m_desiredSize;
         SlateRect m_bounds;
+        bool m_hasRootGeometry = false;
+        bool m_measureDirty = true;
+        bool m_arrangeDirty = true;
     };
 }
