@@ -4,28 +4,29 @@ using System.Text;
 
 namespace EditorSmokeTest;
 
-internal sealed record WindowCapture(int Width, int Height, byte[] Pixels)
+internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int MenuBarHeight = 0)
 {
     public const int SplitterWidth = 4;
     public const int ToolbarHeight = 36;
 
     public WindowCapture CropToolbar()
     {
-        var rows = Math.Min(Height, ToolbarHeight);
+        var rows = Math.Min(Height, MenuBarHeight + ToolbarHeight);
         return new WindowCapture(Width, Height - rows, Pixels.AsSpan(rows * Width * 3).ToArray());
     }
 
     public bool HasPlayToolbar(bool? isPlaying = null)
     {
-        if (Height < ToolbarHeight || Width < 132)
+        if (Height < MenuBarHeight + ToolbarHeight || Width < 132)
         {
             return false;
         }
 
         var center = Width / 2;
-        var background = GetBrightnessAt(0, 9);
-        var play = GetBrightnessAt(center - 60, 9);
-        var stop = GetBrightnessAt(center + 60, 9);
+        var toolbarSampleY = MenuBarHeight + 9;
+        var background = GetBrightnessAt(0, toolbarSampleY);
+        var play = GetBrightnessAt(center - 60, toolbarSampleY);
+        var stop = GetBrightnessAt(center + 60, toolbarSampleY);
         if (background < 50 || play <= background + 35 || stop <= background + 35)
         {
             return false;

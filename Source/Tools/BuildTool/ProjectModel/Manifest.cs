@@ -3,7 +3,7 @@ using BuildTool.Rules;
 
 namespace BuildTool.ProjectModel;
 
-internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Owner)
+internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Owner, string? PlayerTarget = null)
 {
     public const string Extension = ".libeproj";
 
@@ -44,6 +44,14 @@ internal sealed record Manifest(int SchemaVersion, string Name, ProjectOwner Own
         }
 
         ValidateName(manifest.Name);
+        if (manifest.PlayerTarget is { } target)
+        {
+            ValidateName(target);
+            if (manifest.Owner != ProjectOwner.Game)
+            {
+                throw new InvalidOperationException("playerTarget is only supported in a Game manifest.");
+            }
+        }
         return manifest;
     }
 

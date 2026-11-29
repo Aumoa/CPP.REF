@@ -1,9 +1,15 @@
 #include "ScriptActorFactory.h"
 
 #include <stdexcept>
+#include <utility>
 
 namespace libe
 {
+    namespace
+    {
+        thread_local SharedPtr<ScriptActorFactory> s_playerStartupFactory;
+    }
+
     SharedRef<Actor> ScriptActorFactory::Construct(const String& type)
     {
         try
@@ -33,5 +39,15 @@ namespace libe
     void ScriptActorFactory::Submit(const SharedRef<Actor>& actor)
     {
         m_result = actor;
+    }
+
+    void ScriptActorFactory::RegisterForPlayerStartup()
+    {
+        s_playerStartupFactory = AsRef();
+    }
+
+    SharedPtr<ScriptActorFactory> ScriptActorFactory::TakePlayerStartupFactory() noexcept
+    {
+        return std::exchange(s_playerStartupFactory, nullptr);
     }
 }

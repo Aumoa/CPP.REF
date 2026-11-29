@@ -11,9 +11,10 @@ public sealed class ManagedHostingTests
     [Fact]
     public async Task NativeHostRunsScriptsAndDrainsObjectsWithoutEditingProjects()
     {
-        const BuildConfiguration name = BuildConfiguration.Debug;
-        using var fixture = new GenerationFixture();
+        const BuildConfiguration name = BuildConfiguration.Development;
+        using var fixture = new GenerationFixture(shortPath: true);
         fixture.CopyEngineRuntime();
+        fixture.Manifest["owner"] = "Game";
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
@@ -34,16 +35,22 @@ public sealed class ManagedHostingTests
         var token = timeout.Token;
         async Task<BuildResult> Build(TextWriter? output = null) => await NativeBuilder.ExecuteAsync(project, name,
             "build", "default", null, 4, token, output ?? TextWriter.Null);
-        var built = await Build();
+        var built = await NativeBuilder.ExecuteAsync(project, name, "package", "default", null, 4, token, TextWriter.Null);
         Assert.True(built.Linked == 1 && built.Managed > 0);
         Assert.False(File.Exists(fixture.SolutionPath));
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(fixture.Root, "Artifacts"), "*.csproj", SearchOption.AllDirectories));
         var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, architecture, name.ToString(), "test.Entry",
             OperatingSystem.IsWindows() ? "test.Entry.exe" : "test.Entry");
         var command = new NativeCommand(binary, [], Path.GetTempPath(), new Dictionary<string, string>(), Utf8Output: true);
-        var ran = await command.RunAsync(token);
+        var package = Path.Combine(fixture.Root, "Artifacts", "Packages", "Test", platform, architecture, name.ToString());
+        var packaged = command with
+        {
+            Executable = Path.Combine(package, "test.Entry", Path.GetFileName(binary)),
+        };
+        var ran = await packaged.RunAsync(token);
         Assert.Contains("C# constructed a native Marker.", ran);
         Assert.Contains("Host lifecycle passed.", ran);
+        Assert.Empty(Directory.EnumerateFiles(package, "*.pdb", SearchOption.AllDirectories));
         var runtimeConfig = Path.Combine(ManagedPaths.OutputDirectory(project, name.ToString()), "test.Entry.runtimeconfig.json");
         using (var json = JsonDocument.Parse(File.ReadAllText(runtimeConfig)))
         {

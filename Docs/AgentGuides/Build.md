@@ -12,7 +12,7 @@
 
 ### Project, Module, and Target Definitions
 
-- Use `<Name>.libeproj` for both engine and game manifests. The current version 3 schema stores project name and Engine/Game ownership only; engine requirements and project-level selection policies can be added when implemented. The manifest is not an IDE project file.
+- Use `<Name>.libeproj` for both engine and game manifests. The version 3 schema stores project name and Engine/Game ownership. A Game manifest can declare `playerTarget` to select its standalone executable for editor builds and for `package` without an explicit target. The manifest is not an IDE project file.
 - Use tracked `*.Module.cs` files to define modules. Give modules explicit qualified IDs such as `libe.Core` or `MyGame.Gameplay`, rather than deriving their identity from C# type names.
 - Modules own source membership, public and private dependencies, and compile settings. Managed-pair eligibility is inferred automatically from CoreObject dependencies; GenerateBindings has been removed. See Docs/BuildTool.md and Docs/Bindings.md. Use the standard module directory layout; each module explicitly declares its include and test paths, with no implicit defaults.
 - Define targets in separate tracked `Targets/**/*.Target.json` files; discover them by convention instead of registering file paths in the manifest; do not introduce `*.Target.cs` files yet. Each target names its `entryModule` and output kind. The target belongs to the owning engine or game project; its entry module determines IDE placement. Platform, architecture, and configuration are build request inputs.
