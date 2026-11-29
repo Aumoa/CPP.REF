@@ -1,7 +1,6 @@
 #include "RhiPipelineState.h"
 #include "RhiFrame.h"
 #include <cstring>
-#include <limits>
 #include <format>
 #include <stdexcept>
 #include <utility>
@@ -25,34 +24,16 @@ namespace libe
 
     void RhiPipeline::Initialize(RhiDevice& device, const RhiPipelineDesc& desc)
     {
-        if (m_state || !device.IsInitialized())
+        ValidateDescription(device, desc);
+
+        if (desc.VertexShader.size_bytes() % sizeof(uint32_t) != 0 ||
+            desc.PixelShader.size_bytes() % sizeof(uint32_t) != 0)
         {
-            throw std::logic_error("A fresh pipeline and initialized device are required.");
+            throw std::invalid_argument("DXIL shader byte counts must be a multiple of four.");
         }
+
         const auto& geometry = desc.GeometrySource;
-        if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
-            geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
-        {
-            throw std::invalid_argument("Invalid source for shared pipeline geometry.");
-        }
         const bool hasVertices = geometry || !desc.Vertices.empty();
-        if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() != desc.DepthOnly ||
-            (desc.DepthOnly && (!desc.DepthTest || desc.AlphaBlend || desc.SamplesTexture || desc.SamplesDepthMap)) ||
-            (desc.SamplesTexture && (desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene)) ||
-            (desc.WritesGBuffer && (!desc.DepthTest || desc.DepthOnly || desc.AlphaBlend ||
-                desc.SamplesTexture || desc.SamplesDepthMap || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthOnly || desc.DepthTest || hasVertices)) ||
-            (desc.SamplesRayScene && (!desc.SamplesGBuffer || desc.SamplesDepthMap || !device.m_state->RayDevice)) ||
-            desc.VertexShader.size_bytes() % 4 != 0 || desc.PixelShader.size_bytes() % 4 != 0 ||
-            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
-            desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
-            desc.PixelEntryPoint.find('\0') != std::string_view::npos)
-        {
-            throw std::invalid_argument("Invalid graphics pipeline description.");
-        }
         auto* native = device.m_state->Device.Get();
         const D3D12_ROOT_PARAMETER parameter
         {
@@ -64,12 +45,34 @@ namespace libe
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
-        const D3D12_DESCRIPTOR_RANGE range
+        // The frame heap stores shadow, G-buffer, ray visibility, G-buffer, hierarchy, and scene color.
+        const UINT sampleOffset = desc.SamplesRayVisibility ? 2u : (desc.SamplesGBuffer && !desc.SamplesDepthMap ? 1u : 0u);
+        D3D12_DESCRIPTOR_RANGE ranges[]
         {
-            .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            .NumDescriptors = ((desc.SamplesDepthMap && desc.SamplesGBuffer) || desc.SamplesRayVisibility) ? 2u : 1u,
-            .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesDepthMap && !desc.SamplesRayVisibility ? 1u : 0u,
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = ((desc.SamplesDepthMap && desc.SamplesGBuffer) || desc.SamplesRayVisibility) ? 2u : 1u,
+                .BaseShaderRegister = sampleOffset == 1 ? 1u : 0u,
+                .OffsetInDescriptorsFromTableStart = sampleOffset,
+            },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 4,
+                .OffsetInDescriptorsFromTableStart = 4,
+            },
+            {},
         };
+        if (desc.SamplesSceneColor)
+        {
+            ranges[desc.SamplesDepthHierarchy ? 2 : 1] = D3D12_DESCRIPTOR_RANGE
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 5,
+                .OffsetInDescriptorsFromTableStart = 5,
+            };
+        }
         const D3D12_ROOT_PARAMETER extra = desc.SamplesRayScene ? D3D12_ROOT_PARAMETER
         {
             .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
@@ -95,12 +98,21 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = 1,
-                    .pDescriptorRanges = &range,
+                    .NumDescriptorRanges = 1u + static_cast<UINT>(desc.SamplesDepthHierarchy) +
+                        static_cast<UINT>(desc.SamplesSceneColor),
+                    .pDescriptorRanges = ranges,
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
             },
             extra,
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 3,
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
         };
         const D3D12_STATIC_SAMPLER_DESC sampler
         {
@@ -114,7 +126,7 @@ namespace libe
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = (desc.SamplesDepthMap || desc.SamplesRayScene) ? 3u : 2u,
+            .NumParameters = desc.SamplesRayScene ? 4u : (desc.SamplesDepthMap ? 3u : 2u),
             .pParameters = parameters,
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,
@@ -196,7 +208,9 @@ namespace libe
             {
                 desc.DepthOnly ? DXGI_FORMAT_UNKNOWN :
                     (desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-                        (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)),
+                        (desc.WritesRayVisibility ? DXGI_FORMAT_R16G16_FLOAT :
+                            (desc.WritesDepthHierarchy ? DXGI_FORMAT_R32G32_FLOAT :
+                                (desc.WritesSceneColor ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)))),
             },
             .DSVFormat = desc.DepthTest ? DXGI_FORMAT_D32_FLOAT : DXGI_FORMAT_UNKNOWN,
             .SampleDesc =
@@ -262,16 +276,7 @@ namespace libe
             };
             result->VertexBuffer = std::move(buffer);
         }
-        m_samplesTexture = desc.SamplesTexture;
-        m_depthOnly = desc.DepthOnly;
-        m_samplesDepthMap = desc.SamplesDepthMap;
-        m_writesGBuffer = desc.WritesGBuffer;
-        m_samplesGBuffer = desc.SamplesGBuffer;
-        m_samplesRayScene = desc.SamplesRayScene;
-        m_writesRayVisibility = desc.WritesRayVisibility;
-        m_samplesRayVisibility = desc.SamplesRayVisibility;
-        m_deviceIdentity = device.m_state.get();
-        m_vertexCount = geometry ? geometry->m_vertexCount : static_cast<uint32_t>(desc.Vertices.size());
+        SetDrawContract(device, desc);
         m_state = std::move(result);
     }
 

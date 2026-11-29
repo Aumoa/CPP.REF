@@ -1,5 +1,6 @@
-// One RGBA32F texel stores octahedral world normal or an Unlit marker, RGB8 linear albedo, and device depth.
-static const float kUnlitSurface = 3.0;
+// Each positive X/Y stores 16 normal bits and 8 material bits as an exact float integer.
+static const float kUnlitSurface = -1.0;
+static const float kDegenerateSurface = -2.0;
 
 float2 OctSign(float2 value)
 {
@@ -12,12 +13,25 @@ float PackAlbedo(float3 color)
     return float(rgb.x | (rgb.y << 8) | (rgb.z << 16));
 }
 
-float4 PackSurface(float3 normal, float3 color, float depth)
+float2 DecodeReflectance(uint packed)
+{
+    return float2(packed & 255u, (packed >> 8) & 255u) / 255.0;
+}
+
+float2 UnpackReflectance(float2 encoded)
+{
+    return float2(uint2(max(encoded, 0.0)) >> 16) / 255.0;
+}
+
+float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
     const float2 oct = n.z < 0.0 ? (1.0 - abs(n.yx)) * OctSign(n.xy) : n.xy;
-    return float4(sum > 0.0 ? oct : float2(2.0, 2.0), PackAlbedo(color), depth);
+    const uint2 encodedNormal = uint2(round(saturate(oct * 0.5 + 0.5) * 65535.0));
+    const uint2 encodedReflectance = uint2(round(saturate(reflectance) * 255.0));
+    const float2 encoded = float2(encodedNormal | (encodedReflectance << 16));
+    return float4(sum > 0.0 ? encoded : float2(kDegenerateSurface, 0.0), PackAlbedo(color), depth);
 }
 
 float4 PackUnlitSurface(float3 color, float depth)
@@ -30,12 +44,13 @@ bool IsUnlitSurface(float4 surface)
     return surface.x == kUnlitSurface;
 }
 
-float3 UnpackNormal(float2 oct)
+float3 UnpackNormal(float2 encoded)
 {
-    if (oct.x > 1.0)
+    if (encoded.x < 0.0)
     {
         return float3(0.0, 0.0, 0.0);
     }
+    const float2 oct = float2(uint2(encoded) & 65535u) * (2.0 / 65535.0) - 1.0;
     const float z = 1.0 - abs(oct.x) - abs(oct.y);
     const float2 xy = z < 0.0 ? (1.0 - abs(oct.yx)) * OctSign(oct) : oct;
     return normalize(float3(xy, z));

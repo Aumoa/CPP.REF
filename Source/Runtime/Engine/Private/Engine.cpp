@@ -96,7 +96,8 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws);
+        return m_renderer.RenderOffscreen(width, height, *GetScene(), views, draws,
+            !m_overlay || m_overlay->AllowsRayTracing());
     }
 
     bool Engine::Tick()
@@ -149,7 +150,7 @@ namespace libe
 
         const auto views = m_overlay ? m_overlay->UpdateViews(m_inputState, deltaTime) : std::span<const OverlayView>();
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>();
-        m_renderer.Render(surface, *GetScene(), views, draws);
+        m_renderer.Render(surface, *GetScene(), views, draws, !m_overlay || m_overlay->AllowsRayTracing());
         return true;
     }
 
@@ -172,7 +173,7 @@ namespace libe
     }
 
     void WindowRenderer::Render(const WindowSurface& surface, Scene& scene, std::span<const OverlayView> views,
-        std::span<const SlateColorRect> draws)
+        std::span<const SlateColorRect> draws, bool allowRayTracing)
     {
         const std::array<float, 4> color
         {
@@ -183,7 +184,7 @@ namespace libe
         target.BeginFrame(surface.Width, surface.Height, color);
         try
         {
-            RecordFrame(target, surface.Width, surface.Height, scene, views, draws);
+            RecordFrame(target, surface.Width, surface.Height, scene, views, draws, allowRayTracing);
             target.Present();
         }
         catch (...)
@@ -194,7 +195,7 @@ namespace libe
     }
 
     std::vector<uint8_t> WindowRenderer::RenderOffscreen(uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
     {
         const std::array<float, 4> color
         {
@@ -205,7 +206,7 @@ namespace libe
         target.BeginFrame(width, height, color);
         try
         {
-            RecordFrame(target, width, height, scene, views, draws);
+            RecordFrame(target, width, height, scene, views, draws, allowRayTracing);
             return target.ReadPixels();
         }
         catch (...)
@@ -246,7 +247,7 @@ namespace libe
     }
 
     void WindowRenderer::RecordFrame(RhiFrame& target, uint32_t width, uint32_t height, Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, bool allowRayTracing)
     {
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
@@ -270,6 +271,7 @@ namespace libe
                 {
                     .Viewport = view.GetViewport(),
                     .WorldToClip = view.GetViewProjectionMatrix(),
+                    .CameraPosition = view.GetPosition(),
                 });
             }
 
@@ -297,7 +299,7 @@ namespace libe
                     }
                 });
             });
-            m_staticMeshRenderer.Record(device, target, meshViews, instances, light);
+            m_staticMeshRenderer.Record(device, target, meshViews, instances, light, allowRayTracing);
         }
 
         m_slateRenderer.Record(&target, width, height, draws);

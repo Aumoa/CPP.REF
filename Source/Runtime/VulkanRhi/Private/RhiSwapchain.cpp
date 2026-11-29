@@ -89,6 +89,7 @@ namespace libe
         struct SampledColorState
         {
             VkDevice Device;
+            VkExtent2D Extent;
             VkImage Image = VK_NULL_HANDLE;
             VkDeviceMemory Memory = VK_NULL_HANDLE;
             VkImageView View = VK_NULL_HANDLE;
@@ -117,6 +118,8 @@ namespace libe
         };
         std::unique_ptr<SampledColorState> GBuffer;
         std::unique_ptr<SampledColorState> RayVisibility;
+        std::unique_ptr<SampledColorState> DepthHierarchy;
+        std::unique_ptr<SampledColorState> SceneColor;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -126,6 +129,7 @@ namespace libe
             VkDescriptorPool Pool = VK_NULL_HANDLE;
             VkDescriptorSet Set = VK_NULL_HANDLE;
             std::shared_ptr<VulkanRayAcceleration> Acceleration;
+            std::unique_ptr<VulkanRayBuffer> Surfaces;
             std::vector<RhiRayInstance> Instances;
             std::vector<std::unique_ptr<VulkanRayBuffer>> Temporary;
             std::unordered_map<RhiPipeline::State*, std::shared_ptr<VulkanRayAcceleration>> PendingMeshes;
@@ -138,178 +142,6 @@ namespace libe
         };
         std::shared_ptr<RaySceneState> RayCache;
         std::shared_ptr<RaySceneState> ActiveRays;
-
-        void CreatePipeline(RhiPipeline::State& pipeline, VkRenderPass renderPass)
-        {
-            if (pipeline.VertexShader == VK_NULL_HANDLE)
-            {
-                return;
-            }
-
-            const VkPipelineShaderStageCreateInfo stages[]
-            {
-                {
-                    VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                    VK_SHADER_STAGE_VERTEX_BIT, pipeline.VertexShader, pipeline.VertexEntry.c_str(), nullptr,
-                },
-                {
-                    VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0,
-                    VK_SHADER_STAGE_FRAGMENT_BIT, pipeline.PixelShader, pipeline.PixelEntry.c_str(), nullptr,
-                },
-            };
-            const VkVertexInputBindingDescription binding
-            {
-                0, sizeof(RhiVertex), VK_VERTEX_INPUT_RATE_VERTEX,
-            };
-            const VkVertexInputAttributeDescription attributes[]
-            {
-                {
-                    0, 0, VK_FORMAT_R32G32B32_SFLOAT, 0,
-                },
-                {
-                    1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Color),
-                },
-                {
-                    2, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(RhiVertex, Normal),
-                },
-            };
-            const VkPipelineVertexInputStateCreateInfo vertexInput
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .vertexBindingDescriptionCount = pipeline.HasVertices ? 1u : 0u,
-                .pVertexBindingDescriptions = pipeline.HasVertices ? &binding : nullptr,
-                .vertexAttributeDescriptionCount = pipeline.HasVertices ? (pipeline.DepthOnly ? 1u : (pipeline.UsesVertexNormal ? 3u : 2u)) : 0u,
-                .pVertexAttributeDescriptions = pipeline.HasVertices ? attributes : nullptr,
-            };
-            const VkPipelineInputAssemblyStateCreateInfo assembly
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-                .primitiveRestartEnable = 0,
-            };
-            const VkPipelineViewportStateCreateInfo viewport
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .viewportCount = 1,
-                .pViewports = nullptr,
-                .scissorCount = 1,
-                .pScissors = nullptr,
-            };
-            const VkPipelineRasterizationStateCreateInfo raster
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .depthClampEnable = 0,
-                .rasterizerDiscardEnable = 0,
-                .polygonMode = VK_POLYGON_MODE_FILL,
-                .cullMode = VK_CULL_MODE_NONE,
-                .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-                .depthBiasEnable = 0,
-                .depthBiasConstantFactor = 0.0f,
-                .depthBiasClamp = 0.0f,
-                .depthBiasSlopeFactor = 0.0f,
-                .lineWidth = 1.0f,
-            };
-            const VkPipelineMultisampleStateCreateInfo multisample
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-                .sampleShadingEnable = 0,
-                .minSampleShading = 0.0f,
-                .pSampleMask = nullptr,
-                .alphaToCoverageEnable = 0,
-                .alphaToOneEnable = 0,
-            };
-            const VkPipelineDepthStencilStateCreateInfo depth
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .depthTestEnable = pipeline.DepthTest,
-                .depthWriteEnable = pipeline.DepthTest,
-                .depthCompareOp = VK_COMPARE_OP_LESS,
-                .depthBoundsTestEnable = VK_FALSE,
-                .stencilTestEnable = VK_FALSE,
-                .front =
-                {
-                },
-                .back =
-                {
-                },
-                .minDepthBounds = 0.0f,
-                .maxDepthBounds = 1.0f,
-            };
-            const VkPipelineColorBlendAttachmentState attachment
-            {
-                .blendEnable = pipeline.AlphaBlend ? VK_TRUE : VK_FALSE,
-                .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-                .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                .colorBlendOp = VK_BLEND_OP_ADD,
-                .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-                .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-                .alphaBlendOp = VK_BLEND_OP_ADD,
-                .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                    VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
-            };
-            const VkPipelineColorBlendStateCreateInfo blend
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .logicOpEnable = 0,
-                .logicOp = VK_LOGIC_OP_CLEAR,
-                .attachmentCount = pipeline.DepthOnly ? 0u : 1u,
-                .pAttachments = pipeline.DepthOnly ? nullptr : &attachment,
-                .blendConstants =
-                {
-                },
-            };
-            const VkDynamicState dynamicStates[]
-            {
-                VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
-            };
-            const VkPipelineDynamicStateCreateInfo dynamic
-            {
-                .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .dynamicStateCount = 2,
-                .pDynamicStates = dynamicStates,
-            };
-            const VkGraphicsPipelineCreateInfo desc
-            {
-                .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-                .pNext = nullptr,
-                .flags = 0,
-                .stageCount = pipeline.DepthOnly ? 1u : 2u,
-                .pStages = stages,
-                .pVertexInputState = &vertexInput,
-                .pInputAssemblyState = &assembly,
-                .pTessellationState = nullptr,
-                .pViewportState = &viewport,
-                .pRasterizationState = &raster,
-                .pMultisampleState = &multisample,
-                .pDepthStencilState = &depth,
-                .pColorBlendState = &blend,
-                .pDynamicState = &dynamic,
-                .layout = pipeline.Layout,
-                .renderPass = renderPass,
-                .subpass = 0,
-                .basePipelineHandle = VK_NULL_HANDLE,
-                .basePipelineIndex = 0,
-            };
-            Check(vkCreateGraphicsPipelines(Device->Device, VK_NULL_HANDLE, 1, &desc, nullptr, &pipeline.Pipeline),
-                "Create graphics pipeline");
-        }
 
         uint32_t FindMemoryType(uint32_t allowedTypes, VkMemoryPropertyFlags flags) const
         {
@@ -540,6 +372,8 @@ namespace libe
         {
             GBuffer.reset();
             RayVisibility.reset();
+            DepthHierarchy.reset();
+            SceneColor.reset();
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -758,7 +592,7 @@ namespace libe
         void Initialize();
         void CreateDepthMap(std::size_t transformCount);
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
-        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth);
+        std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
         void PublishRayScene();
@@ -1200,13 +1034,14 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = 1,
-            .pBindings = &kRaySceneBinding,
+            .bindingCount = static_cast<uint32_t>(std::size(kRaySceneBindings)),
+            .pBindings = kRaySceneBindings,
         };
         Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create ray scene set layout");
-        const VkDescriptorPoolSize capacity
+        const VkDescriptorPoolSize capacity[]
         {
-            VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1,
+            {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
         };
         const VkDescriptorPoolCreateInfo pool
         {
@@ -1214,8 +1049,8 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .maxSets = 1,
-            .poolSizeCount = 1,
-            .pPoolSizes = &capacity,
+            .poolSizeCount = static_cast<uint32_t>(std::size(capacity)),
+            .pPoolSizes = capacity,
         };
         Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create ray scene descriptor pool");
         const VkDescriptorSetAllocateInfo allocation
@@ -1234,20 +1069,55 @@ namespace libe
             .accelerationStructureCount = 1,
             .pAccelerationStructures = &result->Acceleration->Handle,
         };
-        const VkWriteDescriptorSet write
+        const auto surfaces = BuildRaySurfaceTable(instances);
+        const auto surfaceBytes = surfaces.size() * sizeof(RhiRaySurfaceRow);
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(physicalDevice, &properties);
+        if (surfaceBytes > properties.limits.maxStorageBufferRange)
         {
-            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-            .pNext = &acceleration,
-            .dstSet = result->Set,
-            .dstBinding = kRaySceneBinding.binding,
-            .dstArrayElement = 0,
-            .descriptorCount = 1,
-            .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
-            .pImageInfo = nullptr,
-            .pBufferInfo = nullptr,
-            .pTexelBufferView = nullptr,
+            throw std::length_error("Ray surface table exceeds the Vulkan device's storage buffer range.");
+        }
+        result->Surfaces = CreateVulkanRayBuffer(device, physicalDevice, surfaceBytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        Check(vkMapMemory(device, result->Surfaces->Memory, 0, surfaceBytes, 0, &mapped), "Map ray surface table");
+        std::memcpy(mapped, surfaces.data(), surfaceBytes);
+        vkUnmapMemory(device, result->Surfaces->Memory);
+
+        const VkDescriptorBufferInfo surfaceInfo
+        {
+            .buffer = result->Surfaces->Buffer,
+            .offset = 0,
+            .range = surfaceBytes,
         };
-        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        const VkWriteDescriptorSet writes[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = &acceleration,
+                .dstSet = result->Set,
+                .dstBinding = kRaySceneBindings[0].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                .pImageInfo = nullptr,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = result->Set,
+                .dstBinding = kRaySceneBindings[1].binding,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pImageInfo = nullptr,
+                .pBufferInfo = &surfaceInfo,
+                .pTexelBufferView = nullptr,
+            },
+        };
+        vkUpdateDescriptorSets(device, static_cast<uint32_t>(std::size(writes)), writes, 0, nullptr);
 
         result->Instances.assign(instances.begin(), instances.end());
         ActiveRays = std::move(result);
@@ -1267,15 +1137,16 @@ namespace libe
     }
 
     std::unique_ptr<VulkanFrameTarget::SampledColorState> VulkanFrameTarget::CreateSampledColor(
-        VkFormat format, bool hasDepth)
+        VkFormat format, bool hasDepth, VkExtent2D extent)
     {
         const auto device = Device->Device;
         auto result = std::make_unique<SampledColorState>(device);
-        CreateImageAttachment(format, Extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        result->Extent = extent;
+        CreateImageAttachment(format, extent, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, result->Image, result->Memory, result->View);
         if (hasDepth)
         {
-            CreateDepthAttachment(DepthFormat, Extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
+            CreateDepthAttachment(DepthFormat, extent, 0, result->DepthImage, result->DepthMemory, result->DepthView);
         }
         result->Pass = CreateColorPass(format, hasDepth ? DepthFormat : VK_FORMAT_UNDEFINED, true);
         const VkImageView views[]
@@ -1290,8 +1161,8 @@ namespace libe
             .renderPass = result->Pass,
             .attachmentCount = hasDepth ? 2u : 1u,
             .pAttachments = views,
-            .width = Extent.width,
-            .height = Extent.height,
+            .width = extent.width,
+            .height = extent.height,
             .layers = 1,
         };
         Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create sampled color framebuffer");
@@ -1387,7 +1258,7 @@ namespace libe
                 .offset =
                 {
                 },
-                .extent = Extent,
+                .extent = target->Extent,
             },
             .clearValueCount = target->DepthView ? 2u : 1u,
             .pClearValues = clears,
@@ -1418,7 +1289,7 @@ namespace libe
         {
             if (!GBuffer)
             {
-                GBuffer = CreateSampledColor(kGBufferFormat, true);
+                GBuffer = CreateSampledColor(kGBufferFormat, true, Extent);
             }
             PrepareDraws(scene.Geometry, kGBufferFormat, GBuffer->Pass, Extent);
         }
@@ -1426,9 +1297,26 @@ namespace libe
         {
             if (!RayVisibility)
             {
-                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false);
+                RayVisibility = CreateSampledColor(kRayVisibilityFormat, false, Extent);
             }
             PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
+        }
+        if (!scene.DepthHierarchy.empty())
+        {
+            if (!DepthHierarchy)
+            {
+                const auto size = RhiDepthHierarchyPass::GetViewport(Extent.width, Extent.height);
+                DepthHierarchy = CreateSampledColor(kDepthHierarchyFormat, false, VkExtent2D(size.Width, size.Height));
+            }
+            PrepareDraws(scene.DepthHierarchy, kDepthHierarchyFormat, DepthHierarchy->Pass, DepthHierarchy->Extent);
+        }
+        if (!scene.SceneColor.empty())
+        {
+            if (!SceneColor)
+            {
+                SceneColor = CreateSampledColor(kSceneColorFormat, false, Extent);
+            }
+            PrepareDraws(scene.SceneColor, kSceneColorFormat, SceneColor->Pass, Extent);
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
     }
@@ -1438,19 +1326,11 @@ namespace libe
     {
         for (const auto& draw : commands)
         {
-            auto& pipeline = *draw.Pipeline->m_state;
-            if (pipeline.Pipeline == VK_NULL_HANDLE || pipeline.Format != format)
-            {
-                Check(vkDeviceWaitIdle(Device->Device), "Wait before pipeline update");
-                vkDestroyPipeline(Device->Device, pipeline.Pipeline, nullptr);
-                pipeline.Pipeline = VK_NULL_HANDLE;
-                CreatePipeline(pipeline, pass);
-                pipeline.Format = format;
-            }
             if (!draw.Viewport.Fits(extent.width, extent.height))
             {
                 throw std::invalid_argument("Draw viewport is outside the Vulkan frame extent.");
             }
+            draw.Pipeline->m_state->Prepare(format, pass);
         }
     }
 
@@ -1550,6 +1430,16 @@ namespace libe
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &RayVisibility->Set, 0, nullptr);
+            }
+            if (draw.Pipeline->m_samplesSceneColor)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &SceneColor->Set, 0, nullptr);
+            }
+            if (draw.Pipeline->m_samplesDepthHierarchy)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    2, 1, &DepthHierarchy->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayScene)
             {
@@ -1662,6 +1552,8 @@ namespace libe
             state.RecordDepthMap(scene.DepthMap);
             state.RecordSampledColor(scene.Geometry, state.GBuffer.get());
             state.RecordSampledColor(scene.RayVisibility, state.RayVisibility.get());
+            state.RecordSampledColor(scene.DepthHierarchy, state.DepthHierarchy.get());
+            state.RecordSampledColor(scene.SceneColor, state.SceneColor.get());
             state.Record(index, clearColor, commands);
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -1833,6 +1725,8 @@ namespace libe
             RecordDepthMap(scene.DepthMap);
             RecordSampledColor(scene.Geometry, GBuffer.get());
             RecordSampledColor(scene.RayVisibility, RayVisibility.get());
+            RecordSampledColor(scene.DepthHierarchy, DepthHierarchy.get());
+            RecordSampledColor(scene.SceneColor, SceneColor.get());
             Record(0, clearColor, commands);
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

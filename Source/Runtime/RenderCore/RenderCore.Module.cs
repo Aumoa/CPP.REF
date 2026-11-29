@@ -22,6 +22,8 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthVertex", "vs_6_0", "StaticMeshDepthVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "DepthHierarchyPixel", "ps_6_0", "DepthHierarchyPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "SceneColorPixel", "ps_6_0", "SceneColorPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingPixel", "ps_6_0", "DeferredLightingPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayVisibilityPixel", "ps_6_5", "DeferredRayVisibilityPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayLightingPixel", "ps_6_5", "DeferredRayLightingPixel"),
@@ -37,6 +39,8 @@ public sealed class RenderCore : ModuleRules
             "../../../Assets/BuiltIn/Materials/Lit.libeasset.meta",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset",
             "../../../Assets/BuiltIn/Materials/Unlit.libeasset.meta",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset",
+            "../../../Assets/BuiltIn/Materials/PolishedMetal.libeasset.meta",
         ],
         PrivateDependencies = context.Platform switch
         {

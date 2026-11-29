@@ -450,6 +450,7 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
                 m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
+                m_rayTracingLabel = MakeShared<TextBlock>(String(u"Ray Tracing: On"), font, 16.0f, kTextColor);
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -638,7 +639,14 @@ namespace libe
                         {
                             CloseMenu();
                             capture.Mouse = true;
-                            if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
+                             if (button->Button == MouseButton::Left && GetRayTracingControl().Contains(x, y))
+                             {
+                                 m_rayTracingLabel->SetText(String(
+                                     m_allowRayTracing ? u"Ray Tracing: Off" : u"Ray Tracing: On"));
+                                 m_allowRayTracing = !m_allowRayTracing;
+                                 m_paintDirty = true;
+                             }
+                             else if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
                             {
                                 if (!m_playScene && GetPlayControl(false).Contains(x, y))
                                 {
@@ -1130,7 +1138,7 @@ namespace libe
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
-                            window.Renderer.Render(surface, *scene, views, window.Draws);
+                            window.Renderer.Render(surface, *scene, views, window.Draws, AllowsRayTracing());
                             presented = true;
                         }
                     }
@@ -1177,6 +1185,11 @@ namespace libe
                 ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
             }
 
+            virtual bool AllowsRayTracing() const noexcept override
+            {
+                return m_allowRayTracing;
+            }
+
             SlateRect GetPlayControl(bool stop) const noexcept
             {
                 constexpr float kButtonWidth = 64.0f;
@@ -1197,6 +1210,25 @@ namespace libe
                 };
             }
 
+            SlateRect GetRayTracingControl() const noexcept
+            {
+                constexpr float kButtonWidth = 132.0f;
+                const auto play = GetPlayControl(false);
+                const auto x = play.X - kInset - kButtonWidth;
+                if (x < kInset)
+                {
+                    return {};
+                }
+
+                return SlateRect
+                {
+                    .X = x,
+                    .Y = play.Y,
+                    .Width = kButtonWidth,
+                    .Height = play.Height,
+                };
+            }
+
             void PaintToolbar(std::vector<SlateColorRect>& draws) const
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
@@ -1207,9 +1239,9 @@ namespace libe
                     return;
                 }
 
-                const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool playing)
+                const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool active)
                 {
-                    Fill(draws, bounds, playing ? kActiveHandleColor : kFieldColor);
+                    Fill(draws, bounds, active ? kActiveHandleColor : kFieldColor);
                     const auto firstGlyph = draws.size();
                     const auto inset = static_cast<int32_t>((static_cast<float>(bounds.Width) - label.GetSize()[0]) * 0.5f);
                     PaintLabel(draws, label, bounds, bounds.Y + 4, inset);
@@ -1224,6 +1256,11 @@ namespace libe
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
                 paintButton(*m_stopLabel, stop, isPlaying, false);
+                const auto rayTracing = ToPixels(GetRayTracingControl());
+                if (!rayTracing.IsEmpty())
+                {
+                    paintButton(*m_rayTracingLabel, rayTracing, true, AllowsRayTracing());
+                }
 
                 const auto errorX = stop.X + stop.Width + kInset;
                 const auto width = ToPixels(m_toolbarBounds).Width;
@@ -3344,8 +3381,10 @@ namespace libe
             bool m_sceneStatusIsError = false;
             SharedPtr<Scene> m_playScene;
             std::unique_ptr<PlaySession> m_playSession;
+            bool m_allowRayTracing = true;
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
+            SharedPtr<TextBlock> m_rayTracingLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
