@@ -896,7 +896,20 @@ namespace
             VerifyPlayInEditor(engine, *scene, box);
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
+
+            // Exercise both view rendering and picking with no authored vertex channels beyond position.
+            const auto meshComponent = box->GetComponent<StaticMeshComponent>();
+            const auto originalMesh = meshComponent->GetMesh();
+            const auto positions = originalMesh->GetPositions();
+            const auto indices = originalMesh->GetIndices();
+            meshComponent->SetMesh(MakeShared<StaticMesh>(StaticMeshData
+            {
+                .Positions = std::vector(positions.begin(), positions.end()),
+                .Indices = std::vector(indices.begin(), indices.end()),
+            }));
             VerifyViews(engine, *box);
+            meshComponent->SetMesh(originalMesh);
+
             VerifyInspector(engine, *camera, *box);
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(92, 216));
             Require(!light, "Delete Actor did not remove the default Directional Light.");

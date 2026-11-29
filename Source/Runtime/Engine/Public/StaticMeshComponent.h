@@ -2,7 +2,7 @@
 
 #include "Component.h"
 #include "SharedPtr.h"
-#include "StaticMeshAsset.h"
+#include "StaticMesh.h"
 #include "StaticMeshComponent.generated.h"
 
 namespace libe
@@ -14,12 +14,12 @@ namespace libe
 
     public:
         LIBEFUNCTION(Property)
-        SharedPtr<StaticMeshAsset> GetMesh() const noexcept;
+        SharedPtr<StaticMesh> GetMesh() const noexcept;
 
         LIBEFUNCTION(Property)
-        void SetMesh(const SharedPtr<StaticMeshAsset>& mesh) noexcept;
+        void SetMesh(const SharedPtr<StaticMesh>& mesh) noexcept;
 
     private:
-        SharedPtr<StaticMeshAsset> m_mesh;
+        SharedPtr<StaticMesh> m_mesh;
     };
 }

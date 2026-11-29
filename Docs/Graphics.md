@@ -6,7 +6,7 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 ## Static meshes
 
-`StaticMeshComponent` holds a nullable `StaticMeshAsset` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. The editor creates a Box and a Directional Light beside Main Camera when opening a new game scene. Each view uses its own camera and the same scene lighting. The renderer expands the asset's indices into immutable position, base color, and local normal data on first use. It shares the cached GPU data across instances and releases it when the asset expires.
+`StaticMeshComponent` holds a nullable `StaticMesh` reference and uses its Actor's Transform. Engine visits active Actors and provides their meshes and transforms to RenderCore. Each view uses its own camera and the same scene lighting. On first use, the renderer expands the indexed positions and normals into immutable GPU data and fills in the current default base color. Meshes without normals get flat face normals generated during that upload. The renderer shares the cached GPU data across instances and releases it when the asset expires. UV0 and Color0 remain available on the asset for material support. Scene View picking reads only positions and indices.
 
 `DirectionalLightComponent` stores linear RGB color and intensity. Its Actor's local -Z is the direction in which light travels. Engine takes the first light on an active Actor in scene traversal order and passes its direction and radiance to RenderCore by value. The Outliner can create a Directional Light, and Properties exposes its direction through Actor Rotation and its strength through Intensity.
 

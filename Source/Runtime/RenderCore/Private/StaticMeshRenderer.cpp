@@ -151,7 +151,7 @@ namespace libe
         });
     }
 
-    const StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshAsset& mesh)
+    const StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMesh& mesh)
     {
         const auto* identity = mesh.GetReferencer();
         if (const auto found = m_meshes.find(identity); found != m_meshes.end())
@@ -159,35 +159,54 @@ namespace libe
             return found->second;
         }
 
-        const auto source = mesh.GetVertices();
+        const auto positions = mesh.GetPositions();
         const auto indices = mesh.GetIndices();
+        const auto normals = mesh.GetNormals();
         if (indices.size() > std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
         }
 
         // Expand triangles once for the current RHI's immutable vertex input.
-        auto minimum = source[indices.front()].Position;
+        auto minimum = positions[indices.front()];
         auto maximum = minimum;
         std::vector<RhiVertex> vertices;
         vertices.reserve(indices.size());
-        for (const auto index : indices)
+        for (std::size_t triangle = 0; triangle < indices.size(); triangle += 3)
         {
-            const auto& vertex = source[index];
-            for (std::size_t axis = 0; axis < 3; ++axis)
+            Vector3f faceNormal;
+            if (normals.empty())
             {
-                minimum[axis] = std::min(minimum[axis], vertex.Position[axis]);
-                maximum[axis] = std::max(maximum[axis], vertex.Position[axis]);
-            }
-            vertices.push_back(
-            {
-                .Position = vertex.Position.Values,
-                .Color =
+                const auto& a = positions[indices[triangle]];
+                const auto& b = positions[indices[triangle + 1]];
+                const auto& c = positions[indices[triangle + 2]];
+                const auto cross = Vector3f::Cross(b - a, c - a);
+                const float length = cross.Length();
+                if (length > 0.0f && std::isfinite(length))
                 {
-                    0.72f, 0.22f, 0.055f,
-                },
-                .Normal = vertex.Normal.Values,
-            });
+                    faceNormal = cross / length;
+                }
+            }
+
+            for (std::size_t corner = 0; corner < 3; ++corner)
+            {
+                const auto index = indices[triangle + corner];
+                const auto& position = positions[index];
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    minimum[axis] = std::min(minimum[axis], position[axis]);
+                    maximum[axis] = std::max(maximum[axis], position[axis]);
+                }
+                vertices.push_back(
+                {
+                    .Position = position.Values,
+                    .Color =
+                    {
+                        0.72f, 0.22f, 0.055f,
+                    },
+                    .Normal = normals.empty() ? faceNormal.Values : normals[index].Values,
+                });
+            }
         }
 
         auto pipeline = std::make_shared<RhiPipeline>();

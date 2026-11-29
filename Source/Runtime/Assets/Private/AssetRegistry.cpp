@@ -117,7 +117,7 @@ namespace libe
         return entry->second;
     }
 
-    SharedRef<StaticMeshAsset> AssetRegistry::LoadStaticMesh(std::string_view guid) const
+    SharedRef<StaticMesh> AssetRegistry::LoadStaticMesh(std::string_view guid) const
     {
         const auto path = FindPath(guid);
         if (!path)

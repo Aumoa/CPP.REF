@@ -1,7 +1,7 @@
 #pragma once
 
 #include "SharedRef.h"
-#include "StaticMeshAsset.h"
+#include "StaticMesh.h"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -20,7 +20,7 @@ namespace libe
 
         std::vector<std::string> Refresh();
         std::optional<std::filesystem::path> FindPath(std::string_view guid) const;
-        SharedRef<StaticMeshAsset> LoadStaticMesh(std::string_view guid) const;
+        SharedRef<StaticMesh> LoadStaticMesh(std::string_view guid) const;
 
     private:
         std::vector<std::filesystem::path> m_roots;

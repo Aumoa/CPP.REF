@@ -3,7 +3,7 @@
 #include "Matrix.h"
 #include "Renderer.h"
 #include "RhiViewport.h"
-#include "StaticMeshAsset.h"
+#include "StaticMesh.h"
 #include "Transform.h"
 #include "WeakPtr.h"
 #include <span>
@@ -29,7 +29,7 @@ namespace libe
 
     struct StaticMeshInstance
     {
-        SharedRef<const StaticMeshAsset> Mesh;
+        SharedRef<const StaticMesh> Mesh;
         Transformf Transform;
     };
 
@@ -45,7 +45,7 @@ namespace libe
     private:
         struct MeshEntry
         {
-            WeakPtr<const StaticMeshAsset> Mesh;
+            WeakPtr<const StaticMesh> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
             std::shared_ptr<RhiPipeline> DepthPipeline;
             Vector3f BoundsMin;
@@ -53,7 +53,7 @@ namespace libe
             uint32_t VertexCount;
         };
 
-        const MeshEntry& GetMesh(RhiDevice& device, const StaticMeshAsset& mesh);
+        const MeshEntry& GetMesh(RhiDevice& device, const StaticMesh& mesh);
 
         std::unordered_map<const ObjectReferencer*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;

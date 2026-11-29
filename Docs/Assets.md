@@ -14,6 +14,12 @@ Metadata is a single YAML document with a root mapping. The GUID is a lowercase,
 
 `LoadStaticMesh` requires a valid companion file with `type: StaticMesh`. When converting old metadata to YAML, keep its GUID and move any `settings.*` keys into the `settings` mapping. If the mesh has no metadata yet, generate a GUID once (for example, PowerShell `[guid]::NewGuid().ToString()`). The binary can be kept byte for byte. `SaveStaticMesh` replaces the binary payload only. Author the metadata alongside it on first creation.
 
+## Static mesh channels
+
+`StaticMesh` requires positions and a nonempty, indexed triangle list. Normals, UV0 and linear RGBA Color0 are independent optional channels. A present channel has one value per position. All channels share the same vertex index.
+
+`SaveStaticMesh` writes v2. After the `LIBE` and `MESH` magic words, the header stores the version, vertex count, index count and channel mask. Bits 0, 1 and 2 indicate normals, UV0 and Color0. The payload stores contiguous positions (three floats each), then the present normal (three floats), UV0 (two floats) and Color0 (four floats) arrays in that order, followed by 32-bit indices. All words are little-endian. The reader also accepts v1, unpacking its interleaved positions, normals and UVs with Color0 absent. Existing asset files and their GUIDs remain valid.
+
 ## GUID references
 
 Persist the asset GUID as the reference. Use `AssetRegistry::FindPath(guid)` to resolve its location and `AssetRegistry::LoadStaticMesh(guid)` to load a mesh. Loaded assets expose the GUID through `Asset::GetGuid()`. In-memory assets may have an empty GUID.

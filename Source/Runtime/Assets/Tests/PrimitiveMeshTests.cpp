@@ -21,24 +21,27 @@ namespace
         }
     }
 
-    void CheckTriangles(const libe::StaticMeshAsset& mesh)
+    void CheckTriangles(const libe::StaticMesh& mesh)
     {
         using libe::Vector3f;
-        const auto vertices = mesh.GetVertices();
+        const auto positions = mesh.GetPositions();
+        const auto normals = mesh.GetNormals();
         const auto indices = mesh.GetIndices();
+        Require(normals.size() == positions.size() && mesh.GetUv0().size() == positions.size() &&
+            mesh.GetColors0().empty(), "A v1 primitive did not preserve its channel layout.");
 
         for (std::size_t index = 0; index < indices.size(); index += 3)
         {
-            const auto& a = vertices[indices[index]];
-            const auto& b = vertices[indices[index + 1]];
-            const auto& c = vertices[indices[index + 2]];
-            const Vector3f face = Vector3f::Cross(b.Position - a.Position, c.Position - a.Position);
-            Require(Vector3f::Dot(face, a.Normal + b.Normal + c.Normal) > 0.0f,
+            const auto a = indices[index];
+            const auto b = indices[index + 1];
+            const auto c = indices[index + 2];
+            const Vector3f face = Vector3f::Cross(positions[b] - positions[a], positions[c] - positions[a]);
+            Require(Vector3f::Dot(face, normals[a] + normals[b] + normals[c]) > 0.0f,
                 "Primitive mesh contains a degenerate or reversed triangle.");
         }
     }
 
-    void CheckFileRoundTrip(const libe::StaticMeshAsset& mesh)
+    void CheckFileRoundTrip(const libe::StaticMesh& mesh)
     {
         using namespace libe;
         const auto path = std::filesystem::current_path() / "Artifacts" / "mesh-round-trip.libeasset";
@@ -49,24 +52,36 @@ namespace
             metadata << "# Test settings\r\nversion: 1\r\nguid: " << guid <<
                 "\r\ntype: StaticMesh\r\nsettings:\r\n  source: \"Preview: #Mesh\" # Retained value\r\n";
         }
+        const auto positions = mesh.GetPositions();
+        const auto indices = mesh.GetIndices();
+        const auto coloredMesh = MakeShared<StaticMesh>(StaticMeshData
+        {
+            .Positions = std::vector(positions.begin(), positions.end()),
+            .Indices = std::vector(indices.begin(), indices.end()),
+            .Colors0 = std::vector(positions.size(), Vector4f(0.125f, 0.5f, 0.75f, 0.25f)),
+        });
         SaveStaticMesh(path, mesh);
-        SaveStaticMesh(path, mesh);
+        const auto full = LoadStaticMesh(path);
+        Require(std::ranges::equal(mesh.GetNormals(), full->GetNormals()) &&
+            std::ranges::equal(mesh.GetUv0(), full->GetUv0()) && full->GetColors0().empty(),
+            "The v2 writer changed the legacy mesh channels.");
+        SaveStaticMesh(path, *coloredMesh);
         const auto metadata = LoadAssetMetadata(path);
         Require(metadata.Guid == guid && metadata.Settings.at("source") == "Preview: #Mesh",
             "Replacing the mesh changed its metadata.");
         const auto loaded = LoadStaticMesh(path);
         Require(std::ranges::equal(mesh.GetIndices(), loaded->GetIndices()), "Mesh indices changed on disk.");
-        Require(std::ranges::equal(mesh.GetVertices(), loaded->GetVertices(), [](const auto& a, const auto& b)
-        {
-            return a.Position == b.Position && a.Normal == b.Normal && a.Uv == b.Uv;
-        }), "Mesh vertices changed on disk.");
+        Require(std::ranges::equal(positions, loaded->GetPositions()) &&
+            std::ranges::equal(coloredMesh->GetColors0(), loaded->GetColors0()) &&
+            loaded->GetNormals().empty() && loaded->GetUv0().empty(), "The sparse v2 vertex channels changed on disk.");
 
-        const auto vertices = mesh.GetVertices();
-        const auto indices = mesh.GetIndices();
-        std::vector<StaticMeshVertex> invalidVertices(vertices.begin(), vertices.end());
-        invalidVertices.front().Position[0] = std::numeric_limits<float>::infinity();
-        const auto invalidMesh = MakeShared<StaticMeshAsset>(std::move(invalidVertices),
-            std::vector<uint32_t>(indices.begin(), indices.end()));
+        StaticMeshData invalidData
+        {
+            .Positions = std::vector(positions.begin(), positions.end()),
+            .Indices = std::vector(indices.begin(), indices.end()),
+        };
+        invalidData.Positions.front()[0] = std::numeric_limits<float>::infinity();
+        const auto invalidMesh = MakeShared<StaticMesh>(std::move(invalidData));
         bool refused = false;
         try
         {
@@ -124,7 +139,7 @@ namespace
         std::filesystem::remove(path);
     }
 
-    void CheckGuidResolution(const libe::StaticMeshAsset& mesh)
+    void CheckGuidResolution(const libe::StaticMesh& mesh)
     {
         using namespace libe;
         namespace fs = std::filesystem;
@@ -197,36 +212,43 @@ int RunPrimitiveMeshTests()
     Require(boxGuid != sphereGuid && boxGuid != planeGuid && sphereGuid != planeGuid,
         "Engine primitives share a GUID.");
 
-    Require(box->GetType() == StaticMeshAsset::StaticType() &&
-        StaticMeshAsset::StaticType()->GetBaseType() == MeshAsset::StaticType() &&
+    Require(box->GetType() == StaticMesh::StaticType() &&
+        StaticMesh::StaticType()->GetBaseType() == MeshAsset::StaticType() &&
         MeshAsset::StaticType()->GetBaseType() == Asset::StaticType(), "Unexpected mesh type hierarchy.");
-    Require(box->GetVertices().size() == 24 && box->GetIndices().size() == 36, "Unexpected box dimensions.");
-    for (const auto& vertex : box->GetVertices())
+    Require(box->GetPositions().size() == 24 && box->GetIndices().size() == 36, "Unexpected box dimensions.");
+    for (const auto& position : box->GetPositions())
     {
-        Require(std::abs(vertex.Position[0]) == 0.5f && std::abs(vertex.Position[1]) == 0.5f &&
-            std::abs(vertex.Position[2]) == 0.5f, "The box is not centered with unit dimensions.");
+        Require(std::abs(position[0]) == 0.5f && std::abs(position[1]) == 0.5f &&
+            std::abs(position[2]) == 0.5f, "The box is not centered with unit dimensions.");
     }
 
-    Require(plane->GetVertices().size() == 4 && plane->GetIndices().size() == 6, "Unexpected plane dimensions.");
-    for (const auto& vertex : plane->GetVertices())
+    const auto planePositions = plane->GetPositions();
+    const auto planeNormals = plane->GetNormals();
+    Require(planePositions.size() == 4 && planeNormals.size() == 4 && plane->GetIndices().size() == 6,
+        "Unexpected plane dimensions or normals.");
+    for (std::size_t index = 0; index < planePositions.size(); ++index)
     {
-        Require(vertex.Position[1] == 0.0f && vertex.Normal == Vector3f(0.0f, 1.0f, 0.0f),
+        Require(planePositions[index][1] == 0.0f && planeNormals[index] == Vector3f(0.0f, 1.0f, 0.0f),
             "The plane does not face up on the XZ plane.");
     }
 
-    const auto sphereVertices = sphere->GetVertices();
-    Require(sphereVertices.size() == 33 * 17 && sphere->GetIndices().size() == 6 * 32 * 15,
+    const auto spherePositions = sphere->GetPositions();
+    const auto sphereNormals = sphere->GetNormals();
+    const auto sphereUv = sphere->GetUv0();
+    Require(spherePositions.size() == 33 * 17 && sphereNormals.size() == spherePositions.size() &&
+        sphereUv.size() == spherePositions.size() && sphere->GetIndices().size() == 6 * 32 * 15,
         "Unexpected sphere topology.");
-    for (const auto& vertex : sphereVertices)
+    for (std::size_t index = 0; index < spherePositions.size(); ++index)
     {
-        Require(std::abs(vertex.Position.LengthSquared() - 0.25f) < 1e-6f &&
-            vertex.Position == vertex.Normal * 0.5f, "The sphere has an incorrect radius or normal.");
+        const auto& position = spherePositions[index];
+        Require(std::abs(position.LengthSquared() - 0.25f) < 1e-6f &&
+            position == sphereNormals[index] * 0.5f, "The sphere has an incorrect radius or normal.");
     }
     for (std::size_t row = 0; row < 17; ++row)
     {
-        const auto& first = sphereVertices[row * 33];
-        const auto& last = sphereVertices[row * 33 + 32];
-        Require(first.Position == last.Position && first.Uv[0] == 0.0f && last.Uv[0] == 1.0f,
+        const auto first = row * 33;
+        const auto last = first + 32;
+        Require(spherePositions[first] == spherePositions[last] && sphereUv[first][0] == 0.0f && sphereUv[last][0] == 1.0f,
             "The sphere does not have a split UV seam.");
     }
 

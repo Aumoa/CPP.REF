@@ -1872,7 +1872,7 @@ namespace libe
                 }
             }
 
-            SharedPtr<StaticMeshAsset> GetPrimitiveMesh(std::size_t row)
+            SharedPtr<StaticMesh> GetPrimitiveMesh(std::size_t row)
             {
                 auto& mesh = m_primitiveMeshes[row];
                 if (!mesh)
@@ -3179,7 +3179,7 @@ namespace libe
             SharedRef<ProjectBrowserWindow> m_project;
             AssetRegistry m_assets;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
-            std::array<SharedPtr<StaticMeshAsset>, kDeleteMenuRow> m_primitiveMeshes;
+            std::array<SharedPtr<StaticMesh>, kDeleteMenuRow> m_primitiveMeshes;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             EditorSelection m_selection;

@@ -355,7 +355,7 @@ namespace libe
         struct ComponentLoadContext
         {
             const AssetRegistry& Assets;
-            std::map<std::string, SharedPtr<StaticMeshAsset>, std::less<>> Meshes;
+            std::map<std::string, SharedPtr<StaticMesh>, std::less<>> Meshes;
         };
 
         template<typename T>

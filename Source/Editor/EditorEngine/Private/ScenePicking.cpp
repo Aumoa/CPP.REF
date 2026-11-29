@@ -71,20 +71,20 @@ namespace libe
                 actor.ForEachComponent([&](const Component& component)
                 {
                     const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
-                    const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMeshAsset>();
+                    const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMesh>();
                     if (!mesh)
                     {
                         return;
                     }
 
-                    const auto vertices = mesh->GetVertices();
+                    const auto positions = mesh->GetPositions();
                     const auto indices = mesh->GetIndices();
                     for (std::size_t index = 0; index < indices.size(); index += 3)
                     {
                         IntersectTriangle(ray.Origin, ray.Direction,
-                            model.TransformPoint(vertices[indices[index]].Position),
-                            model.TransformPoint(vertices[indices[index + 1]].Position),
-                            model.TransformPoint(vertices[indices[index + 2]].Position), nearest);
+                            model.TransformPoint(positions[indices[index]]),
+                            model.TransformPoint(positions[indices[index + 1]]),
+                            model.TransformPoint(positions[indices[index + 2]]), nearest);
                     }
                 });
                 if (nearest < previousNearest)

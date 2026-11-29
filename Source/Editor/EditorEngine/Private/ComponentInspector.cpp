@@ -121,7 +121,7 @@ namespace libe
         void BuildStaticMesh(PropertiesEditor& view, const PropertyDrawerRegistry&, const WeakPtr<Component>& component)
         {
             const WeakPtr<StaticMeshComponent> target(static_pointer_cast<StaticMeshComponent>(component.Lock()));
-            auto getMesh = [target]() -> SharedPtr<StaticMeshAsset>
+            auto getMesh = [target]() -> SharedPtr<StaticMesh>
             {
                 if (const auto meshComponent = target.Lock())
                 {
@@ -130,7 +130,7 @@ namespace libe
                 return nullptr;
             };
             const auto initialMesh = getMesh();
-            view.Observe([getMesh, previous = WeakPtr<StaticMeshAsset>(initialMesh),
+            view.Observe([getMesh, previous = WeakPtr<StaticMesh>(initialMesh),
                 hadMesh = static_cast<bool>(initialMesh)]() mutable
             {
                 const auto mesh = getMesh();
@@ -139,7 +139,7 @@ namespace libe
                 {
                     return false;
                 }
-                previous = WeakPtr<StaticMeshAsset>(mesh);
+                previous = WeakPtr<StaticMesh>(mesh);
                 hadMesh = hasMesh;
                 return true;
             });
