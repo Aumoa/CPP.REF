@@ -1,3 +1,7 @@
+#include "Button.h"
+#include "CheckBox.h"
+#include "Slider.h"
+#include "Spacer.h"
 #include "ColorBlock.h"
 #include "GlyphWidget.h"
 #include "HorizontalBox.h"
@@ -295,10 +299,117 @@ namespace
         Require(!splitter->BeginDrag(112, 20));
     }
 
+    class ClickProbe final : public libe::Button
+    {
+    public:
+        int Clicks = 0;
+        virtual void OnClicked() override
+        {
+            ++Clicks;
+        }
+    };
+
+    class SliderProbe final : public libe::Slider
+    {
+    public:
+        int Changes = 0;
+        virtual void OnValueChanged(float) override
+        {
+            ++Changes;
+        }
+    };
+
+    void TestControls()
+    {
+        using namespace libe;
+        const auto button = MakeShared<ClickProbe>();
+        const auto content = MakeShared<Spacer>();
+        content->SetSize(40, 16);
+        button->AddChild(content);
+        Require(button->Measure() == SlateSize(56, 24));
+        SlateGeometry geometry
+        {
+            .LocalSize =
+            {
+                100, 24,
+            },
+            .Origin =
+            {
+                20, 10,
+            },
+            .Scale = 2,
+            .ClipRect =
+            {
+                20, 10, 160, 48,
+            },
+        };
+        button->ArrangeGeometry(geometry);
+        Require(content->GetBounds() == SlateRect(8, 4, 84, 16));
+        Require(!button->BeginPress(190, 20)); // Clipped, though inside the allocation.
+        Require(button->BeginPress(30, 20));
+        button->MovePointer(300, 20);
+        Require(!button->EndPress(300, 20) && button->Clicks == 0);
+        Require(button->BeginPress(30, 20));
+        button->MovePointer(300, 20);
+        button->MovePointer(30, 20);
+        Require(button->EndPress(30, 20) && button->Clicks == 1);
+        Require(button->BeginPress(30, 20));
+        button->CancelPress();
+        Require(!button->EndPress(30, 20) && button->Clicks == 1);
+        Require(button->BeginPress(30, 20));
+        button->SetEnabled(false);
+        Require(!button->IsPressed() && !button->Activate());
+        button->SetEnabled(true);
+
+        std::vector<SlateColorRect> draws;
+        SlatePaintContext context(draws, geometry.ClipRect);
+        button->PaintTree(context);
+        Require(!button->HasPendingPaint());
+        button->MovePointer(30, 20);
+        Require(button->HasPendingPaint());
+        const auto checkBox = MakeShared<CheckBox>();
+        Require(checkBox->Activate() && checkBox->IsChecked());
+        checkBox->SetChecked(false);
+        checkBox->SetEnabled(false);
+        Require(!checkBox->Activate() && !checkBox->IsChecked());
+
+        const auto slider = MakeShared<SliderProbe>();
+        slider->ArrangeGeometry(geometry);
+        slider->SetValue(0.25f);
+        Require(slider->Changes == 0);
+        Require(slider->BeginDrag(120, 20) && slider->GetValue() == 0.5f);
+        Require(slider->DragTo(500, 20) && slider->GetValue() == 1);
+        slider->CancelDrag();
+        Require(slider->GetValue() == 0.25f && slider->Changes == 3);
+        Require(!slider->DragTo(100, 20));
+        Require(slider->BeginDrag(30, 20));
+        slider->EndDrag();
+        slider->SetEnabled(false);
+        Require(!slider->BeginDrag(30, 20));
+        slider->PaintTree(context);
+        Require(!slider->HasPendingPaint());
+        slider->SetValue(0.75f);
+        Require(slider->HasPendingPaint());
+
+        const auto border = MakeShared<Border>();
+        border->SetPadding(5, 6);
+        auto detached = button->DetachChild(content);
+        border->AddChild(detached.AsRef());
+        Require(border->Measure() == SlateSize(50, 28));
+        border->Arrange(SlateRect
+        {
+            0, 0, 4, 4,
+        });
+        Require(content->GetBounds() == SlateRect(2, 2, 0, 0));
+        content->SetSize(60, 20);
+        Require(border->HasPendingLayout() && border->Measure() == SlateSize(70, 32));
+    }
+
     void TestLayout()
     {
         using namespace libe;
 
+        TestControls();
         TestPaintCache();
         TestGeometry();
 
