@@ -12,6 +12,16 @@ namespace libe
     class RhiDevice;
     class RhiPipeline;
 
+    enum class RhiRayEffect
+    {
+        None,
+        Shadow,
+        AmbientOcclusion,
+        Reflection,
+    };
+
+    inline constexpr std::size_t kRayEffectCount = 3;
+
     struct RhiVertex
     {
         std::array<float, 3> Position;
@@ -33,8 +43,8 @@ namespace libe
         bool WritesGBuffer = false;
         bool SamplesGBuffer = false;
         bool SamplesRayScene = false;
-        bool WritesRayVisibility = false;
-        bool SamplesRayVisibility = false;
+        RhiRayEffect RayEffect = RhiRayEffect::None; // Writes the selected independent effect target.
+        bool SamplesRayVisibility = false; // Reads both Shadow and AmbientOcclusion.
         bool SamplesRayReflections = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
@@ -42,7 +52,7 @@ namespace libe
         std::shared_ptr<const RhiPipeline> GeometrySource = nullptr;
         // A backend ray pipeline or compute kernel replaces the graphics stages.
         std::span<const std::byte> RayTracingLibrary = {};
-        std::string_view RayEntryPoint = "DeferredRayGen";
+        std::string_view RayEntryPoint = {}; // Required for a ray dispatch pipeline.
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -74,7 +84,7 @@ namespace libe
         bool m_writesGBuffer = false;
         bool m_samplesGBuffer = false;
         bool m_samplesRayScene = false;
-        bool m_writesRayVisibility = false;
+        RhiRayEffect m_rayEffect = RhiRayEffect::None;
         bool m_samplesRayVisibility = false;
         bool m_samplesRayReflections = false;
         bool m_dispatchesRays = false;

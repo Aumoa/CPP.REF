@@ -3,12 +3,17 @@
 #include "RhiDevice.h"
 #include "DeferredLightingVertex.h"
 #include "DeferredLightingPixel.h"
-#include "DeferredRayLightingPixel.h"
-#include "DeferredRayVisibilityPixel.h"
+#include "DeferredRayShadowPixel.h"
+#include "DeferredRayAmbientOcclusionPixel.h"
+#include "DeferredRayReflectionPixel.h"
+#if PLATFORM_MACOS
+#include "DeferredAmbientOcclusionCompute.h"
+#include "DeferredReflectionCompute.h"
+#endif
 #include "StaticMeshVertex.h"
 #include "StaticMeshPixel.h"
 #include "DeferredRayDispatch.h"
-#include "DeferredDispatchLightingPixel.h"
+#include "DeferredCompositePixel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -300,53 +305,8 @@ namespace libe
             });
         }
 
-        auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
-        if (useRayTracing && !m_rayVisibility)
-        {
-            auto pipeline = std::make_shared<RhiPipeline>();
-            RhiPipelineDesc visibilityDesc
-            {
-                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = std::as_bytes(std::span(shaders::kDeferredRayVisibilityPixel)),
-                .SamplesGBuffer = true,
-                .SamplesRayScene = true,
-                .WritesRayVisibility = true,
-                .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = "RayVisibilityPixel",
-            };
-            if (useRayDispatch)
-            {
-                visibilityDesc.VertexShader = {};
-                visibilityDesc.PixelShader = {};
-                visibilityDesc.RayTracingLibrary = std::as_bytes(std::span(shaders::kDeferredRayDispatch));
-                visibilityDesc.RayEntryPoint = deviceInfo.Api == GraphicsApi::Metal ? "DeferredRayCompute" : "DeferredRayGen";
-            }
-            pipeline->Initialize(device, visibilityDesc);
-            m_rayVisibility = std::move(pipeline);
-        }
-        if (!lighting)
-        {
-            auto pipeline = std::make_shared<RhiPipeline>();
-            RhiPipelineDesc lightingDesc
-            {
-                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = useRayTracing ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredRayLightingPixel))
-                    : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
-                .SamplesGBuffer = true,
-                .SamplesRayScene = useRayTracing && !useRayDispatch,
-                .SamplesRayVisibility = useRayTracing,
-                .SamplesRayReflections = useRayDispatch,
-                .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = useRayTracing ? "RayLightingPixel" : "LightingPixel",
-            };
-            if (useRayDispatch)
-            {
-                lightingDesc.PixelShader = std::as_bytes(std::span(shaders::kDeferredDispatchLightingPixel));
-                lightingDesc.PixelEntryPoint = "DispatchLightingPixel";
-            }
-            pipeline->Initialize(device, lightingDesc);
-            lighting = std::move(pipeline);
-        }
+        PreparePipelines(device, useRayTracing, useRayDispatch);
+        const auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
 
         for (const auto& view : views)
         {
@@ -372,14 +332,17 @@ namespace libe
             if (useRayTracing)
             {
                 constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
-                target.Draw(RhiDrawCommand
+                for (const auto& effect : m_rayEffects)
                 {
-                    .Pipeline = m_rayVisibility,
-                    .Constants = constants,
-                    .ConstantCount = useRayDispatch ? 32u : 24u,
-                    .VertexCount = 3,
-                    .Viewport = view.Viewport,
-                });
+                    target.Draw(RhiDrawCommand
+                    {
+                        .Pipeline = effect,
+                        .Constants = constants,
+                        .ConstantCount = 32,
+                        .VertexCount = 3,
+                        .Viewport = view.Viewport,
+                    });
+                }
             }
 
             target.Draw(RhiDrawCommand
@@ -393,11 +356,99 @@ namespace libe
         }
     }
 
+    void StaticMeshRenderer::PreparePipelines(RhiDevice& device, bool useRayTracing, bool useRayDispatch)
+    {
+        auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
+        if (useRayTracing && !m_rayEffects[0])
+        {
+            const std::array<std::span<const unsigned char>, kRayEffectCount> pixels
+            {
+                shaders::kDeferredRayShadowPixel,
+                shaders::kDeferredRayAmbientOcclusionPixel,
+                shaders::kDeferredRayReflectionPixel,
+            };
+            constexpr std::array pixelEntries
+            {
+                "RayShadowPixel", "RayAmbientOcclusionPixel", "RayReflectionPixel",
+            };
+#if !PLATFORM_MACOS
+            constexpr std::array rayEntries
+            {
+                "ShadowRayGen", "AmbientOcclusionRayGen", "ReflectionRayGen",
+            };
+#else
+            const std::array<std::span<const unsigned char>, kRayEffectCount> compute
+            {
+                shaders::kDeferredRayDispatch,
+                shaders::kDeferredAmbientOcclusionCompute,
+                shaders::kDeferredReflectionCompute,
+            };
+            constexpr std::array computeEntries
+            {
+                "ShadowCompute", "AmbientOcclusionCompute", "ReflectionCompute",
+            };
+#endif
+            // Commit the set transactionally: a failed shader/pipeline creation is retryable.
+            std::array<std::shared_ptr<RhiPipeline>, kRayEffectCount> effects;
+            for (std::size_t index = 0; index < effects.size(); ++index)
+            {
+                RhiPipelineDesc desc
+                {
+                    .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                    .PixelShader = std::as_bytes(pixels[index]),
+                    .SamplesGBuffer = true,
+                    .SamplesRayScene = true,
+                    .RayEffect = static_cast<RhiRayEffect>(index + 1),
+                    .VertexEntryPoint = "LightingVertex",
+                    .PixelEntryPoint = pixelEntries[index],
+                };
+                if (useRayDispatch)
+                {
+                    desc.VertexShader = {};
+                    desc.PixelShader = {};
+#if PLATFORM_MACOS
+                    desc.RayTracingLibrary = std::as_bytes(compute[index]);
+                    desc.RayEntryPoint = computeEntries[index];
+#else
+                    desc.RayTracingLibrary = std::as_bytes(std::span(shaders::kDeferredRayDispatch));
+                    desc.RayEntryPoint = rayEntries[index];
+#endif
+                }
+                auto pipeline = std::make_shared<RhiPipeline>();
+                pipeline->Initialize(device, desc);
+                effects[index] = std::move(pipeline);
+            }
+            m_rayEffects = std::move(effects);
+        }
+        if (!lighting)
+        {
+            auto pipeline = std::make_shared<RhiPipeline>();
+            RhiPipelineDesc lightingDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = useRayTracing ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredCompositePixel))
+                    : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
+                .SamplesGBuffer = true,
+                .SamplesRayScene = false,
+                .SamplesRayVisibility = useRayTracing,
+                .SamplesRayReflections = useRayTracing,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = useRayTracing ? "CompositePixel" : "LightingPixel",
+            };
+            pipeline->Initialize(device, lightingDesc);
+            lighting = std::move(pipeline);
+        }
+
+    }
+
     void StaticMeshRenderer::Shutdown() noexcept
     {
         m_meshes.clear();
         m_lighting.reset();
         m_rayLighting.reset();
-        m_rayVisibility.reset();
+        for (auto& effect : m_rayEffects)
+        {
+            effect.reset();
+        }
     }
 }

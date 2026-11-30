@@ -33,23 +33,53 @@ Each floating native window renders with its own device and frame target.
 With neither ray path available, the lighting resolve uses unoccluded directional
 and ambient light with procedural sky reflection.
 
-The separate pass runs after G-buffer rasterization and uses the same BLAS,
-TLAS, visibility samples, and reflection shading as the inline path. It writes
-visibility and reflected radiance into two textures per frame target. The
-fullscreen resolve applies the same depth- and normal-aware visibility filter
-and combines lighting and reflections. DXR and Vulkan use a ray generation shader
-with a renderer-owned shader table. Vulkan splits large viewports into stripes
-to fit the device's dispatch limit. Metal runs the same ray work in a compute
-kernel and binds the bottom-level acceleration structures for indirect access.
-Window and offscreen targets share the dispatch encoder on each backend.
+### Frame pass organization
+
+Window and offscreen targets execute the same ordered phases:
+
+1. **GBuffer** rasterizes opaque geometry and records its depth.
+2. **Shadow** traces directional-light visibility into a dedicated texture.
+3. **AO** traces ambient visibility into a second dedicated texture.
+4. **Reflection** traces and shades single-bounce reflections into a radiance texture.
+5. **Slate** draws UI after scene color composition, preserving the composed color.
+
+An internal scene-color phase between Reflection and Slate draws the background
+and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
+geometry-aware weights and combines their results with Reflection. Composition
+performs no ray tracing. Scenes without ray support keep the unoccluded lighting
+and procedural sky-reflection fallback.
+
+`RhiFramePasses` owns the G-buffer, ordered ray-effect, scene-color and Slate
+command queues plus shared ray instances. `RhiRayEffect` identifies the output
+of each effect pipeline; `RhiColorPass` selects scene-color or Slate commands.
+All views of a target use the same tracing path. Each effect retains its own
+renderer-owned pipeline and target-owned output; no effects share output channels.
+The target shares cached BLAS/TLAS data across effects and views. Empty queues
+are skipped, and frame cancellation releases every queue's recorded references.
+This is a fixed pass sequence, not a resource-dependency render graph.
+
+Inline Ray Query executes three independent fullscreen draws. DXR and Vulkan
+fallbacks execute separate ray-generation entries against one output per dispatch;
+Vulkan still splits large viewports into stripes to fit dispatch limits. Metal
+fallbacks use separate compute entries. Backend encoders transition each output
+for writing and subsequent composition; Slate loads existing scene color.
+
+Shader stage entries remain in `StaticMesh.hlsl`. `RayScene.inc` owns shared
+traversal/resources, `RayVisibility.inc` owns shadow/AO evaluation, and
+`RayReflections.inc` owns reflection hit evaluation. Each reflected Lit hit still
+traces its own single shadow ray as part of the Reflection workload; it does not
+reuse the camera-visible Shadow texture or evaluate hit-point AO. Reflection
+sample counts and the single-bounce shading model are unchanged. GPU timestamp
+instrumentation, temporal reflection filtering and secondary hit buffers are not
+part of this separation.
 
 ### Ambient occlusion
 
-The ray visibility pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
+The AO pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
 Ray-traced ambient occlusion also works without a Directional Light.
 
-Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. The visibility pass writes both factors to an RG16Float target. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
+Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. Shadow and AO each write their factor to a separate RG16Float target on the inline path; dispatch targets use backend-supported RGBA float formats. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
 For the HLSL migration, the legacy MSL and translated shaders produced identical
 RG16Float visibility buffers and 42 final frames on an M2 Pro Mac mini. Measurements
@@ -399,12 +429,12 @@ compiles the generated MSL to a separate `.metallib` for each entry point.
 The raster pipelines map HLSL `b0`/`b1`, `t0`/`t1` and `s0` in space 0 to
 Metal buffers 1/2, textures 0/1 and sampler 0. DXC assigns separate intermediate
 descriptor sets per resource type, and SPIRV-Cross preserves the explicit binding
-numbers as per-type Metal indices. The ray visibility pass maps acceleration
+numbers as per-type Metal indices. The ray-effect passes map acceleration
 structure `t2` to Metal buffer 2 in its own SPIR-V descriptor set. This pass
 uses no shadow-map constant buffer. SPIRV-Cross lowers HLSL inline RayQuery to
-Metal's intersection_query.
+Metal's intersection_query. Composition additionally binds AO at texture 5 and reflections at texture 4.
 
-The two ray passes use `ps_6_5`. On macOS, BuildTool enables optimization in
+The three inline ray-effect passes use `ps_6_5`. On macOS, BuildTool enables optimization in
 both DXC and the Metal compiler for these shaders in Debug, with Metal line
 tables enabled. Unoptimized translation caused GPU faults or inconsistent
 pixels in the offscreen probe.

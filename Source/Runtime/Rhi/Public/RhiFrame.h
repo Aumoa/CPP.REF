@@ -16,6 +16,11 @@ namespace libe
     // 128 bytes is the Vulkan minimum guaranteed push-constant capacity.
     using RhiDrawConstants = std::array<float, 32>;
 
+    enum class RhiColorPass
+    {
+        Scene,
+        Slate,
+    };
 
     struct RhiDrawCommand
     {
@@ -26,6 +31,7 @@ namespace libe
         uint32_t VertexCount;
         RhiViewport Viewport;
         std::shared_ptr<class RhiTexture> Texture = nullptr;
+        RhiColorPass ColorPass = RhiColorPass::Scene;
     };
 
     using RhiRaySurfaceRow = std::array<float, 4>;
@@ -47,14 +53,23 @@ namespace libe
     // Six rows per instance, followed by the shared local-space mesh normals.
     std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
-    struct RhiScenePasses
+    constexpr std::size_t RayEffectIndex(RhiRayEffect effect) noexcept
     {
-        std::vector<RhiDrawCommand> Geometry;
-        std::vector<RhiDrawCommand> RayVisibility;
+        return static_cast<std::size_t>(effect) - 1;
+    }
+
+    struct RhiFramePasses
+    {
+        std::vector<RhiDrawCommand> GBuffer;
+        // Shadow, ambient occlusion, then reflection; each owns a separate output.
+        std::array<std::vector<RhiDrawCommand>, kRayEffectCount> RayEffects;
+        // Scene color includes the background and deferred lighting resolve.
+        std::vector<RhiDrawCommand> SceneColor;
+        std::vector<RhiDrawCommand> Slate;
         std::vector<RhiRayInstance> RayInstances;
     };
 
-    // Main-thread command recording shared by window and offscreen targets.
+    // CPU command recording shared by window and offscreen targets.
     // Recorded resource references are retained until submission or cancellation.
     class RhiFrame
     {
@@ -78,8 +93,7 @@ namespace libe
         void CancelFrame() noexcept;
 
         const void* m_deviceIdentity = nullptr;
-        std::vector<RhiDrawCommand> m_commands;
-        RhiScenePasses m_scenePasses;
+        RhiFramePasses m_framePasses;
         std::array<float, 4> m_clearColor{};
         uint32_t m_width = 0;
         uint32_t m_height = 0;

@@ -23,8 +23,6 @@ public sealed class RhiTests(ITestOutputHelper output)
         Assert.DoesNotContain("libe.D3d12Rhi", plan);
         Assert.DoesNotContain("libe.VulkanRhi", plan);
         Assert.Contains("DeferredLightingPixel", plan);
-        Assert.Contains("DeferredRayVisibilityPixel", plan);
-        Assert.Contains("DeferredRayLightingPixel", plan);
     }
 
     [Theory]

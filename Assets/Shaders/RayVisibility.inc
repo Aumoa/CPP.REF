@@ -1,0 +1,53 @@
+float TraceAmbientOcclusion(uint2 pixel, float4 surface, float4 clip)
+{
+    const float3 normal = UnpackNormal(surface.xy);
+    const float3 light = Pass.RotationOrLight.xyz;
+    const float diffuse = saturate(dot(normal, light));
+    const float4 world = TransformPosition(clip, Pass.Rows);
+    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+
+    float ambient = 1.0;
+    if (dot(normal, normal) > 0.0)
+    {
+        const float2 rotation = RaySampleRotation(pixel, 0xda3e39cbu);
+        const float3 tangent = RayTangent(normal);
+        const float3 bitangent = cross(normal, tangent);
+        uint visible = 0;
+        for (uint i = 0; i < kAmbientRayCount; ++i)
+        {
+            const float3 sample = kAmbientHemisphere[i];
+            const float2 xy = RotateRaySample(sample.xy, rotation);
+            const float3 direction = xy.x * tangent + xy.y * bitangent + sample.z * normal;
+            visible += RayIsVisible(origin, direction, kAmbientRayRadius) ? 1u : 0u;
+        }
+        ambient = AmbientVisibility(visible);
+    }
+
+    return ambient;
+}
+
+float TraceShadow(uint2 pixel, float4 surface, float4 clip)
+{
+    const float3 normal = UnpackNormal(surface.xy);
+    const float3 light = Pass.RotationOrLight.xyz;
+    const float diffuse = saturate(dot(normal, light));
+    const float4 world = TransformPosition(clip, Pass.Rows);
+    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+
+    float visibility = 1.0;
+    if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
+    {
+        const float2 rotation = RaySampleRotation(pixel, 0xc13fa9a9u);
+        const float3 tangent = RayTangent(light) * Pass.RotationOrLight.w;
+        const float3 bitangent = cross(light, tangent);
+        uint visible = 0;
+        for (uint i = 0; i < kShadowRayCount; ++i)
+        {
+            const float2 sample = RotateRaySample(kShadowRayDisk[i], rotation);
+            const float3 direction = normalize(light + sample.x * tangent + sample.y * bitangent);
+            visible += RayIsVisible(origin, direction, 1e20) ? 1u : 0u;
+        }
+        visibility = float(visible) / float(kShadowRayCount);
+    }
+    return visibility;
+}

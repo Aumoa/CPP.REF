@@ -533,7 +533,7 @@ namespace libe
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
                 "Create ray scene layout");
         }
-        if (desc.SamplesRayReflections)
+        if (desc.SamplesRayReflections || (desc.SamplesRayVisibility && !desc.SamplesRayScene))
         {
             setInfo.bindingCount = 1;
             setInfo.pBindings = &kGBufferBinding;
@@ -542,14 +542,14 @@ namespace libe
         }
         const VkDescriptorSetLayout layouts[]
         {
-            pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.SceneInputLayout,
+            pipeline.TextureLayout, pipeline.GBufferLayout, pipeline.SceneInputLayout, pipeline.TextureLayout,
         };
         const VkPipelineLayoutCreateInfo layout
         {
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = (desc.SamplesRayScene || desc.SamplesRayReflections) ? 3u : (desc.SamplesGBuffer ? 2u : 1u),
+            .setLayoutCount = desc.SamplesRayVisibility ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

@@ -11,6 +11,7 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
+        check(desc.RayEffect >= RhiRayEffect::None && desc.RayEffect <= RhiRayEffect::Reflection);
         const auto& geometry = desc.GeometrySource;
         if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
             geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
@@ -22,7 +23,7 @@ namespace libe
         if (dispatchesRays)
         {
             if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||
-                !desc.WritesRayVisibility || desc.WritesGBuffer || desc.SamplesRayVisibility || desc.SamplesRayReflections ||
+                desc.RayEffect == RhiRayEffect::None || desc.WritesGBuffer || desc.SamplesRayVisibility || desc.SamplesRayReflections ||
                 hasVertices || !desc.VertexShader.empty() || !desc.PixelShader.empty() ||
                 desc.AlphaBlend || desc.SamplesTexture || desc.DepthTest ||
                 desc.RayEntryPoint.empty() || desc.RayEntryPoint.find('\0') != std::string_view::npos)
@@ -35,10 +36,10 @@ namespace libe
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
             desc.VertexShader.empty() || desc.PixelShader.empty() ||
             (desc.SamplesTexture && desc.SamplesGBuffer) ||
-            (desc.WritesRayVisibility && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.WritesRayVisibility)) ||
+            (desc.RayEffect != RhiRayEffect::None && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
+            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.RayEffect != RhiRayEffect::None)) ||
             (desc.SamplesRayReflections &&
-                (!device.GetInfo().SupportsRayDispatch || !desc.SamplesRayVisibility || desc.SamplesRayScene)) ||
+                (!desc.SamplesRayVisibility || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthTest || hasVertices)) ||
@@ -60,7 +61,7 @@ namespace libe
         m_writesGBuffer = desc.WritesGBuffer;
         m_samplesGBuffer = desc.SamplesGBuffer;
         m_samplesRayScene = desc.SamplesRayScene;
-        m_writesRayVisibility = desc.WritesRayVisibility;
+        m_rayEffect = desc.RayEffect;
         m_samplesRayVisibility = desc.SamplesRayVisibility;
         m_samplesRayReflections = desc.SamplesRayReflections;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();

@@ -1,8 +1,8 @@
-float2 FilterRayVisibility(VisibilityTexture rays, GeometryTexture geometry, int2 pixel, float4 viewport,
+float2 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, GeometryTexture geometry, int2 pixel, float4 viewport,
     float depth, float3 normal, float4 world, float4 rowX, float4 rowY, float4 rowZ)
 {
     // Start with the center sample and never read outside the current view.
-    float2 visibility = ReadVisibility(rays, pixel) * 9.0;
+    float2 visibility = ReadVisibility(rays, ambient, pixel) * 9.0;
     float weightSum = 9.0;
     const int2 lo = int2(viewport.xy);
     const int2 hi = lo + int2(viewport.zw) - 1;
@@ -38,7 +38,7 @@ float2 FilterRayVisibility(VisibilityTexture rays, GeometryTexture geometry, int
             const float planeGap = abs(dot(normal, delta));
             const float depthWeight = saturate(1.0 - planeGap * 25.0);
             const float weight = float((3 - abs(x)) * (3 - abs(y))) * normalWeight * depthWeight;
-            visibility += ReadVisibility(rays, tap) * weight;
+            visibility += ReadVisibility(rays, ambient, tap) * weight;
             weightSum += weight;
         }
     }

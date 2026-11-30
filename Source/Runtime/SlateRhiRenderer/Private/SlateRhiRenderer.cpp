@@ -90,6 +90,7 @@ namespace libe
                     .Height = height,
                 },
                 .Texture = prepared.Outline ? GetGlyphTexture(prepared.Outline) : prepared.Texture,
+                .ColorPass = RhiColorPass::Slate,
             };
             std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
             target->Draw(draw);
