@@ -734,7 +734,7 @@ namespace libe
                     FinishDrag(true);
                     if (m_root->GetGeometry().Scale != dpiScale)
                     {
-                        m_properties->GetEditor().FinishEdit(true);
+                        m_properties->GetEditor().FinishEdit(false);
                     }
                     CancelTabDrag();
                     m_sceneView->ResetGizmo();
@@ -908,7 +908,7 @@ namespace libe
                         }
                         else if (IsSceneView() && m_captured.IsExpired() && m_sceneView->BeginLook(*button))
                         {
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             m_pointer = MouseMoveEvent{button->X, button->Y};
                         }
                         capture.Keyboard |= wasLooking || WantsMouseLook(*layout);
@@ -921,7 +921,7 @@ namespace libe
                         {
                             if (m_properties->GetEditor().IsDragging())
                             {
-                                m_properties->GetEditor().FinishEdit(true);
+                                m_properties->GetEditor().FinishEdit(false);
                             }
                             FinishDrag(false);
                             m_editorClick = false;
@@ -940,7 +940,7 @@ namespace libe
                             if (IsInLayout(*properties, *layout) && IsActiveTab(*properties) && m_properties->GetEditor().GetTextField())
                             {
                                 const auto hit = m_properties->GetEditor().GetFieldAt(*properties, x, y);
-                                if (hit && hit->Index == m_properties->GetEditor().GetTextField())
+                                if (hit && !hit->IsLabel && hit->Index == m_properties->GetEditor().GetTextField())
                                 {
                                     PlaceTextCaret(*properties, hit->Index, x, true);
                                     m_editorClick = true;
@@ -950,7 +950,7 @@ namespace libe
                                 }
                             }
 
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             if (auto* splitter = FindSplitterHandle(*m_inputLayout->Get(), x, y); splitter && splitter->BeginDrag(x, y))
                             {
                                 m_captured = splitter->AsRef().AsPtr();
@@ -1039,7 +1039,7 @@ namespace libe
                         {
                             m_paintDirty |= m_project->GetBrowser().Blur();
                         }
-                        m_properties->GetEditor().FinishEdit(m_properties->GetEditor().IsDragging());
+                        m_properties->GetEditor().FinishEdit(false);
                         m_editorClick = false;
                         if (WantsMouseLook(*layout))
                         {
@@ -1064,7 +1064,7 @@ namespace libe
                         }
                         else if (key->KeyCode == Key::S && key->HasShortcutModifier && !key->IsRepeat && !m_gameScene.IsExpired())
                         {
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             m_project->GetBrowser().Blur();
                             const bool saveAs = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
                             HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
@@ -1364,7 +1364,7 @@ namespace libe
                             CancelTabDrag();
                         }
                         FinishDrag(true);
-                        m_properties->GetEditor().FinishEdit(true);
+                        m_properties->GetEditor().FinishEdit(false);
                         CloseMenu();
                         window.Root->ArrangeGeometry(geometry);
                         m_pointer.reset();
@@ -1541,7 +1541,7 @@ namespace libe
                 {
                     m_outlinerFocused = false;
                     m_paintDirty |= m_project->GetBrowser().Blur();
-                    m_properties->GetEditor().FinishEdit(true);
+                    m_properties->GetEditor().FinishEdit(false);
                 }
                 return true;
             }
@@ -1602,7 +1602,7 @@ namespace libe
                     return;
                 }
                 auto& properties = m_properties->GetEditor();
-                properties.FinishEdit(properties.IsDragging());
+                properties.FinishEdit(false);
                 m_playErrorLabel->SetText(String());
                 SharedPtr<Scene> scene;
                 try
@@ -1727,7 +1727,7 @@ namespace libe
                     return false;
                 }
 
-                m_properties->GetEditor().FinishEdit(true);
+                m_properties->GetEditor().FinishEdit(false);
                 OpenMenu(button.X, button.Y, MenuKind::Tab, m_tabMenuLabels.size());
                 if (m_menu)
                 {
@@ -1773,7 +1773,7 @@ namespace libe
                     return false;
                 }
 
-                m_properties->GetEditor().FinishEdit(true);
+                m_properties->GetEditor().FinishEdit(false);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
                 OpenMenu(button.X, button.Y, MenuKind::Outliner, kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0));
@@ -3673,7 +3673,7 @@ namespace libe
 
             void RebuildProperties(const SharedPtr<Actor>& actor)
             {
-                m_properties->GetEditor().FinishEdit(true);
+                m_properties->GetEditor().FinishEdit(false);
                 m_properties->GetEditor().Clear();
                 m_paintDirty = true;
                 m_properties->ClearRows();
@@ -5191,7 +5191,7 @@ namespace libe
 
     void PropertiesWindow::OnDeactivate()
     {
-        m_editor.FinishEdit(true);
+        m_editor.FinishEdit(false);
     }
 
     void PropertiesWindow::PaintContent(SlatePaintContext& draws) const
