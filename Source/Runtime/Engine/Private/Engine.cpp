@@ -328,8 +328,19 @@ namespace libe
         InitializeRenderers();
     }
 
+    const std::shared_ptr<RhiGpuProfiler>& WindowRenderer::GetGpuProfiler() const noexcept
+    {
+        return m_gpuProfiler;
+    }
+
+    const std::shared_ptr<RhiGpuProfiler>& Engine::GetGpuProfiler() const noexcept
+    {
+        return m_renderer.GetGpuProfiler();
+    }
+
     void WindowRenderer::InitializeRenderers()
     {
+        m_gpuProfiler = std::make_shared<RhiGpuProfiler>();
         m_skyRenderer.Initialize(m_renderContext.GetDevice());
         m_slateRenderer.Initialize(m_renderContext.GetDevice());
     }
@@ -453,6 +464,7 @@ namespace libe
 
     void WindowRenderer::RecordFrame(RhiFrame& target, const RenderFrameData& frame)
     {
+        target.SetGpuProfiler(m_gpuProfiler);
         m_staticMeshRenderer.RemoveExpiredMeshes();
 
         if (!frame.Views.empty())

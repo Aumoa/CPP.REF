@@ -3,6 +3,7 @@
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
+#include "MetalGpuTimer.h"
 
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -178,9 +179,11 @@ namespace libe
         }
 
         static void EncodeRayDispatch(id<MTLCommandBuffer> buffer, std::span<const RhiDrawCommand> draws,
-            id<MTLTexture> gBuffer, id<MTLTexture> output, const MetalRayScene& rays)
+            id<MTLTexture> gBuffer, id<MTLTexture> output, const MetalRayScene& rays, MetalGpuTimer& timer)
         {
-            id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoder];
+            MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
+            timer.Attach(pass, kRayGpuPasses[RayEffectIndex(draws.front().Pipeline->m_rayEffect)]);
+            id<MTLComputeCommandEncoder> encoder = [buffer computeCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
             {
                 throw std::runtime_error("Cannot create Metal ray compute encoder.");
@@ -212,7 +215,7 @@ namespace libe
             const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands,
             const RhiFramePasses& scene, id<MTLTexture>& gBuffer,
             std::array<id<MTLTexture>, kRayEffectCount>& rayOutputs,
-            std::shared_ptr<MetalRayScene>& rayCache, PendingMeshes& pending)
+            std::shared_ptr<MetalRayScene>& rayCache, PendingMeshes& pending, MetalGpuTimer& timer)
         {
             id<MTLCommandBuffer> buffer = [queue commandBuffer];
             if (buffer == nil)
@@ -220,6 +223,7 @@ namespace libe
                 throw std::runtime_error("Metal commandBuffer allocation failed.");
             }
 
+            timer.Begin(queue.device, scene.Profiler);
             rayCache = EncodeRayScene(buffer, scene.RayInstances, rayCache, pending);
 
             if (!scene.GBuffer.empty())
@@ -235,6 +239,7 @@ namespace libe
                 geometry.depthAttachment.loadAction = MTLLoadActionClear;
                 geometry.depthAttachment.storeAction = MTLStoreActionDontCare;
                 geometry.depthAttachment.clearDepth = 1.0;
+                timer.Attach(geometry, RhiGpuPass::GBuffer);
                 EncodeDraws(buffer, geometry, scene.GBuffer, nil);
             }
 
@@ -249,7 +254,7 @@ namespace libe
                 {
                     EnsureSampledColor(queue.device, rayOutputs[effect], MTLPixelFormatRGBA16Float,
                         target.width, target.height, MTLTextureUsageShaderWrite);
-                    EncodeRayDispatch(buffer, draws, gBuffer, rayOutputs[effect], *rayCache);
+                    EncodeRayDispatch(buffer, draws, gBuffer, rayOutputs[effect], *rayCache, timer);
                 }
                 else
                 {
@@ -260,6 +265,7 @@ namespace libe
                     pass.colorAttachments[0].texture = rayOutputs[effect];
                     pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
                     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    timer.Attach(pass, kRayGpuPasses[effect]);
                     EncodeDraws(buffer, pass, draws, gBuffer, rayCache.get());
                 }
             }
@@ -273,11 +279,13 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
+            timer.Attach(pass, RhiGpuPass::SceneColor);
             EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1]);
             if (!scene.Slate.empty())
             {
                 pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
                 // UI does not test depth; start an independent encoder without clearing scene color.
+                timer.Attach(pass, RhiGpuPass::Slate);
                 EncodeDraws(buffer, pass, scene.Slate, nil);
             }
             return buffer;
@@ -384,6 +392,7 @@ namespace libe
         id<MTLTexture> Depth = nil;
         id<MTLTexture> GBuffer = nil;
         std::array<id<MTLTexture>, kRayEffectCount> RayOutputs{};
+        MetalGpuTimer GpuTimer;
         std::shared_ptr<MetalRayScene> RayCache;
         CALayer* PreviousLayer = nil;
         bool PreviouslyWantedLayer = false;
@@ -535,9 +544,10 @@ namespace libe
             auto rayCache = state.RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawableTexture,
-                state.Depth, color, commands, scene, state.GBuffer, state.RayOutputs, rayCache, pending);
+                state.Depth, color, commands, scene, state.GBuffer, state.RayOutputs, rayCache, pending, state.GpuTimer);
             [buffer presentDrawable:drawable];
             MetalFrameEncoder::Complete(buffer, pending);
+            state.GpuTimer.Publish();
             state.RayCache = std::move(rayCache);
         }
     }
@@ -557,6 +567,7 @@ namespace libe
         id<MTLTexture> Depth = nil;
         id<MTLTexture> GBuffer = nil;
         std::array<id<MTLTexture>, kRayEffectCount> RayOutputs{};
+        MetalGpuTimer GpuTimer;
         std::shared_ptr<MetalRayScene> RayCache;
         id<MTLBuffer> Readback = nil;
         NSUInteger RowPitch = 0;
@@ -604,7 +615,7 @@ namespace libe
             auto rayCache = RayCache;
             MetalFrameEncoder::PendingMeshes pending;
             auto buffer = MetalFrameEncoder::Encode(Device->GraphicsQueue, Color, Depth, color, commands, scene,
-                GBuffer, RayOutputs, rayCache, pending);
+                GBuffer, RayOutputs, rayCache, pending, GpuTimer);
             id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
             if (blit == nil)
             {
@@ -616,6 +627,7 @@ namespace libe
                 destinationBytesPerRow:RowPitch destinationBytesPerImage:RowPitch * height];
             [blit endEncoding];
             MetalFrameEncoder::Complete(buffer, pending);
+            GpuTimer.Publish();
             RayCache = std::move(rayCache);
 
             const auto* source = static_cast<const uint8_t*>([Readback contents]);

@@ -4,6 +4,7 @@
 #include "CheckBox.h"
 #include "Slider.h"
 #include "BuildSettingsWindow.h"
+#include "GpuProfilerWindow.h"
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
 #include "CameraComponent.h"
@@ -672,6 +673,9 @@ namespace
 
     void VerifyReflections(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
     {
+        const auto gpuWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
+        Require(!engine.GetGpuProfiler()->IsEnabled(), "GPU queries should be disabled while the profiler is closed.");
+        gpuWindow->OnOpen();
         const auto originalCamera = camera.GetTransform();
         const auto originalBox = box.GetTransform();
         auto& optics = camera.GetComponent<CameraComponent>()->GetCamera();
@@ -745,6 +749,27 @@ namespace
         Require(countMagenta(rayHidden, 45, kMiddleY) == 0 &&
             countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
             "Offscreen reflection did not match the ray-tracing capability or the matte material.");
+
+        const auto timings = engine.GetGpuProfiler()->Read();
+        Require(timings.SampleNumber > 0, "The renderer did not publish completed GPU timings.");
+        std::cout << "GPU timestamps supported: " << timings.IsSupported << '\n';
+        if (timings.IsSupported)
+        {
+            for (std::size_t index = 0; index < kGpuPassCount; ++index)
+            {
+                if (!supportsRays && index >= GpuPassIndex(RhiGpuPass::Shadow) &&
+                    index <= GpuPassIndex(RhiGpuPass::Reflection))
+                {
+                    Require(!timings.Milliseconds[index], "A skipped ray pass should not report a timestamp.");
+                    continue;
+                }
+                Require(timings.Milliseconds[index] && std::isfinite(*timings.Milliseconds[index]) &&
+                    *timings.Milliseconds[index] >= 0, "Missing or invalid GPU pass timing.");
+                std::cout << "GPU pass " << index << ": " << *timings.Milliseconds[index] << " ms\n";
+            }
+        }
+        gpuWindow->OnClose();
+        Require(!engine.GetGpuProfiler()->IsEnabled(), "Closing the profiler should disable GPU queries.");
 
         scene.DestroyActor(plane);
         mesh->SetMaterial(originalMaterial);

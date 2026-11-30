@@ -126,6 +126,12 @@ namespace libe
         commands.push_back(draw);
     }
 
+    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler)
+    {
+        check(m_recording);
+        m_framePasses.Profiler = profiler;
+    }
+
     void RhiFrame::EndRecording()
     {
         if (!m_recording)
@@ -153,6 +159,7 @@ namespace libe
         m_framePasses.SceneColor.clear();
         m_framePasses.GBuffer.clear();
         m_framePasses.Slate.clear();
+        m_framePasses.Profiler.reset();
         for (auto& effect : m_framePasses.RayEffects)
         {
             effect.clear();

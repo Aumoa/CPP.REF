@@ -69,9 +69,51 @@ traversal/resources, `RayVisibility.inc` owns shadow/AO evaluation, and
 `RayReflections.inc` owns reflection hit evaluation. Each reflected Lit hit still
 traces its own single shadow ray as part of the Reflection workload; it does not
 reuse the camera-visible Shadow texture or evaluate hit-point AO. Reflection
-sample counts and the single-bounce shading model are unchanged. GPU timestamp
-instrumentation, temporal reflection filtering and secondary hit buffers are not
-part of this separation.
+sample counts and the single-bounce shading model are unchanged. Temporal
+reflection filtering and secondary hit buffers remain future work.
+
+### GPU Profiler window
+
+Open **Window → GPU Profiler** to enable per-pass GPU timestamps for the main
+window. Its samples cover all views docked in that native surface. Detached
+surfaces have independent devices/targets and are not aggregated into this view.
+GBuffer, Shadow, AO, Reflection, scene composition and Slate each report the latest
+completed interval in milliseconds. Empty entries appear as `--`, distinct from
+a measured zero. The UI explicitly reports unsupported timestamp hardware and
+refreshes four times per second. Closing the tab disables query recording;
+allocated query resources are retained for the next capture. This is GPU timing,
+not CPU submission time, presentation latency or a pass-specific FPS estimate.
+Intervals may overlap on pipelined GPUs and their sum is not a frame-time total.
+Reflected-hit shadow work remains part of Reflection's interval.
+
+`RhiGpuProfiler` publishes fixed-size snapshots under a short CPU mutex, while an
+atomic flag controls recording. No reader waits on GPU work. Renderers attach this
+native telemetry object to `RhiFramePasses`; the owner thread never reads a backend
+query pool or mutable render-target state directly. Cancellation clears the frame's
+reference without publishing unsubmitted work.
+
+- D3D12 writes timestamp queries around each pass, resolves only executed pairs
+  into a reusable readback buffer, and converts ticks with the graphics queue's
+  timestamp frequency after the target's existing submission fence.
+- Vulkan checks the selected queue family's timestamp valid bits and the physical
+  device's timestamp period, handles counter wrap, and reads results without
+  `VK_QUERY_RESULT_WAIT_BIT`. Window results are published at the next existing
+  frame-fence wait; offscreen results follow the existing readback fence. Only
+  submitted command buffers can publish samples.
+- Metal uses the timestamp counter set when stage-boundary sampling is supported.
+  Render passes sample vertex start through fragment end; compute passes sample
+  encoder start/end. Counter resolution follows existing command-buffer completion.
+  Unsupported counter sets or sampling points produce an unsupported snapshot.
+
+Profiling adds query and readback work but no additional GPU fence wait, queue-idle
+wait or timing-specific pipeline barrier. The existing synchronous target waits
+remain unchanged. The offscreen editor reflection probe verifies finite results
+for executed passes, missing entries for skipped ray work and profiling-window
+capture enable/disable, reusing its normal rendering frames.
+
+References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direct3d12/timing),
+[Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps),
+[Metal counter sampling](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers).
 
 ### Ambient occlusion
 

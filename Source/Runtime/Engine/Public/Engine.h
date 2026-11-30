@@ -36,6 +36,7 @@ namespace libe
         // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
         void SetSimulationScene(const SharedPtr<Scene>& scene);
         const PlatformApplication& GetApplication() const noexcept;
+        const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
         using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;

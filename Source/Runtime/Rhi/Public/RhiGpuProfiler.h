@@ -1,0 +1,54 @@
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+
+namespace libe
+{
+    enum class RhiGpuPass
+    {
+        GBuffer,
+        Shadow,
+        AmbientOcclusion,
+        Reflection,
+        SceneColor,
+        Slate,
+        Count,
+    };
+
+    inline constexpr std::size_t kGpuPassCount = static_cast<std::size_t>(RhiGpuPass::Count);
+    inline constexpr std::size_t kGpuTimestampCount = kGpuPassCount * 2;
+
+    constexpr std::size_t GpuPassIndex(RhiGpuPass pass) noexcept
+    {
+        return static_cast<std::size_t>(pass);
+    }
+
+    struct RhiGpuTimings
+    {
+        bool IsSupported = true;
+        uint64_t SampleNumber = 0;
+        // Empty means the pass did not execute (or a counter result was unavailable).
+        std::array<std::optional<double>, kGpuPassCount> Milliseconds;
+    };
+
+    // Native telemetry shared by the render worker and the editor owner thread.
+    // Backends publish only completed GPU queries; reading never waits for GPU work.
+    class RhiGpuProfiler final
+    {
+    public:
+        void SetEnabled(bool enabled);
+        bool IsEnabled() const noexcept;
+        RhiGpuTimings Read() const;
+        void Publish(RhiGpuTimings timings);
+
+    private:
+        std::atomic<bool> m_enabled = false;
+        mutable std::mutex m_mutex;
+        RhiGpuTimings m_latest;
+    };
+}

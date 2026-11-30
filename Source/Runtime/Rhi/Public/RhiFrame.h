@@ -2,6 +2,7 @@
 
 #include "RhiViewport.h"
 #include "RhiPipeline.h"
+#include "RhiGpuProfiler.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,11 @@ namespace libe
         return static_cast<std::size_t>(effect) - 1;
     }
 
+    inline constexpr std::array kRayGpuPasses
+    {
+        RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection,
+    };
+
     struct RhiFramePasses
     {
         std::vector<RhiDrawCommand> GBuffer;
@@ -67,6 +73,7 @@ namespace libe
         std::vector<RhiDrawCommand> SceneColor;
         std::vector<RhiDrawCommand> Slate;
         std::vector<RhiRayInstance> RayInstances;
+        std::shared_ptr<RhiGpuProfiler> Profiler;
     };
 
     // CPU command recording shared by window and offscreen targets.
@@ -75,6 +82,7 @@ namespace libe
     {
     public:
         void AddRayInstance(const RhiRayInstance& instance);
+        void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);

@@ -2,6 +2,7 @@
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "BuildSettingsWindow.h"
+#include "GpuProfilerWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
 #include "EditorText.h"
@@ -133,6 +134,7 @@ namespace libe
         const String kSceneViewId(u"libe.scene-view");
         const String kProjectId(u"libe.project");
         const String kBuildSettingsId(u"libe.build-settings");
+        const String kGpuProfilerId(u"libe.gpu-profiler");
 
         struct MenuItem
         {
@@ -200,6 +202,9 @@ namespace libe
             },
             {
                 "Game View", MenuCommand::ShowWindow, &kGameViewId,
+            },
+            {
+                "GPU Profiler", MenuCommand::ShowWindow, &kGpuProfilerId,
             },
         };
 
@@ -593,6 +598,13 @@ namespace libe
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
                 m_properties->GetEditor().AddHeading(String(u"No Actor selected"));
+                std::vector<SharedPtr<EditorTabGroup>> groups;
+                CollectGroups(*m_root, groups);
+                if (!groups.empty())
+                {
+                    m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
+                    groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"), m_gpuProfilerWindow.AsRef());
+                }
                 RestoreDockLayout();
 
                 if (!m_openNewScene)
@@ -1207,6 +1219,10 @@ namespace libe
 
             virtual std::span<const SlateColorRect> Paint() override
             {
+                if (m_gpuProfilerWindow)
+                {
+                    m_gpuProfilerWindow->Refresh();
+                }
                 RefreshProperties();
                 if (m_root->HasPendingLayout())
                 {
@@ -1292,6 +1308,10 @@ namespace libe
                 if (!m_floatingWindows.empty())
                 {
                     RefreshProperties();
+                }
+                if (m_gpuProfilerWindow)
+                {
+                    m_gpuProfilerWindow->Refresh();
                 }
                 if (m_buildSettings)
                 {
@@ -3836,6 +3856,7 @@ namespace libe
             SharedRef<ProjectBrowserWindow> m_project;
             SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
+            SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;

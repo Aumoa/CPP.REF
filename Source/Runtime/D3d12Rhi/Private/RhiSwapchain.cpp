@@ -4,6 +4,7 @@
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
+#include "D3d12GpuTimer.h"
 
 #include <algorithm>
 #include <array>
@@ -107,6 +108,7 @@ namespace libe
         ComPtr<ID3D12Fence> Fence;
         HANDLE Event = nullptr;
         uint64_t FenceValue = 0;
+        D3d12GpuTimer GpuTimer;
         uint32_t Width = 0;
         uint32_t Height = 0;
         UINT RtvStride = 0;
@@ -838,11 +840,14 @@ namespace libe
         Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
         std::vector<ComPtr<ID3D12Resource>> rayTemporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
+        GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
 
         if (!scene.GBuffer.empty())
         {
+            GpuTimer.Start(Commands.Get(), RhiGpuPass::GBuffer);
             RecordGeometry(scene.GBuffer);
+            GpuTimer.End(Commands.Get(), RhiGpuPass::GBuffer);
         }
         for (const auto& effect : scene.RayEffects)
         {
@@ -850,6 +855,8 @@ namespace libe
             {
                 continue;
             }
+            const auto pass = kRayGpuPasses[RayEffectIndex(effect.front().Pipeline->m_rayEffect)];
+            GpuTimer.Start(Commands.Get(), pass);
             if (effect.front().Pipeline->m_dispatchesRays)
             {
                 RecordRayDispatch(effect, *rayScene);
@@ -858,8 +865,10 @@ namespace libe
             {
                 RecordRayEffect(effect, rayScene.get());
             }
+            GpuTimer.End(Commands.Get(), pass);
         }
 
+        GpuTimer.Start(Commands.Get(), RhiGpuPass::SceneColor);
         const auto index = offscreen ? 0u : Swapchain->GetCurrentBackBufferIndex();
         D3D12_RESOURCE_BARRIER barrier
         {
@@ -884,12 +893,23 @@ namespace libe
             EncodeDraw(draw, rayScene.get());
         }
 
+        GpuTimer.End(Commands.Get(), RhiGpuPass::SceneColor);
+        if (!scene.Slate.empty())
+        {
+            GpuTimer.Start(Commands.Get(), RhiGpuPass::Slate);
+        }
         // Slate is a distinct color phase; load the composed scene and preserve UI draw order.
         Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
         for (const auto& draw : scene.Slate)
         {
             EncodeDraw(draw);
         }
+
+        if (!scene.Slate.empty())
+        {
+            GpuTimer.End(Commands.Get(), RhiGpuPass::Slate);
+        }
+        GpuTimer.Resolve(Commands.Get());
 
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         Commands->ResourceBarrier(1, &barrier);
@@ -926,6 +946,7 @@ namespace libe
 
         // Serialize this bootstrap's single allocator/list before reuse or resize.
         WaitIdle();
+        GpuTimer.Publish();
         for (auto& [mesh, acceleration] : pendingMeshes)
         {
             mesh->RayGeometry = std::move(acceleration);

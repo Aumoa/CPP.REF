@@ -3,6 +3,7 @@
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
+#include "VulkanGpuTimer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -48,6 +49,7 @@ namespace libe
         VkDeviceMemory ReadbackMemory = VK_NULL_HANDLE;
         VkRenderPass RenderPass = VK_NULL_HANDLE;
         VkRenderPass SlatePass = VK_NULL_HANDLE;
+        VulkanGpuTimer GpuTimer;
         VkFormat Format = VK_FORMAT_UNDEFINED;
         VkImage DepthImage = VK_NULL_HANDLE;
         VkDeviceMemory DepthMemory = VK_NULL_HANDLE;
@@ -1073,6 +1075,8 @@ namespace libe
         {
             return;
         }
+        const auto pass = kRayGpuPasses[RayEffectIndex(draws.front().Pipeline->m_rayEffect)];
+        GpuTimer.Start(Commands, pass);
         if (draws.front().Pipeline->m_dispatchesRays)
         {
             RecordRayDispatch(draws);
@@ -1081,6 +1085,7 @@ namespace libe
         {
             RecordSampledColor(draws, RayOutputs[RayEffectIndex(draws.front().Pipeline->m_rayEffect)].get());
         }
+        GpuTimer.End(Commands, pass);
     }
 
     void VulkanFrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws)
@@ -1166,6 +1171,10 @@ namespace libe
         {
             return;
         }
+        if (target == GBuffer.get())
+        {
+            GpuTimer.Start(Commands, RhiGpuPass::GBuffer);
+        }
         const VkClearValue clears[]
         {
             {
@@ -1204,6 +1213,10 @@ namespace libe
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
         EncodeDraws(draws);
         vkCmdEndRenderPass(Commands);
+        if (target == GBuffer.get())
+        {
+            GpuTimer.End(Commands, RhiGpuPass::GBuffer);
+        }
     }
 
     void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene)
@@ -1279,6 +1292,8 @@ namespace libe
     void VulkanFrameTarget::Record(uint32_t index, const std::array<float, 4>& clearColor,
         std::span<const RhiDrawCommand> commands, bool loadColor)
     {
+        const auto pass = loadColor ? RhiGpuPass::Slate : RhiGpuPass::SceneColor;
+        GpuTimer.Start(Commands, pass);
         const VkClearValue clears[]
         {
             {
@@ -1317,6 +1332,7 @@ namespace libe
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
         EncodeDraws(commands);
         vkCmdEndRenderPass(Commands);
+        GpuTimer.End(Commands, pass);
     }
 
     void VulkanFrameTarget::EncodeDraws(std::span<const RhiDrawCommand> commands)
@@ -1445,6 +1461,7 @@ namespace libe
             }
 
             state.BeginCommands();
+            state.GpuTimer.Begin(state.Device->PhysicalDevice, device, state.Device->GraphicsFamily, state.Commands, scene.Profiler);
             state.RecordRayScene(scene.RayInstances);
             VkImageMemoryBarrier barrier
             {
@@ -1501,6 +1518,7 @@ namespace libe
                 .pSignalSemaphores = &state.Finished[index],
             };
             Check(vkQueueSubmit(state.Device->GraphicsQueue, 1, &submit, state.Fence), "vkQueueSubmit");
+            state.GpuTimer.MarkSubmitted();
             state.PublishRayScene();
             state.Initialized[index] = true;
             const VkPresentInfoKHR present
@@ -1621,6 +1639,7 @@ namespace libe
             auto device = Device->Device;
             PrepareFrame(commands, scene);
             BeginCommands();
+            GpuTimer.Begin(Device->PhysicalDevice, device, Device->GraphicsFamily, Commands, scene.Profiler);
             RecordRayScene(scene.RayInstances);
 
             VkImageMemoryBarrier barrier
@@ -1717,8 +1736,10 @@ namespace libe
                 .pSignalSemaphores = nullptr,
             };
             Check(vkQueueSubmit(Device->GraphicsQueue, 1, &submit, Fence), "Submit offscreen frame");
+            GpuTimer.MarkSubmitted();
             PublishRayScene();
             Check(vkWaitForFences(device, 1, &Fence, VK_TRUE, 10000000000ULL), "Wait for offscreen frame");
+            GpuTimer.Publish();
 
             std::vector<uint8_t> pixels(static_cast<size_t>(Extent.width) * Extent.height * 4);
             void* mapped = nullptr;
