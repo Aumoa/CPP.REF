@@ -7,6 +7,28 @@ namespace BuildTool.Tests;
 
 public sealed class GenerationTests
 {
+    private static void AssertAssetProject(GenerationFixture fixture, string owner, string root)
+    {
+        var solution = XDocument.Load(fixture.SolutionPath);
+        var folder = solution.Descendants("Folder").Single(element => (string?)element.Attribute("Name") == $"/{owner}/");
+        var assets = Assert.Single(folder.Elements("Project"), element => (string?)element.Attribute("DisplayName") == "Assets");
+        Assert.Null(assets.Attribute("DefaultStartup"));
+        Assert.Equal("false", (string?)assets.Element("Build")?.Attribute("Project"));
+        var path = Path.GetFullPath(assets.Attribute("Path")!.Value, fixture.Root);
+        var xml = XDocument.Load(path);
+        Assert.Empty(xml.Descendants("Compile"));
+        var item = Assert.Single(xml.Descendants("None"));
+        var glob = item.Attribute("Include")!.Value;
+        Assert.EndsWith("\\**\\*", glob);
+        Assert.Equal(Path.Combine(root, "Assets"), Path.GetFullPath(glob[..^5], Path.GetDirectoryName(path)!));
+        Assert.Equal("%(RecursiveDir)%(Filename)%(Extension)", item.Element("Link")!.Value);
+        Assert.Equal("false", Assert.Single(xml.Descendants("EnableDefaultItems")).Value);
+        Assert.Equal(new[]
+        {
+            "Build", "Rebuild", "Clean",
+        }, xml.Descendants("Target").Select(target => target.Attribute("Name")!.Value));
+    }
+
     [Theory]
     [InlineData("Engine", "Runtime")]
     [InlineData("Engine", "Editor")]
@@ -99,6 +121,7 @@ public sealed class GenerationTests
         var solution = File.ReadAllText(fixture.SolutionPath);
         Assert.Contains("Name=\"/Engine/Runtime/\"", solution);
         Assert.DoesNotContain("Name=\"/Engine/Editor/\"", solution);
+        AssertAssetProject(fixture, "Engine", fixture.Root);
     }
 
     [Fact]
@@ -406,6 +429,8 @@ public sealed class GenerationTests
         Assert.Contains(solution.Descendants("Folder"), folder => (string?)folder.Attribute("Name") == "/Engine/Runtime/");
         Assert.Contains(solution.Descendants("Folder"), folder => (string?)folder.Attribute("Name") == "/Game/Runtime/" &&
             folder.Elements("Project").Any(project => ((string?)project.Attribute("Path"))!.EndsWith("test.Gameplay.vcxproj")));
+        AssertAssetProject(game, "Engine", engine.Root);
+        AssertAssetProject(game, "Game", game.Root);
 
         var entry = game.Project("Entry");
         var startProject = startFromGame ? game.Project("Gameplay") : entry;
@@ -610,7 +635,7 @@ public sealed class GenerationTests
         fixture.Module("Entry");
         (await fixture.GenerateAsync()).AssertSuccess();
         Assert.True(File.Exists(fixture.ProjectPath("Entry")));
-        Assert.Empty(Directory.GetFiles(fixture.Root, "*.csproj", SearchOption.AllDirectories));
+        Assert.EndsWith("Engine.Assets.csproj", Assert.Single(Directory.GetFiles(fixture.Root, "*.csproj", SearchOption.AllDirectories)));
         Assert.False(Directory.Exists(Path.Combine(fixture.Root, "Artifacts", "Obj", "Rules")));
     }
 
