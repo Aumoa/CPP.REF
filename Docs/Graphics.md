@@ -128,6 +128,19 @@ References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direc
 [Vulkan timestamp queries](https://docs.vulkan.org/spec/latest/chapters/queries.html#queries-timestamps),
 [Metal counter sampling](https://developer.apple.com/documentation/metal/sampling-gpu-data-into-counter-sample-buffers).
 
+### Shadow quality
+
+The default is 16 rays per shaded sample at half width and half height. Shadow
+visibility is reconstructed against full-resolution depth and normals. If strict
+interpolation rejects every sample, a wider geometry-ranked search supplies a
+fallback instead of assuming full illumination. This reconstruction work belongs
+to the scene composition GPU interval.
+
+`ShadowQuality` retains independent `RayCount` (16, 8 or 4) and `HalfResolution`
+settings in the captured directional-light data. Full-resolution tracing remains
+available through `HalfResolution = false`; the temporary toolbar controls have
+been removed. A user-facing quality menu and persistence are not implemented yet.
+
 ### Ambient occlusion
 
 The AO pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.

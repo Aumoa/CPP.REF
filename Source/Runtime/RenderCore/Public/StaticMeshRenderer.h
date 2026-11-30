@@ -18,12 +18,17 @@ namespace libe
     class RhiDevice;
     class RhiFrame;
 
+    struct ShadowQuality
+    {
+        uint32_t RayCount = 16;
+        bool HalfResolution = true;
+    };
+
     struct DirectionalLight
     {
         Vector3f TowardLight;
         Vector3f Radiance;
-        // Temporary shadow experiment: low 5 bits are rays, bit 5 selects half resolution.
-        uint32_t ShadowExperiment = 16;
+        ShadowQuality Shadows;
     };
 
     struct StaticMeshView
@@ -51,9 +56,6 @@ namespace libe
     class StaticMeshRenderer final : public Renderer
     {
     public:
-        // Temporary process-wide editor controls, captured before render-thread submission.
-        static void SetShadowExperiment(uint32_t rayCount, bool halfResolution) noexcept;
-        static uint32_t GetShadowExperiment() noexcept;
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,

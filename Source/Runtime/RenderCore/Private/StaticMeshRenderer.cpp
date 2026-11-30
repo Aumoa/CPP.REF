@@ -16,7 +16,6 @@
 #include "DeferredCompositePixel.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -25,11 +24,6 @@ namespace libe
 {
     namespace
     {
-        std::atomic<uint32_t> s_shadowExperiment
-        {
-            16,
-        };
-
         constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
 
         constexpr std::array kDefaultMeshColor
@@ -238,17 +232,6 @@ namespace libe
         }).first->second.Pipeline;
     }
 
-    void StaticMeshRenderer::SetShadowExperiment(uint32_t rayCount, bool halfResolution) noexcept
-    {
-        check(rayCount == 16 || rayCount == 8 || rayCount == 4);
-        s_shadowExperiment.store(rayCount | (halfResolution ? 32u : 0u), std::memory_order_relaxed);
-    }
-
-    uint32_t StaticMeshRenderer::GetShadowExperiment() noexcept
-    {
-        return s_shadowExperiment.load(std::memory_order_relaxed);
-    }
-
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
         std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
     {
@@ -344,7 +327,9 @@ namespace libe
             constants[25] = static_cast<float>(view.Viewport.Y);
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
-            constants[23] = static_cast<float>(light.ShadowExperiment);
+            check(light.Shadows.RayCount == 16 || light.Shadows.RayCount == 8 || light.Shadows.RayCount == 4);
+            // Pack only at the shader boundary; the CPU settings remain explicit.
+            constants[23] = static_cast<float>(light.Shadows.RayCount | (light.Shadows.HalfResolution ? 32u : 0u));
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
 
             if (useRayTracing)
@@ -353,7 +338,7 @@ namespace libe
                 for (std::size_t index = 0; index < m_rayEffects.size(); ++index)
                 {
                     auto viewport = view.Viewport;
-                    if (index == RayEffectIndex(RhiRayEffect::Shadow) && (light.ShadowExperiment & 32u) != 0)
+                    if (index == RayEffectIndex(RhiRayEffect::Shadow) && light.Shadows.HalfResolution)
                     {
                         viewport.Width = (viewport.Width + 1) / 2;
                         viewport.Height = (viewport.Height + 1) / 2;
