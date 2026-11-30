@@ -675,7 +675,7 @@ namespace libe
                     };
                     for (const auto& window : m_floatingWindows)
                     {
-                        if (window->IsClosing || window->IsUtility || !FindGroup(*window->Root, true))
+                        if (window->IsClosing || (!window->IsUtility && !FindGroup(*window->Root, true)))
                         {
                             continue;
                         }
@@ -685,7 +685,10 @@ namespace libe
                             layout.Floating.push_back(FloatingDockLayout
                             {
                                 .Geometry = geometry,
-                                .Root = CaptureLayout(*window->Root),
+                                .Root = window->IsUtility ? DockLayoutNode
+                                {
+                                    .Tabs = {kBuildSettingsId},
+                                } : CaptureLayout(*window->Root),
                             });
                         }
                     }
@@ -3035,6 +3038,17 @@ namespace libe
                 return window;
             }
 
+            std::unique_ptr<FloatingWindow> CreateBuildSettings(const WindowGeometry& bounds)
+            {
+                const auto settings = MakeShared<BuildSettingsWindow>(
+                    m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
+                settings->OnOpen();
+                auto window = CreateFloatingWindow(settings, bounds, "Build Settings");
+                window->IsUtility = true;
+                m_buildSettings = settings;
+                return window;
+            }
+
             void OpenBuildSettings()
             {
                 for (const auto& window : m_floatingWindows)
@@ -3048,11 +3062,8 @@ namespace libe
 
                 try
                 {
-                    const auto settings = MakeShared<BuildSettingsWindow>(
-                        m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
-                    settings->OnOpen();
                     const auto main = m_mainApplication->GetWindowGeometry();
-                    auto window = CreateFloatingWindow(settings, WindowGeometry
+                    auto window = CreateBuildSettings(WindowGeometry
                     {
                         .Position =
                         {
@@ -3060,10 +3071,8 @@ namespace libe
                         },
                         .Width = 600,
                         .Height = 420,
-                    }, "Build Settings");
-                    window->IsUtility = true;
+                    });
                     m_floatingWindows.push_back(std::move(window));
-                    m_buildSettings = settings;
                 }
                 catch (const std::exception& error)
                 {
@@ -3073,7 +3082,7 @@ namespace libe
 
             void RestoreDockLayout()
             {
-                if (m_layoutPath.empty() || !m_mainApplication->HasWindow())
+                if (m_layoutPath.empty())
                 {
                     return;
                 }
@@ -3087,7 +3096,7 @@ namespace libe
                 {
                     const auto source = std::ranges::find_if(sources, [&](const auto& group)
                     {
-                        return group->FindOpenTab(id) != nullptr;
+                        return group->FindRegisteredWindow(id) != nullptr;
                     });
                     return source == sources.end() ? nullptr : source->Get();
                 };
@@ -3103,30 +3112,27 @@ namespace libe
                         AddProjectToLegacyLayout(*layout);
                     }
 
-                    const auto removeBuildSettings = [](this const auto& visit, DockLayoutNode& node) -> void
-                    {
-                        for (const auto& child : node.Children)
-                        {
-                            if (child)
-                            {
-                                visit(*child);
-                            }
-                        }
-                        if (std::erase(node.Tabs, kBuildSettingsId) && !node.Tabs.empty())
-                        {
-                            node.ActiveTab = std::min(node.ActiveTab, node.Tabs.size() - 1);
-                        }
-                    };
-                    removeBuildSettings(layout->Main);
-                    for (auto& window : layout->Floating)
-                    {
-                        removeBuildSettings(window.Root);
-                    }
                     CollectGroups(*m_root, sources);
+                    PruneDockLayout(*layout, [&](const String& id)
+                    {
+                        return sourceOf(id) || id == kBuildSettingsId;
+                    });
+                    // Offscreen hosts restore the main tree without opening OS windows.
+                    if (!m_mainApplication->HasWindow() && !layout->Floating.empty())
+                    {
+                        return;
+                    }
                     root = StageLayout(layout->Main, targets);
                     for (const auto& window : layout->Floating)
                     {
-                        floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                        if (window.Root.Tabs == std::vector<String>{kBuildSettingsId})
+                        {
+                            floating.push_back(CreateBuildSettings(window.Geometry));
+                        }
+                        else
+                        {
+                            floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                        }
                     }
 
                     std::set<String> used;
@@ -3136,8 +3142,15 @@ namespace libe
                         {
                             if (!sourceOf(id) || !used.insert(id).second)
                             {
-                                throw std::runtime_error("The layout contains an unknown or duplicate editor tab ID.");
+                                throw std::runtime_error("The layout contains an unavailable or duplicate editor tab ID.");
                             }
+                        }
+                    }
+                    for (const auto& id : used)
+                    {
+                        if (!sourceOf(id)->Open(id))
+                        {
+                            throw std::runtime_error("Could not reopen a saved editor window.");
                         }
                     }
                 }
@@ -4736,6 +4749,12 @@ namespace libe
     {
         const auto* tab = FindTab(id);
         return tab && IsOpen(*tab) ? tab->Window.Get() : nullptr;
+    }
+
+    EditorWindow* EditorTabGroup::FindRegisteredWindow(const String& id) noexcept
+    {
+        const auto* tab = FindTab(id);
+        return tab ? tab->Window.Get() : nullptr;
     }
 
 
