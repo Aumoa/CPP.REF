@@ -878,7 +878,12 @@ namespace libe
 
     void PropertiesEditor::ApplyNumber()
     {
-        const std::string buffer(m_textEdit->Buffer.begin(), m_textEdit->Buffer.end());
+        // Numeric formatting and HandleTextInput restrict this buffer to ASCII.
+        std::string buffer(m_textEdit->Buffer.size(), '\0');
+        std::ranges::transform(m_textEdit->Buffer, buffer.begin(), [](char16_t codeUnit)
+        {
+            return static_cast<char>(codeUnit);
+        });
         const auto* first = buffer.data();
         const auto* last = first + buffer.size();
         if (first != last && *first == '+' && first + 1 != last && first[1] != '-')
