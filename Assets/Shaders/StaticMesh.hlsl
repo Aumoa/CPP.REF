@@ -69,15 +69,25 @@ bool HalfShadowResolution()
     return (uint(Pass.InverseScaleOrRadiance.w) & 32u) != 0;
 }
 
-uint2 ShadowExtent()
+bool HalfAmbientResolution()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 2048u) != 0;
+}
+
+bool AmbientEnabled()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 4096u) == 0;
+}
+
+uint2 VisibilityExtent()
 {
     return (uint2(Pass.Viewport.zw) + 1u) / 2u;
 }
 
-uint2 ShadowSurfacePixel(uint2 localPixel)
+uint2 VisibilitySurfacePixel(uint2 localPixel)
 {
     return uint2(Pass.Viewport.xy) + min(uint2((float2(localPixel) + 0.5) *
-        Pass.Viewport.zw / float2(ShadowExtent())), uint2(Pass.Viewport.zw) - 1u);
+        Pass.Viewport.zw / float2(VisibilityExtent())), uint2(Pass.Viewport.zw) - 1u);
 }
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
@@ -116,7 +126,7 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 float2 RayShadowPixel(LightingVertexOutput input) : SV_Target0
 {
     const uint2 pixel = HalfShadowResolution()
-        ? ShadowSurfacePixel(uint2(input.Position.xy) - uint2(Pass.Viewport.xy))
+        ? VisibilitySurfacePixel(uint2(input.Position.xy) - uint2(Pass.Viewport.xy))
         : uint2(input.Position.xy);
     const float4 surface = Geometry.Load(int3(pixel, 0));
     if (surface.w < 0.0 || IsUnlitSurface(surface))
@@ -131,13 +141,18 @@ float2 RayShadowPixel(LightingVertexOutput input) : SV_Target0
 
 float2 RayAmbientOcclusionPixel(LightingVertexOutput input) : SV_Target0
 {
-    const uint2 pixel = uint2(input.Position.xy);
+    const uint2 pixel = HalfAmbientResolution()
+        ? VisibilitySurfacePixel(uint2(input.Position.xy) - uint2(Pass.Viewport.xy))
+        : uint2(input.Position.xy);
     const float4 surface = Geometry.Load(int3(pixel, 0));
     if (surface.w < 0.0 || IsUnlitSurface(surface))
     {
         discard;
     }
-    return TraceAmbientOcclusion(pixel, surface, float4(input.ClipXY, surface.w, 1.0)).xx;
+    const float2 clipXY = HalfAmbientResolution()
+        ? ((float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw) * float2(2.0, -2.0) + float2(-1.0, 1.0)
+        : input.ClipXY;
+    return TraceAmbientOcclusion(pixel, surface, float4(clipXY, surface.w, 1.0)).xx;
 }
 #endif
 #endif
@@ -150,7 +165,7 @@ typedef Texture2D<float4> GeometryTexture;
 float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel)
 {
     return float2(HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x,
-        ambient.Load(int3(pixel, 0)).x);
+        !AmbientEnabled() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
 }
 float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 {
@@ -159,19 +174,27 @@ float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 
 #include "RayVisibilityFilter.inc"
 
-// Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
-// Keep a best geometry match independently of the strict interpolation thresholds.
-bool ReadShadowCandidate(int2 tap, int2 extent, float3 normal, float3 position,
-    out float shadow, out float normalAgreement, out float planeGap)
+float2 ReadHalfVisibility(int2 tap)
 {
-    shadow = 0.0;
+    const int3 location = int3(int2(Pass.Viewport.xy) + tap, 0);
+    return float2(HalfShadowResolution() ? Visibility.Load(location).x : 1.0,
+        AmbientEnabled() && HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
+}
+
+// Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
+// Shadow and AO share geometry reconstruction and weights when both use half resolution.
+// Keep a best geometry match independently of the strict interpolation thresholds.
+bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 position,
+    out float2 sampleVisibility, out float normalAgreement, out float planeGap)
+{
+    sampleVisibility = 0.0;
     normalAgreement = 0.0;
     planeGap = 0.0;
     if (any(tap < 0) || any(tap >= extent))
     {
         return false;
     }
-    const uint2 source = ShadowSurfacePixel(uint2(tap));
+    const uint2 source = VisibilitySurfacePixel(uint2(tap));
     const float4 surface = Geometry.Load(int3(source, 0));
     if (surface.w < 0.0 || IsUnlitSurface(surface))
     {
@@ -182,17 +205,17 @@ bool ReadShadowCandidate(int2 tap, int2 extent, float3 normal, float3 position,
         float2(2.0, -2.0) + float2(-1.0, 1.0);
     const float4 world = TransformPosition(float4(clipXY, surface.w, 1.0), Pass.Rows);
     planeGap = abs(dot(normal, world.xyz / world.w - position));
-    shadow = Visibility.Load(int3(int2(Pass.Viewport.xy) + tap, 0)).x;
+    sampleVisibility = ReadHalfVisibility(tap);
     return true;
 }
 
-float UpsampleShadow(int2 pixel, float3 normal, float3 position)
+float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
 {
-    const int2 extent = int2(ShadowExtent());
+    const int2 extent = int2(VisibilityExtent());
     const float2 samplePosition = (float2(pixel) + 0.5 - Pass.Viewport.xy) *
         float2(extent) / Pass.Viewport.zw - 0.5;
     const int2 base = int2(floor(samplePosition));
-    float visibility = 0.0;
+    float2 visibility = 0.0;
     float weightSum = 0.0;
     for (int y = -1; y <= 2; ++y)
     {
@@ -205,15 +228,15 @@ float UpsampleShadow(int2 pixel, float3 normal, float3 position)
             {
                 continue;
             }
-            float shadow;
+            float2 sampleVisibility;
             float agreement;
             float gap;
-            if (!ReadShadowCandidate(tap, extent, normal, position, shadow, agreement, gap))
+            if (!ReadVisibilityCandidate(tap, extent, normal, position, sampleVisibility, agreement, gap))
             {
                 continue;
             }
             const float weight = spatial * saturate((agreement - 0.95) * 20.0) * saturate(1.0 - gap * 25.0);
-            visibility += shadow * weight;
+            visibility += sampleVisibility * weight;
             weightSum += weight;
         }
     }
@@ -226,16 +249,16 @@ float UpsampleShadow(int2 pixel, float3 normal, float3 position)
     // interpreting a missing interpolation sample as fully lit. No new rays are traced.
     float bestScore = 1e30;
     const int2 nearest = clamp(int2(round(samplePosition)), int2(0, 0), extent - 1);
-    float bestShadow = Visibility.Load(int3(int2(Pass.Viewport.xy) + nearest, 0)).x;
+    float2 bestVisibility = ReadHalfVisibility(nearest);
     for (int y = -3; y <= 3; ++y)
     {
         for (int x = -3; x <= 3; ++x)
         {
             const int2 tap = nearest + int2(x, y);
-            float shadow;
+            float2 sampleVisibility;
             float agreement;
             float gap;
-            if (!ReadShadowCandidate(tap, extent, normal, position, shadow, agreement, gap))
+            if (!ReadVisibilityCandidate(tap, extent, normal, position, sampleVisibility, agreement, gap))
             {
                 continue;
             }
@@ -244,11 +267,11 @@ float UpsampleShadow(int2 pixel, float3 normal, float3 position)
             if (score < bestScore)
             {
                 bestScore = score;
-                bestShadow = shadow;
+                bestVisibility = sampleVisibility;
             }
         }
     }
-    return bestShadow;
+    return bestVisibility;
 }
 
 
@@ -256,11 +279,23 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
     const float4 world = TransformPosition(clip, Pass.Rows);
-    float2 visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
-        world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
-    if (HalfShadowResolution())
+    float2 visibility = float2(1.0, 1.0);
+    if (!HalfShadowResolution() || (AmbientEnabled() && !HalfAmbientResolution()))
     {
-        visibility.x = UpsampleShadow(pixel, normal, world.xyz / world.w);
+        visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
+            world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
+    }
+    if (HalfShadowResolution() || (AmbientEnabled() && HalfAmbientResolution()))
+    {
+        const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
+        if (HalfShadowResolution())
+        {
+            visibility.x = reconstructed.x;
+        }
+        if (AmbientEnabled() && HalfAmbientResolution())
+        {
+            visibility.y = reconstructed.y;
+        }
     }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     return UnpackAlbedo(surface.z) * (1.0 - UnpackReflectance(surface.xy).y) *
@@ -289,15 +324,16 @@ LIBE_BINDING(3, 0) RWTexture2D<float4> RayOutput : register(u0);
 
 void WriteRayEffect(uint2 localPixel, uint effect)
 {
-    const bool halfShadow = effect == 0 && HalfShadowResolution();
+    const bool halfVisibility = (effect == 0 && HalfShadowResolution()) ||
+        (effect == 1 && HalfAmbientResolution());
     const uint2 outputPixel = uint2(Pass.Viewport.xy) + localPixel;
-    const uint2 pixel = halfShadow ? ShadowSurfacePixel(localPixel) : outputPixel;
-    const float2 extent = halfShadow ? float2(ShadowExtent()) : Pass.Viewport.zw;
+    const uint2 pixel = halfVisibility ? VisibilitySurfacePixel(localPixel) : outputPixel;
+    const float2 extent = halfVisibility ? float2(VisibilityExtent()) : Pass.Viewport.zw;
     const float4 surface = Geometry.Load(int3(pixel, 0));
     float4 result = 0.0;
     if (surface.w >= 0.0 && !IsUnlitSurface(surface))
     {
-        const float2 clipXY = ((halfShadow ? (float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw
+        const float2 clipXY = ((halfVisibility ? (float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw
             : (float2(localPixel) + 0.5) / extent)) * float2(2.0, -2.0) + float2(-1.0, 1.0);
         const float4 clip = float4(clipXY, surface.w, 1.0);
         if (effect == 0)
@@ -337,7 +373,7 @@ void ReflectionRayGen()
 [numthreads(8, 8, 1)]
 void ShadowCompute(uint3 threadId : SV_DispatchThreadID)
 {
-    const uint2 extent = HalfShadowResolution() ? ShadowExtent() : uint2(Pass.Viewport.zw);
+    const uint2 extent = HalfShadowResolution() ? VisibilityExtent() : uint2(Pass.Viewport.zw);
     if (all(threadId.xy < extent))
     {
         WriteRayEffect(threadId.xy, 0);
@@ -347,7 +383,8 @@ void ShadowCompute(uint3 threadId : SV_DispatchThreadID)
 [numthreads(8, 8, 1)]
 void AmbientOcclusionCompute(uint3 threadId : SV_DispatchThreadID)
 {
-    if (all(threadId.xy < uint2(Pass.Viewport.zw)))
+    const uint2 extent = HalfAmbientResolution() ? VisibilityExtent() : uint2(Pass.Viewport.zw);
+    if (all(threadId.xy < extent))
     {
         WriteRayEffect(threadId.xy, 1);
     }

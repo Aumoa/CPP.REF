@@ -1,8 +1,6 @@
 float TraceAmbientOcclusion(uint2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
-    const float3 light = Pass.RotationOrLight.xyz;
-    const float diffuse = saturate(dot(normal, light));
     const float4 world = TransformPosition(clip, Pass.Rows);
     const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
 
@@ -13,14 +11,19 @@ float TraceAmbientOcclusion(uint2 pixel, float4 surface, float4 clip)
         const float3 tangent = RayTangent(normal);
         const float3 bitangent = cross(normal, tangent);
         uint visible = 0;
-        for (uint i = 0; i < kAmbientRayCount; ++i)
+        const uint rayCount = (uint(Pass.InverseScaleOrRadiance.w) >> 6u) & 31u;
+        for (uint i = 0; i < rayCount; ++i)
         {
-            const float3 sample = kAmbientHemisphere[i];
+            // Preserve the existing eight-ray reference pattern. Sixteen rays use
+            // a stratified cosine hemisphere, rather than duplicating directions.
+            const float3 sample = rayCount <= kAmbientRayCount
+                ? kAmbientHemisphere[i * (kAmbientRayCount / rayCount)]
+                : kAmbientHemisphere16[i];
             const float2 xy = RotateRaySample(sample.xy, rotation);
             const float3 direction = xy.x * tangent + xy.y * bitangent + sample.z * normal;
             visible += RayIsVisible(origin, direction, kAmbientRayRadius) ? 1u : 0u;
         }
-        ambient = AmbientVisibility(visible);
+        ambient = AmbientVisibility(visible, rayCount);
     }
 
     return ambient;

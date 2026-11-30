@@ -548,12 +548,18 @@ namespace
         const auto open = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kViewLeft + 4, 14));
         box.SetActive(true);
+        StaticMeshRenderer::SetAmbientOcclusionExperiment(AmbientOcclusionQuality
+        {
+            .RayCount = 16,
+            .HalfResolution = true,
+        });
         const auto contact = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(false);
         const auto withoutPlane = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         receiver->SetActive(true);
         boxPosition[1] = 2.3f;
         const auto separated = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        StaticMeshRenderer::SetAmbientOcclusionExperiment(AmbientOcclusionQuality());
         light.SetActive(true);
         boxPosition[1] = 0.5f;
 
@@ -772,6 +778,13 @@ namespace
                 std::cout << "GPU pass " << index << ": " << *timings.Milliseconds[index] << " ms\n";
             }
         }
+        // The toolbar must skip AO work even after its texture has been populated.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, 42, -kToolbarHeight / 2));
+        Require(!StaticMeshRenderer::GetAmbientOcclusionExperiment().Enabled &&
+            !engine.GetGpuProfiler()->Read().Milliseconds[GpuPassIndex(RhiGpuPass::AmbientOcclusion)],
+            "Disabling AO did not skip the GPU pass.");
+        StaticMeshRenderer::SetAmbientOcclusionExperiment(AmbientOcclusionQuality());
         gpuWindow->OnClose();
         Require(!engine.GetGpuProfiler()->IsEnabled(), "Closing the profiler should disable GPU queries.");
 

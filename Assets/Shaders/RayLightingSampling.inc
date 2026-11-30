@@ -21,6 +21,25 @@ LIBE_RAY_CONSTANT float3 kAmbientHemisphere[kAmbientRayCount] =
     float3(-0.234004, 0.870484, 0.433013),
     float3(-0.446271, -0.859268, 0.250000),
 };
+LIBE_RAY_CONSTANT float3 kAmbientHemisphere16[16] =
+{
+    float3(0.176777, 0.000000, 0.984251),
+    float3(-0.225772, 0.206826, 0.951972),
+    float3(0.034558, -0.393771, 0.918559),
+    float3(0.284571, 0.371173, 0.883883),
+    float3(-0.522223, -0.092374, 0.847791),
+    float3(0.494695, -0.314685, 0.810093),
+    float3(-0.165466, 0.615525, 0.770552),
+    float3(-0.315561, -0.607594, 0.728869),
+    float3(0.684642, 0.250030, 0.684653),
+    float3(-0.712256, 0.294009, 0.637377),
+    float3(0.343354, -0.733729, 0.586302),
+    float3(0.253730, 0.808932, 0.530330),
+    float3(-0.764746, -0.443186, 0.467707),
+    float3(0.897134, -0.197232, 0.395285),
+    float3(-0.547507, 0.778772, 0.306186),
+    float3(-0.126487, -0.976090, 0.176777),
+};
 LIBE_RAY_CONSTANT float kAmbientRayRadius = 1.0;
 LIBE_RAY_CONSTANT float kAmbientOcclusionStrength = 0.8;
 LIBE_RAY_CONSTANT float kSurfaceRayBias = 0.001;
@@ -31,9 +50,9 @@ float3 RayTangent(float3 axis)
     return normalize(cross(up, axis));
 }
 
-float AmbientVisibility(uint visible)
+float AmbientVisibility(uint visible, uint rayCount)
 {
-    const float occluded = 1.0 - float(visible) / float(kAmbientRayCount);
+    const float occluded = 1.0 - float(visible) / float(rayCount);
     return 1.0 - kAmbientOcclusionStrength * occluded;
 }
 

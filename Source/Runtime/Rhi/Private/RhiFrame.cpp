@@ -89,6 +89,10 @@ namespace libe
             const auto required = draw.Pipeline->m_samplesRayReflections ? kRayEffectCount : 2;
             for (std::size_t index = 0; index < required; ++index)
             {
+                if (index == RayEffectIndex(RhiRayEffect::AmbientOcclusion) && !draw.UsesAmbientOcclusion)
+                {
+                    continue;
+                }
                 if (m_framePasses.RayEffects[index].empty())
                 {
                     throw std::logic_error("Lighting requires all recorded ray effect passes.");

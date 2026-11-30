@@ -280,7 +280,8 @@ namespace libe
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
             timer.Attach(pass, RhiGpuPass::SceneColor);
-            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1]);
+            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2],
+                rayOutputs[1] ? rayOutputs[1] : rayOutputs[0]);
             if (!scene.Slate.empty())
             {
                 pass.colorAttachments[0].loadAction = MTLLoadActionLoad;

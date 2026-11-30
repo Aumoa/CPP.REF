@@ -16,6 +16,7 @@
 #include "DeferredCompositePixel.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -24,6 +25,8 @@ namespace libe
 {
     namespace
     {
+        std::atomic<uint32_t> s_ambientOcclusionExperiment = 8u;
+
         constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
 
         constexpr std::array kDefaultMeshColor
@@ -103,6 +106,24 @@ namespace libe
                 .Viewport = view.Viewport,
             });
         }
+    }
+
+    void StaticMeshRenderer::SetAmbientOcclusionExperiment(const AmbientOcclusionQuality& quality) noexcept
+    {
+        check(quality.RayCount == 16 || quality.RayCount == 8 || quality.RayCount == 4);
+        s_ambientOcclusionExperiment.store(quality.RayCount | (quality.HalfResolution ? 32u : 0u) |
+            (quality.Enabled ? 0u : 64u), std::memory_order_relaxed);
+    }
+
+    AmbientOcclusionQuality StaticMeshRenderer::GetAmbientOcclusionExperiment() noexcept
+    {
+        const auto value = s_ambientOcclusionExperiment.load(std::memory_order_relaxed);
+        return AmbientOcclusionQuality
+        {
+            .RayCount = value & 31u,
+            .HalfResolution = (value & 32u) != 0,
+            .Enabled = (value & 64u) == 0,
+        };
     }
 
     void StaticMeshRenderer::RemoveExpiredMeshes()
@@ -328,8 +349,12 @@ namespace libe
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
             check(light.Shadows.RayCount == 16 || light.Shadows.RayCount == 8 || light.Shadows.RayCount == 4);
+            check(light.AmbientOcclusion.RayCount == 16 || light.AmbientOcclusion.RayCount == 8 ||
+                light.AmbientOcclusion.RayCount == 4);
             // Pack only at the shader boundary; the CPU settings remain explicit.
-            constants[23] = static_cast<float>(light.Shadows.RayCount | (light.Shadows.HalfResolution ? 32u : 0u));
+            constants[23] = static_cast<float>(light.Shadows.RayCount | (light.Shadows.HalfResolution ? 32u : 0u) |
+                (light.AmbientOcclusion.RayCount << 6u) | (light.AmbientOcclusion.HalfResolution ? 2048u : 0u) |
+                (light.AmbientOcclusion.Enabled ? 0u : 4096u));
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
 
             if (useRayTracing)
@@ -337,8 +362,14 @@ namespace libe
                 constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
                 for (std::size_t index = 0; index < m_rayEffects.size(); ++index)
                 {
+                    if (index == RayEffectIndex(RhiRayEffect::AmbientOcclusion) && !light.AmbientOcclusion.Enabled)
+                    {
+                        continue;
+                    }
+
                     auto viewport = view.Viewport;
-                    if (index == RayEffectIndex(RhiRayEffect::Shadow) && light.Shadows.HalfResolution)
+                    if ((index == RayEffectIndex(RhiRayEffect::Shadow) && light.Shadows.HalfResolution) ||
+                        (index == RayEffectIndex(RhiRayEffect::AmbientOcclusion) && light.AmbientOcclusion.HalfResolution))
                     {
                         viewport.Width = (viewport.Width + 1) / 2;
                         viewport.Height = (viewport.Height + 1) / 2;
@@ -362,6 +393,7 @@ namespace libe
                 .ConstantCount = 32,
                 .VertexCount = 3,
                 .Viewport = view.Viewport,
+                .UsesAmbientOcclusion = light.AmbientOcclusion.Enabled,
             });
         }
     }

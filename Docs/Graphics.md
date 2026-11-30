@@ -143,6 +143,23 @@ been removed. A user-facing quality menu and persistence are not implemented yet
 
 ### Ambient occlusion
 
+The temporary main toolbar exposes **AO** (on/off), **16 rays**, **8 rays**,
+**4 rays**, and **Half res** independently. Highlighted AO means enabled; Half res
+means half width and half height. The group hides when it cannot fit beside
+Play/Stop. Settings are process-local and are not saved. The initial setting remains
+eight rays at full resolution pending visual comparison. Disabling AO skips its
+GPU pass and forces ambient visibility to one without reading stale AO data;
+Shadow and Reflection still run. The profiler reports a skipped AO pass as `--`.
+
+Half-resolution AO reuses Shadow's full-depth/normal reconstruction and rejected
+sample fallback. When both effects use half resolution, they share geometry reads
+and reconstruction weights in one loop. Upscaling belongs to scene composition,
+so compare Total GPU as well as AO time. Sixteen rays at half resolution trace half as many rays as the
+original eight-ray full-resolution setting, before reconstruction cost. This does
+not guarantee a twofold speedup or preserve thin contact details. The original
+eight-direction pattern is retained for the reference setting; sixteen rays use a
+stratified cosine hemisphere. Temporal accumulation is not implemented.
+
 The AO pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
 Ray-traced ambient occlusion also works without a Directional Light.

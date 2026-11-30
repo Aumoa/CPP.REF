@@ -33,6 +33,8 @@ namespace libe
         RhiViewport Viewport;
         std::shared_ptr<class RhiTexture> Texture = nullptr;
         RhiColorPass ColorPass = RhiColorPass::Scene;
+        // A visibility resolve may omit AO; its shader must then avoid sampling AO.
+        bool UsesAmbientOcclusion = true;
     };
 
     using RhiRaySurfaceRow = std::array<float, 4>;
