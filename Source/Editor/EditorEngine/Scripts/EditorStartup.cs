@@ -63,8 +63,6 @@ public static class EditorStartup
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
         workspace.Install(body, outliner, viewport, properties, projectBrowser, CurrentProject is not null);
-
-        ScriptExampleWindow.Register(outliner);
     }
 
     private static EditorProject? OpenProject(IReadOnlyList<string> arguments)

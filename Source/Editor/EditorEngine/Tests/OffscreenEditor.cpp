@@ -1,4 +1,5 @@
 #include "ViewportWindows.h"
+#include "DockLayout.h"
 #include "ScriptActorFactory.h"
 #include "ColorBlock.h"
 #include "CheckBox.h"
@@ -1341,6 +1342,20 @@ namespace
             GetApplicationDesc().Configure(engine);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "layout")
+            {
+                Capture(engine, "layout-restored");
+                DockLayout saved;
+                saved.Main.Tabs.push_back(String(u"test.first"));
+                const auto path = std::filesystem::path("Artifacts/overwrite.layout");
+                WriteDockLayout(path, saved);
+                saved.Main.Tabs[0] = String(u"test.second");
+                WriteDockLayout(path, saved);
+                const auto restored = ReadDockLayout(path);
+                Require(restored && restored->Main.Tabs == saved.Main.Tabs,
+                    "The latest saved layout did not replace the previous session.");
+                return 0;
+            }
             if (probe.Mode == "materials")
             {
                 VerifySurfaceMaterials(engine, *scene);

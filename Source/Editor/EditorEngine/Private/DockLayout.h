@@ -4,6 +4,7 @@
 #include "WindowDesc.h"
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -35,4 +36,5 @@ namespace libe
 
     std::optional<DockLayout> ReadDockLayout(const std::filesystem::path& path);
     void WriteDockLayout(const std::filesystem::path& path, const DockLayout& layout);
+    void PruneDockLayout(DockLayout& layout, const std::function<bool(const String&)>& isAvailable);
 }
