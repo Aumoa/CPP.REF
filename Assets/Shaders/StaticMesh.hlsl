@@ -160,6 +160,32 @@ float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 #include "RayVisibilityFilter.inc"
 
 // Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
+// Keep a best geometry match independently of the strict interpolation thresholds.
+bool ReadShadowCandidate(int2 tap, int2 extent, float3 normal, float3 position,
+    out float shadow, out float normalAgreement, out float planeGap)
+{
+    shadow = 0.0;
+    normalAgreement = 0.0;
+    planeGap = 0.0;
+    if (any(tap < 0) || any(tap >= extent))
+    {
+        return false;
+    }
+    const uint2 source = ShadowSurfacePixel(uint2(tap));
+    const float4 surface = Geometry.Load(int3(source, 0));
+    if (surface.w < 0.0 || IsUnlitSurface(surface))
+    {
+        return false;
+    }
+    normalAgreement = saturate(dot(normal, UnpackNormal(surface.xy)));
+    const float2 clipXY = ((float2(source) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw) *
+        float2(2.0, -2.0) + float2(-1.0, 1.0);
+    const float4 world = TransformPosition(float4(clipXY, surface.w, 1.0), Pass.Rows);
+    planeGap = abs(dot(normal, world.xyz / world.w - position));
+    shadow = Visibility.Load(int3(int2(Pass.Viewport.xy) + tap, 0)).x;
+    return true;
+}
+
 float UpsampleShadow(int2 pixel, float3 normal, float3 position)
 {
     const int2 extent = int2(ShadowExtent());
@@ -173,34 +199,56 @@ float UpsampleShadow(int2 pixel, float3 normal, float3 position)
         for (int x = -1; x <= 2; ++x)
         {
             const int2 tap = base + int2(x, y);
-            if (any(tap < 0) || any(tap >= extent))
-            {
-                continue;
-            }
             const float2 distance = abs(float2(tap) - samplePosition);
             const float spatial = max(0.0, 1.5 - distance.x) * max(0.0, 1.5 - distance.y);
             if (spatial <= 0.0)
             {
                 continue;
             }
-            const uint2 source = ShadowSurfacePixel(uint2(tap));
-            const float4 surface = Geometry.Load(int3(source, 0));
-            if (surface.w < 0.0 || IsUnlitSurface(surface))
+            float shadow;
+            float agreement;
+            float gap;
+            if (!ReadShadowCandidate(tap, extent, normal, position, shadow, agreement, gap))
             {
                 continue;
             }
-            const float normalWeight = saturate((dot(normal, UnpackNormal(surface.xy)) - 0.95) * 20.0);
-            const float2 clipXY = ((float2(source) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw) *
-                float2(2.0, -2.0) + float2(-1.0, 1.0);
-            const float4 world = TransformPosition(float4(clipXY, surface.w, 1.0), Pass.Rows);
-            const float planeGap = abs(dot(normal, world.xyz / world.w - position));
-            const float weight = spatial * normalWeight * saturate(1.0 - planeGap * 25.0);
-            visibility += Visibility.Load(int3(int2(Pass.Viewport.xy) + tap, 0)).x * weight;
+            const float weight = spatial * saturate((agreement - 0.95) * 20.0) * saturate(1.0 - gap * 25.0);
+            visibility += shadow * weight;
             weightSum += weight;
         }
     }
-    // A thin surface may have no matching low-resolution sample; avoid foreign silhouettes.
-    return weightSum > 0.0 ? visibility / weightSum : 1.0;
+    if (weightSum > 0.0)
+    {
+        return visibility / weightSum;
+    }
+
+    // Only rejected pixels pay for the wider search. Rank valid geometry instead of
+    // interpreting a missing interpolation sample as fully lit. No new rays are traced.
+    float bestScore = 1e30;
+    const int2 nearest = clamp(int2(round(samplePosition)), int2(0, 0), extent - 1);
+    float bestShadow = Visibility.Load(int3(int2(Pass.Viewport.xy) + nearest, 0)).x;
+    for (int y = -3; y <= 3; ++y)
+    {
+        for (int x = -3; x <= 3; ++x)
+        {
+            const int2 tap = nearest + int2(x, y);
+            float shadow;
+            float agreement;
+            float gap;
+            if (!ReadShadowCandidate(tap, extent, normal, position, shadow, agreement, gap))
+            {
+                continue;
+            }
+            const float2 delta = float2(tap) - samplePosition;
+            const float score = gap * 25.0 + (1.0 - agreement) * 20.0 + dot(delta, delta) * 0.01;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestShadow = shadow;
+            }
+        }
+    }
+    return bestShadow;
 }
 
 
