@@ -218,6 +218,26 @@ namespace libe
             .DragX = dragX,
             .LastX = dragX.value_or(0),
         };
+        if (!dragX)
+        {
+            const auto text = std::visit([](auto value)
+            {
+                if constexpr (std::is_floating_point_v<decltype(value)>)
+                {
+                    return String::Format(u"{:.6g}", value);
+                }
+                else
+                {
+                    return String::Format(u"{}", +value);
+                }
+            }, m_edit->Original);
+            m_textEdit = TextEdit
+            {
+                .Index = index,
+                .Buffer = std::u16string(text.View()),
+                .Caret = text.Length(),
+            };
+        }
         m_dirty = true;
     }
 
@@ -246,7 +266,7 @@ namespace libe
 
     void PropertiesEditor::FinishEdit(bool cancel)
     {
-        if (m_textEdit)
+        if (m_textEdit && !m_edit)
         {
             if (!cancel)
             {
@@ -281,6 +301,8 @@ namespace libe
         }
 
         m_edit.reset();
+        m_textEdit.reset();
+        m_composition.clear();
         m_dirty = true;
     }
 
@@ -310,7 +332,7 @@ namespace libe
 
     void PropertiesEditor::SetComposition(std::u16string_view text)
     {
-        if (m_textEdit && m_composition != text)
+        if (m_textEdit && !m_edit && m_composition != text)
         {
             m_composition = text;
             m_dirty = true;
@@ -451,8 +473,17 @@ namespace libe
                 switch (key)
                 {
                 case Key::Enter:
-                case Key::Tab:
                     FinishEdit(false);
+                    break;
+                case Key::Tab:
+                    if (m_edit)
+                    {
+                        MoveEdit(shift);
+                    }
+                    else
+                    {
+                        FinishEdit(false);
+                    }
                     break;
                 case Key::Escape:
                     FinishEdit(true);
@@ -463,30 +494,17 @@ namespace libe
                 return;
             }
             edit.SelectAll = false;
+            if (m_edit && (key == Key::Backspace || key == Key::Delete))
+            {
+                ApplyNumber();
+            }
             m_dirty = true;
             return;
         }
 
-        switch (key)
+        if (key == Key::Escape)
         {
-        case Key::Tab:
-            MoveEdit(shift);
-            break;
-        case Key::Enter:
-            FinishEdit(false);
-            break;
-        case Key::Escape:
             FinishEdit(true);
-            break;
-        case Key::Backspace:
-            if (m_edit->Length != 0)
-            {
-                --m_edit->Length;
-                ApplyNumber();
-            }
-            break;
-        default:
-            break;
         }
     }
 
@@ -494,6 +512,11 @@ namespace libe
     {
         if (m_textEdit)
         {
+            if (m_edit && !((codePoint >= U'0' && codePoint <= U'9') || codePoint == U'.' ||
+                codePoint == U'-' || codePoint == U'+' || codePoint == U'e' || codePoint == U'E'))
+            {
+                return;
+            }
             if (codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f) ||
                 (codePoint >= 0xd800 && codePoint <= 0xdfff) || codePoint > 0x10ffff)
             {
@@ -523,18 +546,12 @@ namespace libe
                 buffer.insert(edit.Caret, pair, 2);
                 edit.Caret += 2;
             }
+            if (m_edit)
+            {
+                ApplyNumber();
+            }
             m_dirty = true;
-            return;
         }
-        if (IsDragging() || m_edit->Length == m_edit->Buffer.size() ||
-            !((codePoint >= U'0' && codePoint <= U'9') || codePoint == U'.' || codePoint == U'-' ||
-                codePoint == U'e' || codePoint == U'E' || codePoint == U'+'))
-        {
-            return;
-        }
-
-        m_edit->Buffer[m_edit->Length++] = static_cast<char>(codePoint);
-        ApplyNumber();
     }
 
     std::size_t PropertiesEditor::GetRowCount() const noexcept
@@ -803,10 +820,9 @@ namespace libe
             {
                 const auto& field = fields[column];
                 region.SetRow(textIndex++, GetFieldLabel(field));
-                if (m_edit && m_edit->Index == FieldIndex{row, column} && m_edit->HasTyped)
+                if (m_edit && m_textEdit && m_edit->Index == FieldIndex{row, column})
                 {
-                    const std::u16string input(m_edit->Buffer.begin(), m_edit->Buffer.begin() + m_edit->Length);
-                    region.SetRow(textIndex++, String(input));
+                    region.SetRow(textIndex++, String(m_textEdit->Buffer));
                 }
                 else if (const auto* textBinding = std::get_if<ValueBinding<String>>(&field))
                 {
@@ -862,8 +878,9 @@ namespace libe
 
     void PropertiesEditor::ApplyNumber()
     {
-        const auto* first = m_edit->Buffer.data();
-        const auto* last = first + m_edit->Length;
+        const std::string buffer(m_textEdit->Buffer.begin(), m_textEdit->Buffer.end());
+        const auto* first = buffer.data();
+        const auto* last = first + buffer.size();
         if (first != last && *first == '+' && first + 1 != last && first[1] != '-')
         {
             ++first;
@@ -889,7 +906,6 @@ namespace libe
             WriteNumber(value);
         }, field.Binding);
 
-        m_edit->HasTyped = true;
         m_dirty = true;
     }
 

@@ -57,6 +57,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 {
                     Console.WriteLine("Remembered editor window opened.");
                 }
+
+                public override void OnClose()
+                {
+                    Console.WriteLine("Remembered editor window closed.");
+                }
             }
             """);
 
@@ -150,6 +155,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             "S 1 0.64 220 216\nT 1 0\n" + Id("libe.game-view") + "T 1 0\n" + Id("libe.properties"), timeout.Token);
         var restoredLayout = await Run(layoutDirectory, "Game.libeproj", "layout");
         Assert.Contains("Remembered editor window opened.", restoredLayout, StringComparison.Ordinal);
+        Assert.Contains("Remembered editor window closed.", restoredLayout, StringComparison.Ordinal);
         Assert.DoesNotContain("Could not restore", restoredLayout, StringComparison.Ordinal);
         var layoutFrame = await ReadCapture(layoutDirectory, "layout-restored", Width, Height, timeout.Token);
         Assert.True(layoutFrame.TryGetSplitters(out var restoredHandles) && restoredHandles.Left > Width * 0.30f &&

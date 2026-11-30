@@ -836,6 +836,51 @@ namespace
         Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
             "Cancelling the FOV edit did not restore the original value.");
 
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, previewFov);
+        const std::array<PlatformEvent, 1> releaseFov
+        {
+            Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, releaseFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - preview) < 0.00001f,
+            "Releasing a numeric drag reverted its value.");
+
+        std::vector<PlatformEvent> editFov;
+        AppendClick(editFov, MouseButton::Left, kWidth - 30, kFovRowY);
+        editFov.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+            .IsDown = true,
+            .HasShortcutModifier = true,
+        });
+        for (const auto character : U"60.5")
+        {
+            if (character)
+            {
+                editFov.emplace_back(TextInputEvent
+                {
+                    character,
+                });
+            }
+        }
+        for (const auto key : {Key::Home, Key::Right, Key::Delete})
+        {
+            editFov.emplace_back(KeyEvent
+            {
+                .KeyCode = key,
+                .IsDown = true,
+            });
+        }
+        editFov.emplace_back(TextInputEvent
+        {
+            U'5',
+        });
+        AppendClick(editFov, MouseButton::Left, checkboxX, 400);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, editFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - 65.5f * std::numbers::pi_v<float> / 180.0f) < 0.00001f,
+            "Numeric caret editing or click-away commit failed.");
+        optics->GetCamera().VerticalFovRadians = originalFov;
+
         // Add a second Camera through Properties, then remove that exact instance.
         std::vector<PlatformEvent> addCamera;
         AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
@@ -1386,6 +1431,9 @@ namespace
             if (probe.Mode == "layout")
             {
                 Capture(engine, "layout-restored");
+                // Keep the restored custom tab, close its right siblings, then close the final tab.
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 69));
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));
                 DockLayout saved;
                 saved.Main.Tabs.push_back(String(u"test.first"));
                 const auto path = std::filesystem::path("Artifacts/overwrite.layout");
