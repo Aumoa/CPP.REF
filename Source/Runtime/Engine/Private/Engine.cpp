@@ -86,8 +86,7 @@ namespace libe
                             .PixelShader = shader->GetPixelShaderData(),
                             .Values = material->GetValues(),
                             .Reflectance = material->GetReflectance(),
-                            .ReflectionTint = material->GetReflectionTint(),
-                            .IsUnlit = shader->IsUnlit(),
+                            .RayId = shader->GetRayId(),
                         };
                     }
                 }

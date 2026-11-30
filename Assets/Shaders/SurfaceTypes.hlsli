@@ -17,3 +17,8 @@ struct SurfaceOutput
     float3 BaseColor;
     float3 WorldNormal;
 };
+
+float3 NormalizeSurfaceNormal(float3 normal)
+{
+    return normal * rsqrt(max(dot(normal, normal), 1e-20));
+}

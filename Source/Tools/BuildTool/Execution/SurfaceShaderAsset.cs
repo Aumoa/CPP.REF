@@ -8,7 +8,7 @@ using BuildTool.Rules;
 namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
-    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, bool IsUnlit)
+    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, bool IsUnlit, int RayId, string Entry, string? ReflectionEntry)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
@@ -109,7 +109,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         }
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
-                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, unlit));
+                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, unlit,
+                            results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry));
                         continue;
                     }
 
@@ -125,6 +126,53 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         return results.ToArray();
     }
 
+    public static async Task<string> PrepareRayShaderAsync(string engine, string objectRoot,
+        SurfaceShaderAsset[] assets, CancellationToken cancellationToken)
+    {
+        var directory = Path.Combine(objectRoot, "SurfaceShaders");
+        Directory.CreateDirectory(directory);
+        string Include(string path) => MakeInclude(directory, path);
+        var text = new StringBuilder();
+        text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
+        foreach (var asset in assets)
+        {
+            text.AppendLine($"namespace Surface{asset.RayId}").AppendLine("{");
+            text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties));
+            text.AppendLine("}");
+        }
+        text.AppendLine("SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out bool unlit)")
+            .AppendLine("{").AppendLine("    unlit = false;").AppendLine("    switch (id)").AppendLine("    {");
+        foreach (var asset in assets)
+        {
+            text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
+            text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
+            text.AppendLine($"        unlit = {(asset.IsUnlit ? "true" : "false")};");
+            if (asset.ReflectionEntry is not null)
+            {
+                text.AppendLine($"        reflectance = Surface{asset.RayId}::{asset.ReflectionEntry}(input, material, reflectance);");
+            }
+            text.AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, material);").AppendLine("    }");
+        }
+        text.AppendLine("    }").AppendLine("    SurfaceOutput surface = { values[0].rgb, input.WorldNormal };")
+            .AppendLine("    return surface;").AppendLine("}");
+        var catalog = Path.Combine(directory, "RaySurfaceFunctions.hlsli");
+        var wrapperPath = Path.Combine(directory, "RayStaticMesh.hlsl");
+        foreach (var (path, content) in new[]
+        {
+            (catalog, text.ToString()),
+            (wrapperPath, Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")) + "\n" +
+                "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out bool unlit);\n" +
+                Include(Path.Combine(engine, "Assets/Shaders/StaticMesh.hlsl")) + "\n" + Include(catalog) + "\n"),
+        })
+        {
+            if (!File.Exists(path) || await File.ReadAllTextAsync(path, cancellationToken) != content)
+            {
+                await File.WriteAllTextAsync(path, content, cancellationToken);
+            }
+        }
+        return wrapperPath;
+    }
+
     public ShaderDefinition Definition => new(WrapperPath, "GBufferPixel", "ps_6_0", "Surface");
 
     public async Task WriteCompiledAsync(byte[] bytecode, CancellationToken cancellationToken)
@@ -136,7 +184,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             await using (var file = File.Create(temporary))
             {
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
-                writer.Write(0x3253464c); // LFS2, little endian.
+                writer.Write(0x3353464c); // LFS3, little endian.
+                writer.Write(RayId);
                 writer.Write(IsUnlit ? 1 : 0);
                 void WriteText(string text)
                 {
@@ -203,23 +252,21 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         return new(name, color, values);
     }
 
-    private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
-        Property[] properties, bool unlit, string? reflectionEntry)
+    private static string MakeInclude(string directory, string path)
     {
-        string Include(string path)
+        // Windows DXC can reject a deep relative include before normalizing its parent segments.
+        var include = (OperatingSystem.IsWindows() ? Path.GetFullPath(path) : Path.GetRelativePath(directory, path))
+            .Replace('\\', '/');
+        if (include.IndexOfAny(['"', '\r', '\n']) >= 0)
         {
-            // Windows DXC can reject a deep relative include before normalizing its parent segments.
-            var include = (OperatingSystem.IsWindows() ? Path.GetFullPath(path) : Path.GetRelativePath(directory, path))
-                .Replace('\\', '/');
-            if (include.IndexOfAny(['"', '\r', '\n']) >= 0)
-            {
-                throw new InvalidDataException("Shader include paths cannot contain quotes or line breaks.");
-            }
-            return $"#include \"{include}\"";
+            throw new InvalidDataException("Shader include paths cannot contain quotes or line breaks.");
         }
+        return $"#include \"{include}\"";
+    }
 
+    private static string MakeMaterialSource(string directory, string source, Property[] properties)
+    {
         var text = new StringBuilder();
-        text.AppendLine(Include(Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
         text.AppendLine("struct MaterialParameters").AppendLine("{");
         foreach (var property in properties)
         {
@@ -237,14 +284,23 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             text.AppendLine($"    material.{properties[index].Name} = values[{index}]{(properties[index].IsColor ? "" : ".x")};");
         }
         text.AppendLine("    return material;").AppendLine("}");
-        text.AppendLine(Include(source));
+        text.AppendLine(MakeInclude(directory, source));
+        return text.ToString();
+    }
+
+    private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
+        Property[] properties, bool unlit, string? reflectionEntry)
+    {
+        var text = new StringBuilder();
+        text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
+        text.Append(MakeMaterialSource(directory, source, properties));
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
         text.AppendLine($"#define LIBE_SURFACE_UNLIT {(unlit ? 1 : 0)}");
         if (reflectionEntry is not null)
         {
             text.AppendLine($"#define LIBE_SURFACE_REFLECTION_ENTRY {reflectionEntry}");
         }
-        text.AppendLine(Include(Path.Combine(engineShaders, "SurfacePixel.hlsli")));
+        text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfacePixel.hlsli")));
         return text.ToString();
     }
 }

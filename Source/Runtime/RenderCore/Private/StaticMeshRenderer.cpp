@@ -248,17 +248,24 @@ namespace libe
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             if (useRayTracing && HasInvertibleScale(instance))
             {
-                const auto& color = surface ? surface->ReflectionTint : kDefaultMeshColor;
+                const auto& color = kDefaultMeshColor;
                 RhiRayInstance ray
                 {
                     .Geometry = mesh.Pipeline,
                     .Transform = {},
                     .VertexNormals = mesh.VertexNormals,
                     .NormalToWorld = {},
-                    .BaseColorAndMetallic =
+                    .SurfaceValues = surface ? surface->Values : SurfacePropertyValues
                     {
-                        color[0], color[1], color[2],
-                        surface ? (surface->IsUnlit ? -1.0f : surface->Reflectance.Metallic) : 0.0f,
+                        RhiRaySurfaceRow{color[0], color[1], color[2], 1.0f},
+                        RhiRaySurfaceRow{},
+                    },
+                    .SurfaceInfo =
+                    {
+                        surface ? static_cast<float>(surface->RayId) : 0.0f,
+                        surface ? surface->Reflectance.Roughness : 0.5f,
+                        surface ? surface->Reflectance.Metallic : 0.0f,
+                        0.0f,
                     },
                 };
                 const auto& scales = instance.Transform.Scale.Values;

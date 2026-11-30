@@ -101,10 +101,15 @@ namespace libe
     }
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
-        std::vector<std::byte> pixelShader, bool isUnlit)
+        std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit)
+        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit), m_rayId(rayId)
     {
+    }
+
+    uint32_t Shader::GetRayId() const noexcept
+    {
+        return m_rayId;
     }
 
     bool Shader::IsUnlit() const noexcept
@@ -190,11 +195,12 @@ namespace libe
     SharedRef<Shader> LoadCompiledSurfaceShader(const std::filesystem::path& path, std::string guid)
     {
         ShaderReader reader(path);
-        constexpr uint32_t kFormat = 0x3253464c;
+        constexpr uint32_t kFormat = 0x3353464c;
         if (reader.Word() != kFormat)
         {
             throw AssetError(path, "unknown compiled Shader format.");
         }
+        const auto rayId = reader.Word();
         const auto shadingModel = reader.Word();
         if (shadingModel > 1)
         {
@@ -245,7 +251,7 @@ namespace libe
         {
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
-        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), shadingModel != 0);
+        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), shadingModel != 0, rayId);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,
