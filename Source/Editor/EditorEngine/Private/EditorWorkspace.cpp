@@ -594,6 +594,14 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
                 m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
+                const std::array shadowLabels
+                {
+                    u"Shadow 16", u"8", u"4", u"Half res",
+                };
+                for (std::size_t index = 0; index < shadowLabels.size(); ++index)
+                {
+                    m_shadowLabels[index] = MakeShared<TextBlock>(String(shadowLabels[index]), font, 16.0f, kTextColor);
+                }
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -852,9 +860,17 @@ namespace libe
                             CloseMenu();
                             capture.Mouse = true;
                             if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
-
-
                             {
+                                for (std::size_t index = 0; index < m_shadowLabels.size(); ++index)
+                                {
+                                    if (HitsWindowControl(*m_root, GetShadowControl(index), x, y))
+                                    {
+                                        const auto setting = StaticMeshRenderer::GetShadowExperiment();
+                                        const auto rays = index < 3 ? (16u >> index) : (setting & 31u);
+                                        const bool half = ((setting & 32u) != 0) != (index == 3);
+                                        StaticMeshRenderer::SetShadowExperiment(rays, half);
+                                    }
+                                }
                                 if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
                                 {
                                     playRequested = true;
@@ -1473,6 +1489,18 @@ namespace libe
                 };
             }
 
+            SlateRect GetShadowControl(std::size_t index) const noexcept
+            {
+                // Temporary profiling controls, deliberately grouped for easy removal.
+                return SlateRect
+                {
+                    .X = 8.0f + static_cast<float>(index) * 82.0f,
+                    .Y = m_toolbarBounds.Y + (m_toolbarBounds.Height - 26.0f) * 0.5f,
+                    .Width = 78.0f,
+                    .Height = 26.0f,
+                };
+            }
+
             void PaintToolbar(SlatePaintContext& draws) const
 
             {
@@ -1491,6 +1519,12 @@ namespace libe
                     auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
                     PaintLabel(labelContext, label, bounds, bounds.Y + 4, inset);
                 };
+                const auto shadow = StaticMeshRenderer::GetShadowExperiment();
+                for (std::size_t index = 0; index < m_shadowLabels.size(); ++index)
+                {
+                    const bool active = index == 3 ? (shadow & 32u) != 0 : (shadow & 31u) == (16u >> index);
+                    paintButton(*m_shadowLabels[index], ToPixels(GetShadowControl(index)), true, active);
+                }
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
                 paintButton(*m_stopLabel, stop, isPlaying, false);
@@ -3879,6 +3913,7 @@ namespace libe
             std::unique_ptr<PlaySession> m_playSession;
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
+            std::array<SharedPtr<TextBlock>, 4> m_shadowLabels;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;

@@ -41,13 +41,14 @@ float TraceShadow(uint2 pixel, float4 surface, float4 clip)
         const float3 tangent = RayTangent(light) * Pass.RotationOrLight.w;
         const float3 bitangent = cross(light, tangent);
         uint visible = 0;
-        for (uint i = 0; i < kShadowRayCount; ++i)
+        const uint rayCount = uint(Pass.InverseScaleOrRadiance.w) & 31u;
+        for (uint i = 0; i < rayCount; ++i)
         {
-            const float2 sample = RotateRaySample(kShadowRayDisk[i], rotation);
+            const float2 sample = RotateRaySample(kShadowRayDisk[i * (kShadowRayCount / rayCount)], rotation);
             const float3 direction = normalize(light + sample.x * tangent + sample.y * bitangent);
             visible += RayIsVisible(origin, direction, 1e20) ? 1u : 0u;
         }
-        visibility = float(visible) / float(kShadowRayCount);
+        visibility = float(visible) / float(rayCount);
     }
     return visibility;
 }

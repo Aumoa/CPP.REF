@@ -55,6 +55,7 @@ namespace libe
         }
 
         frame.Light = FindDirectionalLight(scene);
+        frame.Light.ShadowExperiment = StaticMeshRenderer::GetShadowExperiment();
         scene.ForEachActor([&](const Actor& actor)
         {
             if (!actor.IsActive())
