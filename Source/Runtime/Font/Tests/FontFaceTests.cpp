@@ -12,7 +12,7 @@ namespace
 {
     static constexpr uint8_t kFontBytes[]
     {
-#include <AbelRegular.inc>
+#include <NotoSansRegular.inc>
     };
 
     void Require(bool condition, std::source_location location = std::source_location::current())

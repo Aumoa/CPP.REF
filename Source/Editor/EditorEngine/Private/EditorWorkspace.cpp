@@ -489,7 +489,7 @@ namespace libe
         {
             static constexpr uint8_t kEditorFont[]
             {
-#include <AbelRegular.inc>
+#include <NotoSansRegular.inc>
             };
             static const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kEditorFont)));
             return font;

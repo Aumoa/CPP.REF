@@ -34,7 +34,7 @@ public sealed class EditorEngine : ModuleRules
         ],
         ManagedReferences = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
         PublicDependencies = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
-        PrivateDependencies = ["libe.Launch", "libe.Font", "ThirdParty.Abel"],
+        PrivateDependencies = ["libe.Launch", "libe.Font", "ThirdParty.NotoSans"],
         RuntimeAssets =
         [
             "../../../Assets/BuiltIn/Shaders/SurfaceTint.hlsl",

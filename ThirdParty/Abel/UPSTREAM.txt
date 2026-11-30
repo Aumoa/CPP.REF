@@ -1,3 +1,0 @@
-Abel Regular, SIL Open Font License 1.1
-Source: https://raw.githubusercontent.com/google/fonts/3b99d83d2625944fc0b8bd328d793fa819b92381/ofl/abel/Abel-Regular.ttf
-Included verbatim as decimal bytes in include/AbelRegular.inc for the diagnostic glyph.
