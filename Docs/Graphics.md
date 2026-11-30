@@ -78,12 +78,21 @@ Open **Window → GPU Profiler** to enable per-pass GPU timestamps for the main
 window. Its samples cover all views docked in that native surface. Detached
 surfaces have independent devices/targets and are not aggregated into this view.
 GBuffer, Shadow, AO, Reflection, scene composition and Slate each report the latest
-completed interval in milliseconds. Empty entries appear as `--`, distinct from
+completed interval in milliseconds. **Total GPU** measures the whole submission
+from its first GPU work through final output/readback, independently of those
+pass intervals. Resource uploads submitted separately before the frame's command
+buffer are outside this interval. It includes acceleration-structure work and offscreen pixel
+copies and GPU dependency stalls within the interval. CPU time and queue waiting
+before the start timestamp are excluded. This is not time until the frame appears
+on the display, and it is never computed by adding pass durations. Empty entries appear as `--`, distinct from
 a measured zero. The UI explicitly reports unsupported timestamp hardware and
 refreshes four times per second. Closing the tab disables query recording;
 allocated query resources are retained for the next capture. This is GPU timing,
 not CPU submission time, presentation latency or a pass-specific FPS estimate.
-Intervals may overlap on pipelined GPUs and their sum is not a frame-time total.
+Pass intervals may overlap on pipelined GPUs; Total GPU reports elapsed GPU
+submission time even in that case. The target currently submits to one graphics
+queue. Future independent queues must join before the total end marker rather
+than adding their durations.
 Reflected-hit shadow work remains part of Reflection's interval.
 
 `RhiGpuProfiler` publishes fixed-size snapshots under a short CPU mutex, while an
@@ -94,16 +103,20 @@ reference without publishing unsubmitted work.
 
 - D3D12 writes timestamp queries around each pass, resolves only executed pairs
   into a reusable readback buffer, and converts ticks with the graphics queue's
-  timestamp frequency after the target's existing submission fence.
+  timestamp frequency after the target's existing submission fence. A separate
+  pair brackets acceleration-structure work, rendering and final output copies.
 - Vulkan checks the selected queue family's timestamp valid bits and the physical
   device's timestamp period, handles counter wrap, and reads results without
   `VK_QUERY_RESULT_WAIT_BIT`. Window results are published at the next existing
   frame-fence wait; offscreen results follow the existing readback fence. Only
-  submitted command buffers can publish samples.
+  submitted command buffers can publish samples. Total uses a submission-start
+  top-of-pipe timestamp and a final bottom-of-pipe timestamp.
 - Metal uses the timestamp counter set when stage-boundary sampling is supported.
   Render passes sample vertex start through fragment end; compute passes sample
   encoder start/end. Counter resolution follows existing command-buffer completion.
-  Unsupported counter sets or sampling points produce an unsupported snapshot.
+  Unsupported counter sets or sampling points produce an unsupported per-pass
+  snapshot. Total uses the completed command buffer's GPUStartTime/GPUEndTime and
+  remains available independently of stage-counter support.
 
 Profiling adds query and readback work but no additional GPU fence wait, queue-idle
 wait or timing-specific pipeline barrier. The existing synchronous target waits

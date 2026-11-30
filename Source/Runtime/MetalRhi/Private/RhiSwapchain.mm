@@ -547,7 +547,7 @@ namespace libe
                 state.Depth, color, commands, scene, state.GBuffer, state.RayOutputs, rayCache, pending, state.GpuTimer);
             [buffer presentDrawable:drawable];
             MetalFrameEncoder::Complete(buffer, pending);
-            state.GpuTimer.Publish();
+            state.GpuTimer.Publish(buffer);
             state.RayCache = std::move(rayCache);
         }
     }
@@ -627,7 +627,7 @@ namespace libe
                 destinationBytesPerRow:RowPitch destinationBytesPerImage:RowPitch * height];
             [blit endEncoding];
             MetalFrameEncoder::Complete(buffer, pending);
-            GpuTimer.Publish();
+            GpuTimer.Publish(buffer);
             RayCache = std::move(rayCache);
 
             const auto* source = static_cast<const uint8_t*>([Readback contents]);

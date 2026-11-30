@@ -753,6 +753,9 @@ namespace
         const auto timings = engine.GetGpuProfiler()->Read();
         Require(timings.SampleNumber > 0, "The renderer did not publish completed GPU timings.");
         std::cout << "GPU timestamps supported: " << timings.IsSupported << '\n';
+        const auto totalGpu = timings.Milliseconds[GpuPassIndex(RhiGpuPass::Total)];
+        Require(!timings.IsSupported || (totalGpu && std::isfinite(*totalGpu) && *totalGpu >= 0),
+            "The renderer did not measure the whole GPU submission.");
         if (timings.IsSupported)
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)

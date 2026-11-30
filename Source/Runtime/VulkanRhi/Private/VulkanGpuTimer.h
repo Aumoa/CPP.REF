@@ -71,7 +71,9 @@ namespace libe
             if (m_profiler && m_pool != VK_NULL_HANDLE)
             {
                 m_active[GpuPassIndex(pass)] = true;
-                vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m_pool,
+                const auto stage = pass == RhiGpuPass::Total ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT :
+                    VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+                vkCmdWriteTimestamp(commands, stage, m_pool,
                     static_cast<uint32_t>(GpuPassIndex(pass) * 2));
             }
         }

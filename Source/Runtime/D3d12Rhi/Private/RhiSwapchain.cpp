@@ -841,6 +841,7 @@ namespace libe
         std::vector<ComPtr<ID3D12Resource>> rayTemporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
         GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
+        GpuTimer.Start(Commands.Get(), RhiGpuPass::Total);
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
 
         if (!scene.GBuffer.empty())
@@ -909,8 +910,6 @@ namespace libe
         {
             GpuTimer.End(Commands.Get(), RhiGpuPass::Slate);
         }
-        GpuTimer.Resolve(Commands.Get());
-
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         Commands->ResourceBarrier(1, &barrier);
         if (offscreen)
@@ -930,6 +929,8 @@ namespace libe
             Commands->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
         }
 
+        GpuTimer.End(Commands.Get(), RhiGpuPass::Total);
+        GpuTimer.Resolve(Commands.Get());
         Check(Commands->Close(), "Close frame command list");
         ID3D12CommandList* commandLists[]
         {

@@ -1462,6 +1462,7 @@ namespace libe
 
             state.BeginCommands();
             state.GpuTimer.Begin(state.Device->PhysicalDevice, device, state.Device->GraphicsFamily, state.Commands, scene.Profiler);
+            state.GpuTimer.Start(state.Commands, RhiGpuPass::Total);
             state.RecordRayScene(scene.RayInstances);
             VkImageMemoryBarrier barrier
             {
@@ -1502,6 +1503,7 @@ namespace libe
             barrier.dstAccessMask = 0;
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            state.GpuTimer.End(state.Commands, RhiGpuPass::Total);
             Check(vkEndCommandBuffer(state.Commands), "vkEndCommandBuffer");
             Check(vkResetFences(device, 1, &state.Fence), "vkResetFences");
             const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1640,6 +1642,7 @@ namespace libe
             PrepareFrame(commands, scene);
             BeginCommands();
             GpuTimer.Begin(Device->PhysicalDevice, device, Device->GraphicsFamily, Commands, scene.Profiler);
+            GpuTimer.Start(Commands, RhiGpuPass::Total);
             RecordRayScene(scene.RayInstances);
 
             VkImageMemoryBarrier barrier
@@ -1721,6 +1724,7 @@ namespace libe
             };
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                 0, 0, nullptr, 1, &hostBarrier, 0, nullptr);
+            GpuTimer.End(Commands, RhiGpuPass::Total);
             Check(vkEndCommandBuffer(Commands), "End offscreen frame");
             Check(vkResetFences(device, 1, &Fence), "Reset offscreen fence");
             const VkSubmitInfo submit

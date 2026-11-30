@@ -34,7 +34,8 @@ namespace libe
                     MTLCounterSampleBufferDescriptor* desc = [[[MTLCounterSampleBufferDescriptor alloc] init] autorelease];
                     desc.counterSet = counters;
                     desc.storageMode = MTLStorageModeShared;
-                    desc.sampleCount = kGpuTimestampCount;
+                    // Total uses command-buffer timing, so it needs no counter slots.
+                    desc.sampleCount = GpuPassIndex(RhiGpuPass::Total) * 2;
                     NSError* error = nil;
                     m_samples = [device newCounterSampleBufferWithDescriptor:desc error:&error];
                     break;
@@ -73,7 +74,7 @@ namespace libe
         }
 
         // Counter resolution follows the existing command-buffer completion wait.
-        void Publish()
+        void Publish(id<MTLCommandBuffer> buffer)
         {
             if (!m_profiler)
             {
@@ -98,6 +99,12 @@ namespace libe
                 {
                     timings.Milliseconds[index] = double(ticks[1].timestamp - ticks[0].timestamp) * 1e-6;
                 }
+            }
+            // Command-buffer timestamps cover overlapping encoders and the final readback blit.
+            if (buffer.GPUStartTime > 0 && buffer.GPUEndTime >= buffer.GPUStartTime)
+            {
+                timings.Milliseconds[GpuPassIndex(RhiGpuPass::Total)] =
+                    (buffer.GPUEndTime - buffer.GPUStartTime) * 1000.0;
             }
             m_profiler->Publish(timings);
             m_profiler.reset();

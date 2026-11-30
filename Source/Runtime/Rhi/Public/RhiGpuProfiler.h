@@ -17,6 +17,7 @@ namespace libe
         Reflection,
         SceneColor,
         Slate,
+        Total, // Whole submission interval, independent of the per-pass samples.
         Count,
     };
 
@@ -30,7 +31,7 @@ namespace libe
 
     struct RhiGpuTimings
     {
-        bool IsSupported = true;
+        bool IsSupported = true; // Per-pass counters; a backend may still provide Total without them.
         uint64_t SampleNumber = 0;
         // Empty means the pass did not execute (or a counter result was unavailable).
         std::array<std::optional<double>, kGpuPassCount> Milliseconds;

@@ -19,7 +19,7 @@ namespace libe
         }));
         constexpr std::array names
         {
-            u"GBuffer", u"Shadow", u"AO", u"Reflection", u"Scene composition", u"Slate",
+            u"GBuffer", u"Shadow", u"AO", u"Reflection", u"Scene composition", u"Slate", u"Total GPU",
         };
         static_assert(names.size() == kGpuPassCount);
         for (std::size_t index = 0; index < names.size(); ++index)
@@ -44,7 +44,7 @@ namespace libe
         content->AddChild(m_status.AsRef());
         content->AddChild(CreateLabel(EditorText
         {
-            .Value = String(u"GPU milliseconds; not CPU time or FPS.\nPass intervals may overlap. Detached views are excluded."),
+            .Value = String(u"Total GPU is measured, not summed.\nIncludes AS/readback and GPU dependency stalls.\nNo CPU waits or detached views. Not display latency."),
         }));
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);
@@ -88,7 +88,7 @@ namespace libe
             m_values[index]->SetText(timings.Milliseconds[index]
                 ? String::Format(u"{:.3f} ms", *timings.Milliseconds[index]) : String(u"--"));
         }
-        m_status->SetText(!timings.IsSupported ? String(u"GPU timestamps are not supported on this device.") :
+        m_status->SetText(!timings.IsSupported ? String(u"Per-pass GPU counters are not supported.") :
             (timings.SampleNumber == 0 ? String(u"Waiting for GPU samples") :
                 String::Format(u"Sample {} | -- = skipped or unavailable", timings.SampleNumber)));
     }
