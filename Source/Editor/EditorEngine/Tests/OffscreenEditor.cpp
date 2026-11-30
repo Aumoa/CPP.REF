@@ -1345,6 +1345,9 @@ namespace
             if (probe.Mode == "layout")
             {
                 Capture(engine, "layout-restored");
+                // Keep the restored custom tab, close its right siblings, then close the final tab.
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 69));
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));
                 DockLayout saved;
                 saved.Main.Tabs.push_back(String(u"test.first"));
                 const auto path = std::filesystem::path("Artifacts/overwrite.layout");

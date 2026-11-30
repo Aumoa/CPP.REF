@@ -20,6 +20,8 @@ C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the co
 
 ### Editor workspace
 
+Right-click a tab button to close that tab, close the other tabs in its group, or close the tabs to its right. Actions target the clicked tab without activating it. Middle-click still closes a tab directly. Empty groups collapse, and registered windows remain available for reopening through Window.
+
 Project-local layouts under `Artifacts/Editor/<Project>.<Platform>.layout` retain open tabs, active tabs, splitter ratios and floating-window geometry on normal main-window close. Build Settings is remembered as a utility window too. Register native and C# editor windows with stable IDs during Script startup, before the native workspace is configured. Registration makes a window available for restoration; it does not need to be opened by default. The next startup reopens saved registered windows, including custom windows, and keeps windows absent from the saved layout closed. Removed or unavailable IDs are skipped, and empty groups are collapsed without discarding the surviving layout. The former Script example window is no longer registered in production. Offscreen hosts can restore layouts without floating windows without creating OS windows.
 
 `EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Outliner and Properties surround a central pane with Game View and Scene View tabs. The native editor retains the tree and paints the tabs, content and handles. Opening a game creates a new, unsaved scene with one Actor named Main Camera carrying a CameraComponent. Game View opens first and uses that camera. If no active scene camera is available, Game View shows a black background and the “No camera” label.

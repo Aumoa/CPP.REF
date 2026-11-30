@@ -111,6 +111,7 @@ namespace libe
             Outliner,
             AddComponent,
             RemoveComponent,
+            Tab,
         };
 
         enum class MenuCommand
@@ -237,6 +238,7 @@ namespace libe
             RhiViewport Bounds;
             MenuKind Kind;
             WeakPtr<Component> ComponentTarget;
+            WeakPtr<EditorWindow> WindowTarget;
         };
 
         constexpr std::array<float, 4> kTextColor
@@ -618,6 +620,14 @@ namespace libe
                         font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
+                constexpr const char16_t* tabActions[]
+                {
+                    u"Close", u"Close Other Tabs", u"Close Tabs to the Right",
+                };
+                for (std::size_t index = 0; index < std::size(tabActions); ++index)
+                {
+                    m_tabMenuLabels[index] = MakeShared<TextBlock>(String(tabActions[index]), font, 16.0f, kTextColor);
+                }
                 const auto* componentType = Component::StaticType();
                 for (const auto* type : componentType->GetAssembly()->GetTypes())
                 {
@@ -890,7 +900,7 @@ namespace libe
                                 m_sceneView->EndLook();
                             }
                         }
-                        else if (!wasLooking && m_captured.IsExpired() && OpenOutlinerMenu(*button))
+                        else if (!wasLooking && m_captured.IsExpired() && (OpenTabMenu(*button) || OpenOutlinerMenu(*button)))
                         {
                             capture.Mouse = true;
                             capture.Keyboard = true;
@@ -1706,6 +1716,52 @@ namespace libe
                 }
             }
 
+            bool OpenTabMenu(const MouseButtonEvent& button)
+            {
+                const auto x = static_cast<float>(button.X);
+                const auto y = static_cast<float>(button.Y);
+                auto* group = FindTabGroup(**m_inputLayout, x, y);
+                auto* window = group ? group->GetTabAt(x, y) : nullptr;
+                if (!window)
+                {
+                    return false;
+                }
+
+                m_properties->GetEditor().FinishEdit(true);
+                OpenMenu(button.X, button.Y, MenuKind::Tab, m_tabMenuLabels.size());
+                if (m_menu)
+                {
+                    m_menu->WindowTarget = window->AsRef().AsPtr();
+                }
+                return true;
+            }
+
+            void RunTabMenuAction(std::size_t row, const WeakPtr<EditorWindow>& target)
+            {
+                const auto window = target.Lock();
+                auto* group = window ? dynamic_cast<EditorTabGroup*>(window->GetParent()) : nullptr;
+                if (!group)
+                {
+                    return;
+                }
+
+                // Snapshot IDs: close callbacks can change the group's tab storage.
+                const auto ids = group->GetOpenTabIds();
+                bool isToRight = false;
+                for (const auto& id : ids)
+                {
+                    const bool isTarget = group->FindOpenTab(id) == window.Get();
+                    if ((row == 0 && isTarget) || (row == 1 && !isTarget) || (row == 2 && isToRight))
+                    {
+                        group->Close(id);
+                    }
+                    isToRight |= isTarget;
+                }
+                CollapseEmptyGroup(*group, *m_inputLayout);
+                m_paintDirty = true;
+                m_cursorDirty = true;
+            }
+
             bool OpenOutlinerMenu(const MouseButtonEvent& button)
             {
                 const auto outliner = m_outlinerRegion;
@@ -1799,6 +1855,7 @@ namespace libe
                         const auto row = GetMenuRowAt(button->X, button->Y);
                         const auto kind = m_menu->Kind;
                         auto component = std::move(m_menu->ComponentTarget);
+                        auto window = std::move(m_menu->WindowTarget);
                         CloseMenu();
                         if (button->Button == MouseButton::Right)
                         {
@@ -1810,7 +1867,14 @@ namespace libe
                             m_editorClick = true;
                             if (row)
                             {
-                                RunPopupAction(kind, *row, component);
+                                if (kind == MenuKind::Tab)
+                                {
+                                    RunTabMenuAction(*row, window);
+                                }
+                                else
+                                {
+                                    RunPopupAction(kind, *row, component);
+                                }
                             }
                         }
                     }
@@ -2105,7 +2169,8 @@ namespace libe
                     {
                         Fill(draws, row, kRowHighlight);
                     }
-                    const auto& label = m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
+                    const auto& label = m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
+                        m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
                         (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
                 }
@@ -3872,6 +3937,7 @@ namespace libe
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
+            std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
