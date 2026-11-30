@@ -131,7 +131,7 @@ ColorBlock has a parameterless constructor and reflected SetSize/SetColor for li
 C# controls. Its paint implementation, TextBlock, ImageWidget and GlyphWidget implement
 the common draw hook. Custom native widgets can emit draw data through AppendDraws.
 
-TextBlock exposes a parameterless runtime constructor using the embedded Abel font at
+TextBlock exposes a parameterless runtime constructor using the embedded Noto Sans font at
 24 backing pixels with white text. Its C# partial supplies `SetText(string)` through
 the public ScriptText value mapping. Native callers can still construct TextBlock with
 an explicit face, size and color. Slate owns the embedded default-font dependency so

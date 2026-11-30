@@ -16,7 +16,7 @@ namespace
 {
     constexpr uint8_t kFontBytes[]
     {
-#include <AbelRegular.inc>
+#include <NotoSansRegular.inc>
     };
     const std::array<float, 4> kWhite
     {
@@ -264,14 +264,23 @@ void RunChecks()
     {
         const auto missing = libe::MakeShared<libe::TextBlock>(libe::String(u"\U0010ffff"), sharedFont, 24, kWhite);
     }, "font does not contain");
-    Reject([&font, &sharedFont]()
+    const char16_t data[]
     {
-        const char16_t data[]
-        {
-            u'A', 0, u'A',
-        };
+        u'A', 0, u'A',
+    };
+    if (font.HasGlyph(U'\0'))
+    {
         const auto embeddedNull = libe::MakeShared<libe::TextBlock>(libe::String(data, 3), sharedFont, 24, kWhite);
-    }, "font does not contain");
+        Require(embeddedNull->GetText() == libe::String(data, 3));
+        Require(embeddedNull->GetSize()[0] >= 2 * a->AdvanceX * size);
+    }
+    else
+    {
+        Reject([&sharedFont, &data]()
+        {
+            const auto embeddedNull = libe::MakeShared<libe::TextBlock>(libe::String(data, 3), sharedFont, 24, kWhite);
+        }, "font does not contain");
+    }
     Reject([&font, &sharedFont]()
     {
         const auto invalid = libe::MakeShared<libe::TextBlock>(libe::String(), sharedFont, 0, kWhite);
