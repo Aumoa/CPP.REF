@@ -596,14 +596,6 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
                 m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
-                const std::array ambientLabels
-                {
-                    u"AO", u"16 rays", u"8 rays", u"4 rays", u"Half res",
-                };
-                for (std::size_t index = 0; index < ambientLabels.size(); ++index)
-                {
-                    m_ambientLabels[index] = MakeShared<TextBlock>(String(ambientLabels[index]), font, 16.0f, kTextColor);
-                }
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -872,30 +864,6 @@ namespace libe
                         {
                             CloseMenu();
                             capture.Mouse = true;
-                            if (button->Button == MouseButton::Left)
-                            {
-                                for (std::size_t index = 0; index < m_ambientLabels.size(); ++index)
-                                {
-                                    if (HitsWindowControl(*m_root, GetAmbientControl(index), x, y))
-                                    {
-                                        auto quality = StaticMeshRenderer::GetAmbientOcclusionExperiment();
-                                        if (index == 0)
-                                        {
-                                            quality.Enabled = !quality.Enabled;
-                                        }
-                                        else if (index == 4)
-                                        {
-                                            quality.HalfResolution = !quality.HalfResolution;
-                                        }
-                                        else
-                                        {
-                                            quality.RayCount = 32u >> index;
-                                        }
-                                        StaticMeshRenderer::SetAmbientOcclusionExperiment(quality);
-                                        m_paintDirty = true;
-                                    }
-                                }
-                            }
                             if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
                             {
                                 if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
@@ -1516,22 +1484,6 @@ namespace libe
                 };
             }
 
-            SlateRect GetAmbientControl(std::size_t index) const noexcept
-            {
-                // Temporary comparison controls; keep the whole group clear of Play/Stop.
-                if (GetPlayControl(false).X < 8.0f + 5.0f * 74.0f)
-                {
-                    return {};
-                }
-                return SlateRect
-                {
-                    .X = 8.0f + static_cast<float>(index) * 74.0f,
-                    .Y = m_toolbarBounds.Y + (m_toolbarBounds.Height - 26.0f) * 0.5f,
-                    .Width = 70.0f,
-                    .Height = 26.0f,
-                };
-            }
-
             void PaintToolbar(SlatePaintContext& draws) const
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
@@ -1549,17 +1501,6 @@ namespace libe
                     auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
                     PaintLabel(labelContext, label, bounds, bounds.Y + 4, inset);
                 };
-                const auto ambient = StaticMeshRenderer::GetAmbientOcclusionExperiment();
-                for (std::size_t index = 0; index < m_ambientLabels.size(); ++index)
-                {
-                    const auto bounds = ToPixels(GetAmbientControl(index));
-                    if (!bounds.IsEmpty())
-                    {
-                        const bool active = index == 0 ? ambient.Enabled : index == 4 ? ambient.HalfResolution :
-                            ambient.RayCount == (32u >> index);
-                        paintButton(*m_ambientLabels[index], bounds, index == 0 || ambient.Enabled, active);
-                    }
-                }
                 const bool isPlaying = static_cast<bool>(m_playScene);
                 paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
                 paintButton(*m_stopLabel, stop, isPlaying, false);
@@ -4013,7 +3954,6 @@ namespace libe
             std::unique_ptr<PlaySession> m_playSession;
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
-            std::array<SharedPtr<TextBlock>, 5> m_ambientLabels;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;

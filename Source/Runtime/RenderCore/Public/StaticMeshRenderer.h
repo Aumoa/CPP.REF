@@ -26,9 +26,8 @@ namespace libe
 
     struct AmbientOcclusionQuality
     {
-        uint32_t RayCount = 8;
-        bool HalfResolution = false;
-        bool Enabled = true;
+        uint32_t RayCount = 16;
+        bool HalfResolution = true;
     };
 
     struct DirectionalLight
@@ -64,9 +63,6 @@ namespace libe
     class StaticMeshRenderer final : public Renderer
     {
     public:
-        // Temporary editor comparison controls, captured on the owner thread.
-        static void SetAmbientOcclusionExperiment(const AmbientOcclusionQuality& quality) noexcept;
-        static AmbientOcclusionQuality GetAmbientOcclusionExperiment() noexcept;
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,

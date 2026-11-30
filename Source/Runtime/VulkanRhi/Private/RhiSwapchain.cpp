@@ -1369,11 +1369,8 @@ namespace libe
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &RayOutputs[0]->Set, 0, nullptr);
-                // AO can be disabled before its first allocation. Bind a valid
-                // compatible descriptor even though the resolve does not read it.
-                const auto& ambient = RayOutputs[1] ? RayOutputs[1] : RayOutputs[0];
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    3, 1, &ambient->Set, 0, nullptr);
+                    3, 1, &RayOutputs[1]->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayReflections)
             {

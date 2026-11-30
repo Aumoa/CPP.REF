@@ -74,11 +74,6 @@ bool HalfAmbientResolution()
     return (uint(Pass.InverseScaleOrRadiance.w) & 2048u) != 0;
 }
 
-bool AmbientEnabled()
-{
-    return (uint(Pass.InverseScaleOrRadiance.w) & 4096u) == 0;
-}
-
 uint2 VisibilityExtent()
 {
     return (uint2(Pass.Viewport.zw) + 1u) / 2u;
@@ -165,7 +160,7 @@ typedef Texture2D<float4> GeometryTexture;
 float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel)
 {
     return float2(HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x,
-        !AmbientEnabled() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
+        HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
 }
 float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 {
@@ -178,11 +173,12 @@ float2 ReadHalfVisibility(int2 tap)
 {
     const int3 location = int3(int2(Pass.Viewport.xy) + tap, 0);
     return float2(HalfShadowResolution() ? Visibility.Load(location).x : 1.0,
-        AmbientEnabled() && HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
+        HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
 }
 
 // Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
-// Shadow and AO share geometry reconstruction and weights when both use half resolution.
+// Shadow and AO share geometry reconstruction, with independent spatial weights.
+// AO averages a wider neighborhood on the same surface to reduce sampling noise.
 // Keep a best geometry match independently of the strict interpolation thresholds.
 bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 position,
     out float2 sampleVisibility, out float normalAgreement, out float planeGap)
@@ -216,15 +212,18 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
         float2(extent) / Pass.Viewport.zw - 0.5;
     const int2 base = int2(floor(samplePosition));
     float2 visibility = 0.0;
-    float weightSum = 0.0;
-    for (int y = -1; y <= 2; ++y)
+    float2 weightSum = 0.0;
+    const int first = HalfAmbientResolution() ? -2 : -1;
+    const int last = HalfAmbientResolution() ? 3 : 2;
+    for (int y = first; y <= last; ++y)
     {
-        for (int x = -1; x <= 2; ++x)
+        for (int x = first; x <= last; ++x)
         {
             const int2 tap = base + int2(x, y);
             const float2 distance = abs(float2(tap) - samplePosition);
-            const float spatial = max(0.0, 1.5 - distance.x) * max(0.0, 1.5 - distance.y);
-            if (spatial <= 0.0)
+            const float2 radius = float2(1.5, 2.5);
+            const float2 spatial = max(0.0, radius - distance.x) * max(0.0, radius - distance.y);
+            if (all(spatial <= 0.0))
             {
                 continue;
             }
@@ -235,12 +234,12 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
             {
                 continue;
             }
-            const float weight = spatial * saturate((agreement - 0.95) * 20.0) * saturate(1.0 - gap * 25.0);
+            const float2 weight = spatial * saturate((agreement - 0.95) * 20.0) * saturate(1.0 - gap * 25.0);
             visibility += sampleVisibility * weight;
             weightSum += weight;
         }
     }
-    if (weightSum > 0.0)
+    if (all(weightSum > 0.0))
     {
         return visibility / weightSum;
     }
@@ -271,7 +270,8 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
             }
         }
     }
-    return bestVisibility;
+    return float2(weightSum.x > 0.0 ? visibility.x / weightSum.x : bestVisibility.x,
+        weightSum.y > 0.0 ? visibility.y / weightSum.y : bestVisibility.y);
 }
 
 
@@ -280,19 +280,19 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
     const float3 normal = UnpackNormal(surface.xy);
     const float4 world = TransformPosition(clip, Pass.Rows);
     float2 visibility = float2(1.0, 1.0);
-    if (!HalfShadowResolution() || (AmbientEnabled() && !HalfAmbientResolution()))
+    if (!HalfShadowResolution() || !HalfAmbientResolution())
     {
         visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
             world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
     }
-    if (HalfShadowResolution() || (AmbientEnabled() && HalfAmbientResolution()))
+    if (HalfShadowResolution() || HalfAmbientResolution())
     {
         const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
         if (HalfShadowResolution())
         {
             visibility.x = reconstructed.x;
         }
-        if (AmbientEnabled() && HalfAmbientResolution())
+        if (HalfAmbientResolution())
         {
             visibility.y = reconstructed.y;
         }

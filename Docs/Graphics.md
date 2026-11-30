@@ -143,28 +143,30 @@ been removed. A user-facing quality menu and persistence are not implemented yet
 
 ### Ambient occlusion
 
-The temporary main toolbar exposes **AO** (on/off), **16 rays**, **8 rays**,
-**4 rays**, and **Half res** independently. Highlighted AO means enabled; Half res
-means half width and half height. The group hides when it cannot fit beside
-Play/Stop. Settings are process-local and are not saved. The initial setting remains
-eight rays at full resolution pending visual comparison. Disabling AO skips its
-GPU pass and forces ambient visibility to one without reading stale AO data;
-Shadow and Reflection still run. The profiler reports a skipped AO pass as `--`.
+The default is sixteen rays at half width and half height. AO is always enabled;
+the temporary comparison controls and optional-pass plumbing have been removed.
+`AmbientOcclusionQuality` retains independent ray count (16, 8 or 4) and resolution
+settings for future quality options, without an off setting.
 
 Half-resolution AO reuses Shadow's full-depth/normal reconstruction and rejected
-sample fallback. When both effects use half resolution, they share geometry reads
-and reconstruction weights in one loop. Upscaling belongs to scene composition,
-so compare Total GPU as well as AO time. Sixteen rays at half resolution trace half as many rays as the
-original eight-ray full-resolution setting, before reconstruction cost. This does
-not guarantee a twofold speedup or preserve thin contact details. The original
-eight-direction pattern is retained for the reference setting; sixteen rays use a
-stratified cosine hemisphere. Temporal accumulation is not implemented.
+sample fallback. Geometry reads are shared, but the spatial tent radii differ:
+Shadow uses 1.5 low-resolution texels, while AO uses 2.5. This lets AO average up to
+5 x 5 nonzero samples on a common surface, compared with the previous 3 x 3,
+without widening Shadow's filter. The same normal-agreement and tangent-plane
+rejection protect surface boundaries; no extra rays or temporal history are used.
+A wider screen-space filter can soften very small contact features and does not
+remove all sampling noise. Its cost belongs to scene composition, so compare Total
+GPU as well as AO time. The target textures retain their full-size allocation.
 
-The AO pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. It fires eight cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
+Sixteen rays at half resolution trace half as many rays as the original eight-ray
+full-resolution setting, before reconstruction cost. The original eight-direction
+pattern remains available; sixteen rays use a stratified cosine hemisphere.
+
+The AO pass reuses the G-buffer's reconstructed world position and normal and the same acceleration structure as directional shadows. By default, it fires sixteen cosine-weighted rays over the normal's hemisphere. Each ray stops at its first opaque triangle or at one world unit. The blocked fraction scales the ambient term by up to 80%. Direct diffuse lighting still uses its own shadow visibility.
 
 Ray-traced ambient occlusion also works without a Directional Light.
 
-Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. Shadow and AO each write their factor to a separate RG16Float target on the inline path; dispatch targets use backend-supported RGBA float formats. Deferred Lighting resolves them with a 5 × 5 spatial filter. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
+Each pixel independently rotates the disk and hemisphere sample patterns. Distinct stable hashes for shadows and AO avoid coherent sample silhouettes without changing the ray counts. Shadow and AO each write their factor to a separate RG16Float target on the inline path; dispatch targets use backend-supported RGBA float formats. For full-resolution settings, Deferred Lighting resolves them with a 5 × 5 spatial filter; half-resolution settings use the reconstruction described above. It rejects taps outside the current view and on the background, and downweights neighboring pixels with different normals or depth displaced from the center tangent plane. This lets the filter follow a sloping surface while preserving mesh boundaries. Sampling uses no temporal history.
 
 For the HLSL migration, the legacy MSL and translated shaders produced identical
 RG16Float visibility buffers and 42 final frames on an M2 Pro Mac mini. Measurements
