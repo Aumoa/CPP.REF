@@ -37,12 +37,14 @@ namespace libe
         std::array<float, 12> Transform;
         std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexNormals;
         std::array<RhiRaySurfaceRow, 3> NormalToWorld;
-        RhiRaySurfaceRow BaseColorAndMetallic; // Negative metallic identifies Unlit.
+
+        std::array<RhiRaySurfaceRow, 2> SurfaceValues = {};
+        RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, reserved.
 
         bool operator==(const RhiRayInstance&) const = default;
     };
 
-    // Four rows per instance, followed by the shared local-space mesh normals.
+    // Six rows per instance, followed by the shared local-space mesh normals.
     std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
     struct RhiScenePasses

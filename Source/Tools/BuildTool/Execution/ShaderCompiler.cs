@@ -20,7 +20,10 @@ internal static class ShaderCompiler
     public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedModule[] modules,
         string objectRoot, SurfaceShaderAsset[] assets, CancellationToken cancellationToken)
     {
-        var sources = GetSources(modules, objectRoot, assets).ToArray();
+        var raySource = modules.Any(module => module.Id == "libe.RenderCore")
+            ? await SurfaceShaderAsset.PrepareRayShaderAsync(project.EngineRoot ?? project.Root, objectRoot, assets, cancellationToken)
+            : null;
+        var sources = GetSources(modules, objectRoot, assets, raySource).ToArray();
         if (sources.Length == 0)
         {
             return [];
@@ -43,7 +46,7 @@ internal static class ShaderCompiler
                 tool, source, binary);
             var search = SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken);
             var signature = ActionCache.Signature(command, identity, search +
-                (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v2:" + asset.Output));
+                (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v3:" + asset.RayId + ":" + asset.Output));
             var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, binary + ".d",
                 binary + ".state.json", signature, command, true, [], asset);
             if (!await ActionCache.IsCurrentAsync(action.StatePath, signature, action.Inputs, action.Outputs, cancellationToken))
@@ -57,13 +60,20 @@ internal static class ShaderCompiler
 
     internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory, SurfaceShaderAsset? Asset);
 
-    private static IEnumerable<SourceDefinition> GetSources(EvaluatedModule[] modules, string objectRoot, SurfaceShaderAsset[] assets)
+    private static IEnumerable<SourceDefinition> GetSources(EvaluatedModule[] modules, string objectRoot, SurfaceShaderAsset[] assets, string? raySource)
     {
         foreach (var module in modules)
         {
             foreach (var shader in module.Definition.Shaders)
             {
-                yield return new(module, shader, Path.Combine(objectRoot, module.Id, "Shaders"), null);
+                var definition = raySource is not null && module.Id == "libe.RenderCore" &&
+                    Path.GetFileName(shader.Source) == "StaticMesh.hlsl"
+                    ? shader with
+                    {
+                        Source = raySource,
+                    }
+                    : shader;
+                yield return new(module, definition, Path.Combine(objectRoot, module.Id, "Shaders"), null);
             }
         }
 

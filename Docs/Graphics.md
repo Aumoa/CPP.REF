@@ -141,14 +141,18 @@ The deferred lighting pass traces a single-bounce closest-hit reflection
 against the scene geometry, including meshes outside the view. It fades traced
 reflections on rough surfaces. Rough metals retain an approximate sky reflection.
 
-Ray hits use material and normal data from the G-buffer where the hit is
-visible from the camera. Hits outside it use interpolated mesh normals and a
-linear RGB base-color approximation, taken from the Material's optional
-`reflectionTint` or its `Tint` property (white if it has neither). An Unlit
-hit returns its color directly. A Lit hit receives ambient and directional
-lighting with a shadow ray. User surface shaders run during rasterization;
-colors computed by them for surfaces outside the camera view require an
-authored `reflectionTint` if their appearance differs from the default.
+Rasterization and ray hits execute the same authored `EvaluateSurface` function.
+Both receive a normalized, interpolated world normal and the same Material
+parameter layout. The ray surface table carries the compiled Shader ID and
+actual Material values. BuildTool includes each discovered Shader function in
+the target's ray shader catalog, with namespaces isolating shader declarations.
+The optional reflectance function also executes at the ray hit. Surface output
+color and reflectance use the same normalized ranges as the G-buffer, whose
+packing introduces quantization. Ray hits evaluate surfaces independently of
+camera-visible G-buffer values. The legacy `reflectionTint` Material field is
+accepted for existing files and does not replace evaluated surface color.
+An Unlit hit returns its evaluated color directly. A Lit hit receives ambient
+and directional lighting with a shadow ray. Lighting remains a single bounce.
 The reflected result excludes editor overlays and UI.
 
 A full target build discovers Shader assets in the game and engine asset trees.

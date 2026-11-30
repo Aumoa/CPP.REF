@@ -686,18 +686,17 @@ namespace
         Require(assets.Refresh().empty(), "Could not index the deployed reflection materials.");
 
         constexpr auto kPolishedMetal = "339ec923-f8ad-4b7a-a747-82167d867986";
-        constexpr auto kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";
         const auto floorMaterial = assets.LoadMaterial(kPolishedMetal);
         const auto reflectance = floorMaterial->GetReflectance();
         Require(std::abs(reflectance.Roughness - 0.08f) < 1e-6f && reflectance.Metallic == 1.0f,
             "Polished Metal did not load its authored reflectance.");
-        const auto unlit = assets.LoadMaterial(kUnlit);
         SurfacePropertyValues values
         {
-            std::array{0.88f, 0.01f, 0.55f, 1.0f},
+            std::array{0.01f, 0.88f, 0.55f, 1.0f},
+            std::array{0.8f, 0.0f, 0.0f, 0.0f},
         };
         mesh->SetMaterial(MakeShared<Material>("3b703580-6d11-448d-be89-8af5a09cfe69", String(u"Reflection source"),
-            unlit->GetShader(), values));
+            assets.LoadShader("d9805022-4f22-4dd6-b52e-ef11a7a33d74"), values));
 
         const auto plane = scene.CreateActor();
         plane->GetTransform().Scale = Vector3f(16.0f, 1.0f, 16.0f);
@@ -728,6 +727,9 @@ namespace
         };
 
         constexpr auto kHeightWithToolbar = kHeight + kToolbarHeight;
+        const auto rasterSurface = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        Require(countMagenta(rasterSurface, 45, kMiddleY) > 64,
+            "Rasterized surface did not evaluate the authored color transform.");
         box.GetTransform().Position[1] = 2.22f;
         const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         floor->SetMaterial(assets.LoadMaterial("17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca"));

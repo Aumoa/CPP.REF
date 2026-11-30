@@ -36,8 +36,7 @@ namespace libe
         std::shared_ptr<const std::vector<std::byte>> PixelShader;
         SurfacePropertyValues Values;
         SurfaceReflectance Reflectance;
-        std::array<float, 3> ReflectionTint;
-        bool IsUnlit;
+        uint32_t RayId = 0;
     };
 
     struct StaticMeshInstance

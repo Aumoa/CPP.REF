@@ -11,7 +11,7 @@ namespace libe
     {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr std::size_t kMaxRows = 1u << 24;
-        constexpr std::size_t kRowsPerInstance = 4;
+        constexpr std::size_t kRowsPerInstance = 6;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
@@ -34,12 +34,14 @@ namespace libe
             }
 
             const auto first = index * kRowsPerInstance;
-            rows[first] = instance.BaseColorAndMetallic;
+            rows[first] = instance.SurfaceInfo;
             for (std::size_t axis = 0; axis < instance.NormalToWorld.size(); ++axis)
             {
                 rows[first + 1 + axis] = instance.NormalToWorld[axis];
             }
             rows[first + 1][3] = offset->second;
+            rows[first + 4] = instance.SurfaceValues[0];
+            rows[first + 5] = instance.SurfaceValues[1];
         }
         return rows;
     }

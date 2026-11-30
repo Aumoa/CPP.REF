@@ -98,36 +98,3 @@ float3 ComposeReflection(ReflectionSample sample, float3 tracedRadiance)
     }
     return sample.Weight * tracedRadiance;
 }
-
-struct ProjectedReflectionPoint
-{
-    float2 Pixel;
-    float ViewDepth;
-};
-
-ProjectedReflectionPoint ProjectReflectionPoint(float3 world)
-{
-    // The first two inverse clip rows are the camera basis divided by projection scale.
-    const float3 delta = world - Pass.CameraPosition.xyz;
-    const float3 right = Pass.Rows[0].xyz;
-    const float3 up = Pass.Rows[1].xyz;
-    const float viewDepth = dot(delta, ReflectionViewForward());
-    const float2 ndc = float2(dot(delta, right) / dot(right, right), dot(delta, up) / dot(up, up)) /
-        (IsPerspectiveView() ? max(viewDepth, 1e-5) : 1.0);
-    const ProjectedReflectionPoint projected =
-    {
-        Pass.Viewport.xy + Pass.Viewport.zw * (ndc * float2(0.5, -0.5) + 0.5),
-        viewDepth,
-    };
-    return projected;
-}
-
-float ViewDepthFromDeviceDepth(float depth)
-{
-    if (IsPerspectiveView())
-    {
-        return rcp(depth * Pass.Rows[2].w + Pass.Rows[3].w);
-    }
-    const float3 nearPoint = Pass.Rows[3].xyz - Pass.CameraPosition.xyz;
-    return dot(nearPoint + depth * Pass.Rows[2].xyz, ReflectionViewForward());
-}

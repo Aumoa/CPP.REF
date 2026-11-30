@@ -264,8 +264,7 @@ float3 SampleRayReflection(float3 origin, float3 direction)
         return ReflectionSky(direction);
     }
 
-    const uint header = intersection.Instance * 4u;
-    const float4 base = RaySurfaces[header];
+    const uint header = intersection.Instance * 6u;
     const float4 rowX = RaySurfaces[header + 1u];
     const uint firstVertex = uint(rowX.w) + intersection.Primitive * 3u;
     const float2 bary = intersection.Barycentrics;
@@ -274,26 +273,16 @@ float3 SampleRayReflection(float3 origin, float3 direction)
     float3 normal = float3(dot(rowX.xyz, localNormal),
         dot(RaySurfaces[header + 2u].xyz, localNormal), dot(RaySurfaces[header + 3u].xyz, localNormal));
     normal *= rsqrt(max(dot(normal, normal), 1e-20));
-    float3 albedo = base.xyz;
-    float metallic = saturate(base.w);
-    bool isUnlit = base.w < 0.0;
-
+    const float4 info = RaySurfaces[header];
+    float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
+    float2 reflectance = info.yz;
+    bool isUnlit;
+    const SurfaceInput surfaceInput = {normal};
+    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, isUnlit);
+    const float3 albedo = saturate(surface.BaseColor);
+    normal = NormalizeSurfaceNormal(surface.WorldNormal);
+    const float metallic = saturate(reflectance.y);
     const float3 hit = origin + direction * intersection.Distance;
-    const ProjectedReflectionPoint projected = ProjectReflectionPoint(hit);
-    const float2 viewEnd = Pass.Viewport.xy + Pass.Viewport.zw;
-    if (projected.ViewDepth > 0.0 && all(projected.Pixel >= Pass.Viewport.xy) && all(projected.Pixel < viewEnd))
-    {
-        const int2 pixel = int2(projected.Pixel);
-        const float4 visible = Geometry.Load(int3(pixel, 0));
-        if (visible.w >= 0.0 &&
-            abs(ViewDepthFromDeviceDepth(visible.w) - projected.ViewDepth) <= 0.004 * projected.ViewDepth + 0.005)
-        {
-            isUnlit = IsUnlitSurface(visible);
-            albedo = UnpackAlbedo(visible.z);
-            metallic = UnpackReflectance(visible.xy).y;
-            normal = UnpackNormal(visible.xy);
-        }
-    }
 
     if (isUnlit)
     {

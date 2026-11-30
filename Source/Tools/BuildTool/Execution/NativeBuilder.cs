@@ -103,7 +103,7 @@ internal static class NativeBuilder
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
-        var surfaceAssets = buildsTarget && project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
+        var surfaceAssets = project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
             selected.ContainsKey("libe.RenderCore")
             ? await SurfaceShaderAsset.PrepareAsync(project, configurationName, objectRoot,
                 Path.Combine(binaryRoot, project.Target.EntryModule), cancellationToken)
