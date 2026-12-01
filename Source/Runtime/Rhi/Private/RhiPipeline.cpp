@@ -18,6 +18,12 @@ namespace libe
         {
             throw std::invalid_argument("Invalid source for shared pipeline geometry.");
         }
+        if (desc.WritesTexture && (desc.DepthTest || desc.DepthOnly || desc.WritesGBuffer ||
+            desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene ||
+            desc.LightingEffect != RhiLightingEffect::None || !desc.RayTracingLibrary.empty()))
+        {
+            throw std::invalid_argument("Texture passes require a color-only graphics pipeline.");
+        }
         const bool hasVertices = geometry || !desc.Vertices.empty();
         const bool dispatchesRays = !desc.RayTracingLibrary.empty();
         if (dispatchesRays)
@@ -60,6 +66,7 @@ namespace libe
         m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
             static_cast<uint32_t>(desc.Vertices.size());
         m_samplesTexture = desc.SamplesTexture;
+        m_writesTexture = desc.WritesTexture;
         m_depthOnly = desc.DepthOnly;
         m_samplesDepthMap = desc.SamplesDepthMap;
         m_writesGBuffer = desc.WritesGBuffer;

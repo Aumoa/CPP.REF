@@ -42,14 +42,20 @@ namespace libe
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
         if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float)
+            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
+        if (desc.RenderTarget && desc.Format != RhiTextureFormat::R16Float)
+        {
+            throw std::invalid_argument("Texture color attachments require R16 float.");
+        }
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
+            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
-            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
+            (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
+                !(desc.RenderTarget && desc.Pixels.empty())))
         {
             throw std::invalid_argument("Invalid texture data.");
         }
@@ -59,10 +65,12 @@ namespace libe
         const auto native = result->Device->Device;
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? VK_FORMAT_R8G8B8A8_UNORM
-            : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R32G32B32A32_SFLOAT;
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB
+                : (desc.Format == RhiTextureFormat::R16Float ? VK_FORMAT_R16_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT);
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(result->Device->PhysicalDevice, format, &properties);
-        const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+            (desc.RenderTarget ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0u);
         if ((properties.optimalTilingFeatures & required) != required)
         {
             throw std::runtime_error("The device cannot use this sampled texture format.");
@@ -84,7 +92,8 @@ namespace libe
             .arrayLayers = 1,
             .samples = VK_SAMPLE_COUNT_1_BIT,
             .tiling = VK_IMAGE_TILING_OPTIMAL,
-            .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                (desc.RenderTarget ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0u),
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
@@ -107,12 +116,15 @@ namespace libe
         result->PixelBytes = pixelBytes;
         result->Width = desc.Width;
         result->Height = desc.Height;
-        result->Upload(RhiTextureRegion
+        if (!desc.Pixels.empty())
         {
-            .Width = desc.Width,
-            .Height = desc.Height,
-            .Pixels = desc.Pixels,
-        }, true);
+            result->Upload(RhiTextureRegion
+            {
+                .Width = desc.Width,
+                .Height = desc.Height,
+                .Pixels = desc.Pixels,
+            }, true);
+        }
         const VkDescriptorSetLayoutBinding bindings[]
         {
             {
@@ -180,6 +192,71 @@ namespace libe
             },
         };
         Check(vkCreateImageView(native, &view, nullptr, &result->View), "Create texture view");
+        if (desc.RenderTarget)
+        {
+            const VkAttachmentDescription attachment
+            {
+                .format = format,
+                .samples = VK_SAMPLE_COUNT_1_BIT,
+                .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            };
+            const VkAttachmentReference color
+            {
+                0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            };
+            const VkSubpassDescription subpass
+            {
+                .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+                .colorAttachmentCount = 1,
+                .pColorAttachments = &color,
+            };
+            const VkSubpassDependency dependencies[]
+            {
+                {
+                    .srcSubpass = VK_SUBPASS_EXTERNAL,
+                    .dstSubpass = 0,
+                    .srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                    .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                },
+                {
+                    .srcSubpass = 0,
+                    .dstSubpass = VK_SUBPASS_EXTERNAL,
+                    .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                },
+            };
+            const VkRenderPassCreateInfo pass
+            {
+                .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+                .attachmentCount = 1,
+                .pAttachments = &attachment,
+                .subpassCount = 1,
+                .pSubpasses = &subpass,
+                .dependencyCount = 2,
+                .pDependencies = dependencies,
+            };
+            Check(vkCreateRenderPass(native, &pass, nullptr, &result->Pass), "Create texture pass");
+            const VkFramebufferCreateInfo framebuffer
+            {
+                .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+                .renderPass = result->Pass,
+                .attachmentCount = 1,
+                .pAttachments = &result->View,
+                .width = desc.Width,
+                .height = desc.Height,
+                .layers = 1,
+            };
+            Check(vkCreateFramebuffer(native, &framebuffer, nullptr, &result->Framebuffer), "Create texture framebuffer");
+        }
         const VkSamplerCreateInfo sampler
         {
             .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
@@ -226,6 +303,9 @@ namespace libe
             },
         };
         vkUpdateDescriptorSets(native, 2, writes, 0, nullptr);
+        m_width = desc.Width;
+        m_height = desc.Height;
+        m_renderTarget = desc.RenderTarget;
         m_deviceIdentity = device.m_state.get();
         m_state = std::move(result);
     }
@@ -383,9 +463,9 @@ namespace libe
 
     void RhiTexture::Update(const RhiTextureRegion& region)
     {
-        if (!m_state)
+        if (!m_state || m_renderTarget)
         {
-            throw std::logic_error("Texture update requires an initialized texture.");
+            throw std::logic_error("Texture update requires an initialized upload texture.");
         }
         if (region.Width == 0 || region.Height == 0 ||
             region.X >= m_state->Width || region.Y >= m_state->Height ||

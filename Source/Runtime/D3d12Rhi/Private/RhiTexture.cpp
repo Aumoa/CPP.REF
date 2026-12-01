@@ -31,14 +31,20 @@ namespace libe
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
         if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float)
+            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
+        if (desc.RenderTarget && desc.Format != RhiTextureFormat::R16Float)
+        {
+            throw std::invalid_argument("Texture color attachments require R16 float.");
+        }
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
+            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
-            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
+            (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
+                !(desc.RenderTarget && desc.Pixels.empty())))
         {
             throw std::invalid_argument("Invalid texture data.");
         }
@@ -48,7 +54,8 @@ namespace libe
         auto* native = result->Device->Device.Get();
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? DXGI_FORMAT_R8G8B8A8_UNORM
-            : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R32G32B32A32_FLOAT;
+            : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                : (desc.Format == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT);
         const D3D12_HEAP_PROPERTIES defaultHeap
         {
             .Type = D3D12_HEAP_TYPE_DEFAULT,
@@ -66,19 +73,34 @@ namespace libe
                 .Count = 1,
             },
             .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            .Flags = desc.RenderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE,
         };
         Check(native->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
-            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
+            desc.Pixels.empty() ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
 
         result->PixelBytes = pixelBytes;
         result->Width = desc.Width;
         result->Height = desc.Height;
-        result->Upload(RhiTextureRegion
+        if (!desc.Pixels.empty())
         {
-            .Width = desc.Width,
-            .Height = desc.Height,
-            .Pixels = desc.Pixels,
-        }, true);
+            result->Upload(RhiTextureRegion
+            {
+                .Width = desc.Width,
+                .Height = desc.Height,
+                .Pixels = desc.Pixels,
+            }, true);
+        }
+        if (desc.RenderTarget)
+        {
+            const D3D12_DESCRIPTOR_HEAP_DESC rtv
+            {
+                .Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                .NumDescriptors = 1,
+            };
+            Check(native->CreateDescriptorHeap(&rtv, IID_PPV_ARGS(&result->Rtv)), "Create texture color view heap");
+            native->CreateRenderTargetView(result->Texture.Get(), nullptr, result->Rtv->GetCPUDescriptorHandleForHeapStart());
+        }
         const D3D12_DESCRIPTOR_HEAP_DESC heapDesc
         {
             .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
@@ -97,6 +119,9 @@ namespace libe
             },
         };
         native->CreateShaderResourceView(result->Texture.Get(), &view, result->Heap->GetCPUDescriptorHandleForHeapStart());
+        m_width = desc.Width;
+        m_height = desc.Height;
+        m_renderTarget = desc.RenderTarget;
         m_deviceIdentity = device.m_state.get();
         m_state = std::move(result);
     }
@@ -217,9 +242,9 @@ namespace libe
 
     void RhiTexture::Update(const RhiTextureRegion& region)
     {
-        if (!m_state)
+        if (!m_state || m_renderTarget)
         {
-            throw std::logic_error("Texture update requires an initialized texture.");
+            throw std::logic_error("Texture update requires an initialized upload texture.");
         }
         if (region.Width == 0 || region.Height == 0 ||
             region.X >= m_state->Width || region.Y >= m_state->Height ||

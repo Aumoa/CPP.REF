@@ -12,6 +12,7 @@ namespace libe
         void Upload(const RhiTextureRegion& region, bool initial);
         Microsoft::WRL::ComPtr<ID3D12Resource> Texture;
         Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> Heap;
+        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> Rtv;
     };
 
 }

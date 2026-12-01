@@ -339,7 +339,7 @@ namespace libe
             .BlendOpAlpha = D3D12_BLEND_OP_ADD,
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
-        const auto colorFormat = desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+        const auto colorFormat = desc.WritesTexture ? DXGI_FORMAT_R16_FLOAT : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
             (desc.LightingEffect == RhiLightingEffect::Reflection ? DXGI_FORMAT_R16G16B16A16_FLOAT :
                 (desc.LightingEffect != RhiLightingEffect::None ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc

@@ -16,14 +16,20 @@ namespace libe
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
         if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float)
+            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4;
+        if (desc.RenderTarget && desc.Format != RhiTextureFormat::R16Float)
+        {
+            throw std::invalid_argument("Texture color attachments require R16 float.");
+        }
+        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
+            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
-            desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes)
+            (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
+                !(desc.RenderTarget && desc.Pixels.empty())))
         {
             throw std::invalid_argument("Invalid texture data.");
         }
@@ -41,11 +47,12 @@ namespace libe
             }
 
             const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm ? MTLPixelFormatRGBA8Unorm
-                : desc.Format == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatRGBA8Unorm_sRGB : MTLPixelFormatRGBA32Float;
+                : desc.Format == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatRGBA8Unorm_sRGB
+                    : (desc.Format == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float : MTLPixelFormatRGBA32Float);
             MTLTextureDescriptor* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                 width:desc.Width height:desc.Height mipmapped:NO];
             texture.storageMode = MTLStorageModeShared;
-            texture.usage = MTLTextureUsageShaderRead;
+            texture.usage = MTLTextureUsageShaderRead | (desc.RenderTarget ? MTLTextureUsageRenderTarget : 0);
             state->Texture = [state->Device->Device newTextureWithDescriptor:texture];
             if (state->Texture == nil)
             {
@@ -53,8 +60,11 @@ namespace libe
             }
 
             // replaceRegion consumes caller memory synchronously before any later draw is submitted.
-            [state->Texture replaceRegion:MTLRegionMake2D(0, 0, desc.Width, desc.Height) mipmapLevel:0
-                withBytes:desc.Pixels.data() bytesPerRow:static_cast<NSUInteger>(desc.Width) * pixelBytes];
+            if (!desc.Pixels.empty())
+            {
+                [state->Texture replaceRegion:MTLRegionMake2D(0, 0, desc.Width, desc.Height) mipmapLevel:0
+                    withBytes:desc.Pixels.data() bytesPerRow:static_cast<NSUInteger>(desc.Width) * pixelBytes];
+            }
             MTLSamplerDescriptor* sampler = [[[MTLSamplerDescriptor alloc] init] autorelease];
             sampler.minFilter = MTLSamplerMinMagFilterNearest;
             sampler.magFilter = MTLSamplerMinMagFilterNearest;
@@ -68,6 +78,9 @@ namespace libe
                 throw std::runtime_error("Cannot allocate Metal texture sampler.");
             }
 
+            m_width = desc.Width;
+            m_height = desc.Height;
+            m_renderTarget = desc.RenderTarget;
             m_deviceIdentity = device.m_state.get();
             m_state = std::move(state);
         }
@@ -75,9 +88,9 @@ namespace libe
 
     void RhiTexture::Update(const RhiTextureRegion& region)
     {
-        if (!m_state)
+        if (!m_state || m_renderTarget)
         {
-            throw std::logic_error("Texture update requires an initialized texture.");
+            throw std::logic_error("Texture update requires an initialized upload texture.");
         }
         if (region.Width == 0 || region.Height == 0 ||
             region.X >= m_state->Texture.width || region.Y >= m_state->Texture.height ||

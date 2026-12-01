@@ -14,6 +14,7 @@ namespace libe
         Rgba8Unorm,
         Rgba8Srgb,
         Rgba32Float,
+        R16Float,
     };
 
     struct RhiTextureDesc
@@ -22,6 +23,8 @@ namespace libe
         uint32_t Height = 0;
         std::span<const std::byte> Pixels;
         RhiTextureFormat Format = RhiTextureFormat::Rgba8Unorm;
+        // R16 float coverage attachment, written by a recorded texture pass.
+        bool RenderTarget = false;
     };
 
     struct RhiTextureRegion
@@ -33,7 +36,7 @@ namespace libe
         std::span<const std::byte> Pixels;
     };
 
-    // Single-mip RGBA8 linear/sRGB or RGBA32 float texture. Uploads consume tightly packed pixels synchronously.
+    // Single-mip RGBA8 linear/sRGB, RGBA32 float or R16 float texture. Uploads consume tightly packed pixels synchronously.
     // Main-thread only; queued draws observe the latest pixels at submission, not a snapshot.
     class RhiTexture final
     {
@@ -46,6 +49,7 @@ namespace libe
         RhiTexture& operator=(RhiTexture&&) = delete;
 
         void Initialize(RhiDevice& device, const RhiTextureDesc& desc);
+        // Upload textures only; render-target contents are written through RhiFrame.
         void Update(const RhiTextureRegion& region);
         bool IsInitialized() const noexcept
         {
@@ -62,5 +66,8 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
+        uint32_t m_width = 0;
+        uint32_t m_height = 0;
+        bool m_renderTarget = false;
     };
 }

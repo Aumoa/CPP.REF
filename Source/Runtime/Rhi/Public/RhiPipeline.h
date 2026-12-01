@@ -38,6 +38,7 @@ namespace libe
         std::span<const std::byte> PixelShader = {};
         bool AlphaBlend = false;
         bool SamplesTexture = false;
+        bool WritesTexture = false; // R16 float color, no depth or scene inputs.
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;
         bool DepthOnly = false;
@@ -83,6 +84,7 @@ namespace libe
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
         bool m_samplesTexture = false;
+        bool m_writesTexture = false;
         bool m_depthOnly = false;
         bool m_samplesDepthMap = false;
         bool m_writesGBuffer = false;

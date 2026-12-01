@@ -59,11 +59,11 @@ namespace libe
         m_recording = true;
     }
 
-    void RhiFrame::Draw(const RhiDrawCommand& draw)
+    void RhiFrame::ValidateDraw(const RhiDrawCommand& draw, uint32_t width, uint32_t height, bool texturePass) const
     {
         check(m_recording);
 
-        if (!draw.Pipeline || !draw.Pipeline->m_state ||
+        if (!draw.Pipeline || draw.Pipeline->m_writesTexture != texturePass || !draw.Pipeline->m_state ||
             draw.Pipeline->m_deviceIdentity != m_deviceIdentity)
         {
             throw std::logic_error("Draw requires an initialized pipeline from this device.");
@@ -88,13 +88,13 @@ namespace libe
         {
             throw std::logic_error("Shadow sampling requires a recorded depth map.");
         }
-        const auto extent = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : m_width;
-        const auto height = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : m_height;
+        const auto extent = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : width;
+        const auto extentHeight = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : height;
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
             (draw.Pipeline->m_dispatchesRays && draw.ConstantCount != draw.Constants.size()) ||
             (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
-            !draw.Viewport.Fits(extent, height) ||
+            !draw.Viewport.Fits(extent, extentHeight) ||
             draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
             draw.Viewport.Y + draw.Viewport.Height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
         {
@@ -107,6 +107,11 @@ namespace libe
                 throw std::invalid_argument("Draw constants must be finite.");
             }
         }
+    }
+
+    void RhiFrame::Draw(const RhiDrawCommand& draw)
+    {
+        ValidateDraw(draw, m_width, m_height, false);
         const auto effect = draw.Pipeline->m_lightingEffect;
         check(draw.ColorPass != RhiColorPass::Slate ||
             (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && effect == RhiLightingEffect::None));
@@ -117,6 +122,26 @@ namespace libe
         check(effect == RhiLightingEffect::None || commands.empty() ||
             commands.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays);
         commands.push_back(draw);
+    }
+
+    void RhiFrame::DrawToTexture(const std::shared_ptr<RhiTexture>& texture,
+        std::span<const RhiDrawCommand> commands)
+    {
+        check(m_recording);
+        if (!texture || !texture->m_renderTarget || texture->m_deviceIdentity != m_deviceIdentity)
+        {
+            throw std::invalid_argument("Texture pass requires a renderable texture from this device.");
+        }
+        for (const auto& draw : commands)
+        {
+            ValidateDraw(draw, texture->m_width, texture->m_height, true);
+            check(draw.Texture != texture);
+        }
+        m_framePasses.TexturePasses.push_back(RhiTexturePass
+        {
+            .Target = texture,
+            .Commands = std::vector<RhiDrawCommand>(commands.begin(), commands.end()),
+        });
     }
 
     void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler)
@@ -153,6 +178,7 @@ namespace libe
         m_framePasses.SceneColor.clear();
         m_framePasses.GBuffer.clear();
         m_framePasses.Slate.clear();
+        m_framePasses.TexturePasses.clear();
         m_framePasses.Profiler.reset();
         for (auto& effect : m_framePasses.LightingEffects)
         {

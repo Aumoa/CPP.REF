@@ -140,15 +140,15 @@ float ScanlineCoverage(float y, float left, float right, float4 header, uint wid
     return saturate(covered / (right - left));
 }
 
-float4 PixelMain(VertexOutput input) : SV_Target0
+float EvaluateCoverage(float2 uv)
 {
     uint width, height;
     CurveData.GetDimensions(width, height);
     // top, height, number of horizontal bands, even-odd flag.
     float4 header = LoadData(0, width);
-    float2 pixelSize = float2(abs(ddx(input.Uv.x)), abs(ddy(input.Uv.y)));
-    if (input.Uv.y + 0.5 * pixelSize.y <= header.x ||
-        input.Uv.y - 0.5 * pixelSize.y >= header.x + header.y)
+    float2 pixelSize = float2(abs(ddx(uv.x)), abs(ddy(uv.y)));
+    if (uv.y + 0.5 * pixelSize.y <= header.x ||
+        uv.y - 0.5 * pixelSize.y >= header.x + header.y)
     {
         discard;
     }
@@ -157,10 +157,20 @@ float4 PixelMain(VertexOutput input) : SV_Target0
     [loop]
     for (uint sampleY = 0; sampleY < 16; ++sampleY)
     {
-        float y = input.Uv.y + ((sampleY + 0.5) / 16 - 0.5) * pixelSize.y;
-        coverage += ScanlineCoverage(y, input.Uv.x - 0.5 * pixelSize.x,
-            input.Uv.x + 0.5 * pixelSize.x, header, width) / 16;
+        float y = uv.y + ((sampleY + 0.5) / 16 - 0.5) * pixelSize.y;
+        coverage += ScanlineCoverage(y, uv.x - 0.5 * pixelSize.x,
+            uv.x + 0.5 * pixelSize.x, header, width) / 16;
     }
+    return coverage;
+}
+
+float4 PixelMain(VertexOutput input) : SV_Target0
+{
     // Coverage and opacity remain linear; the sRGB target handles RGB encoding after blending.
-    return float4(input.Color.rgb, input.Color.a * coverage);
+    return float4(input.Color.rgb, input.Color.a * EvaluateCoverage(input.Uv));
+}
+
+float CoverageMain(VertexOutput input) : SV_Target0
+{
+    return EvaluateCoverage(input.Uv);
 }

@@ -985,9 +985,38 @@ namespace libe
         }
 
         GpuTimer.End(Commands.Get(), RhiGpuPass::SceneColor);
-        if (!scene.Slate.empty())
+        if (!scene.Slate.empty() || !scene.TexturePasses.empty())
         {
             GpuTimer.Start(Commands.Get(), RhiGpuPass::Slate);
+        }
+        for (const auto& pass : scene.TexturePasses)
+        {
+            auto& texture = *pass.Target->m_state;
+            D3D12_RESOURCE_BARRIER textureBarrier
+            {
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+                .Transition =
+                {
+                    .pResource = texture.Texture.Get(),
+                    .Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                    .StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                    .StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET,
+                },
+            };
+            Commands->ResourceBarrier(1, &textureBarrier);
+            const auto view = texture.Rtv->GetCPUDescriptorHandleForHeapStart();
+            constexpr float clear[4]
+            {
+                0, 0, 0, 0,
+            };
+            Commands->ClearRenderTargetView(view, clear, 0, nullptr);
+            Commands->OMSetRenderTargets(1, &view, FALSE, nullptr);
+            for (const auto& draw : pass.Commands)
+            {
+                EncodeDraw(draw);
+            }
+            std::swap(textureBarrier.Transition.StateBefore, textureBarrier.Transition.StateAfter);
+            Commands->ResourceBarrier(1, &textureBarrier);
         }
         // Slate is a distinct color phase; load the composed scene and preserve UI draw order.
         Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
@@ -996,7 +1025,7 @@ namespace libe
             EncodeDraw(draw);
         }
 
-        if (!scene.Slate.empty())
+        if (!scene.Slate.empty() || !scene.TexturePasses.empty())
         {
             GpuTimer.End(Commands.Get(), RhiGpuPass::Slate);
         }

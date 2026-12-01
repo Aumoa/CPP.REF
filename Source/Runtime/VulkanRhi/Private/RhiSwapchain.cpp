@@ -636,6 +636,7 @@ namespace libe
         void PublishRayScene();
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
         void EncodeDraws(std::span<const RhiDrawCommand> commands);
+        void RecordTexturePasses(const RhiFramePasses& scene);
         void BeginCommands();
         void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
             bool loadColor = false);
@@ -1523,6 +1524,12 @@ namespace libe
                 PrepareDraws(draws, format, EffectOutputs[effect]->Pass, Extent);
             }
         }
+        for (const auto& pass : scene.TexturePasses)
+        {
+            const auto& texture = *pass.Target->m_state;
+            PrepareDraws(pass.Commands, VK_FORMAT_R16_SFLOAT, texture.Pass,
+                VkExtent2D(texture.Width, texture.Height));
+        }
         PrepareDraws(commands, Format, RenderPass, Extent);
         PrepareDraws(scene.Slate, Format, SlatePass, Extent);
     }
@@ -1557,7 +1564,10 @@ namespace libe
         std::span<const RhiDrawCommand> commands, bool loadColor)
     {
         const auto pass = loadColor ? RhiGpuPass::Slate : RhiGpuPass::SceneColor;
-        GpuTimer.Start(Commands, pass);
+        if (!loadColor)
+        {
+            GpuTimer.Start(Commands, pass);
+        }
         const VkClearValue clears[]
         {
             {
@@ -1597,6 +1607,43 @@ namespace libe
         EncodeDraws(commands);
         vkCmdEndRenderPass(Commands);
         GpuTimer.End(Commands, pass);
+    }
+
+    void VulkanFrameTarget::RecordTexturePasses(const RhiFramePasses& scene)
+    {
+        GpuTimer.Start(Commands, RhiGpuPass::Slate);
+        for (const auto& pass : scene.TexturePasses)
+        {
+            const auto& texture = *pass.Target->m_state;
+            const VkClearValue clear
+            {
+                .color =
+                {
+                    .float32 =
+                    {
+                        0, 0, 0, 0,
+                    },
+                },
+            };
+            const VkRenderPassBeginInfo begin
+            {
+                .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+                .renderPass = texture.Pass,
+                .framebuffer = texture.Framebuffer,
+                .renderArea =
+                {
+                    .extent =
+                    {
+                        texture.Width, texture.Height,
+                    },
+                },
+                .clearValueCount = 1,
+                .pClearValues = &clear,
+            };
+            vkCmdBeginRenderPass(Commands, &begin, VK_SUBPASS_CONTENTS_INLINE);
+            EncodeDraws(pass.Commands);
+            vkCmdEndRenderPass(Commands);
+        }
     }
 
     void VulkanFrameTarget::EncodeDraws(std::span<const RhiDrawCommand> commands)
@@ -1763,8 +1810,9 @@ namespace libe
                 state.RecordLightingEffects(effect, scene.DepthMap);
             }
             state.Record(index, clearColor, commands);
-            if (!scene.Slate.empty())
+            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
             {
+                state.RecordTexturePasses(scene);
                 state.Record(index, clearColor, scene.Slate, true);
             }
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1945,8 +1993,9 @@ namespace libe
                 RecordLightingEffects(effect, scene.DepthMap);
             }
             Record(0, clearColor, commands);
-            if (!scene.Slate.empty())
+            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
             {
+                RecordTexturePasses(scene);
                 Record(0, clearColor, scene.Slate, true);
             }
 

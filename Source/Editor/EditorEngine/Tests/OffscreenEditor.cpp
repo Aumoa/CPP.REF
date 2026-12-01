@@ -389,6 +389,59 @@ namespace
                     "Sorted glyph sweep or order-change fallback changed intersecting contour coverage.");
             }
         }
+        // Compare direct outlines with repeated coverage, including color/opacity,
+        // fractional phase, two Record calls sharing a frame, cancellation and clearing.
+        std::vector<SlateColorRect> repeated;
+        const auto crossing = makeOutline(false, true);
+        for (uint32_t i = 0; i < 12; ++i)
+        {
+            repeated.push_back(SlateColorRect
+            {
+                .X = 2 + i * 9,
+                .Y = 30,
+                .Width = i < 8 ? 3u : 2u,
+                .Height = 16,
+                .Color =
+                {
+                    i % 2 == 0 ? 1.0f : 0.25f, 0.5f, 0.75f, i % 3 == 0 ? 0.5f : 1.0f,
+                },
+                .SourceBounds =
+                {
+                    i % 4 < 2 ? 0.0f : -0.125f, 0, 1, 1,
+                },
+                .Outline = crossing,
+            });
+        }
+        auto direct = repeated;
+        for (auto& draw : direct)
+        {
+            draw.Outline = std::make_shared<GlyphOutline>(*draw.Outline);
+        }
+        target.BeginFrame(kGlyphWidth, 80, {0.02f, 0.03f, 0.04f, 1});
+        renderer.Record(&target, kGlyphWidth, 80, direct);
+        const auto reference = target.ReadPixels();
+        for (uint32_t frame = 0; frame < 3; ++frame)
+        {
+            target.BeginFrame(kGlyphWidth, 80, {0.02f, 0.03f, 0.04f, 1});
+            renderer.Record(&target, kGlyphWidth, 80, std::span(repeated).first(8));
+            renderer.Record(&target, kGlyphWidth, 80, std::span(repeated).subspan(8));
+            if (frame == 0)
+            {
+                target.CancelFrame();
+                continue;
+            }
+            if (frame == 2)
+            {
+                renderer.ClearGlyphCache();
+            }
+            const auto cached = target.ReadPixels();
+            Require(cached.size() == reference.size(), "Coverage cache changed target extent.");
+            for (std::size_t pixel = 0; pixel < cached.size(); ++pixel)
+            {
+                Require(std::abs(cached[pixel] - reference[pixel]) <= 2,
+                    "Repeated coverage changed color, opacity, phase or queued resource lifetime.");
+            }
+        }
     }
 
     std::vector<uint8_t> TickWorkspace(Engine& engine, uint32_t width, uint32_t height, float deltaTime,

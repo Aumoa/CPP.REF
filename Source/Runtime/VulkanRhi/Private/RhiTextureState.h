@@ -17,6 +17,8 @@ namespace libe
         VkImageView View = VK_NULL_HANDLE;
         VkImage Texture = VK_NULL_HANDLE;
         VkDeviceMemory Memory = VK_NULL_HANDLE;
+        VkRenderPass Pass = VK_NULL_HANDLE;
+        VkFramebuffer Framebuffer = VK_NULL_HANDLE;
 
         ~State() noexcept
         {
@@ -26,6 +28,8 @@ namespace libe
                 vkDestroyDescriptorPool(Device->Device, Pool, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, Layout, nullptr);
                 vkDestroySampler(Device->Device, Sampler, nullptr);
+                vkDestroyFramebuffer(Device->Device, Framebuffer, nullptr);
+                vkDestroyRenderPass(Device->Device, Pass, nullptr);
                 vkDestroyImageView(Device->Device, View, nullptr);
                 vkDestroyImage(Device->Device, Texture, nullptr);
                 vkFreeMemory(Device->Device, Memory, nullptr);

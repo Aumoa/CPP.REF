@@ -1,6 +1,6 @@
-# Outline-cached direct GPU glyph rendering
+# Outline-cached GPU glyph rendering
 
-The default text rendering strategy is to cache font outlines and evaluate them directly in the destination render pass. There is no rasterized glyph atlas or SDF in this path. `libe.Font` remains CPU-only and independent of Engine, Slate, RHI and managed Object.
+The default text rendering strategy caches font outlines and evaluates GPU coverage. Repeated glyph coverage may be reused within a Record call; unique glyphs render directly. There is no persistent rasterized glyph atlas or SDF. `libe.Font` remains CPU-only and independent of Engine, Slate, RHI and managed Object.
 
 ## CPU outline cache
 
@@ -22,9 +22,9 @@ CPU data preparation normalizes each unique curve to increasing Y before duplica
 
 With `u = clamp((y-minY)*inverseHeight, 0, 1)`, the shader solves `u = 2*k*t + (1-2*k)*t*t` as `t = u / (k + sqrt(max(0, k*k + (1-2*k)*u)))`. A small denominator floor gives t=0 at the stationary start endpoint k=u=0; t is clamped to [0,1]. The same expression handles linear segments (k=0.5) and stationary endpoints without linear/quadratic, sign or root-selection branches. X is evaluated with Horner's rule. Y-range rejection, interval ordering and early termination remain explicit to avoid unnecessary curve solves. Fewer source branches are not a measured GPU speedup.
 
-SlateGlyph.hlsl draws a bounding quad and loads curve data with integer texel reads. It selects the sample's Y band, solves each relevant monotone quadratic crossing, and evaluates the fill rule. For each of sixteen midpoint Y samples, it finds ordered horizontal crossings and integrates the lengths of the filled intervals inside the pixel. Both nonzero winding and even-odd rules are applied before integrating, so holes, overlapping contours and disjoint opposite-facing contours do not collapse into a signed-area sum. Band records are sorted by their midpoint crossing during GPU-cache preparation. At the actual Y sample the shader checks that active crossings remain ordered, then performs one linear winding/area sweep. If their order changes or the final winding is nonzero, it uses the general repeated interval scan. Neither path has a fixed crossing-array limit. Both paths retain nonzero and even-odd semantics, including contour overlap. Horizontal integration preserves sub-quarter-pixel strokes that the former 4x4 point grid could miss. Only X integration is exact; Y still uses sixteen samples and very short horizontal features can still be under-sampled. The normal path is linear in band size per Y sample; the fallback retains the previous worst-case work. Production typography remains future work. The resulting linear-light, straight-alpha color is blended directly into the current target after the 3D pass. There is no intermediate glyph image. GPU work still runs when a frame is redrawn; this is a correctness bootstrap, not a measured performance improvement over bitmap atlases.
+SlateGlyph.hlsl draws a bounding quad and loads curve data with integer texel reads. It selects the sample's Y band, solves each relevant monotone quadratic crossing, and evaluates the fill rule. For each of sixteen midpoint Y samples, it finds ordered horizontal crossings and integrates the lengths of the filled intervals inside the pixel. Both nonzero winding and even-odd rules are applied before integrating, so holes, overlapping contours and disjoint opposite-facing contours do not collapse into a signed-area sum. Band records are sorted by their midpoint crossing during GPU-cache preparation. At the actual Y sample the shader checks that active crossings remain ordered, then performs one linear winding/area sweep. If their order changes or the final winding is nonzero, it uses the general repeated interval scan. Neither path has a fixed crossing-array limit. Both paths retain nonzero and even-odd semantics, including contour overlap. Horizontal integration preserves sub-quarter-pixel strokes that the former 4x4 point grid could miss. Only X integration is exact; Y still uses sixteen samples and very short horizontal features can still be under-sampled. The normal path is linear in band size per Y sample; the fallback retains the previous worst-case work. Production typography remains future work. The resulting linear-light, straight-alpha color is blended directly into the current target after the 3D pass. Repeated occurrences may instead use the transient coverage path below. GPU coverage is rebuilt when a frame is redrawn.
 
-GlyphWidget is a single-glyph leaf using a pixel-rounded bounding-box origin and one-pixel antialias margin. It floors the minimum and ceils the maximum in pixel space, preserving the baseline grid phase rather than moving each outline minimum onto a new grid. PixelHeight scales em coordinates and is limited to (0,4096]. TextBlock provides baseline positioning and advance-based text composition, described below. The current target is the window swapchain; a general offscreen render-target API is not implemented. Full analytical two-dimensional coverage, LCD subpixels, color emoji and transform/perspective support remain future work. Hinting is opt-in, not a universal quality preference; it changes geometry and spacing at each size.
+GlyphWidget is a single-glyph leaf using a pixel-rounded bounding-box origin and one-pixel antialias margin. It floors the minimum and ceils the maximum in pixel space, preserving the baseline grid phase rather than moving each outline minimum onto a new grid. PixelHeight scales em coordinates and is limited to (0,4096]. TextBlock provides baseline positioning and advance-based text composition, described below. Desktop window and offscreen frame targets share the draw encoder. RhiFrame supports a narrow R16 float color-only texture pass; this is not a general render graph. Full analytical two-dimensional coverage, LCD subpixels, color emoji and transform/perspective support remain future work. Hinting is opt-in, not a universal quality preference; it changes geometry and spacing at each size.
 
 ## Slate GPU optimization measurement
 
@@ -55,9 +55,62 @@ order changes inside a band, page rollover and queued draws after cache clearing
 The temporary benchmark and raw captures stay under ignored Artifacts; the
 measurement above records its scope and result without adding a permanent suite.
 
+## Transient repeated coverage
+
+Within each SlateRhiRenderer::Record call, glyph draws are grouped by shared outline identity,
+clipped pixel dimensions and the exact four source coordinates. Those coordinates preserve
+pixel phase and clipping. Only keys used at least twice are packed into a scratch attachment.
+Unique, oversized or unpacked entries keep the direct curve shader. Colors and opacity are
+not part of the key: the R16 float texture stores linear coverage alone, and the existing
+straight-alpha/sRGB composition applies the final color in the original draw order.
+
+The coverage pass uses the same sixteen samples and fill rules. Its viewport is the glyph's
+pixel rectangle in the scratch texture. Copies use nearest sampling at matching pixel scale;
+no scale or phase approximation is introduced. Half-float storage and different GPU interpolation
+can change the final 8-bit sRGB value slightly. The representative comparison below differed
+by at most one channel level. This is not a promise of bit-exact results for every font/device.
+
+Each Record has a pixel budget of one quarter of its output area. The attachment is at most
+1024 pixels wide and 2048 high, with two bytes per pixel; shelf packing may leave unused space.
+This is a capacity policy, not an assumption required for correctness. Overflow draws directly.
+Only idle matching allocations are reused across calls/frames: contents and lookup entries
+are rebuilt, never trusted from an earlier frame. Recorded texture passes and image draws
+retain their resources through completion/cancellation. Multiple Record calls cannot overwrite
+one another's pending coverage. ClearGlyphCache releases both numeric and coverage caches
+without invalidating queued draws. The cache does not reduce the final glyph draw count.
+
+RhiTextureDesc.RenderTarget currently supports R16Float color attachments. WritesTexture
+pipelines have no depth or scene inputs. RhiFrame.DrawToTexture clears, draws, then transitions
+the texture for sampling, before Slate composition in the same submission. Upload Update is
+not supported on render-target textures. Slate GPU timestamps include both coverage generation
+and final composition on D3D12, Vulkan and Metal; there is no readback, additional submission or
+CPU wait for the coverage pass. Metal currently misrenders the scalar coverage entry when
+compiled without optimization, so only SlateGlyphCoverage opts into OptimizeInDebug on macOS.
+The direct color entry keeps its existing configuration policy.
+
+On 2026-12-02 the same 1,829-glyph Development fixture measured approximately 0.34 ms direct
+versus 0.21 ms with transient reuse on the RTX 5060 Ti (about 39% less Slate GPU time). Both
+paths rebuilt frame work each iteration, using 100 frames and discarding 15 warmups. CPU Record
+medians were approximately 0.098 ms versus 0.154 ms after reusing monotonic temporary
+lookup storage. These are separate CPU/GPU intervals, not an end-to-end frame-time or Chess-scene
+speedup. Three final alternating runs measured:
+
+| Run | Direct GPU | Cached GPU | Direct CPU Record | Cached CPU Record |
+| --- | --- | --- | --- | --- |
+| 1 | 0.338592 ms | 0.207040 ms | 0.100000 ms | 0.154000 ms |
+| 2 | 0.337472 ms | 0.208480 ms | 0.097900 ms | 0.159400 ms |
+| 3 | 0.340576 ms | 0.207296 ms | 0.098000 ms | 0.152700 ms |
+
+Temporary executables and captures remain ignored under Artifacts. The existing
+offscreen case compares direct/reused coverage with fractional source phases, varying colors
+and opacity, multiple recordings, cancellation, allocation reuse and clearing before submission.
+Windows D3D12, Linux software Vulkan with synchronization validation, and macOS Metal with API
+Validation passed the focused offscreen case. The Windows Development editor target also built
+successfully. Real-window presentation and the actual Chess scene were not measured in this change.
+
 ## TextBlock string layout
 
-`TextBlock` in Slate accepts an owning immutable `String`, a shared `FontFace`, pixel height in (0,4096], and linear-light straight-alpha color. It lays out the current string and retains size-independent outlines and font metrics. SetText replaces its content without recreating the widget; font, size and color are fixed for the widget's lifetime. Painting requires no face lookup, glyph lookup or shaping work. No bitmap or SDF cache is introduced.
+`TextBlock` in Slate accepts an owning immutable `String`, a shared `FontFace`, pixel height in (0,4096], and linear-light straight-alpha color. It lays out the current string and retains size-independent outlines and font metrics. SetText replaces its content without recreating the widget; font, size and color are fixed for the widget's lifetime. Painting requires no face lookup, glyph lookup or shaping work. FontFace itself does not cache rasterized glyphs.
 
 ```cpp
 // font is a shared_ptr<FontFace>, retained for subsequent edits.

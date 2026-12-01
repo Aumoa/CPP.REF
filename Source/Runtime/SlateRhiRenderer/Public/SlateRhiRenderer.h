@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SlateRenderer.h"
+#include <cstddef>
 #include <memory>
 #include <unordered_map>
 #include <vector>
@@ -33,6 +34,16 @@ namespace libe
             uint32_t UsedRows;
         };
         const GlyphData& GetGlyphData(const std::shared_ptr<const GlyphOutline>& outline);
+        struct CoveragePage
+        {
+            std::shared_ptr<class RhiTexture> Texture;
+            uint32_t Width;
+            uint32_t Height;
+        };
+        std::vector<CoveragePage> m_coveragePages;
+        std::vector<std::byte> m_frameScratch;
+        std::shared_ptr<RhiPipeline> m_coveragePipeline;
+        std::shared_ptr<RhiPipeline> m_coverageImagePipeline;
         RhiDevice* m_device = nullptr;
         std::unordered_map<std::shared_ptr<const GlyphOutline>, GlyphData> m_glyphs;
         std::vector<GlyphPage> m_glyphPages;

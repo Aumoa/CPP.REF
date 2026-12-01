@@ -39,3 +39,8 @@ float4 PixelMain(VertexOutput input) : SV_Target0
 {
     return ImageTexture.Sample(ImageSampler, input.Uv) * input.Color;
 }
+
+float4 CoverageMain(VertexOutput input) : SV_Target0
+{
+    return float4(input.Color.rgb, input.Color.a * ImageTexture.Sample(ImageSampler, input.Uv).r);
+}

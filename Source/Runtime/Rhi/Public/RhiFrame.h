@@ -70,6 +70,12 @@ namespace libe
         std::vector<RhiDrawCommand> Commands;
     };
 
+    struct RhiTexturePass
+    {
+        std::shared_ptr<class RhiTexture> Target;
+        std::vector<RhiDrawCommand> Commands;
+    };
+
     struct RhiFramePasses
     {
         RhiDepthMapPass DepthMap;
@@ -79,6 +85,7 @@ namespace libe
         // Scene color includes the background and deferred lighting resolve.
         std::vector<RhiDrawCommand> SceneColor;
         std::vector<RhiDrawCommand> Slate;
+        std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
         std::shared_ptr<RhiGpuProfiler> Profiler;
     };
@@ -93,6 +100,10 @@ namespace libe
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
+        // Clear an R16 float attachment to transparent, draw, then make it sampleable.
+        // Executed before Slate, in recording order, and included in Slate GPU timing.
+        void DrawToTexture(const std::shared_ptr<class RhiTexture>& texture,
+            std::span<const RhiDrawCommand> commands);
 
         RhiFrame(const RhiFrame&) = delete;
         RhiFrame& operator=(const RhiFrame&) = delete;
@@ -113,5 +124,8 @@ namespace libe
         uint32_t m_width = 0;
         uint32_t m_height = 0;
         bool m_recording = false;
+
+    private:
+        void ValidateDraw(const RhiDrawCommand& draw, uint32_t width, uint32_t height, bool texturePass) const;
     };
 }

@@ -7,16 +7,50 @@
 #include "SlateImagePixel.generated.h"
 #include "SlateGlyphVertex.generated.h"
 #include "SlateGlyphPixel.generated.h"
+#include "SlateGlyphCoverage.generated.h"
+#include "SlateCoveragePixel.generated.h"
 #include "SlateColorVertex.generated.h"
 #include "SlateColorPixel.generated.h"
 #include <algorithm>
 #include <cmath>
+#include <memory_resource>
 #include <vector>
 #include <stdexcept>
 #include <utility>
 
 namespace libe
 {
+    namespace
+    {
+        struct CoverageKey
+        {
+            const GlyphOutline* Outline;
+            std::array<float, 4> Source;
+            uint32_t Width;
+            uint32_t Height;
+            bool operator==(const CoverageKey&) const = default;
+        };
+
+        struct CoverageHash
+        {
+            std::size_t operator()(const CoverageKey& key) const noexcept
+            {
+                auto hash = std::hash<const void*>()(key.Outline);
+                const auto combine = [&](std::size_t value)
+                {
+                    hash ^= value + 0x9e3779b9 + (hash << 6) + (hash >> 2);
+                };
+                combine(key.Width);
+                combine(key.Height);
+                for (const auto value : key.Source)
+                {
+                    combine(std::hash<float>()(value));
+                }
+                return hash;
+            }
+        };
+    }
+
     void SlateRhiRenderer::Initialize(RhiDevice& device)
     {
         if (m_pipeline)
@@ -51,6 +85,26 @@ namespace libe
             .AlphaBlend = true,
             .SamplesTexture = true,
         });
+        auto coveragePipeline = std::make_shared<RhiPipeline>();
+        coveragePipeline->Initialize(device, RhiPipelineDesc
+        {
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateGlyphVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateGlyphCoverage)),
+            .SamplesTexture = true,
+            .WritesTexture = true,
+            .PixelEntryPoint = "CoverageMain",
+        });
+        auto coverageImagePipeline = std::make_shared<RhiPipeline>();
+        coverageImagePipeline->Initialize(device, RhiPipelineDesc
+        {
+            .VertexShader = std::as_bytes(std::span(shaders::kSlateImageVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kSlateCoveragePixel)),
+            .AlphaBlend = true,
+            .SamplesTexture = true,
+            .PixelEntryPoint = "CoverageMain",
+        });
+        m_coverageImagePipeline = std::move(coverageImagePipeline);
+        m_coveragePipeline = std::move(coveragePipeline);
         m_device = &device;
         m_glyphPipeline = std::move(glyphPipeline);
         m_pipeline = std::move(pipeline);
@@ -60,6 +114,8 @@ namespace libe
     void SlateRhiRenderer::Shutdown() noexcept
     {
         ClearGlyphCache();
+        m_coverageImagePipeline.reset();
+        m_coveragePipeline.reset();
         m_glyphPipeline.reset();
         m_pipeline.reset();
         m_imagePipeline.reset();
@@ -75,33 +131,213 @@ namespace libe
         }
 
         const auto draws = Prepare(width, height, rectangles);
-        for (const auto& prepared : draws)
+        if (draws.empty())
         {
-            const auto* glyph = prepared.Outline ? &GetGlyphData(prepared.Outline) : nullptr;
+            return;
+        }
+        struct Entry
+        {
+            CoverageKey Key;
+            std::size_t FirstDraw;
+            uint32_t Count = 1;
+            uint32_t X = 0;
+            uint32_t Y = 0;
+            bool Cached = false;
+        };
+        // Reuse backing storage, not cache contents. Monotonic allocation avoids
+        // a separate heap allocation for every phase key on each frame.
+        const auto scratchBytes = draws.size() * (sizeof(Entry) + sizeof(CoverageKey) + 96);
+        if (m_frameScratch.size() < scratchBytes)
+        {
+            m_frameScratch.resize(scratchBytes);
+        }
+        std::pmr::monotonic_buffer_resource scratch(m_frameScratch.data(), m_frameScratch.size());
+        std::pmr::vector<Entry> entries(&scratch);
+        entries.reserve(draws.size());
+        std::pmr::unordered_map<CoverageKey, std::size_t, CoverageHash> lookup(&scratch);
+        lookup.reserve(draws.size());
+        std::pmr::vector<std::size_t> entryIndices(draws.size(), SIZE_MAX, &scratch);
+        for (std::size_t i = 0; i < draws.size(); ++i)
+        {
+            const auto& prepared = draws[i];
+            if (!prepared.Outline)
+            {
+                continue;
+            }
+            const auto& c = prepared.Constants;
+            // Prepared bounds are clipped integer pixel edges. Source coordinates include
+            // the exact subpixel phase; different phases must not share raster coverage.
+            const auto left = std::lround((c[0] + 1.0f) * 0.5f * width);
+            const auto top = std::lround((1.0f - c[1]) * 0.5f * height);
+            const auto right = std::lround((c[2] + 1.0f) * 0.5f * width);
+            const auto bottom = std::lround((1.0f - c[3]) * 0.5f * height);
+            const CoverageKey key
+            {
+                .Outline = prepared.Outline.get(),
+                .Source =
+                {
+                    c[8], c[9], c[10], c[11],
+                },
+                .Width = static_cast<uint32_t>(right - left),
+                .Height = static_cast<uint32_t>(bottom - top),
+            };
+            const auto [found, inserted] = lookup.try_emplace(key, entries.size());
+            if (inserted)
+            {
+                entries.push_back(Entry
+                {
+                    .Key = key,
+                    .FirstDraw = i,
+                });
+            }
+            else
+            {
+                ++entries[found->second].Count;
+            }
+            entryIndices[i] = found->second;
+        }
+
+        // One bounded scratch attachment per Record. Content is rebuilt every time;
+        // only idle allocations are reused, so other frames/Record calls stay immutable.
+        const auto atlasWidth = std::min(width, 1024u);
+        const auto pixelBudget = static_cast<uint64_t>(width) * height / 4;
+        const auto atlasHeight = static_cast<uint32_t>(std::min<uint64_t>(2048, pixelBudget / atlasWidth));
+        uint32_t x = 0;
+        uint32_t y = 0;
+        uint32_t rowHeight = 0;
+        bool hasCoverage = false;
+        for (auto& entry : entries)
+        {
+            const auto w = entry.Key.Width;
+            const auto h = entry.Key.Height;
+            if (entry.Count < 2 || w == 0 || h == 0 || w > atlasWidth || h > atlasHeight)
+            {
+                continue;
+            }
+            if (x + w > atlasWidth)
+            {
+                y += rowHeight;
+                x = 0;
+                rowHeight = 0;
+            }
+            if (y + h > atlasHeight)
+            {
+                continue;
+            }
+            entry.X = x;
+            entry.Y = y;
+            entry.Cached = true;
+            x += w;
+            rowHeight = std::max(rowHeight, h);
+            hasCoverage = true;
+        }
+
+        std::shared_ptr<RhiTexture> coverageTexture;
+        if (hasCoverage)
+        {
+            // Remove obsolete idle allocations after a resize, retaining queued resources.
+            std::erase_if(m_coveragePages, [&](const CoveragePage& page)
+            {
+                return page.Texture.use_count() == 1 && (page.Width != atlasWidth || page.Height != atlasHeight);
+            });
+            const auto idle = std::ranges::find_if(m_coveragePages, [&](const CoveragePage& page)
+            {
+                return page.Width == atlasWidth && page.Height == atlasHeight && page.Texture.use_count() == 1;
+            });
+            if (idle != m_coveragePages.end())
+            {
+                coverageTexture = idle->Texture;
+            }
+            else
+            {
+                coverageTexture = std::make_shared<RhiTexture>();
+                coverageTexture->Initialize(*m_device, RhiTextureDesc
+                {
+                    .Width = atlasWidth,
+                    .Height = atlasHeight,
+                    .Format = RhiTextureFormat::R16Float,
+                    .RenderTarget = true,
+                });
+                m_coveragePages.push_back(CoveragePage
+                {
+                    .Texture = coverageTexture,
+                    .Width = atlasWidth,
+                    .Height = atlasHeight,
+                });
+            }
+            std::vector<RhiDrawCommand> coverageDraws;
+            for (const auto& entry : entries)
+            {
+                if (!entry.Cached)
+                {
+                    continue;
+                }
+                const auto& prepared = draws[entry.FirstDraw];
+                const auto& glyph = GetGlyphData(prepared.Outline);
+                RhiDrawCommand draw
+                {
+                    .Pipeline = m_coveragePipeline,
+                    .Constants =
+                    {
+                        -1, 1, 1, -1, 1, 1, 1, 1,
+                        entry.Key.Source[0], entry.Key.Source[1], entry.Key.Source[2], entry.Key.Source[3],
+                        static_cast<float>(glyph.Offset),
+                    },
+                    .ConstantCount = 16,
+                    .VertexCount = 6,
+                    .Viewport =
+                    {
+                        .X = entry.X,
+                        .Y = entry.Y,
+                        .Width = entry.Key.Width,
+                        .Height = entry.Key.Height,
+                    },
+                    .Texture = glyph.Texture,
+                };
+                coverageDraws.push_back(std::move(draw));
+            }
+            target->DrawToTexture(coverageTexture, coverageDraws);
+        }
+
+        for (std::size_t i = 0; i < draws.size(); ++i)
+        {
+            const auto& prepared = draws[i];
+            const auto* entry = entryIndices[i] != SIZE_MAX ? &entries[entryIndices[i]] : nullptr;
+            const bool cached = entry && entry->Cached;
+            const auto* glyph = prepared.Outline && !cached ? &GetGlyphData(prepared.Outline) : nullptr;
             RhiDrawCommand draw
             {
-                .Pipeline = prepared.Outline ? m_glyphPipeline : (prepared.Texture ? m_imagePipeline : m_pipeline),
+                .Pipeline = glyph ? m_glyphPipeline :
+                    (cached ? m_coverageImagePipeline : (prepared.Texture ? m_imagePipeline : m_pipeline)),
                 .Constants =
                 {
                 },
-                .ConstantCount = prepared.Outline ? 16u : 12u,
+                .ConstantCount = glyph ? 16u : 12u,
                 .VertexCount = 6,
                 .Viewport =
                 {
                     .Width = width,
                     .Height = height,
                 },
-                .Texture = glyph ? glyph->Texture : prepared.Texture,
+                .Texture = glyph ? glyph->Texture : (cached ? coverageTexture : prepared.Texture),
                 .ColorPass = RhiColorPass::Slate,
             };
             std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
             draw.Constants[12] = glyph ? static_cast<float>(glyph->Offset) : 0.0f;
+            if (cached)
+            {
+                draw.Constants[8] = static_cast<float>(entry->X) / atlasWidth;
+                draw.Constants[9] = static_cast<float>(entry->Y) / atlasHeight;
+                draw.Constants[10] = static_cast<float>(entry->X + entry->Key.Width) / atlasWidth;
+                draw.Constants[11] = static_cast<float>(entry->Y + entry->Key.Height) / atlasHeight;
+            }
             target->Draw(draw);
         }
     }
 
     void SlateRhiRenderer::ClearGlyphCache() noexcept
     {
+        m_coveragePages.clear();
         m_glyphs.clear();
         m_glyphPages.clear();
     }

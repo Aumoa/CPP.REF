@@ -87,7 +87,7 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = (desc.LightingEffect != RhiLightingEffect::None) ?
+            pipeline.depthAttachmentPixelFormat = (desc.WritesTexture || desc.LightingEffect != RhiLightingEffect::None) ?
                 MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
             if (!desc.DepthOnly)
@@ -98,7 +98,7 @@ namespace libe
                 pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             }
             auto* color = pipeline.colorAttachments[0];
-            color.pixelFormat = desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
+            color.pixelFormat = desc.WritesTexture ? MTLPixelFormatR16Float : desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
                 (desc.LightingEffect == RhiLightingEffect::Reflection ? MTLPixelFormatRGBA16Float :
                     (desc.LightingEffect != RhiLightingEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
             color.blendingEnabled = desc.AlphaBlend;

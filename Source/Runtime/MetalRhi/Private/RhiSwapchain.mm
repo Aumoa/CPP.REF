@@ -302,11 +302,26 @@ namespace libe
             pass.depthAttachment.clearDepth = 1.0;
             timer.Attach(pass, RhiGpuPass::SceneColor);
             EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1]);
-            if (!scene.Slate.empty())
+            bool firstTexturePass = true;
+            for (const auto& texturePass : scene.TexturePasses)
+            {
+                auto* textureDesc = [MTLRenderPassDescriptor renderPassDescriptor];
+                textureDesc.colorAttachments[0].texture = texturePass.Target->m_state->Texture;
+                textureDesc.colorAttachments[0].loadAction = MTLLoadActionClear;
+                textureDesc.colorAttachments[0].storeAction = MTLStoreActionStore;
+                textureDesc.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+                if (firstTexturePass)
+                {
+                    timer.Attach(textureDesc, RhiGpuPass::Slate, true, false);
+                    firstTexturePass = false;
+                }
+                EncodeDraws(buffer, textureDesc, texturePass.Commands, nil);
+            }
+            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
             {
                 pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
                 // UI does not test depth; start an independent encoder without clearing scene color.
-                timer.Attach(pass, RhiGpuPass::Slate);
+                timer.Attach(pass, RhiGpuPass::Slate, firstTexturePass, true);
                 EncodeDraws(buffer, pass, scene.Slate, nil);
             }
             return buffer;
