@@ -35,6 +35,9 @@ namespace libe
     struct RhiPipeline::State
     {
         std::shared_ptr<RhiDevice::State> Device;
+        VkSampler TextureSampler = VK_NULL_HANDLE;
+        VkDescriptorPool TexturePool = VK_NULL_HANDLE;
+        VkDescriptorSet TextureSet = VK_NULL_HANDLE;
         VkDescriptorSetLayout TextureLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout GBufferLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout SceneInputLayout = VK_NULL_HANDLE;
@@ -48,6 +51,7 @@ namespace libe
         uint32_t MaxRayDispatchInvocations = 0;
 
         VkFormat Format = VK_FORMAT_UNDEFINED;
+        VkRenderPass PreparedPass = VK_NULL_HANDLE;
 
         ~State() noexcept
         {
@@ -62,6 +66,8 @@ namespace libe
                 }
                 vkDestroyShaderModule(Device->Device, VertexShader, nullptr);
                 vkDestroyShaderModule(Device->Device, PixelShader, nullptr);
+                vkDestroyDescriptorPool(Device->Device, TexturePool, nullptr);
+                vkDestroySampler(Device->Device, TextureSampler, nullptr);
                 vkDestroyPipelineLayout(Device->Device, Layout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, TextureLayout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, GBufferLayout, nullptr);

@@ -1,5 +1,7 @@
 #include "RhiPipelineState.h"
 #include "RhiFrame.h"
+#include "RhiTextureState.h"
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -237,7 +239,10 @@ namespace libe
         {
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = desc.SamplesVisibility ? 2u : 1u,
+                .NumDescriptors = desc.Textures[0] ? static_cast<UINT>(std::count_if(desc.Textures.begin(), desc.Textures.end(), [](const auto& texture)
+                {
+                    return texture != nullptr;
+                })) : (desc.SamplesVisibility ? 2u : 1u),
                 .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesVisibility ? 1u : 0u,
                 .OffsetInDescriptorsFromTableStart = desc.SamplesVisibility ? d3d12::kVisibilitySrv : 0u,
             },
@@ -291,7 +296,7 @@ namespace libe
         };
         const D3D12_STATIC_SAMPLER_DESC sampler
         {
-            .Filter = D3D12_FILTER_MIN_MAG_MIP_POINT,
+            .Filter = desc.Textures[0] ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D12_FILTER_MIN_MAG_MIP_POINT,
             .AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             .AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             .AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -339,7 +344,8 @@ namespace libe
             .BlendOpAlpha = D3D12_BLEND_OP_ADD,
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
-        const auto colorFormat = desc.WritesTexture ? DXGI_FORMAT_R16_FLOAT : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+        const auto colorFormat = desc.WritesTexture ? (desc.TextureFormat == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT :
+            desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM) : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
             (desc.LightingEffect == RhiLightingEffect::Reflection ? DXGI_FORMAT_R16G16B16A16_FLOAT :
                 (desc.LightingEffect != RhiLightingEffect::None ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
@@ -401,6 +407,26 @@ namespace libe
         result->RootSignature = std::move(root);
         result->Pipeline = std::move(pipeline);
         result->DepthTest = desc.DepthTest;
+        if (desc.Textures[0])
+        {
+            const D3D12_DESCRIPTOR_HEAP_DESC heap
+            {
+                .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                .NumDescriptors = 3,
+                .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            };
+            Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&result->TextureHeap)), "Create pipeline texture table");
+            auto destination = result->TextureHeap->GetCPUDescriptorHandleForHeapStart();
+            const auto stride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            for (const auto& texture : desc.Textures)
+            {
+                if (texture)
+                {
+                    native->CreateShaderResourceView(texture->m_state->Texture.Get(), nullptr, destination);
+                    destination.ptr += stride;
+                }
+            }
+        }
         if (geometry)
         {
             result->VertexBuffer = geometry->m_state->VertexBuffer;

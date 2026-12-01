@@ -16,6 +16,7 @@ namespace libe
         AmbientOcclusion,
         Reflection,
         SceneColor,
+        AntiAliasing,
         Slate,
         Total, // Whole submission interval, independent of the per-pass samples.
         Count,

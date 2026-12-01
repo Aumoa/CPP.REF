@@ -84,6 +84,9 @@ namespace libe
         std::array<std::vector<RhiDrawCommand>, kLightingEffectCount> LightingEffects;
         // Scene color includes the background and deferred lighting resolve.
         std::vector<RhiDrawCommand> SceneColor;
+        std::shared_ptr<class RhiTexture> SceneColorTarget;
+        // A null output means the final window/offscreen color attachment.
+        std::vector<RhiTexturePass> PostProcess;
         std::vector<RhiDrawCommand> Slate;
         std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
@@ -95,12 +98,15 @@ namespace libe
     class RhiFrame
     {
     public:
+        // Redirect scene color and execute ordered color-only passes before Slate.
+        void SetPostProcess(const std::shared_ptr<class RhiTexture>& sceneColor,
+            std::span<const RhiTexturePass> passes);
         void AddRayInstance(const RhiRayInstance& instance);
         void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
-        // Clear an R16 float attachment to transparent, draw, then make it sampleable.
+        // Clear a color attachment to transparent, draw, then make it sampleable.
         // Executed before Slate, in recording order, and included in Slate GPU timing.
         void DrawToTexture(const std::shared_ptr<class RhiTexture>& texture,
             std::span<const RhiDrawCommand> commands);

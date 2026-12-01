@@ -23,7 +23,7 @@ namespace libe
         uint32_t Height = 0;
         std::span<const std::byte> Pixels;
         RhiTextureFormat Format = RhiTextureFormat::Rgba8Unorm;
-        // R16 float coverage attachment, written by a recorded texture pass.
+        // Color attachment, written by a recorded texture or scene pass.
         bool RenderTarget = false;
     };
 
@@ -63,6 +63,7 @@ namespace libe
         friend struct VulkanFrameTarget;
         friend struct MetalFrameEncoder;
         friend class RhiFrame;
+        friend class RhiPipeline;
         struct State;
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;

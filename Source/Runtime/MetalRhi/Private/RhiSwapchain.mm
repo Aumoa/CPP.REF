@@ -292,7 +292,7 @@ namespace libe
             }
 
             MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-            pass.colorAttachments[0].texture = target;
+            pass.colorAttachments[0].texture = scene.SceneColorTarget ? scene.SceneColorTarget->m_state->Texture : target;
             pass.colorAttachments[0].loadAction = MTLLoadActionClear;
             pass.colorAttachments[0].storeAction = MTLStoreActionStore;
             pass.colorAttachments[0].clearColor = MTLClearColorMake(color[0], color[1], color[2], color[3]);
@@ -302,6 +302,28 @@ namespace libe
             pass.depthAttachment.clearDepth = 1.0;
             timer.Attach(pass, RhiGpuPass::SceneColor);
             EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1]);
+            if (scene.SceneColorTarget)
+            {
+                for (std::size_t index = 0; index < scene.PostProcess.size(); ++index)
+                {
+                    const auto& post = scene.PostProcess[index];
+                    auto* postPass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    postPass.colorAttachments[0].texture = post.Target ? post.Target->m_state->Texture : target;
+                    postPass.colorAttachments[0].loadAction = MTLLoadActionClear;
+                    postPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    if (!post.Target)
+                    {
+                        postPass.depthAttachment.texture = depth;
+                        postPass.depthAttachment.loadAction = MTLLoadActionDontCare;
+                    }
+                    if (index == 0 || index + 1 == scene.PostProcess.size())
+                    {
+                        timer.Attach(postPass, RhiGpuPass::AntiAliasing, index == 0, index + 1 == scene.PostProcess.size());
+                    }
+                    EncodeDraws(buffer, postPass, post.Commands, nil);
+                }
+                pass.colorAttachments[0].texture = target;
+            }
             bool firstTexturePass = true;
             for (const auto& texturePass : scene.TexturePasses)
             {
@@ -372,6 +394,14 @@ namespace libe
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
                 [encoder setVertexBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
                 [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                for (std::size_t slot = 0; slot < draw.Pipeline->m_textures.size(); ++slot)
+                {
+                    if (const auto& texture = draw.Pipeline->m_textures[slot])
+                    {
+                        [encoder setFragmentTexture:texture->m_state->Texture atIndex:slot];
+                        [encoder setFragmentSamplerState:pipeline.TextureSampler atIndex:0];
+                    }
+                }
                 if (draw.Texture)
                 {
                     [encoder setFragmentTexture:draw.Texture->m_state->Texture atIndex:0];

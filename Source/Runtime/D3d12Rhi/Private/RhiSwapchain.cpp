@@ -869,6 +869,15 @@ namespace libe
         {
             Commands->IASetVertexBuffers(0, 1, &pipeline.VertexView);
         }
+        if (pipeline.TextureHeap)
+        {
+            ID3D12DescriptorHeap* heaps[]
+            {
+                pipeline.TextureHeap.Get(),
+            };
+            Commands->SetDescriptorHeaps(1, heaps);
+            Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
+        }
         if (draw.Texture)
         {
             auto& texture = *draw.Texture->m_state;
@@ -976,6 +985,15 @@ namespace libe
         auto target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
         target.ptr += static_cast<SIZE_T>(index) * RtvStride;
         Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+        if (scene.SceneColorTarget)
+        {
+            auto sceneBarrier = barrier;
+            sceneBarrier.Transition.pResource = scene.SceneColorTarget->m_state->Texture.Get();
+            sceneBarrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            Commands->ResourceBarrier(1, &sceneBarrier);
+            target = scene.SceneColorTarget->m_state->Rtv->GetCPUDescriptorHandleForHeapStart();
+            Commands->ClearRenderTargetView(target, color.data(), 0, nullptr);
+        }
         const auto depth = DsvHeap->GetCPUDescriptorHandleForHeapStart();
         Commands->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
         for (const auto& draw : commands)
@@ -985,6 +1003,43 @@ namespace libe
         }
 
         GpuTimer.End(Commands.Get(), RhiGpuPass::SceneColor);
+        if (scene.SceneColorTarget)
+        {
+            GpuTimer.Start(Commands.Get(), RhiGpuPass::AntiAliasing);
+            auto transition = barrier;
+            transition.Transition.pResource = scene.SceneColorTarget->m_state->Texture.Get();
+            transition.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            transition.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            Commands->ResourceBarrier(1, &transition);
+            for (const auto& pass : scene.PostProcess)
+            {
+                auto output = RtvHeap->GetCPUDescriptorHandleForHeapStart();
+                output.ptr += static_cast<SIZE_T>(index) * RtvStride;
+                if (pass.Target)
+                {
+                    transition.Transition.pResource = pass.Target->m_state->Texture.Get();
+                    transition.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                    transition.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                    Commands->ResourceBarrier(1, &transition);
+                    output = pass.Target->m_state->Rtv->GetCPUDescriptorHandleForHeapStart();
+                    constexpr float transparent[4] = {};
+                    Commands->ClearRenderTargetView(output, transparent, 0, nullptr);
+                }
+                Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
+                for (const auto& draw : pass.Commands)
+                {
+                    EncodeDraw(draw);
+                }
+                if (pass.Target)
+                {
+                    std::swap(transition.Transition.StateBefore, transition.Transition.StateAfter);
+                    Commands->ResourceBarrier(1, &transition);
+                }
+            }
+            target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
+            target.ptr += static_cast<SIZE_T>(index) * RtvStride;
+            GpuTimer.End(Commands.Get(), RhiGpuPass::AntiAliasing);
+        }
         if (!scene.Slate.empty() || !scene.TexturePasses.empty())
         {
             GpuTimer.Start(Commands.Get(), RhiGpuPass::Slate);

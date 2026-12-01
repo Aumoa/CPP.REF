@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "RhiTextureState.h"
 #include "RhiFrame.h"
 #include <cstring>
 #include <stdexcept>
@@ -20,7 +21,7 @@ namespace libe
 
     void RhiPipeline::State::Prepare(VkFormat format, VkRenderPass renderPass)
     {
-        if (Pipeline != VK_NULL_HANDLE && Format == format)
+        if (Pipeline != VK_NULL_HANDLE && Format == format && PreparedPass == renderPass)
         {
             return;
         }
@@ -203,6 +204,7 @@ namespace libe
         vkDestroyPipeline(device, Pipeline, nullptr);
         Pipeline = replacement;
         Format = format;
+        PreparedPass = renderPass;
     }
 
     RhiPipeline::RhiPipeline() noexcept = default;
@@ -513,16 +515,128 @@ namespace libe
                 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
+        const VkDescriptorSetLayoutBinding immutableBindings[]
+        {
+            {
+                0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+            {
+                1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+            {
+                2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+            {
+                3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
+        };
         const bool hasScreenInput = desc.SamplesVisibility || desc.SamplesDepthMap;
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = hasScreenInput ? 1u : 2u,
-            .pBindings = hasScreenInput ? &kGBufferBinding : bindings,
+            .bindingCount = desc.Textures[0] ? 4u : (hasScreenInput ? 1u : 2u),
+            .pBindings = desc.Textures[0] ? immutableBindings : (hasScreenInput ? &kGBufferBinding : bindings),
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
+        if (desc.Textures[0])
+        {
+            const VkDescriptorPoolSize sizes[]
+            {
+                {
+                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3,
+                },
+                {
+                    VK_DESCRIPTOR_TYPE_SAMPLER, 1,
+                },
+            };
+            const VkDescriptorPoolCreateInfo pool
+            {
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .maxSets = 1,
+                .poolSizeCount = 2,
+                .pPoolSizes = sizes,
+            };
+            Check(vkCreateDescriptorPool(native, &pool, nullptr, &pipeline.TexturePool), "Create immutable texture pool");
+            const VkDescriptorSetAllocateInfo allocate
+            {
+                .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                .pNext = nullptr,
+                .descriptorPool = pipeline.TexturePool,
+                .descriptorSetCount = 1,
+                .pSetLayouts = &pipeline.TextureLayout,
+            };
+            Check(vkAllocateDescriptorSets(native, &allocate, &pipeline.TextureSet), "Allocate immutable texture table");
+            for (uint32_t index = 0; index < 3; ++index)
+            {
+                const auto& texture = desc.Textures[index] ? desc.Textures[index] : desc.Textures[0];
+                const VkDescriptorImageInfo image
+                {
+                    .sampler = VK_NULL_HANDLE,
+                    .imageView = texture->m_state->View,
+                    .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                };
+                const VkWriteDescriptorSet write
+                {
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .pNext = nullptr,
+                    .dstSet = pipeline.TextureSet,
+                    .dstBinding = index == 0 ? 0u : index + 1,
+                    .dstArrayElement = 0,
+                    .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                    .pImageInfo = &image,
+                    .pBufferInfo = nullptr,
+                    .pTexelBufferView = nullptr,
+                };
+                vkUpdateDescriptorSets(native, 1, &write, 0, nullptr);
+            }
+            const VkSamplerCreateInfo samplerInfo
+            {
+                .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .magFilter = VK_FILTER_LINEAR,
+                .minFilter = VK_FILTER_LINEAR,
+                .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                .mipLodBias = 0,
+                .anisotropyEnable = VK_FALSE,
+                .maxAnisotropy = 1,
+                .compareEnable = VK_FALSE,
+                .compareOp = VK_COMPARE_OP_ALWAYS,
+                .minLod = 0,
+                .maxLod = 0,
+                .borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK,
+                .unnormalizedCoordinates = VK_FALSE,
+            };
+            Check(vkCreateSampler(native, &samplerInfo, nullptr, &pipeline.TextureSampler), "Create immutable texture sampler");
+            const VkDescriptorImageInfo sampler
+            {
+                .sampler = pipeline.TextureSampler,
+                .imageView = VK_NULL_HANDLE,
+                .imageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            };
+            const VkWriteDescriptorSet write
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = pipeline.TextureSet,
+                .dstBinding = 1,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER,
+                .pImageInfo = &sampler,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            };
+            vkUpdateDescriptorSets(native, 1, &write, 0, nullptr);
+        }
         if (desc.SamplesGBuffer)
         {
             setInfo.bindingCount = 1;

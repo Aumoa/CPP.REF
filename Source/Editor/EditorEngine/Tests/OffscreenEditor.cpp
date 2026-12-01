@@ -953,6 +953,46 @@ namespace
         Require(darkerPixels(disabledAgain, baseline) == 0, "Disabling effects retained stale visibility from earlier frames.");
         engine.SetRenderSettings(originalSettings);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(3, 6));
+        const auto aaOffPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const std::vector<uint8_t> aaOff(aaOffPixels.begin(), aaOffPixels.end());
+        engine.GetGpuProfiler()->SetEnabled(true);
+        const auto aaOn = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 14 * 22));
+        Require(engine.GetRenderSettings().SmaaEnabled, "Rendering Settings did not enable SMAA.");
+        int smoothedPixels = 0;
+        for (int32_t y = 150; y < static_cast<int32_t>(kHeight) - 20; ++y)
+        {
+            for (int32_t x = kViewLeft + 5; x < kRightHandle - 5; ++x)
+            {
+                const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                smoothedPixels += std::abs(aaOn[offset] - aaOff[offset]) > 2 ? 1 : 0;
+            }
+        }
+        std::cout << "SMAA changed scene pixels: " << smoothedPixels << '\n';
+        Require(smoothedPixels > 30 && smoothedPixels < (kRightHandle - kViewLeft) * kHeight / 4,
+            "SMAA did not limit smoothing to scene edges.");
+        for (int32_t y = 150; y < static_cast<int32_t>(kHeight) - 20; ++y)
+        {
+            const auto first = static_cast<std::size_t>(y) * kWidth * 4;
+            Require(std::equal(aaOn.begin() + first, aaOn.begin() + first + kViewLeft * 4, aaOff.begin() + first),
+                "Scene anti-aliasing changed Slate outside the viewport.");
+        }
+        const auto aaTimings = engine.GetGpuProfiler()->Read();
+        Require(!aaTimings.IsSupported || aaTimings.Milliseconds[GpuPassIndex(RhiGpuPass::AntiAliasing)].has_value(),
+            "SMAA GPU timing was not recorded.");
+        (void)TickWorkspace(engine, kWidth - 64, kHeight - 32, kDeltaTime);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        engine.GetGpuProfiler()->SetEnabled(false);
+        const auto restored = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 13 * 22));
+        Require(!engine.GetRenderSettings().SmaaEnabled, "Rendering Settings did not disable SMAA.");
+        for (int32_t y = 150; y < static_cast<int32_t>(kHeight) - 20; ++y)
+        {
+            const auto first = (static_cast<std::size_t>(y) * kWidth + kViewLeft + 5) * 4;
+            const auto last = (static_cast<std::size_t>(y) * kWidth + kRightHandle - 5) * 4;
+            Require(std::equal(restored.begin() + first, restored.begin() + last, aaOff.begin() + first),
+                "Disabling SMAA did not restore the original scene output.");
+        }
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75));
         Require(engine.GetRenderSettings().Shadows == ShadowMethod::None &&
@@ -1121,6 +1161,11 @@ namespace
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
+                if (index == GpuPassIndex(RhiGpuPass::AntiAliasing))
+                {
+                    Require(!timings.Milliseconds[index], "Disabled SMAA reported stale GPU timing.");
+                    continue;
+                }
                 Require(timings.Milliseconds[index] && std::isfinite(*timings.Milliseconds[index]) &&
                     *timings.Milliseconds[index] >= 0, "Missing or invalid GPU pass timing.");
                 std::cout << "GPU pass " << index << ": " << *timings.Milliseconds[index] << " ms\n";

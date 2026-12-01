@@ -11,6 +11,7 @@ namespace libe
         id<MTLRenderPipelineState> Pipeline = nil;
         id<MTLComputePipelineState> RayPipeline = nil;
         id<MTLDepthStencilState> DepthState = nil;
+        id<MTLSamplerState> TextureSampler = nil;
         id<MTLBuffer> VertexBuffer = nil;
         id<MTLAccelerationStructure> RayGeometry = nil;
 
@@ -19,6 +20,7 @@ namespace libe
             // Present waits for completion; recorded draws retain their pipeline until then.
             [RayGeometry release];
             [VertexBuffer release];
+            [TextureSampler release];
             [DepthState release];
             [Pipeline release];
             [RayPipeline release];

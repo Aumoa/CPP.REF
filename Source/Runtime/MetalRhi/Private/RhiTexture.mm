@@ -20,9 +20,9 @@ namespace libe
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        if (desc.RenderTarget && desc.Format != RhiTextureFormat::R16Float)
+        if (desc.RenderTarget && desc.Format == RhiTextureFormat::Rgba32Float)
         {
-            throw std::invalid_argument("Texture color attachments require R16 float.");
+            throw std::invalid_argument("Unsupported texture color attachment.");
         }
         const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
             (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
@@ -47,7 +47,7 @@ namespace libe
             }
 
             const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm ? MTLPixelFormatRGBA8Unorm
-                : desc.Format == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatRGBA8Unorm_sRGB
+                : desc.Format == RhiTextureFormat::Rgba8Srgb ? (desc.RenderTarget ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm_sRGB)
                     : (desc.Format == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float : MTLPixelFormatRGBA32Float);
             MTLTextureDescriptor* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                 width:desc.Width height:desc.Height mipmapped:NO];

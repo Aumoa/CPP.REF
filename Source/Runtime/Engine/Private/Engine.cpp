@@ -495,6 +495,16 @@ namespace libe
             m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
         }
 
+        if (frame.Settings.SmaaEnabled)
+        {
+            std::vector<RhiViewport> views;
+            views.reserve(frame.Views.size());
+            for (const auto& view : frame.Views)
+            {
+                views.push_back(view.View.GetViewport());
+            }
+            m_smaaRenderer.Record(m_renderContext.GetDevice(), target, frame.Width, frame.Height, views);
+        }
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }
 
@@ -647,6 +657,7 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_renderContext.GetOffscreenTarget().CancelFrame();
+        m_smaaRenderer.Shutdown();
         m_staticMeshRenderer.Shutdown();
         m_slateRenderer.Shutdown();
         m_groundGridRenderer.Shutdown();

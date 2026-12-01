@@ -1,5 +1,6 @@
 #pragma once
 
+#include "RhiTexture.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +39,10 @@ namespace libe
         std::span<const std::byte> PixelShader = {};
         bool AlphaBlend = false;
         bool SamplesTexture = false;
-        bool WritesTexture = false; // R16 float color, no depth or scene inputs.
+        bool WritesTexture = false; // Color-only attachment, no depth or scene inputs.
+        RhiTextureFormat TextureFormat = RhiTextureFormat::R16Float;
+        // Immutable, contiguous t0..t2 inputs with a linear sampler at s0.
+        std::array<std::shared_ptr<RhiTexture>, 3> Textures{};
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;
         bool DepthOnly = false;
@@ -83,6 +87,7 @@ namespace libe
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
+        std::array<std::shared_ptr<RhiTexture>, 3> m_textures{};
         bool m_samplesTexture = false;
         bool m_writesTexture = false;
         bool m_depthOnly = false;

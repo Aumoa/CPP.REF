@@ -12,6 +12,19 @@ namespace libe
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
         check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::Reflection);
+        bool missingTexture = false;
+        for (const auto& texture : desc.Textures)
+        {
+            if (!texture)
+            {
+                missingTexture = true;
+            }
+            else if (missingTexture || !texture->IsInitialized() || texture->m_deviceIdentity != device.m_state.get() ||
+                desc.SamplesTexture || desc.SamplesGBuffer || desc.SamplesRayScene)
+            {
+                throw std::invalid_argument("Invalid immutable pipeline texture bindings.");
+            }
+        }
         const auto& geometry = desc.GeometrySource;
         if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
             geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
@@ -65,6 +78,7 @@ namespace libe
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
             static_cast<uint32_t>(desc.Vertices.size());
+        m_textures = desc.Textures;
         m_samplesTexture = desc.SamplesTexture;
         m_writesTexture = desc.WritesTexture;
         m_depthOnly = desc.DepthOnly;

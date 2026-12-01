@@ -52,15 +52,16 @@ Window and offscreen targets execute the same ordered phases:
 2. **Shadow** records directional visibility; Shadow Map first rasterizes shared light-space depth.
 3. **AO** records ambient visibility into a second dedicated texture.
 4. **Reflection** records screen-space or single-bounce ray reflections into a radiance texture.
-5. **Slate** draws UI after scene color composition, preserving the composed color.
+5. **Scene composition** draws the background and resolves lighting.
+6. **Anti-aliasing**, when enabled, processes the composed scene with SMAA.
+7. **Slate** draws UI over the final scene color.
 
-An internal scene-color phase between Reflection and Slate draws the background
-and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
+Scene composition draws the background and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
 geometry-aware weights and combines their results with Reflection. Composition
 performs no ray tracing. Disabled effects skip their queues and composition reads;
 Shadow/AO become neutral visibility, and No Reflection adds no surface or sky reflection.
 
-`RhiFramePasses` owns the G-buffer, ordered lighting-effect, scene-color and Slate
+`RhiFramePasses` owns the G-buffer, ordered lighting-effect, scene-color, postprocess and Slate
 command queues plus shared ray instances. `RhiLightingEffect` identifies the output
 of each effect pipeline; `RhiColorPass` selects scene-color or Slate commands.
 All views of a target use the same settings, while different effects may mix
@@ -83,6 +84,33 @@ traces its own single shadow ray, unless shadows are disabled, as part of the Re
 reuse the camera-visible Shadow texture or evaluate hit-point AO. Reflection
 sample counts and the single-bounce shading model are unchanged. Temporal
 reflection filtering and secondary hit buffers remain future work.
+
+### Spatial anti-aliasing
+
+`RenderSettings.SmaaEnabled` enables optional SMAA 1x / High; it defaults to off
+and is selectable as Off / SMAA 1x in Window → Rendering Settings. RenderCore's
+`SmaaRenderer` owns the official SMAA lookup data, pipelines and reusable color,
+edge and weight attachments. Resources are allocated on first use and replaced
+transactionally when the output extent changes. Each Scene/Game viewport is
+processed separately; lookup/search borders and neighborhood color samples do
+not blend across view boundaries. Slate, including runtime HUD text, is drawn
+after anti-aliasing and remains unaffected.
+
+The RHI records an optional scene-color target and ordered postprocess texture
+passes between scene composition and Slate. The last pass targets the original
+window/offscreen color attachment; intermediate color attachments become
+sampleable before the next pass. Pipelines retain immutable, contiguous texture
+bindings with linear sampling; resize currently recreates those bindings and
+pipelines together. Commands retain all inputs and outputs until submission or
+cancellation. Off bypasses the intermediate scene target and all AA passes.
+GPU Profiler reports the complete three-stage operation and output copy under
+Anti-aliasing, separately from Scene composition and Slate. No additional per-frame
+submit or CPU/GPU wait is introduced for AA.
+
+The SMAA edge shader uses optimized compilation on macOS Debug as well: the
+unoptimized Metal variant produced a GPU address fault in the edge encoder on
+the validation device. The same inputs pass with that shader optimized, while
+the other SMAA stages retain the normal configuration settings.
 
 ### Render settings and replaceable effect passes
 

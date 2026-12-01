@@ -35,9 +35,9 @@ namespace libe
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
-        if (desc.RenderTarget && desc.Format != RhiTextureFormat::R16Float)
+        if (desc.RenderTarget && desc.Format == RhiTextureFormat::Rgba32Float)
         {
-            throw std::invalid_argument("Texture color attachments require R16 float.");
+            throw std::invalid_argument("Unsupported texture color attachment.");
         }
         const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
             (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);

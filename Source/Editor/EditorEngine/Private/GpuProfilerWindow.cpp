@@ -19,7 +19,7 @@ namespace libe
         }));
         constexpr std::array names
         {
-            u"GBuffer", u"Shadow", u"AO", u"Reflection", u"Scene composition", u"Slate", u"Total GPU",
+            u"GBuffer", u"Shadow", u"AO", u"Reflection", u"Scene composition", u"Anti-aliasing", u"Slate", u"Total GPU",
         };
         static_assert(names.size() == kGpuPassCount);
         for (std::size_t index = 0; index < names.size(); ++index)

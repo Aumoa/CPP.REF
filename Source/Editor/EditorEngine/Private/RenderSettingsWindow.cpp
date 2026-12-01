@@ -13,6 +13,7 @@ namespace libe
             u"No Shadow", u"Shadow Map", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
             u"No AO", u"SSAO", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
             u"No Reflection", u"SSR", u"Ray-Traced",
+            u"Off", u"SMAA 1x",
         };
     }
 
@@ -45,10 +46,11 @@ namespace libe
         {
             const bool selected = index < 5 ? index == static_cast<std::size_t>(settings.Shadows) :
                 index < 10 ? index - 5 == static_cast<std::size_t>(settings.AmbientOcclusion) :
-                index - 10 == static_cast<std::size_t>(settings.Reflections);
+                index < 13 ? index - 10 == static_cast<std::size_t>(settings.Reflections) :
+                index - 13 == static_cast<std::size_t>(settings.SmaaEnabled);
             rows.push_back(ListView::Row
             {
-                .Text = String::Format(u"{} | {} {}", index < 5 ? u"Shadow" : index < 10 ? u"AO" : u"Reflection",
+                .Text = String::Format(u"{} | {} {}", index < 5 ? u"Shadow" : index < 10 ? u"AO" : index < 13 ? u"Reflection" : u"Anti-aliasing",
                     selected ? u"[x]" : u"[ ]", kOptions[index]),
             });
         }
@@ -69,9 +71,13 @@ namespace libe
             {
                 settings.AmbientOcclusion = static_cast<AmbientOcclusionMethod>(index - 5);
             }
-            else
+            else if (index < 13)
             {
                 settings.Reflections = static_cast<ReflectionMethod>(index - 10);
+            }
+            else
+            {
+                settings.SmaaEnabled = index == 14;
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

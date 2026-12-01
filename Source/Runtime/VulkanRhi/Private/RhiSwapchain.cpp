@@ -639,7 +639,7 @@ namespace libe
         void RecordTexturePasses(const RhiFramePasses& scene);
         void BeginCommands();
         void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
-            bool loadColor = false);
+            bool loadColor = false, RhiTexture* output = nullptr, bool profile = true);
     };
 
     void VulkanFrameTarget::Initialize()
@@ -1527,10 +1527,23 @@ namespace libe
         for (const auto& pass : scene.TexturePasses)
         {
             const auto& texture = *pass.Target->m_state;
-            PrepareDraws(pass.Commands, VK_FORMAT_R16_SFLOAT, texture.Pass,
+            PrepareDraws(pass.Commands, texture.Format, texture.Pass,
                 VkExtent2D(texture.Width, texture.Height));
         }
-        PrepareDraws(commands, Format, RenderPass, Extent);
+        if (scene.SceneColorTarget)
+        {
+            const auto& texture = *scene.SceneColorTarget->m_state;
+            PrepareDraws(commands, texture.Format, texture.Pass, Extent);
+            for (const auto& post : scene.PostProcess)
+            {
+                PrepareDraws(post.Commands, post.Target ? post.Target->m_state->Format : Format,
+                    post.Target ? post.Target->m_state->Pass : RenderPass, Extent);
+            }
+        }
+        else
+        {
+            PrepareDraws(commands, Format, RenderPass, Extent);
+        }
         PrepareDraws(scene.Slate, Format, SlatePass, Extent);
     }
 
@@ -1561,10 +1574,10 @@ namespace libe
     }
 
     void VulkanFrameTarget::Record(uint32_t index, const std::array<float, 4>& clearColor,
-        std::span<const RhiDrawCommand> commands, bool loadColor)
+        std::span<const RhiDrawCommand> commands, bool loadColor, RhiTexture* output, bool profile)
     {
         const auto pass = loadColor ? RhiGpuPass::Slate : RhiGpuPass::SceneColor;
-        if (!loadColor)
+        if (profile && !loadColor)
         {
             GpuTimer.Start(Commands, pass);
         }
@@ -1591,8 +1604,8 @@ namespace libe
         {
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = loadColor ? SlatePass : RenderPass,
-            .framebuffer = Framebuffers[index],
+            .renderPass = output ? output->m_state->Pass : (loadColor ? SlatePass : RenderPass),
+            .framebuffer = output ? output->m_state->Framebuffer : Framebuffers[index],
             .renderArea =
             {
                 .offset =
@@ -1606,7 +1619,10 @@ namespace libe
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
         EncodeDraws(commands);
         vkCmdEndRenderPass(Commands);
-        GpuTimer.End(Commands, pass);
+        if (profile)
+        {
+            GpuTimer.End(Commands, pass);
+        }
     }
 
     void VulkanFrameTarget::RecordTexturePasses(const RhiFramePasses& scene)
@@ -1666,6 +1682,11 @@ namespace libe
                 },
             };
             vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Pipeline);
+            if (pipeline.TextureSet)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &pipeline.TextureSet, 0, nullptr);
+            }
             if (draw.Texture)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
@@ -1809,7 +1830,19 @@ namespace libe
             {
                 state.RecordLightingEffects(effect, scene.DepthMap);
             }
-            state.Record(index, clearColor, commands);
+            state.Record(index, clearColor, commands, false, scene.SceneColorTarget.get());
+            if (scene.SceneColorTarget)
+            {
+                state.GpuTimer.Start(state.Commands, RhiGpuPass::AntiAliasing);
+                const std::array<float, 4> transparent
+                {
+                };
+                for (const auto& post : scene.PostProcess)
+                {
+                    state.Record(index, post.Target ? transparent : clearColor, post.Commands, false, post.Target.get(), false);
+                }
+                state.GpuTimer.End(state.Commands, RhiGpuPass::AntiAliasing);
+            }
             if (!scene.Slate.empty() || !scene.TexturePasses.empty())
             {
                 state.RecordTexturePasses(scene);
@@ -1992,7 +2025,19 @@ namespace libe
             {
                 RecordLightingEffects(effect, scene.DepthMap);
             }
-            Record(0, clearColor, commands);
+            Record(0, clearColor, commands, false, scene.SceneColorTarget.get());
+            if (scene.SceneColorTarget)
+            {
+                GpuTimer.Start(Commands, RhiGpuPass::AntiAliasing);
+                const std::array<float, 4> transparent
+                {
+                };
+                for (const auto& post : scene.PostProcess)
+                {
+                    Record(0, post.Target ? transparent : clearColor, post.Commands, false, post.Target.get(), false);
+                }
+                GpuTimer.End(Commands, RhiGpuPass::AntiAliasing);
+            }
             if (!scene.Slate.empty() || !scene.TexturePasses.empty())
             {
                 RecordTexturePasses(scene);

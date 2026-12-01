@@ -144,6 +144,30 @@ namespace libe
         });
     }
 
+    void RhiFrame::SetPostProcess(const std::shared_ptr<RhiTexture>& sceneColor,
+        std::span<const RhiTexturePass> passes)
+    {
+        check(m_recording && sceneColor && sceneColor->m_renderTarget && !passes.empty());
+        check(sceneColor->m_deviceIdentity == m_deviceIdentity);
+        check(sceneColor->m_width == m_width && sceneColor->m_height == m_height);
+        for (const auto& pass : passes)
+        {
+            check(!pass.Target || (pass.Target->m_renderTarget && pass.Target->m_deviceIdentity == m_deviceIdentity &&
+                pass.Target->m_width == m_width && pass.Target->m_height == m_height));
+            for (const auto& draw : pass.Commands)
+            {
+                ValidateDraw(draw, m_width, m_height, pass.Target != nullptr);
+                for (const auto& input : draw.Pipeline->m_textures)
+                {
+                    check(!input || input != pass.Target);
+                }
+            }
+        }
+        check(!passes.back().Target);
+        m_framePasses.SceneColorTarget = sceneColor;
+        m_framePasses.PostProcess.assign(passes.begin(), passes.end());
+    }
+
     void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler)
     {
         check(m_recording);
@@ -176,6 +200,8 @@ namespace libe
     {
         m_framePasses.DepthMap.Commands.clear();
         m_framePasses.SceneColor.clear();
+        m_framePasses.SceneColorTarget.reset();
+        m_framePasses.PostProcess.clear();
         m_framePasses.GBuffer.clear();
         m_framePasses.Slate.clear();
         m_framePasses.TexturePasses.clear();

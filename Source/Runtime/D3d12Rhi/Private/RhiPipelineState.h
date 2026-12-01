@@ -56,6 +56,7 @@ namespace libe
         ComPtr<ID3D12StateObject> RayPipeline;
         ComPtr<ID3D12Resource> ShaderTable;
         ComPtr<ID3D12PipelineState> Pipeline;
+        ComPtr<ID3D12DescriptorHeap> TextureHeap;
         ComPtr<ID3D12Resource> VertexBuffer;
         ComPtr<ID3D12Resource> RayGeometry;
         bool DepthTest = false;

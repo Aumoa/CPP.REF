@@ -98,7 +98,8 @@ namespace libe
                 pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             }
             auto* color = pipeline.colorAttachments[0];
-            color.pixelFormat = desc.WritesTexture ? MTLPixelFormatR16Float : desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
+            color.pixelFormat = desc.WritesTexture ? (desc.TextureFormat == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float :
+                desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm) : desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
                 (desc.LightingEffect == RhiLightingEffect::Reflection ? MTLPixelFormatRGBA16Float :
                     (desc.LightingEffect != RhiLightingEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
             color.blendingEnabled = desc.AlphaBlend;
@@ -143,6 +144,21 @@ namespace libe
                 throw MetalError("Create Metal render pipeline", error);
             }
 
+            if (desc.Textures[0])
+            {
+                MTLSamplerDescriptor* sampler = [[[MTLSamplerDescriptor alloc] init] autorelease];
+                sampler.minFilter = MTLSamplerMinMagFilterLinear;
+                sampler.magFilter = MTLSamplerMinMagFilterLinear;
+                sampler.mipFilter = MTLSamplerMipFilterNotMipmapped;
+                sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
+                sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+                sampler.rAddressMode = MTLSamplerAddressModeClampToEdge;
+                state->TextureSampler = [native newSamplerStateWithDescriptor:sampler];
+                if (state->TextureSampler == nil)
+                {
+                    throw std::runtime_error("Cannot create immutable texture sampler.");
+                }
+            }
             MTLDepthStencilDescriptor* depth = [[[MTLDepthStencilDescriptor alloc] init] autorelease];
             depth.depthCompareFunction = desc.DepthTest ? MTLCompareFunctionLess : MTLCompareFunctionAlways;
             depth.depthWriteEnabled = desc.DepthTest;

@@ -6,6 +6,7 @@ namespace libe
     struct RhiTexture::State
     {
         std::shared_ptr<RhiDevice::State> Device;
+        VkFormat Format = VK_FORMAT_UNDEFINED;
         uint32_t Width = 0;
         uint32_t Height = 0;
         uint32_t PixelBytes = 4;
