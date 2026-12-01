@@ -7,6 +7,9 @@
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
 #include "AssetRegistry.h"
+#include "AssetEditor.h"
+#include "EditorWorkspace.h"
+#include "MaterialFile.h"
 #include "AssetMetadata.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
@@ -25,6 +28,7 @@
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <exception>
@@ -49,7 +53,7 @@ namespace
     constexpr uint32_t kHeight = 720;
     constexpr int32_t kToolbarHeight = 36;
     constexpr float kDeltaTime = 1.0f / 60.0f;
-    constexpr int32_t kHandleWidth = Splitter::kHandleSize;
+    constexpr int32_t kHandleWidth = static_cast<int32_t>(Splitter::kHandleSize);
     constexpr int32_t kLeftHandle = static_cast<int32_t>((kWidth - kHandleWidth) * 0.26f);
     constexpr int32_t kViewLeft = kLeftHandle + kHandleWidth;
     constexpr int32_t kRightHandle = kViewLeft + static_cast<int32_t>((kWidth - kViewLeft - kHandleWidth) * 0.65f);
@@ -1329,6 +1333,144 @@ namespace
         Require(assets.Refresh().empty(), "The saved Material scene was not indexed.");
         const auto reloaded = LoadScene("Assets/RoundTripMaterial.libeasset", assets);
         Require(SerializeScene(*reloaded) == SerializeScene(scene), "Saving and reopening changed the Material references.");
+
+        // Drive the real Project -> Selection -> Properties path, using a detached schema only for hit positions.
+        constexpr int32_t kAssetRowY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
+        std::size_t filterLength = 0;
+        const auto filterAsset = [&](std::u32string_view query)
+        {
+            std::vector<PlatformEvent> events;
+            AppendClick(events, MouseButton::Left, 175, kAssetRowY - 69);
+            for (std::size_t index = 0; index < filterLength; ++index)
+            {
+                events.emplace_back(KeyEvent
+                {
+                    .KeyCode = Key::Backspace, .IsDown = true,
+                });
+            }
+            filterLength = query.size();
+            for (const auto scalar : query)
+            {
+                events.emplace_back(TextInputEvent{scalar});
+            }
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+        const auto selectMaterial = [&](std::u32string_view name)
+        {
+            filterAsset(name);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+                Click(MouseButton::Left, 175, kAssetRowY));
+        };
+        const auto readFile = [](const std::filesystem::path& path)
+        {
+            std::ifstream stream(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+        };
+        const auto materialPath = assets.FindPath(first->GetGuid()).value();
+        const auto metadataPath = GetAssetMetadataPath(materialPath);
+        const auto originalFile = readFile(materialPath);
+        const auto originalMetadata = readFile(metadataPath);
+        const auto originalValues = first->GetValues();
+        MaterialAssetEditor document(assets, first.AsRef(), std::filesystem::current_path() / "Assets");
+        PropertyDrawerRegistry drawers;
+        drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
+        PropertiesEditor schema;
+        document.Build(schema, drawers);
+        const SlateRect propertiesBounds
+        {
+            static_cast<float>(kRightHandle + kHandleWidth), 30,
+            static_cast<float>(kWidth - kRightHandle - kHandleWidth), static_cast<float>(kHeight - 30),
+        };
+        const auto tint = schema.GetFieldLayout(schema.GetRowLayout(propertiesBounds, 4), {4, 1}).Label;
+        const int32_t tintX = static_cast<int32_t>(tint.X + 2);
+        const int32_t tintY = static_cast<int32_t>(tint.Y + 10);
+        selectMaterial(U"Rose");
+        const std::array<PlatformEvent, 2> preview
+        {
+            Button(MouseButton::Left, true, tintX, tintY), MouseMoveEvent{tintX + 20, tintY},
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, preview);
+        Require(first->GetValues()[0][1] > originalValues[0][1] + 0.1f,
+            "Properties did not edit the scene's shared Material instance.");
+        const std::array<PlatformEvent, 2> cancel
+        {
+            KeyEvent{.KeyCode = Key::Escape, .IsDown = true}, Button(MouseButton::Left, false, tintX + 20, tintY),
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
+        Require(first->GetValues() == originalValues && readFile(materialPath) == originalFile,
+            "Cancelling a Material field changed its saved or live value.");
+        const auto changed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, tintX, tintY, 20, 0));
+        const auto editedValues = first->GetValues();
+        Require(editedValues != originalValues && readFile(materialPath) == originalFile,
+            "A Material preview was lost or saved without an explicit request.");
+        std::size_t changedSurfacePixels = 0;
+        for (uint32_t y = 35; y < kHeight; ++y)
+        {
+            for (int32_t x = kViewLeft + 1; x < kRightHandle; ++x)
+            {
+                const auto offset = 4 * (static_cast<std::size_t>(y) * kWidth + x);
+                changedSurfacePixels += std::abs(int(changed[offset + 1]) - sceneView[offset + 1]) > 12;
+            }
+        }
+        Require(changedSurfacePixels > 100, "A Material edit did not update Scene View rendering.");
+        selectMaterial(U"Lime");
+        const auto limeValues = second->GetValues();
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, tintX, tintY, 5, 0));
+        Require(second->GetValues() != limeValues && first->GetValues() == editedValues,
+            "Asset selection did not redirect the Properties edit target.");
+        const auto revert = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
+        Require(second->GetValues() == limeValues, "Reverting one Material affected a different document.");
+        selectMaterial(U"Rose");
+        Require(first->GetValues() == editedValues, "Changing selection discarded an unsaved Material edit.");
+        const std::array<PlatformEvent, 1> saveAsset
+        {
+            KeyEvent{.KeyCode = Key::S, .IsDown = true, .HasShortcutModifier = true},
+        };
+        const auto hiddenMetadata = metadataPath.string() + ".backup";
+        std::filesystem::rename(metadataPath, hiddenMetadata);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        std::filesystem::rename(hiddenMetadata, metadataPath);
+        Require(first->GetValues() == editedValues && readFile(materialPath) == originalFile,
+            "A failed Material save lost the draft or changed the source document.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        Require(readFile(materialPath) != originalFile && readFile(metadataPath) == originalMetadata,
+            "Saving a Material failed to preserve its existing metadata.");
+        const auto verifySaved = [&]
+        {
+            AssetRegistry fresh({executable / "Assets", std::filesystem::current_path() / "Assets"}, executable / "Shaders");
+            Require(fresh.Refresh().empty(), "Saved Material metadata was not valid.");
+            return fresh.LoadMaterial(first->GetGuid());
+        };
+        Require(verifySaved()->GetValues() == editedValues, "Saved Material parameters did not round-trip.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, tintX, tintY, 10, 0));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
+        Require(first->GetValues() == editedValues, "Revert did not restore the last saved Material values.");
+
+        const auto choices = schema.GetChoices(3);
+        const auto unlitChoice = std::ranges::find(choices, String(u"Unlit.shader"), &PropertiesEditor::Choice::Label);
+        Require(unlitChoice != choices.end(), "The Shader picker omitted an engine Shader.");
+        const auto shaderButton = schema.GetRowLayout(propertiesBounds, 3).Label;
+        const auto shaderY = static_cast<int32_t>(shaderButton.Y + 10);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kWidth - 70, shaderY));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kWidth - 70, shaderY + 4 + static_cast<int32_t>(unlitChoice - choices.begin()) * 22 + 10));
+        Require(first->GetShader()->IsUnlit() && first->GetValues()[0] == editedValues[0],
+            "Changing Shader did not preserve matching Material properties.");
+        schema.Clear();
+        document.Build(schema, drawers);
+        const auto revertShader = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, static_cast<int32_t>(revertShader.X + 15), static_cast<int32_t>(revertShader.Y + 10)));
+        Require(first->GetShader().AsPtr() == second->GetShader().AsPtr() && first->GetValues() == editedValues,
+            "Revert did not restore the Material Shader and its parameter layout.");
+        filterAsset(U"");
 
         constexpr std::string_view kLit = "17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca";
         constexpr std::string_view kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";

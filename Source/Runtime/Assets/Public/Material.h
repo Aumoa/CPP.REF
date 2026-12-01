@@ -29,6 +29,9 @@ namespace libe
         SurfaceReflectance GetReflectance() const noexcept;
         const std::array<float, 3>& GetReflectionTint() const noexcept;
 
+        // Owner-thread mutation. Render submission captures these values before handing off a frame.
+        void SetSurface(SharedRef<Shader> shader, SurfacePropertyValues values, SurfaceReflectance reflectance);
+
     private:
         String m_name;
         SharedRef<Shader> m_shader;

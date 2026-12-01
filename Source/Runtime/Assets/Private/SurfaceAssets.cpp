@@ -192,6 +192,30 @@ namespace libe
         return m_reflectionTint;
     }
 
+    void Material::SetSurface(SharedRef<Shader> shader, SurfacePropertyValues values, SurfaceReflectance reflectance)
+    {
+        if (!(reflectance.Roughness >= 0.0f && reflectance.Roughness <= 1.0f &&
+            reflectance.Metallic >= 0.0f && reflectance.Metallic <= 1.0f))
+        {
+            throw std::invalid_argument("Material reflectance must be in [0, 1].");
+        }
+        const auto properties = shader->GetProperties();
+        for (std::size_t index = 0; index < properties.size(); ++index)
+        {
+            for (uint32_t channel = 0; channel < properties[index].ComponentCount; ++channel)
+            {
+                if (!std::isfinite(values[index][channel]))
+                {
+                    throw std::invalid_argument("Material properties must be finite.");
+                }
+            }
+        }
+
+        m_shader = std::move(shader);
+        m_values = values;
+        m_reflectance = reflectance;
+    }
+
     SharedRef<Shader> LoadCompiledSurfaceShader(const std::filesystem::path& path, std::string guid)
     {
         ShaderReader reader(path);

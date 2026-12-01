@@ -135,6 +135,19 @@ namespace libe
         return asset;
     }
 
+    std::vector<std::string> AssetRegistry::FindAssets(std::string_view type) const
+    {
+        std::vector<std::string> result;
+        for (const auto& [guid, path] : m_paths)
+        {
+            if (!path.empty() && LoadAssetMetadata(path).Type == type)
+            {
+                result.push_back(guid);
+            }
+        }
+        return result;
+    }
+
     std::filesystem::path AssetRegistry::Resolve(std::string_view guid, std::string_view type) const
     {
         const auto path = FindPath(guid);
@@ -173,6 +186,16 @@ namespace libe
 
     SharedRef<Material> AssetRegistry::LoadMaterial(std::string_view guid) const
     {
-        return LoadSurfaceMaterial(Resolve(guid, kMaterialAssetType), std::string(guid), *this);
+        const auto path = Resolve(guid, kMaterialAssetType);
+        if (const auto cached = m_materials.find(guid); cached != m_materials.end())
+        {
+            if (const auto material = cached->second.Lock())
+            {
+                return material.AsRef();
+            }
+        }
+        auto material = LoadSurfaceMaterial(path, std::string(guid), *this);
+        m_materials.insert_or_assign(std::string(guid), WeakPtr<Material>(material));
+        return material;
     }
 }

@@ -15,6 +15,8 @@ namespace libe
 {
     // The registry indexes the supplied asset roots. Refresh on the owning thread after
     // files change. Missing roots are allowed, and duplicate GUIDs cannot be resolved.
+    // Live Materials are shared per GUID in this registry. Refresh reindexes paths;
+    // it does not replace their in-memory values or discard unsaved editor changes.
     class AssetRegistry
     {
     public:
@@ -22,6 +24,7 @@ namespace libe
 
         std::vector<std::string> Refresh();
         std::optional<std::filesystem::path> FindPath(std::string_view guid) const;
+        std::vector<std::string> FindAssets(std::string_view type) const;
         SharedRef<StaticMesh> LoadStaticMesh(std::string_view guid) const;
         SharedRef<Shader> LoadShader(std::string_view guid) const;
         SharedRef<Material> LoadMaterial(std::string_view guid) const;
@@ -32,6 +35,7 @@ namespace libe
         std::vector<std::filesystem::path> m_roots;
         std::filesystem::path m_compiledShaders;
         mutable std::map<std::string, WeakPtr<Shader>, std::less<>> m_shaders;
+        mutable std::map<std::string, WeakPtr<Material>, std::less<>> m_materials;
         // An empty path marks an ambiguous GUID.
         std::map<std::string, std::filesystem::path, std::less<>> m_paths;
     };

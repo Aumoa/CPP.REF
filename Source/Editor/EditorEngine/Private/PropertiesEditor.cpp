@@ -86,9 +86,38 @@ namespace libe
         return row;
     }
 
-    void PropertiesEditor::AddButton(String label)
+    void PropertiesEditor::AddButton(String label, std::function<void()> action)
     {
+        if (action)
+        {
+            m_actions.emplace(m_rows.size(), std::move(action));
+        }
         AddFields(RowKind::Button, std::move(label), {});
+    }
+
+    void PropertiesEditor::AddMenu(String label, std::function<std::vector<Choice>()> choices)
+    {
+        m_choices.emplace(m_rows.size(), std::move(choices));
+        AddFields(RowKind::Button, std::move(label), {});
+    }
+
+    bool PropertiesEditor::InvokeAction(std::size_t row)
+    {
+        const auto found = m_actions.find(row);
+        if (found == m_actions.end())
+        {
+            return false;
+        }
+        // An action may request a new schema, so do not execute a callback stored inside it.
+        const auto action = found->second;
+        action();
+        return true;
+    }
+
+    std::vector<PropertiesEditor::Choice> PropertiesEditor::GetChoices(std::size_t row) const
+    {
+        const auto found = m_choices.find(row);
+        return found == m_choices.end() ? std::vector<Choice>() : found->second();
     }
 
     void PropertiesEditor::AddRow(String label, std::vector<NumberField> fields)
@@ -155,6 +184,8 @@ namespace libe
         m_textEdit.reset();
         m_composition.clear();
         m_rows.clear();
+        m_actions.clear();
+        m_choices.clear();
         m_maxFieldCount = 0;
         m_contentHeight = 0.0f;
         m_stackedOffset = 0.0f;

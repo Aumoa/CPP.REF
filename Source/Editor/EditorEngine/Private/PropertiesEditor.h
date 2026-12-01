@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <map>
 #include <string>
 #include <variant>
 #include <vector>
@@ -84,7 +85,16 @@ namespace libe
         void AddHeading(String label);
         void AddSection(String title);
         std::size_t AddComponentSection(String title);
-        void AddButton(String label);
+        struct Choice
+        {
+            String Label;
+            std::function<void()> Select;
+        };
+
+        void AddButton(String label, std::function<void()> action = {});
+        void AddMenu(String label, std::function<std::vector<Choice>()> choices);
+        bool InvokeAction(std::size_t row);
+        std::vector<Choice> GetChoices(std::size_t row) const;
         void AddRow(String label, std::vector<NumberField> fields);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
         void AddReadOnlyText(String label, ValueBinding<String> text);
@@ -164,6 +174,8 @@ namespace libe
         void WriteNumber(const Number& number);
 
         std::vector<Row> m_rows;
+        std::map<std::size_t, std::function<void()>> m_actions;
+        std::map<std::size_t, std::function<std::vector<Choice>()>> m_choices;
         std::size_t m_maxFieldCount = 0;
         float m_contentHeight = 0.0f;
         float m_stackedOffset = 0.0f;

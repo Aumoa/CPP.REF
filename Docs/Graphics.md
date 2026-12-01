@@ -279,12 +279,13 @@ It compiles the generated `GBufferPixel` entry using the existing desktop
 shader toolchains and stores the property schema and binary together under
 `Shaders/` beside the executable. DebugGame compiles game-owned Shaders as
 Debug and engine-owned Shaders as Development. The cache tracks the descriptor, source,
-includes, template and tool identities. Changing Material values requires
-reopening the scene. Changing HLSL or a Shader descriptor requires a target
-build and reopening the scene after refreshing assets. The compiled artifact is
+includes, template and tool identities. Material values edited through Properties
+update live. Changing HLSL or a Shader descriptor requires a target
+build and reopening the editor to reload compiled Shader objects. The compiled artifact is
 replaced only after compilation succeeds.
 
-Edit Tint and other overrides in the Material file. The first surface contract
+Edit Tint and other overrides in Properties or the Material file; see [asset editing](AssetEditing.md).
+The first surface contract
 supports two `Float` or `Color` properties in the
 existing 128-byte draw constants. The user function receives the interpolated
 world normal. Material textures, additional vertex inputs, transparency and

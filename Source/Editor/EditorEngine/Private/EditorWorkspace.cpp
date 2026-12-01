@@ -7,6 +7,7 @@
 #include "DockLayout.h"
 #include "EditorText.h"
 #include "EditorSelection.h"
+#include "AssetEditor.h"
 #include "ColorBlock.h"
 #include "ScenePicking.h"
 #include "SceneFile.h"
@@ -112,6 +113,7 @@ namespace libe
             Outliner,
             AddComponent,
             RemoveComponent,
+            Property,
             Tab,
         };
 
@@ -244,6 +246,8 @@ namespace libe
             MenuKind Kind;
             WeakPtr<Component> ComponentTarget;
             WeakPtr<EditorWindow> WindowTarget;
+            std::size_t RowCount = 0;
+            std::size_t FirstRow = 0;
         };
 
         constexpr std::array<float, 4> kTextColor
@@ -599,7 +603,7 @@ namespace libe
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
-                m_properties->GetEditor().AddHeading(String(u"No Actor selected"));
+                m_properties->GetEditor().AddHeading(String(u"No selection"));
                 std::vector<SharedPtr<EditorTabGroup>> groups;
                 CollectGroups(*m_root, groups);
                 if (!groups.empty())
@@ -1077,8 +1081,15 @@ namespace libe
                             m_properties->GetEditor().FinishEdit(false);
                             m_project->GetBrowser().Blur();
                             const bool saveAs = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
-                            HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
-                                ProjectBrowser::ClickResult::SaveScene);
+                            if (const auto editor = GetSelectedAssetEditor(); editor && !saveAs && !m_playScene)
+                            {
+                                editor->Save();
+                            }
+                            else
+                            {
+                                HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
+                                    ProjectBrowser::ClickResult::SaveScene);
+                            }
                             capture.Keyboard = true;
                         }
                         else if (BrowserHasFocus(*layout))
@@ -1804,11 +1815,12 @@ namespace libe
                     static_cast<float>(x), static_cast<float>(y),
                 });
                 const auto root = ToPixels((*m_inputLayout)->GetBounds());
-                const uint32_t height = static_cast<uint32_t>(rowCount) * kRowHeight + 2 * kMenuPadding;
-                if (rowCount == 0 || root.Width < kMenuWidth || root.Height < height)
+                if (rowCount == 0 || root.Width < kMenuWidth || root.Height < kRowHeight + 2 * kMenuPadding)
                 {
                     return;
                 }
+                const auto visible = std::min(rowCount, static_cast<std::size_t>((root.Height - 2 * kMenuPadding) / kRowHeight));
+                const uint32_t height = static_cast<uint32_t>(visible) * kRowHeight + 2 * kMenuPadding;
 
                 m_menu = WorkspaceMenu
                 {
@@ -1821,6 +1833,7 @@ namespace libe
                     },
                     .Kind = kind,
                     .ComponentTarget = std::move(target),
+                    .RowCount = rowCount,
                 };
                 m_pointer = MouseMoveEvent{x, y};
                 m_pointerApplication = m_inputApplication;
@@ -1844,7 +1857,7 @@ namespace libe
                     return std::nullopt;
                 }
 
-                return static_cast<std::size_t>(y - top) / kRowHeight;
+                return m_menu->FirstRow + static_cast<std::size_t>(y - top) / kRowHeight;
             }
 
             void CloseMenu() noexcept
@@ -1901,8 +1914,13 @@ namespace libe
                     }
                     return true;
                 }
-                if (std::holds_alternative<MouseWheelEvent>(event))
+                if (const auto* wheel = std::get_if<MouseWheelEvent>(&event))
                 {
+                    const auto visible = (m_menu->Bounds.Height - 2 * kMenuPadding) / kRowHeight;
+                    const auto next = static_cast<int64_t>(m_menu->FirstRow) - static_cast<int64_t>(wheel->Vertical * 3);
+                    m_menu->FirstRow = static_cast<std::size_t>(std::clamp(next, int64_t(0),
+                        static_cast<int64_t>(m_menu->RowCount - visible)));
+                    m_paintDirty = true;
                     return true;
                 }
                 if (const auto* move = std::get_if<MouseMoveEvent>(&event))
@@ -2143,6 +2161,11 @@ namespace libe
                 {
                     RunMenuAction(row);
                 }
+                else if (kind == MenuKind::Property)
+                {
+                    const auto select = m_propertyChoices[row].Select;
+                    select();
+                }
                 else if (const auto actor = m_selection.GetActor())
                 {
                     if (kind == MenuKind::AddComponent)
@@ -2175,18 +2198,20 @@ namespace libe
                 }, kMenuBackground);
                 const auto hover = m_pointer ? GetMenuRowAt(m_pointer->X, m_pointer->Y) : std::nullopt;
                 const auto rowCount = (menu.Height - 2 * kMenuPadding) / kRowHeight;
-                for (uint32_t index = 0; index < rowCount; ++index)
+                for (uint32_t visibleIndex = 0; visibleIndex < rowCount; ++visibleIndex)
                 {
+                    const auto index = m_menu->FirstRow + visibleIndex;
                     const RhiViewport row
                     {
-                        menu.X + kMenuPadding, menu.Y + kMenuPadding + static_cast<uint32_t>(index) * kRowHeight,
+                        menu.X + kMenuPadding, menu.Y + kMenuPadding + visibleIndex * kRowHeight,
                         menu.Width - 2 * kMenuPadding, kRowHeight,
                     };
                     if (hover == index)
                     {
                         Fill(draws, row, kRowHighlight);
                     }
-                    const auto& label = m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
+                    const auto& label = m_menu->Kind == MenuKind::Property ? m_propertyChoiceLabels[index] :
+                        m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
                         m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
                         (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
@@ -2579,6 +2604,7 @@ namespace libe
                         try
                         {
                             auto metadata = LoadAssetMetadata(path);
+                            SelectAsset(metadata, path);
                             if (metadata.Type == kStaticMeshAssetType || metadata.Type == kMaterialAssetType)
                             {
                                 m_projectAssetDrag.emplace(ProjectAssetDrag
@@ -2593,6 +2619,10 @@ namespace libe
                         }
                         catch (const std::runtime_error& error)
                         {
+                            if (m_properties->GetEditor().GetRowCount() == 0)
+                            {
+                                m_properties->GetEditor().AddHeading(String(u"Could not open asset; see log"));
+                            }
                             PlatformProcess::WriteError(error.what());
                         }
                     }
@@ -3659,7 +3689,7 @@ namespace libe
 
             void SelectActor(const SharedPtr<Actor>& actor)
             {
-                if (actor == m_selection.GetActor() && (actor || !m_selectedName))
+                if (!m_selection.GetAsset() && actor == m_selection.GetActor() && (actor || !m_selectedName))
                 {
                     return;
                 }
@@ -3688,6 +3718,63 @@ namespace libe
                 m_selectedName = actor->GetName();
             }
 
+            AssetEditor* GetSelectedAssetEditor() const
+            {
+                const auto& asset = m_selection.GetAsset();
+                if (asset)
+                {
+                    const auto found = m_assetEditors.find(asset->Guid);
+                    if (found != m_assetEditors.end())
+                    {
+                        return found->second.get();
+                    }
+                }
+                return nullptr;
+            }
+
+            void SelectAsset(const AssetMetadata& metadata, const std::filesystem::path& path)
+            {
+                m_properties->GetEditor().FinishEdit(false);
+                CloseMenu();
+                m_sceneView->ResetGizmo();
+                m_selectedName.reset();
+                m_selection.SetAsset(metadata);
+                m_properties->GetEditor().Clear();
+                m_properties->ClearRows();
+                m_paintDirty = true;
+                m_cursorDirty = true;
+                auto& editor = m_assetEditors[metadata.Guid];
+                if (!editor)
+                {
+                    editor = m_assetEditorRegistry.Create(metadata.Type, *m_assets,
+                        metadata.Guid, m_project->GetBrowser().GetRoot());
+                }
+                if (editor)
+                {
+                    editor->Build(m_properties->GetEditor(), m_drawers);
+                    return;
+                }
+                m_properties->GetEditor().AddSection(String(path.stem().u16string()));
+                m_properties->GetEditor().AddReadOnlyText(String(u"Type"),
+                {
+                    .Read = [type = String(std::u16string(metadata.Type.begin(), metadata.Type.end()))]
+                    {
+                        return type;
+                    },
+                    .Write = {},
+                });
+                m_properties->GetEditor().AddReadOnlyText(String(u"File"),
+                {
+                    .Read = [name = String(path.filename().u16string())]
+                    {
+                        return name;
+                    },
+                    .Write = {},
+                });
+                m_properties->GetEditor().AddHeading(String(metadata.Type == kSceneAssetType ?
+                    u"Use Open Scene to edit this scene" : u"No asset editor is registered for this type"));
+            }
+
             void RebuildProperties(const SharedPtr<Actor>& actor)
             {
                 m_properties->GetEditor().FinishEdit(false);
@@ -3696,7 +3783,7 @@ namespace libe
                 m_properties->ClearRows();
                 if (!actor)
                 {
-                    m_properties->GetEditor().AddHeading(String(u"No Actor selected"));
+                    m_properties->GetEditor().AddHeading(String(u"No selection"));
                     return;
                 }
 
@@ -3765,8 +3852,26 @@ namespace libe
                     const auto& bounds = properties->GetBounds();
                     if (const auto action = m_properties->GetEditor().GetActionAt(*properties, x, y))
                     {
+                        m_properties->GetEditor().FinishEdit(false);
+                        auto choices = m_properties->GetEditor().GetChoices(*action);
+                        if (!choices.empty())
+                        {
+                            m_propertyChoices = std::move(choices);
+                            m_propertyChoiceLabels.clear();
+                            for (const auto& choice : m_propertyChoices)
+                            {
+                                m_propertyChoiceLabels.push_back(MakeShared<TextBlock>(choice.Label,
+                                    GetEditorFont(), 16.0f, kTextColor));
+                            }
+                            OpenMenu(mouseX, mouseY, MenuKind::Property, m_propertyChoices.size());
+                            return true;
+                        }
+                        if (m_properties->GetEditor().InvokeAction(*action))
+                        {
+                            return true;
+                        }
                         const auto layout = m_properties->GetEditor().GetRowLayout(bounds, *action);
-                        if (layout.Kind == PropertiesEditor::RowKind::Button)
+                        if (layout.Kind == PropertiesEditor::RowKind::Button && m_selection.GetActor())
                         {
                             OpenMenu(mouseX, mouseY, MenuKind::AddComponent, m_addComponentTypes.size());
                         }
@@ -3820,6 +3925,13 @@ namespace libe
                     SelectActor(nullptr);
                 }
 
+                if (const auto editor = GetSelectedAssetEditor(); editor && editor->ConsumeSchemaChange())
+                {
+                    m_properties->GetEditor().FinishEdit(false);
+                    m_properties->GetEditor().Clear();
+                    m_properties->ClearRows();
+                    editor->Build(m_properties->GetEditor(), m_drawers);
+                }
                 if (auto properties = m_properties)
                 {
                     if (m_properties->GetEditor().Refresh(*properties))
@@ -3939,6 +4051,10 @@ namespace libe
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
             EditorSelection m_selection;
+            AssetEditorRegistry m_assetEditorRegistry;
+            std::map<std::string, std::unique_ptr<AssetEditor>, std::less<>> m_assetEditors;
+            std::vector<PropertiesEditor::Choice> m_propertyChoices;
+            std::vector<SharedPtr<TextBlock>> m_propertyChoiceLabels;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
             ComponentInspector m_componentInspector;
