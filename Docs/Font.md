@@ -22,7 +22,7 @@ CPU data preparation normalizes each unique curve to increasing Y before duplica
 
 With `u = clamp((y-minY)*inverseHeight, 0, 1)`, the shader solves `u = 2*k*t + (1-2*k)*t*t` as `t = u / (k + sqrt(max(0, k*k + (1-2*k)*u)))`. A small denominator floor gives t=0 at the stationary start endpoint k=u=0; t is clamped to [0,1]. The same expression handles linear segments (k=0.5) and stationary endpoints without linear/quadratic, sign or root-selection branches. X is evaluated with Horner's rule. Y-range rejection, interval ordering and early termination remain explicit to avoid unnecessary curve solves. Fewer source branches are not a measured GPU speedup.
 
-SlateGlyph.hlsl draws a bounding quad and loads curve data with integer texel reads. It selects the sample's Y band, solves each relevant monotone quadratic crossing, and evaluates the fill rule. For each of sixteen midpoint Y samples, it finds ordered horizontal crossings and integrates the lengths of the filled intervals inside the pixel. Both nonzero winding and even-odd rules are applied before integrating, so holes, overlapping contours and disjoint opposite-facing contours do not collapse into a signed-area sum. Band records are sorted by their midpoint crossing during GPU-cache preparation. At the actual Y sample the shader checks that active crossings remain ordered, then performs one linear winding/area sweep. If their order changes or the final winding is nonzero, it uses the general repeated interval scan. Neither path has a fixed crossing-array limit. Both paths retain nonzero and even-odd semantics, including contour overlap. Horizontal integration preserves sub-quarter-pixel strokes that the former 4x4 point grid could miss. Only X integration is exact; Y still uses sixteen samples and very short horizontal features can still be under-sampled. The normal path is linear in band size per Y sample; the fallback retains the previous worst-case work. Production typography remains future work. The resulting linear-light, straight-alpha color is blended directly into the current target after the 3D pass. Repeated occurrences may instead use the transient coverage path below. GPU coverage is rebuilt when a frame is redrawn.
+SlateGlyph.hlsl draws a bounding quad and loads curve data with integer texel reads. It selects the sample's Y band, solves each relevant monotone quadratic crossing, and evaluates the fill rule. For each of sixteen midpoint Y samples, it finds ordered horizontal crossings and integrates the lengths of the filled intervals inside the pixel. Both nonzero winding and even-odd rules are applied before integrating, so holes, overlapping contours and disjoint opposite-facing contours do not collapse into a signed-area sum. Band records are sorted by their midpoint crossing during GPU-cache preparation. At the actual Y sample the shader checks that active crossings remain ordered, then performs one linear winding/area sweep. If their order changes or the final winding is nonzero, it uses the general repeated interval scan. Neither path has a fixed crossing-array limit. Both paths retain nonzero and even-odd semantics, including contour overlap. Horizontal integration preserves sub-quarter-pixel strokes that the former 4x4 point grid could miss. Only X integration is exact; Y still uses sixteen samples and very short horizontal features can still be under-sampled. The normal path is linear in band size per Y sample; the fallback retains the previous worst-case work. Production typography remains future work. The resulting linear-light, straight-alpha color is blended directly into the current target after the 3D pass. Glyphs normally use the transient coverage path below, with direct drawing as the capacity fallback. GPU coverage is rebuilt when a frame is redrawn.
 
 GlyphWidget is a single-glyph leaf using a pixel-rounded bounding-box origin and one-pixel antialias margin. It floors the minimum and ceils the maximum in pixel space, preserving the baseline grid phase rather than moving each outline minimum onto a new grid. PixelHeight scales em coordinates and is limited to (0,4096]. TextBlock provides baseline positioning and advance-based text composition, described below. Desktop window and offscreen frame targets share the draw encoder. RhiFrame supports a narrow R16 float color-only texture pass; this is not a general render graph. Full analytical two-dimensional coverage, LCD subpixels, color emoji and transform/perspective support remain future work. Hinting is opt-in, not a universal quality preference; it changes geometry and spacing at each size.
 
@@ -55,13 +55,14 @@ order changes inside a band, page rollover and queued draws after cache clearing
 The temporary benchmark and raw captures stay under ignored Artifacts; the
 measurement above records its scope and result without adding a permanent suite.
 
-## Transient repeated coverage
+## Transient glyph coverage
 
 Within each SlateRhiRenderer::Record call, glyph draws are grouped by shared outline identity,
 clipped pixel dimensions and the exact four source coordinates. Those coordinates preserve
-pixel phase and clipping. When any key repeats, every key is packed into a scratch attachment, including keys used once.
+pixel phase and clipping. Every key is packed into a scratch attachment, including keys used once;
+repeated occurrences reuse that first rasterization.
 This keeps final glyphs on one pipeline and texture instead of alternating direct/cached shader
-and descriptor heaps. If there is no repetition, or the complete set cannot fit, the whole
+and descriptor heaps. If the complete set cannot fit, the whole
 Record call uses the direct curve shader. Colors and opacity are
 not part of the key: the R16 float texture stores linear coverage alone, and the existing
 straight-alpha/sRGB composition applies the final color in the original draw order.
@@ -149,6 +150,138 @@ paused or reconfigured. The offscreen harness does not measure swapchain present
 new policy passed the focused Windows, Linux and macOS offscreen checks and the Windows
 Development editor build. The existing test also exercises capacity failure after partial
 packing so fallback cannot retain stale cache coordinates.
+
+### Uncontended editor comparison and unconditional coverage
+
+On 2026-12-02 the original Release editor was confirmed stopped. GPU utilization was about
+2% before testing and returned to 0-2% afterward. No user application or global GPU setting
+was changed. This removes the previously identified editor workload, not all desktop/driver
+activity or GPU scheduling interference.
+
+The isolated ChessOpening scene, saved layout, D3D12 Release build and 2560 x 1350 target
+were reused. Three process runs per path used orders direct/partial/all, partial/all/direct,
+and all/direct/partial. Each run rendered 700 frames, discarding the first 100: all 1,800
+remaining samples per path are included, with no stable-window selection or spike removal.
+Slate input was frozen at frame 60. GPU Profiler initially remained disabled so its text was
+identical across paths; timing collection was enabled after the snapshot. Thus the frozen
+workload has 1,288 final draws, 1,250 glyph occurrences and 856 unique keys, fewer diagnostic
+number glyphs than the earlier live-Profiler workload. This is an offscreen edit-mode scene,
+not PIE or a swapchain presentation measurement.
+
+Temporary D3D12 timestamps independently bracket coverage generation, final composition and
+the whole Slate phase. CPU steady-clock intervals measure SlateRhiRenderer::Record including
+Prepare and command-list encoding of both Slate phases. Counters record actual native draw,
+PSO-binding and descriptor-heap-binding calls, plus effective changes (first binding counts
+as one). Direct mode bypasses coverage lookup/packing. All modes use the same instrumented
+binary. An initial pilot queried environment switches per key and inflated CPU time; the
+final experiment reads them once per process and repeats every run. Pilot CPU values are
+not used below. Temporary hooks are confined to the ignored isolated copy under Artifacts.
+
+All GPU values below are milliseconds; percentiles use linear interpolation over all samples.
+
+| Path / interval | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| direct / slate | 0.395584 | 0.752629 | 1.025306 | 1.309250 |
+| direct / coverage | 0.000000 | 0.000032 | 0.000032 | 0.000032 |
+| direct / composition | 0.395552 | 0.752629 | 1.025276 | 1.309220 |
+| partial / slate | 0.465536 | 1.156210 | 1.327286 | 1.529090 |
+| partial / coverage | 0.061664 | 0.063232 | 0.063840 | 0.066496 |
+| partial / composition | 0.403376 | 1.094340 | 1.266780 | 1.468130 |
+| all / slate | 0.163488 | 0.555456 | 0.794414 | 1.230500 |
+| all / coverage | 0.141472 | 0.506149 | 0.738071 | 1.207620 |
+| all / composition | 0.021344 | 0.182624 | 0.321613 | 0.741440 |
+
+CPU values are separate from GPU values and must not be summed into a displayed-frame time.
+The actual editor records and encodes on different threads. Encoding includes diagnostic
+counter overhead shared by the comparisons.
+
+| Path / CPU interval | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| direct / cpu_record | 0.065200 | 0.078900 | 0.110700 | 0.199400 |
+| direct / cpu_encode | 0.109800 | 0.134835 | 0.184916 | 0.312800 |
+| partial / cpu_record | 0.116900 | 0.139320 | 0.195222 | 0.342900 |
+| partial / cpu_encode | 0.141700 | 0.174400 | 0.256336 | 0.361500 |
+| all / cpu_record | 0.164700 | 0.192825 | 0.241514 | 0.492100 |
+| all / cpu_encode | 0.207200 | 0.243115 | 0.312609 | 1.163100 |
+
+Counters are constant for all retained frames:
+
+| Phase / counter | Direct | Partial | All |
+| --- | ---: | ---: | ---: |
+| cov_draws | 0 | 125 | 856 |
+| cov_pso_calls | 0 | 125 | 856 |
+| cov_pso_changes | 0 | 1 | 1 |
+| cov_heap_calls | 0 | 125 | 856 |
+| cov_heap_changes | 0 | 1 | 1 |
+| cov_texture_changes | 0 | 1 | 1 |
+| compose_draws | 1288 | 1288 | 1288 |
+| compose_pso_calls | 1288 | 1288 | 1288 |
+| compose_pso_changes | 38 | 158 | 38 |
+| compose_heap_calls | 1250 | 1250 | 1250 |
+| compose_heap_changes | 1 | 131 | 1 |
+| compose_texture_changes | 1 | 131 | 1 |
+
+The partial cache adds about 0.062 ms of coverage generation while its composition median
+remains close to direct rendering. Mixed-path state changes coexist with fewer analytical
+glyph evaluations, so this three-way comparison alone cannot assign a pure cost to each PSO
+or heap switch. Whole-call coverage spends about 0.141 ms generating 856 masks and about
+0.021 ms composing them, reducing the total median by about 59%. CPU Record rises from
+0.065 to 0.165 ms and command encoding from 0.110 to 0.207 ms: GPU savings have a CPU cost.
+The frame-100 direct/all captures differ by at most two 8-bit channel levels.
+
+Spikes remain with fixed draw data and no original editor: direct exceeded 1 ms in 28/1,800
+samples, partial in 247/1,800, and all in 5/1,800. All-cache maximum was 1.2305 ms, including
+1.20762 ms in coverage and only 0.02288 ms in composition. Other all-cache spikes instead
+appeared in composition. Direct drawing also spiked with no cache pass. These are elapsed GPU
+timestamp intervals, not CPU recording durations. Fixed work and stable CPU recording rule
+out changing glyph counts or a cache miss/upload as the explanation in this experiment.
+Scheduling, driver or clock/dependency effects remain candidates; a GPU scheduling trace
+would be needed to identify the exact source. Idle utilization alone cannot rule them out.
+The third partial run had a higher median (0.891472 ms versus 0.458432/0.454592 ms); it is
+retained in every aggregate above. No claim that the cache eliminates worst-case spikes is made.
+
+The production policy now caches every key even when no key repeats. Complete-set capacity
+failure alone selects the whole-call direct fallback. The existing offscreen reference uses
+a transparent oversized glyph to force that fallback, rather than relying on unique outline
+identities to select direct rendering. No renderer or RHI diagnostic API was added.
+
+#### Order-only diagnostic
+
+A second isolated comparison keeps the partial cache's 125 coverage draws, 1,288 final draws,
+shader inputs, pipeline-binding call counts and texture-binding call counts unchanged. Within
+each uninterrupted text run it stably groups commands by pipeline. This changes painter order,
+so it is a diagnostic only: it is not valid for arbitrary overlapping text and is not shipped.
+The process binary and frozen input are shared by control/grouped modes. Three alternating
+runs per mode retain 600/700 frames each, again all 1,800 post-warmup samples per mode.
+
+Final PSO changes fall from 158 to 49, and heap/texture changes from 131 to 24. Coverage still
+uses 125 draws, one PSO and one heap. All native binding calls remain, even when redundant.
+
+| Path / GPU interval | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| partial / slate | 0.603328 | 0.920894 | 1.119171 | 1.414590 |
+| partial / coverage | 0.061888 | 0.063520 | 0.063968 | 0.065056 |
+| partial / composition | 0.542272 | 0.859632 | 1.057315 | 1.353020 |
+| grouped / slate | 0.381600 | 0.684331 | 0.821731 | 1.079680 |
+| grouped / coverage | 0.062016 | 0.063552 | 0.064160 | 0.364064 |
+| grouped / composition | 0.319440 | 0.621211 | 0.760033 | 1.018210 |
+
+Grouped total medians in individual runs were 0.383216/0.382368/0.380592 ms versus
+0.626768/0.469936/0.530416 ms for the corresponding partial controls. State/draw-order locality
+therefore contributes a measurable cost even without changing analytical evaluation count or
+native call count. This does not separate PSO switches from heap switches, texture locality
+or GPU scheduling; variable tail latency also prevents assigning a universal cost per switch.
+The production fix keeps painter order and uses all-key coverage rather than this grouping.
+
+Raw timing CSVs and frame captures are retained locally under the ignored
+Artifacts/SlateInvestigation/UncontendedFinal and OrderControl directories. The source policy,
+measurement method and aggregate results are tracked here; test-only switches/counters are not.
+
+The updated policy and direct-reference fallback passed the existing Windows D3D12,
+Linux software Vulkan (including synchronization validation), and macOS Metal (including
+API Validation) offscreen workspace test. The isolated Windows Release probe also built
+successfully. No real window was opened. Source membership did not change, so editing
+project regeneration was not required.
 
 ## TextBlock string layout
 

@@ -139,7 +139,6 @@ namespace libe
         {
             CoverageKey Key;
             std::size_t FirstDraw;
-            uint32_t Count = 1;
             uint32_t X = 0;
             uint32_t Y = 0;
             bool Cached = false;
@@ -190,10 +189,6 @@ namespace libe
                     .FirstDraw = i,
                 });
             }
-            else
-            {
-                ++entries[found->second].Count;
-            }
             entryIndices[i] = found->second;
         }
 
@@ -206,12 +201,9 @@ namespace libe
         uint32_t y = 0;
         uint32_t rowHeight = 0;
         // A mixed direct/cached text run creates frequent pipeline and texture-heap
-        // switches. When reuse exists, rasterize every key and compose one text path.
+        // switches. Rasterize every key, including single uses, and compose one text path.
         // If the complete set does not fit, keep the entire call on the direct path.
-        bool hasCoverage = std::ranges::any_of(entries, [](const Entry& entry)
-        {
-            return entry.Count > 1;
-        });
+        bool hasCoverage = !entries.empty();
         for (auto& entry : entries)
         {
             const auto w = entry.Key.Width;

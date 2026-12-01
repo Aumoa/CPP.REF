@@ -413,10 +413,20 @@ namespace
             });
         }
         auto direct = repeated;
-        for (auto& draw : direct)
+        // Force the reference onto the direct path through the normal capacity policy.
+        // Unique keys now use coverage too; identity changes must not select a path.
+        direct.push_back(SlateColorRect
         {
-            draw.Outline = std::make_shared<GlyphOutline>(*draw.Outline);
-        }
+            .X = 0,
+            .Y = 0,
+            .Width = kGlyphWidth,
+            .Height = 80,
+            .Color =
+            {
+                0, 0, 0, 0,
+            },
+            .Outline = crossing,
+        });
         target.BeginFrame(kGlyphWidth, 80, {0.02f, 0.03f, 0.04f, 1});
         renderer.Record(&target, kGlyphWidth, 80, direct);
         const auto reference = target.ReadPixels();
