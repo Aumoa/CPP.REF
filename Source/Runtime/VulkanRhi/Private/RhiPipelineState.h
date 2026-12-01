@@ -77,6 +77,7 @@ namespace libe
         VkDeviceMemory VertexMemory = VK_NULL_HANDLE;
         std::string VertexEntry;
         std::string PixelEntry;
+        bool DepthOnly = false;
         bool HasVertices = false;
         bool UsesVertexNormal = false;
         bool AlphaBlend = false;

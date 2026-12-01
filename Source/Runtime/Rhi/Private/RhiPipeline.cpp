@@ -11,7 +11,7 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
-        check(desc.RayEffect >= RhiRayEffect::None && desc.RayEffect <= RhiRayEffect::Reflection);
+        check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::Reflection);
         const auto& geometry = desc.GeometrySource;
         if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||
             geometry->m_vertexCount == 0 || (desc.WritesGBuffer && !geometry->m_writesGBuffer)))
@@ -23,7 +23,7 @@ namespace libe
         if (dispatchesRays)
         {
             if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||
-                desc.RayEffect == RhiRayEffect::None || desc.WritesGBuffer || desc.SamplesRayVisibility || desc.SamplesRayReflections ||
+                desc.LightingEffect == RhiLightingEffect::None || desc.WritesGBuffer || desc.SamplesVisibility || desc.SamplesReflections ||
                 hasVertices || !desc.VertexShader.empty() || !desc.PixelShader.empty() ||
                 desc.AlphaBlend || desc.SamplesTexture || desc.DepthTest ||
                 desc.RayEntryPoint.empty() || desc.RayEntryPoint.find('\0') != std::string_view::npos)
@@ -34,17 +34,19 @@ namespace libe
         }
 
         if (desc.Vertices.size_bytes() > std::numeric_limits<uint32_t>::max() ||
-            desc.VertexShader.empty() || desc.PixelShader.empty() ||
+            desc.VertexShader.empty() || (desc.PixelShader.empty() != desc.DepthOnly) ||
+            (desc.DepthOnly && (!desc.DepthTest || desc.SamplesGBuffer || desc.SamplesDepthMap || desc.AlphaBlend)) ||
+            (desc.SamplesDepthMap && (!desc.SamplesGBuffer || desc.SamplesRayScene)) ||
             (desc.SamplesTexture && desc.SamplesGBuffer) ||
-            (desc.RayEffect != RhiRayEffect::None && (!desc.SamplesRayScene || desc.AlphaBlend)) ||
-            (desc.SamplesRayVisibility && (!desc.SamplesGBuffer || desc.RayEffect != RhiRayEffect::None)) ||
-            (desc.SamplesRayReflections &&
-                (!desc.SamplesRayVisibility || desc.SamplesRayScene)) ||
+            (desc.LightingEffect != RhiLightingEffect::None && (!desc.SamplesGBuffer || desc.AlphaBlend)) ||
+            (desc.SamplesVisibility && (!desc.SamplesGBuffer || desc.LightingEffect != RhiLightingEffect::None)) ||
+            (desc.SamplesReflections &&
+                (!desc.SamplesVisibility || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesGBuffer)) ||
             (desc.SamplesGBuffer && (desc.DepthTest || hasVertices)) ||
             (desc.SamplesRayScene && (!desc.SamplesGBuffer || !device.GetInfo().SupportsRayQuery)) ||
-            desc.VertexEntryPoint.empty() || desc.PixelEntryPoint.empty() ||
+            desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
             desc.PixelEntryPoint.find('\0') != std::string_view::npos)
         {
@@ -58,12 +60,14 @@ namespace libe
         m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
             static_cast<uint32_t>(desc.Vertices.size());
         m_samplesTexture = desc.SamplesTexture;
+        m_depthOnly = desc.DepthOnly;
+        m_samplesDepthMap = desc.SamplesDepthMap;
         m_writesGBuffer = desc.WritesGBuffer;
         m_samplesGBuffer = desc.SamplesGBuffer;
         m_samplesRayScene = desc.SamplesRayScene;
-        m_rayEffect = desc.RayEffect;
-        m_samplesRayVisibility = desc.SamplesRayVisibility;
-        m_samplesRayReflections = desc.SamplesRayReflections;
+        m_lightingEffect = desc.LightingEffect;
+        m_samplesVisibility = desc.SamplesVisibility;
+        m_samplesReflections = desc.SamplesReflections;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();
     }
 }

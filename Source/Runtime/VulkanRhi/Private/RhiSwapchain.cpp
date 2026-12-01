@@ -57,10 +57,38 @@ namespace libe
         std::vector<VkImageView> Views;
         std::vector<VkFramebuffer> Framebuffers;
 
+        struct DepthMapState
+        {
+            VkDevice Device;
+            VkFormat Format = VK_FORMAT_UNDEFINED;
+            VkImage Image = VK_NULL_HANDLE;
+            VkDeviceMemory Memory = VK_NULL_HANDLE;
+            VkImageView View = VK_NULL_HANDLE;
+            VkRenderPass Pass = VK_NULL_HANDLE;
+            VkFramebuffer Framebuffer = VK_NULL_HANDLE;
+            VkDescriptorSetLayout Layout = VK_NULL_HANDLE;
+            VkDescriptorPool Pool = VK_NULL_HANDLE;
+            VkDescriptorSet Set = VK_NULL_HANDLE;
+
+            ~DepthMapState() noexcept
+            {
+                vkDestroyDescriptorPool(Device, Pool, nullptr);
+                vkDestroyDescriptorSetLayout(Device, Layout, nullptr);
+                vkDestroyFramebuffer(Device, Framebuffer, nullptr);
+                vkDestroyRenderPass(Device, Pass, nullptr);
+                vkDestroyImageView(Device, View, nullptr);
+                vkDestroyImage(Device, Image, nullptr);
+                vkFreeMemory(Device, Memory, nullptr);
+            }
+        };
+        std::unique_ptr<DepthMapState> DepthMap;
+
         struct SampledColorState
         {
             VkDevice Device;
             VkExtent2D Extent;
+            VkFormat Format;
+            bool Storage;
             VkImage Image = VK_NULL_HANDLE;
             VkDeviceMemory Memory = VK_NULL_HANDLE;
             VkImageView View = VK_NULL_HANDLE;
@@ -88,7 +116,7 @@ namespace libe
             }
         };
         std::unique_ptr<SampledColorState> GBuffer;
-        std::array<std::unique_ptr<SampledColorState>, kRayEffectCount> RayOutputs;
+        std::array<std::unique_ptr<SampledColorState>, kLightingEffectCount> EffectOutputs;
 
         struct RayDispatchDescriptors
         {
@@ -101,7 +129,7 @@ namespace libe
                 vkDestroyDescriptorPool(Device, Pool, nullptr);
             }
         };
-        std::array<std::unique_ptr<RayDispatchDescriptors>, kRayEffectCount> DispatchDescriptors;
+        std::array<std::unique_ptr<RayDispatchDescriptors>, kLightingEffectCount> DispatchDescriptors;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -368,10 +396,10 @@ namespace libe
         void DestroySwapchain() noexcept
         {
             GBuffer.reset();
-            for (std::size_t index = 0; index < kRayEffectCount; ++index)
+            for (std::size_t index = 0; index < kLightingEffectCount; ++index)
             {
                 DispatchDescriptors[index].reset();
-                RayOutputs[index].reset();
+                EffectOutputs[index].reset();
             }
             for (auto frame : Framebuffers)
             {
@@ -593,11 +621,14 @@ namespace libe
             return true;
         }
         void Initialize();
+        void CreateDepthMap();
+        void RecordDepthMap(const RhiDepthMapPass& pass);
+        void PrepareEffectLayouts(const RhiFramePasses& scene);
         void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene);
         std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent,
             bool storage = false);
         void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout, std::size_t effect);
-        void RecordRayEffects(std::span<const RhiDrawCommand> draws);
+        void RecordLightingEffects(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap);
         void UpdateRayDispatchDescriptors(std::size_t effect);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
@@ -893,6 +924,8 @@ namespace libe
         const auto device = Device->Device;
         auto result = std::make_unique<SampledColorState>(device);
         result->Extent = extent;
+        result->Format = format;
+        result->Storage = storage;
         const auto writeUsage = storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         CreateImageAttachment(format, extent, writeUsage | VK_IMAGE_USAGE_SAMPLED_BIT,
             VK_IMAGE_ASPECT_COLOR_BIT, result->Image, result->Memory, result->View);
@@ -1029,7 +1062,7 @@ namespace libe
         const VkDescriptorImageInfo visibility
         {
             .sampler = VK_NULL_HANDLE,
-            .imageView = RayOutputs[effect]->View,
+            .imageView = EffectOutputs[effect]->View,
             .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
         };
         const VkWriteDescriptorSetAccelerationStructureKHR acceleration
@@ -1069,28 +1102,32 @@ namespace libe
         vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
-    void VulkanFrameTarget::RecordRayEffects(std::span<const RhiDrawCommand> draws)
+    void VulkanFrameTarget::RecordLightingEffects(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap)
     {
         if (draws.empty())
         {
             return;
         }
-        const auto pass = kRayGpuPasses[RayEffectIndex(draws.front().Pipeline->m_rayEffect)];
+        const auto pass = kLightingGpuPasses[LightingEffectIndex(draws.front().Pipeline->m_lightingEffect)];
         GpuTimer.Start(Commands, pass);
+        if (pass == RhiGpuPass::Shadow && !depthMap.Commands.empty())
+        {
+            RecordDepthMap(depthMap);
+        }
         if (draws.front().Pipeline->m_dispatchesRays)
         {
             RecordRayDispatch(draws);
         }
         else
         {
-            RecordSampledColor(draws, RayOutputs[RayEffectIndex(draws.front().Pipeline->m_rayEffect)].get());
+            RecordSampledColor(draws, EffectOutputs[LightingEffectIndex(draws.front().Pipeline->m_lightingEffect)].get());
         }
         GpuTimer.End(Commands, pass);
     }
 
     void VulkanFrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws)
     {
-        const auto effect = RayEffectIndex(draws.front().Pipeline->m_rayEffect);
+        const auto effect = LightingEffectIndex(draws.front().Pipeline->m_lightingEffect);
         UpdateRayDispatchDescriptors(effect);
         const auto makeBarrier = [](VkImage image)
         {
@@ -1117,7 +1154,7 @@ namespace libe
         };
         VkImageMemoryBarrier outputs[]
         {
-            makeBarrier(RayOutputs[effect]->Image),
+            makeBarrier(EffectOutputs[effect]->Image),
         };
         constexpr auto kRayStage = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, kRayStage,
@@ -1219,11 +1256,234 @@ namespace libe
         }
     }
 
+    void VulkanFrameTarget::CreateDepthMap()
+    {
+        const auto device = Device->Device;
+        auto result = std::make_unique<DepthMapState>();
+        result->Device = device;
+        constexpr auto kRequired = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        for (const auto format : { VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM })
+        {
+            VkFormatProperties properties;
+            vkGetPhysicalDeviceFormatProperties(Device->PhysicalDevice, format, &properties);
+            if ((properties.optimalTilingFeatures & kRequired) == kRequired)
+            {
+                result->Format = format;
+                break;
+            }
+        }
+        if (result->Format == VK_FORMAT_UNDEFINED)
+        {
+            throw std::runtime_error("No sampleable Vulkan depth attachment format is available.");
+        }
+
+        constexpr auto size = RhiDepthMapPass::kResolution;
+        CreateDepthAttachment(result->Format, VkExtent2D(size, size), VK_IMAGE_USAGE_SAMPLED_BIT,
+            result->Image, result->Memory, result->View);
+        const VkAttachmentDescription attachment
+        {
+            .flags = 0,
+            .format = result->Format,
+            .samples = VK_SAMPLE_COUNT_1_BIT,
+            .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+            .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+            .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+            .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+            .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        const VkAttachmentReference depth
+        {
+            .attachment = 0,
+            .layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+        };
+        const VkSubpassDescription subpass
+        {
+            .flags = 0,
+            .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+            .inputAttachmentCount = 0,
+            .pInputAttachments = nullptr,
+            .colorAttachmentCount = 0,
+            .pColorAttachments = nullptr,
+            .pResolveAttachments = nullptr,
+            .pDepthStencilAttachment = &depth,
+            .preserveAttachmentCount = 0,
+            .pPreserveAttachments = nullptr,
+        };
+        const VkSubpassDependency dependency
+        {
+            .srcSubpass = 0,
+            .dstSubpass = VK_SUBPASS_EXTERNAL,
+            .srcStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+            .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            .dependencyFlags = 0,
+        };
+        const VkRenderPassCreateInfo pass
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .attachmentCount = 1,
+            .pAttachments = &attachment,
+            .subpassCount = 1,
+            .pSubpasses = &subpass,
+            .dependencyCount = 1,
+            .pDependencies = &dependency,
+        };
+        Check(vkCreateRenderPass(device, &pass, nullptr, &result->Pass), "Create depth map pass");
+        const VkFramebufferCreateInfo framebuffer
+        {
+            .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .renderPass = result->Pass,
+            .attachmentCount = 1,
+            .pAttachments = &result->View,
+            .width = size,
+            .height = size,
+            .layers = 1,
+        };
+        Check(vkCreateFramebuffer(device, &framebuffer, nullptr, &result->Framebuffer), "Create depth map framebuffer");
+
+        const VkDescriptorSetLayoutCreateInfo layout
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .bindingCount = 1,
+            .pBindings = &kGBufferBinding,
+        };
+        Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create depth map layout");
+        const VkDescriptorPoolSize sizes[]
+        {
+            {
+                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+            },
+        };
+        const VkDescriptorPoolCreateInfo pool
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .pNext = nullptr,
+            .flags = 0,
+            .maxSets = 1,
+            .poolSizeCount = 1,
+            .pPoolSizes = sizes,
+        };
+        Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create depth map descriptor pool");
+        const VkDescriptorSetAllocateInfo set
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .pNext = nullptr,
+            .descriptorPool = result->Pool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &result->Layout,
+        };
+        Check(vkAllocateDescriptorSets(device, &set, &result->Set), "Allocate depth map descriptors");
+        const VkDescriptorImageInfo imageInfo
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = result->View,
+            .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        };
+        const VkWriteDescriptorSet writes[]
+        {
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .pNext = nullptr,
+                .dstSet = result->Set,
+                .dstBinding = 0,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                .pImageInfo = &imageInfo,
+                .pBufferInfo = nullptr,
+                .pTexelBufferView = nullptr,
+            },
+        };
+        vkUpdateDescriptorSets(device, 1, writes, 0, nullptr);
+        DepthMap = std::move(result);
+    }
+
+    void VulkanFrameTarget::RecordDepthMap(const RhiDepthMapPass& depthMap)
+    {
+        const VkClearValue clear
+        {
+            .depthStencil =
+            {
+                .depth = 1.0f,
+                .stencil = 0,
+            },
+        };
+        constexpr auto size = RhiDepthMapPass::kResolution;
+        const VkRenderPassBeginInfo pass
+        {
+            .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .pNext = nullptr,
+            .renderPass = DepthMap->Pass,
+            .framebuffer = DepthMap->Framebuffer,
+            .renderArea =
+            {
+                .offset =
+                {
+                },
+                .extent =
+                {
+                    size, size,
+                },
+            },
+            .clearValueCount = 1,
+            .pClearValues = &clear,
+        };
+        vkCmdBeginRenderPass(Commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
+        EncodeDraws(depthMap.Commands);
+        vkCmdEndRenderPass(Commands);
+    }
+
+    void VulkanFrameTarget::PrepareEffectLayouts(const RhiFramePasses& scene)
+    {
+        for (std::size_t index = 0; index < kLightingEffectCount; ++index)
+        {
+            if (!scene.LightingEffects[index].empty() || !EffectOutputs[index])
+            {
+                continue;
+            }
+            const VkImageMemoryBarrier barrier
+            {
+                .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                .pNext = nullptr,
+                .srcAccessMask = 0,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                .newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = EffectOutputs[index]->Image,
+                .subresourceRange =
+                {
+                    VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1,
+                },
+            };
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+    }
+
     void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene)
     {
         if (RayCache)
         {
             RayCache->Temporary.clear();
+        }
+        if (!scene.DepthMap.Commands.empty())
+        {
+            if (!DepthMap)
+            {
+                CreateDepthMap();
+            }
+            constexpr auto size = RhiDepthMapPass::kResolution;
+            PrepareDraws(scene.DepthMap.Commands, DepthMap->Format, DepthMap->Pass, VkExtent2D(size, size));
         }
         if (!scene.GBuffer.empty())
         {
@@ -1233,21 +1493,25 @@ namespace libe
             }
             PrepareDraws(scene.GBuffer, kGBufferFormat, GBuffer->Pass, Extent);
         }
-        for (std::size_t effect = 0; effect < kRayEffectCount; ++effect)
+        for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
         {
-            const auto& draws = scene.RayEffects[effect];
+            const auto& draws = scene.LightingEffects[effect];
+            const bool dispatch = !draws.empty() && draws.front().Pipeline->m_dispatchesRays;
+            const auto format = dispatch ? kRayDispatchFormat :
+                (effect == LightingEffectIndex(RhiLightingEffect::Reflection) ? VK_FORMAT_R16G16B16A16_SFLOAT : kRayVisibilityFormat);
+            if (!scene.GBuffer.empty() && (!EffectOutputs[effect] || EffectOutputs[effect]->Format != format ||
+                EffectOutputs[effect]->Storage != dispatch))
+            {
+                auto replacement = CreateSampledColor(format, false, Extent, dispatch);
+                DispatchDescriptors[effect].reset();
+                EffectOutputs[effect] = std::move(replacement);
+            }
             if (draws.empty())
             {
                 continue;
             }
             const auto& pipeline = *draws.front().Pipeline;
-            const auto format = pipeline.m_dispatchesRays ? kRayDispatchFormat :
-                (effect == RayEffectIndex(RhiRayEffect::Reflection) ? VK_FORMAT_R16G16B16A16_SFLOAT : kRayVisibilityFormat);
-            if (!RayOutputs[effect])
-            {
-                RayOutputs[effect] = CreateSampledColor(format, false, Extent, pipeline.m_dispatchesRays);
-            }
-            if (pipeline.m_dispatchesRays)
+            if (dispatch)
             {
                 if (!DispatchDescriptors[effect])
                 {
@@ -1256,7 +1520,7 @@ namespace libe
             }
             else
             {
-                PrepareDraws(draws, format, RayOutputs[effect]->Pass, Extent);
+                PrepareDraws(draws, format, EffectOutputs[effect]->Pass, Extent);
             }
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
@@ -1360,22 +1624,27 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &draw.Texture->m_state->Set, 0, nullptr);
             }
+            if (draw.Pipeline->m_samplesDepthMap)
+            {
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &DepthMap->Set, 0, nullptr);
+            }
             if (draw.Pipeline->m_samplesGBuffer)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     1, 1, &GBuffer->Set, 0, nullptr);
             }
-            if (draw.Pipeline->m_samplesRayVisibility)
+            if (draw.Pipeline->m_samplesVisibility)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    0, 1, &RayOutputs[0]->Set, 0, nullptr);
+                    0, 1, &EffectOutputs[0]->Set, 0, nullptr);
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    3, 1, &RayOutputs[1]->Set, 0, nullptr);
+                    3, 1, &EffectOutputs[1]->Set, 0, nullptr);
             }
-            if (draw.Pipeline->m_samplesRayReflections)
+            if (draw.Pipeline->m_samplesReflections)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    2, 1, &RayOutputs[2]->Set, 0, nullptr);
+                    2, 1, &EffectOutputs[2]->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayScene)
             {
@@ -1487,10 +1756,11 @@ namespace libe
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            state.PrepareEffectLayouts(scene);
             state.RecordSampledColor(scene.GBuffer, state.GBuffer.get());
-            for (const auto& effect : scene.RayEffects)
+            for (const auto& effect : scene.LightingEffects)
             {
-                state.RecordRayEffects(effect);
+                state.RecordLightingEffects(effect, scene.DepthMap);
             }
             state.Record(index, clearColor, commands);
             if (!scene.Slate.empty())
@@ -1668,10 +1938,11 @@ namespace libe
             // Each read waits for its submission. The next frame discards the previous color.
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            PrepareEffectLayouts(scene);
             RecordSampledColor(scene.GBuffer, GBuffer.get());
-            for (const auto& effect : scene.RayEffects)
+            for (const auto& effect : scene.LightingEffects)
             {
-                RecordRayEffects(effect);
+                RecordLightingEffects(effect, scene.DepthMap);
             }
             Record(0, clearColor, commands);
             if (!scene.Slate.empty())

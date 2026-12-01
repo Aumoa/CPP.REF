@@ -3,6 +3,7 @@
 #include "AssetRegistry.h"
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
+#include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
 #include "EditorText.h"
@@ -137,6 +138,7 @@ namespace libe
         const String kSceneViewId(u"libe.scene-view");
         const String kProjectId(u"libe.project");
         const String kBuildSettingsId(u"libe.build-settings");
+        const String kRenderSettingsId(u"libe.render-settings");
         const String kGpuProfilerId(u"libe.gpu-profiler");
 
         struct MenuItem
@@ -208,6 +210,9 @@ namespace libe
             },
             {
                 "GPU Profiler", MenuCommand::ShowWindow, &kGpuProfilerId,
+            },
+            {
+                "Rendering Settings", MenuCommand::ShowWindow, &kRenderSettingsId,
             },
         };
 
@@ -608,6 +613,8 @@ namespace libe
                 CollectGroups(*m_root, groups);
                 if (!groups.empty())
                 {
+                    m_renderSettingsWindow = MakeShared<RenderSettingsWindow>(engine, font);
+                    groups.back()->Register(kRenderSettingsId, String(u"Rendering Settings"), m_renderSettingsWindow.AsRef());
                     m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
                     groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"), m_gpuProfilerWindow.AsRef());
                 }
@@ -971,7 +978,7 @@ namespace libe
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                             }
-                            else if (BeginTabPress(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
+                            else if (BeginTabPress(x, y) || ClickRenderSettings(x, y) || ClickBuildSettings(x, y) || ClickProjectBrowser(x, y) ||
                                 ClickRegion(button->X, button->Y) ||
                                 ClickSceneView(button->X, button->Y))
                             {
@@ -1006,7 +1013,13 @@ namespace libe
                     {
                         const auto x = static_cast<float>(m_pointer->X);
                         const auto y = static_cast<float>(m_pointer->Y);
-                        if (HitsBuildSettings(x, y))
+                        if (m_renderSettingsWindow && IsActiveTab(*m_renderSettingsWindow) &&
+                            IsInLayout(*m_renderSettingsWindow, *layout) && m_renderSettingsWindow->ContainsPoint(x, y))
+                        {
+                            m_paintDirty |= m_renderSettingsWindow->Scroll(wheel->Vertical);
+                            capture.Mouse = true;
+                        }
+                        else if (HitsBuildSettings(x, y))
                         {
                             m_paintDirty |= m_buildSettings->Scroll(wheel->Vertical);
                             capture.Mouse = true;
@@ -2565,6 +2578,18 @@ namespace libe
                     m_buildSettings->ContainsPoint(x, y);
             }
 
+            bool ClickRenderSettings(float x, float y)
+            {
+                if (!m_renderSettingsWindow || !IsActiveTab(*m_renderSettingsWindow) ||
+                    !IsInLayout(*m_renderSettingsWindow, **m_inputLayout) || !m_renderSettingsWindow->ContainsPoint(x, y))
+                {
+                    return false;
+                }
+                m_renderSettingsWindow->Click(x, y);
+                m_paintDirty = true;
+                return true;
+            }
+
             bool ClickBuildSettings(float x, float y)
             {
                 if (!HitsBuildSettings(x, y))
@@ -4044,6 +4069,7 @@ namespace libe
             SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
             SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
+            SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;

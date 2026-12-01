@@ -87,17 +87,20 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = (desc.RayEffect != RhiRayEffect::None) ?
+            pipeline.depthAttachmentPixelFormat = (desc.LightingEffect != RhiLightingEffect::None) ?
                 MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
-            id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
-                desc.VertexShader.size() == desc.PixelShader.size()
-                ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
-            pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
+            if (!desc.DepthOnly)
+            {
+                id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
+                    desc.VertexShader.size() == desc.PixelShader.size()
+                    ? vertexLibrary : LoadLibrary(native, desc.PixelShader);
+                pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
+            }
             auto* color = pipeline.colorAttachments[0];
-            color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
-                (desc.RayEffect == RhiRayEffect::Reflection ? MTLPixelFormatRGBA16Float :
-                    (desc.RayEffect != RhiRayEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
+            color.pixelFormat = desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
+                (desc.LightingEffect == RhiLightingEffect::Reflection ? MTLPixelFormatRGBA16Float :
+                    (desc.LightingEffect != RhiLightingEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
             color.blendingEnabled = desc.AlphaBlend;
             color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
             color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;

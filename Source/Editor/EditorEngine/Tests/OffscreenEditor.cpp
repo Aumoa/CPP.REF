@@ -585,8 +585,8 @@ namespace
         }
         std::cout << "Ambient occlusion plane pixels: contact " << ambientOccluded
             << ", separated " << distantOccluded << '\n';
-        Require(distantOccluded == 0 && (supportsRays ? ambientOccluded > 60 : ambientOccluded == 0),
-            "Contact occlusion did not match the ray-tracing capability.");
+        Require(distantOccluded == 0 && ambientOccluded > 20,
+            "Contact occlusion was missing or extended beyond its world-space radius.");
 
         if (supportsRays)
         {
@@ -645,6 +645,79 @@ namespace
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
                 Click(MouseButton::Left, kViewLeft + 115, 14));
         }
+
+        // Switch independent effect implementations on the same renderer and attachments.
+        const auto originalSettings = engine.GetRenderSettings();
+        RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+        };
+        engine.SetRenderSettings(settings);
+        boxPosition[1] = 0.5f;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
+        const auto disabled = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const std::vector<uint8_t> baseline(disabled.begin(), disabled.end());
+        const auto darkerPixels = [&](std::span<const uint8_t> image, std::span<const uint8_t> reference)
+        {
+            int count = 0;
+            for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    count += image[offset] + 5 < reference[offset] ? 1 : 0;
+                }
+            }
+            return count;
+        };
+        settings.Shadows = ShadowMethod::ShadowMap;
+        engine.SetRenderSettings(settings);
+        const auto mapped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        Require(darkerPixels(mapped, baseline) > 30, "Shadow Map did not shadow the receiver with AO and reflections disabled.");
+        light.SetActive(false);
+        settings.Shadows = ShadowMethod::None;
+        engine.SetRenderSettings(settings);
+        const auto ambientOnly = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const std::vector<uint8_t> ambientBaseline(ambientOnly.begin(), ambientOnly.end());
+        settings.AmbientOcclusion = AmbientOcclusionMethod::Ssao;
+        engine.SetRenderSettings(settings);
+        const auto ssao = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        std::cout << "SSAO darkened pixels: " << darkerPixels(ssao, ambientBaseline) << '\n';
+        Require(darkerPixels(ssao, ambientBaseline) > 10, "SSAO did not darken visible contact geometry independently of shadows.");
+        light.SetActive(true);
+        // Mixed raster/ray slots exercise per-effect graphics/dispatch selection and quality changes.
+        for (const auto quality : {2, 4, 3})
+        {
+            settings.Shadows = static_cast<ShadowMethod>(quality);
+            settings.AmbientOcclusion = static_cast<AmbientOcclusionMethod>(quality);
+            settings.Reflections = quality == 2 ? ReflectionMethod::Ssr : ReflectionMethod::RayTraced;
+            engine.SetRenderSettings(settings);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        }
+        settings.Shadows = ShadowMethod::ShadowMap;
+        engine.SetRenderSettings(settings);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        settings = RenderSettings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+        };
+        engine.SetRenderSettings(settings);
+        const auto disabledAgain = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        Require(darkerPixels(disabledAgain, baseline) == 0, "Disabling effects retained stale visibility from earlier frames.");
+        engine.SetRenderSettings(originalSettings);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(3, 6));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75));
+        Require(engine.GetRenderSettings().Shadows == ShadowMethod::None &&
+            engine.GetRenderSettings().AmbientOcclusion == originalSettings.AmbientOcclusion,
+            "Rendering Settings did not independently apply the clicked shadow option.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Middle, kRightHandle + 140, 14));
+        engine.SetRenderSettings(originalSettings);
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
         const auto dock = Drag(MouseButton::Left, kViewLeft + 115, 14, -95, kMiddleY - 14);
@@ -739,6 +812,20 @@ namespace
         const auto rasterSurface = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         Require(countMagenta(rasterSurface, 45, kMiddleY) > 64,
             "Rasterized surface did not evaluate the authored color transform.");
+        const auto originalSettings = engine.GetRenderSettings();
+        auto screenSettings = originalSettings;
+        screenSettings.Reflections = ReflectionMethod::Ssr;
+        engine.SetRenderSettings(screenSettings);
+        const auto screenReflection = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        std::cout << "SSR visible reflection pixels: " << countMagenta(screenReflection, kMiddleY + 35, kHeight) << '\n';
+        Require(countMagenta(screenReflection, kMiddleY + 35, kHeight) > 32,
+            "SSR did not reflect a visible authored surface from the G-buffer.");
+        screenSettings.Reflections = ReflectionMethod::None;
+        engine.SetRenderSettings(screenSettings);
+        const auto noReflection = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        Require(countMagenta(noReflection, kMiddleY + 35, kHeight) == 0,
+            "No Reflection retained reflected scene color.");
+        engine.SetRenderSettings(originalSettings);
         box.GetTransform().Position[1] = 2.22f;
         const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         floor->SetMaterial(assets.LoadMaterial("17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca"));
@@ -765,12 +852,6 @@ namespace
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
-                if (!supportsRays && index >= GpuPassIndex(RhiGpuPass::Shadow) &&
-                    index <= GpuPassIndex(RhiGpuPass::Reflection))
-                {
-                    Require(!timings.Milliseconds[index], "A skipped ray pass should not report a timestamp.");
-                    continue;
-                }
                 Require(timings.Milliseconds[index] && std::isfinite(*timings.Milliseconds[index]) &&
                     *timings.Milliseconds[index] >= 0, "Missing or invalid GPU pass timing.");
                 std::cout << "GPU pass " << index << ": " << *timings.Milliseconds[index] << " ms\n";

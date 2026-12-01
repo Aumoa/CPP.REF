@@ -64,6 +64,21 @@ LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
 #endif
 #include "Reflections.inc"
 
+bool HasShadow()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 4096u) != 0;
+}
+
+bool HasAmbientOcclusion()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 8192u) != 0;
+}
+
+bool HasReflection()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 16384u) != 0;
+}
+
 bool HalfShadowResolution()
 {
     return (uint(Pass.InverseScaleOrRadiance.w) & 32u) != 0;
@@ -159,8 +174,8 @@ typedef Texture2D<float2> VisibilityTexture;
 typedef Texture2D<float4> GeometryTexture;
 float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel)
 {
-    return float2(HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x,
-        HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
+    return float2(!HasShadow() ? 1.0 : (HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x),
+        !HasAmbientOcclusion() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
 }
 float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 {
@@ -172,8 +187,8 @@ float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 float2 ReadHalfVisibility(int2 tap)
 {
     const int3 location = int3(int2(Pass.Viewport.xy) + tap, 0);
-    return float2(HalfShadowResolution() ? Visibility.Load(location).x : 1.0,
-        HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
+    return float2(HasShadow() && HalfShadowResolution() ? Visibility.Load(location).x : 1.0,
+        HasAmbientOcclusion() && HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
 }
 
 // Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
@@ -280,12 +295,12 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
     const float3 normal = UnpackNormal(surface.xy);
     const float4 world = TransformPosition(clip, Pass.Rows);
     float2 visibility = float2(1.0, 1.0);
-    if (!HalfShadowResolution() || !HalfAmbientResolution())
+    if ((HasShadow() && !HalfShadowResolution()) || (HasAmbientOcclusion() && !HalfAmbientResolution()))
     {
         visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
             world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
     }
-    if (HalfShadowResolution() || HalfAmbientResolution())
+    if ((HasShadow() && HalfShadowResolution()) || (HasAmbientOcclusion() && HalfAmbientResolution()))
     {
         const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
         if (HalfShadowResolution())
@@ -297,6 +312,8 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
             visibility.y = reconstructed.y;
         }
     }
+    visibility.x = HasShadow() ? visibility.x : 1.0;
+    visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     return UnpackAlbedo(surface.z) * (1.0 - UnpackReflectance(surface.xy).y) *
         (0.25 * visibility.y + diffuse * visibility.x * Pass.InverseScaleOrRadiance.xyz);
@@ -419,7 +436,9 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
     const float3 base = ShadeRayLitSurface(pixel, surface, clip);
-    const float3 reflection = RayReflections.Load(int3(pixel, 0)).rgb;
+    const float3 reflection = HasReflection() ? RayReflections.Load(int3(pixel, 0)).rgb : 0.0;
     return float4(base + reflection, 1.0);
 }
 #endif
+
+#include "ScreenEffects.inc"

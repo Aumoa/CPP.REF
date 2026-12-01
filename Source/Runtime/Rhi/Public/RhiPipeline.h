@@ -12,7 +12,7 @@ namespace libe
     class RhiDevice;
     class RhiPipeline;
 
-    enum class RhiRayEffect
+    enum class RhiLightingEffect
     {
         None,
         Shadow,
@@ -20,7 +20,7 @@ namespace libe
         Reflection,
     };
 
-    inline constexpr std::size_t kRayEffectCount = 3;
+    inline constexpr std::size_t kLightingEffectCount = 3;
 
     struct RhiVertex
     {
@@ -40,12 +40,14 @@ namespace libe
         bool SamplesTexture = false;
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;
+        bool DepthOnly = false;
+        bool SamplesDepthMap = false;
         bool WritesGBuffer = false;
         bool SamplesGBuffer = false;
         bool SamplesRayScene = false;
-        RhiRayEffect RayEffect = RhiRayEffect::None; // Writes the selected independent effect target.
-        bool SamplesRayVisibility = false; // Reads both Shadow and AmbientOcclusion.
-        bool SamplesRayReflections = false;
+        RhiLightingEffect LightingEffect = RhiLightingEffect::None; // Writes the selected independent effect target.
+        bool SamplesVisibility = false; // Reads both Shadow and AmbientOcclusion.
+        bool SamplesReflections = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
         // Reuse another same-device pipeline's immutable vertex input in place of Vertices.
@@ -81,12 +83,14 @@ namespace libe
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
         bool m_samplesTexture = false;
+        bool m_depthOnly = false;
+        bool m_samplesDepthMap = false;
         bool m_writesGBuffer = false;
         bool m_samplesGBuffer = false;
         bool m_samplesRayScene = false;
-        RhiRayEffect m_rayEffect = RhiRayEffect::None;
-        bool m_samplesRayVisibility = false;
-        bool m_samplesRayReflections = false;
+        RhiLightingEffect m_lightingEffect = RhiLightingEffect::None;
+        bool m_samplesVisibility = false;
+        bool m_samplesReflections = false;
         bool m_dispatchesRays = false;
     };
 }

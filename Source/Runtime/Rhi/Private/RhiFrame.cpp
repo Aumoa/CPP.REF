@@ -84,22 +84,17 @@ namespace libe
         {
             throw std::logic_error("Ray tracing requires recorded scene instances.");
         }
-        if (draw.Pipeline->m_samplesRayVisibility || draw.Pipeline->m_samplesRayReflections)
+        if (draw.Pipeline->m_samplesDepthMap && m_framePasses.DepthMap.Commands.empty())
         {
-            const auto required = draw.Pipeline->m_samplesRayReflections ? kRayEffectCount : 2;
-            for (std::size_t index = 0; index < required; ++index)
-            {
-                if (m_framePasses.RayEffects[index].empty())
-                {
-                    throw std::logic_error("Lighting requires all recorded ray effect passes.");
-                }
-            }
+            throw std::logic_error("Shadow sampling requires a recorded depth map.");
         }
+        const auto extent = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : m_width;
+        const auto height = draw.Pipeline->m_depthOnly ? RhiDepthMapPass::kResolution : m_height;
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
             (draw.Pipeline->m_dispatchesRays && draw.ConstantCount != draw.Constants.size()) ||
             (count != 0 && (draw.FirstVertex > count || draw.VertexCount > count - draw.FirstVertex)) ||
-            !draw.Viewport.Fits(m_width, m_height) ||
+            !draw.Viewport.Fits(extent, height) ||
             draw.Viewport.X + draw.Viewport.Width > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ||
             draw.Viewport.Y + draw.Viewport.Height > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
         {
@@ -112,17 +107,15 @@ namespace libe
                 throw std::invalid_argument("Draw constants must be finite.");
             }
         }
-        const auto effect = draw.Pipeline->m_rayEffect;
+        const auto effect = draw.Pipeline->m_lightingEffect;
         check(draw.ColorPass != RhiColorPass::Slate ||
-            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && effect == RhiRayEffect::None));
-        auto& commands = draw.Pipeline->m_writesGBuffer ? m_framePasses.GBuffer :
-            (effect != RhiRayEffect::None ? m_framePasses.RayEffects[RayEffectIndex(effect)] :
-                (draw.ColorPass == RhiColorPass::Slate ? m_framePasses.Slate : m_framePasses.SceneColor));
-        // A target uses one tracing path for all effects and views.
-        check(effect == RhiRayEffect::None || std::ranges::all_of(m_framePasses.RayEffects, [&](const auto& pass)
-        {
-            return pass.empty() || pass.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays;
-        }));
+            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && effect == RhiLightingEffect::None));
+        auto& commands = draw.Pipeline->m_depthOnly ? m_framePasses.DepthMap.Commands :
+            (draw.Pipeline->m_writesGBuffer ? m_framePasses.GBuffer :
+            (effect != RhiLightingEffect::None ? m_framePasses.LightingEffects[LightingEffectIndex(effect)] :
+                (draw.ColorPass == RhiColorPass::Slate ? m_framePasses.Slate : m_framePasses.SceneColor)));
+        check(effect == RhiLightingEffect::None || commands.empty() ||
+            commands.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays);
         commands.push_back(draw);
     }
 
@@ -156,11 +149,12 @@ namespace libe
 
     void RhiFrame::CancelFrame() noexcept
     {
+        m_framePasses.DepthMap.Commands.clear();
         m_framePasses.SceneColor.clear();
         m_framePasses.GBuffer.clear();
         m_framePasses.Slate.clear();
         m_framePasses.Profiler.reset();
-        for (auto& effect : m_framePasses.RayEffects)
+        for (auto& effect : m_framePasses.LightingEffects)
         {
             effect.clear();
         }

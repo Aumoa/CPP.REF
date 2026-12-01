@@ -59,7 +59,7 @@ namespace libe
             .flags = 0,
             .vertexBindingDescriptionCount = HasVertices ? 1u : 0u,
             .pVertexBindingDescriptions = HasVertices ? &binding : nullptr,
-            .vertexAttributeDescriptionCount = HasVertices ? (UsesVertexNormal ? 3u : 2u) : 0u,
+            .vertexAttributeDescriptionCount = HasVertices ? (DepthOnly ? 1u : (UsesVertexNormal ? 3u : 2u)) : 0u,
             .pVertexAttributeDescriptions = HasVertices ? attributes : nullptr,
         };
         const VkPipelineInputAssemblyStateCreateInfo assembly
@@ -146,7 +146,7 @@ namespace libe
             .flags = 0,
             .logicOpEnable = 0,
             .logicOp = VK_LOGIC_OP_CLEAR,
-            .attachmentCount = 1,
+            .attachmentCount = DepthOnly ? 0u : 1u,
             .pAttachments = &attachment,
             .blendConstants =
             {
@@ -169,7 +169,7 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .stageCount = 2,
+            .stageCount = DepthOnly ? 1u : 2u,
             .pStages = stages,
             .pVertexInputState = &vertexInput,
             .pInputAssemblyState = &assembly,
@@ -493,7 +493,11 @@ namespace libe
         }
 
         CreateShader(native, desc.VertexShader, pipeline.VertexShader);
-        CreateShader(native, desc.PixelShader, pipeline.PixelShader);
+        if (!desc.DepthOnly)
+        {
+            CreateShader(native, desc.PixelShader, pipeline.PixelShader);
+        }
+        pipeline.DepthOnly = desc.DepthOnly;
         pipeline.VertexEntry = desc.VertexEntryPoint;
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
@@ -509,7 +513,7 @@ namespace libe
                 1, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
-        const bool hasScreenInput = desc.SamplesRayVisibility;
+        const bool hasScreenInput = desc.SamplesVisibility || desc.SamplesDepthMap;
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -533,7 +537,7 @@ namespace libe
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.SceneInputLayout),
                 "Create ray scene layout");
         }
-        if (desc.SamplesRayReflections || (desc.SamplesRayVisibility && !desc.SamplesRayScene))
+        if (desc.SamplesReflections || (desc.SamplesVisibility && !desc.SamplesRayScene))
         {
             setInfo.bindingCount = 1;
             setInfo.pBindings = &kGBufferBinding;
@@ -549,7 +553,7 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = desc.SamplesRayVisibility ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
+            .setLayoutCount = desc.SamplesVisibility ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

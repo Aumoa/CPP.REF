@@ -57,7 +57,7 @@ float3 SampleRayReflection(float3 origin, float3 direction)
     }
 
     float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
-    if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
+    if (HasShadow() && diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
     {
         diffuse *= RayIsVisible(hit + normal * kSurfaceRayBias, Pass.RotationOrLight.xyz, 1e20) ? 1.0 : 0.0;
     }

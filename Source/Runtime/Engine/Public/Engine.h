@@ -37,6 +37,8 @@ namespace libe
         void SetSimulationScene(const SharedPtr<Scene>& scene);
         const PlatformApplication& GetApplication() const noexcept;
         const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
+        const RenderSettings& GetRenderSettings() const noexcept;
+        void SetRenderSettings(const RenderSettings& settings) noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.
         using InputHandler = std::function<InputCapture(std::span<const PlatformEvent>, const InputState&)>;
@@ -57,6 +59,7 @@ namespace libe
         void TickSimulation(float deltaTime);
         SharedPtr<Scene> GetPresentedScene() const noexcept;
 
+        RenderSettings m_renderSettings;
         PlatformApplication m_application;
         WindowRenderer m_renderer;
         std::unique_ptr<RenderThread> m_renderThread;

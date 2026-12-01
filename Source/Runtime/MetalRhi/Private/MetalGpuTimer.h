@@ -43,7 +43,7 @@ namespace libe
             }
         }
 
-        void Attach(MTLRenderPassDescriptor* desc, RhiGpuPass pass)
+        void Attach(MTLRenderPassDescriptor* desc, RhiGpuPass pass, bool begin = true, bool end = true)
         {
             if (!m_profiler || m_samples == nil)
             {
@@ -52,10 +52,10 @@ namespace libe
             const auto first = GpuPassIndex(pass) * 2;
             auto* sample = desc.sampleBufferAttachments[0];
             sample.sampleBuffer = m_samples;
-            sample.startOfVertexSampleIndex = first;
+            sample.startOfVertexSampleIndex = begin ? first : MTLCounterDontSample;
             sample.endOfVertexSampleIndex = MTLCounterDontSample;
             sample.startOfFragmentSampleIndex = MTLCounterDontSample;
-            sample.endOfFragmentSampleIndex = first + 1;
+            sample.endOfFragmentSampleIndex = end ? first + 1 : MTLCounterDontSample;
             m_active[GpuPassIndex(pass)] = true;
         }
 

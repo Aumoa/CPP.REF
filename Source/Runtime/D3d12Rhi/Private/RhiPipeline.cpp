@@ -237,9 +237,9 @@ namespace libe
         {
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = desc.SamplesRayVisibility ? 2u : 1u,
-                .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesRayVisibility ? 1u : 0u,
-                .OffsetInDescriptorsFromTableStart = desc.SamplesRayVisibility ? d3d12::kVisibilitySrv : 0u,
+                .NumDescriptors = desc.SamplesVisibility ? 2u : 1u,
+                .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesVisibility ? 1u : 0u,
+                .OffsetInDescriptorsFromTableStart = desc.SamplesVisibility ? d3d12::kVisibilitySrv : 0u,
             },
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -253,6 +253,12 @@ namespace libe
                 .BaseShaderRegister = 5,
                 .OffsetInDescriptorsFromTableStart = d3d12::kAmbientOcclusionSrv,
             },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 6,
+                .OffsetInDescriptorsFromTableStart = d3d12::kShadowMapSrv,
+            },
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -261,7 +267,7 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = desc.SamplesRayVisibility ? 3u : 1u,
+                    .NumDescriptorRanges = desc.SamplesDepthMap ? 4u : (desc.SamplesVisibility ? 3u : 1u),
                     .pDescriptorRanges = ranges,
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
@@ -333,9 +339,9 @@ namespace libe
             .BlendOpAlpha = D3D12_BLEND_OP_ADD,
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
-        const auto colorFormat = desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            (desc.RayEffect == RhiRayEffect::Reflection ? DXGI_FORMAT_R16G16B16A16_FLOAT :
-                (desc.RayEffect != RhiRayEffect::None ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
+        const auto colorFormat = desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
+            (desc.LightingEffect == RhiLightingEffect::Reflection ? DXGI_FORMAT_R16G16B16A16_FLOAT :
+                (desc.LightingEffect != RhiLightingEffect::None ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
         {
             .pRootSignature = root.Get(),
@@ -372,10 +378,10 @@ namespace libe
             .InputLayout =
             {
                 .pInputElementDescs = hasVertices ? elements : nullptr,
-                .NumElements = hasVertices ? (desc.UsesVertexNormal ? 3u : 2u) : 0u,
+                .NumElements = hasVertices ? (desc.DepthOnly ? 1u : (desc.UsesVertexNormal ? 3u : 2u)) : 0u,
             },
             .PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
-            .NumRenderTargets = 1,
+            .NumRenderTargets = desc.DepthOnly ? 0u : 1u,
             .RTVFormats =
             {
                 colorFormat,

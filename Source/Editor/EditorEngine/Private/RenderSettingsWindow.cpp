@@ -1,0 +1,85 @@
+#include "RenderSettingsWindow.h"
+#include "Border.h"
+#include "EditorText.h"
+#include "Engine.h"
+#include "VerticalBox.h"
+
+namespace libe
+{
+    namespace
+    {
+        constexpr std::array kOptions
+        {
+            u"No Shadow", u"Shadow Map", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
+            u"No AO", u"SSAO", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
+            u"No Reflection", u"SSR", u"Ray-Traced",
+        };
+    }
+
+    RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
+        : m_engine(engine), m_options(MakeShared<ListView>(std::move(font)))
+    {
+        const auto content = MakeShared<VerticalBox>();
+        content->SetSpacing(5);
+        content->AddChild(CreateLabel(EditorText
+        {
+            .Value = String(u"Session settings - Scene and Game View"),
+        }));
+        content->AddStretchChild(m_options, 1);
+        content->AddChild(CreateLabel(EditorText
+        {
+            .Value = String(u"Upscaled = half width/height.\nWithout ray support: Shadow Map / SSAO / SSR."),
+        }));
+        const auto border = MakeShared<Border>();
+        border->SetPadding(12, 12);
+        border->AddChild(content);
+        SetContent(border);
+        Refresh();
+    }
+
+    void RenderSettingsWindow::Refresh()
+    {
+        const auto& settings = m_engine.GetRenderSettings();
+        std::vector<ListView::Row> rows;
+        for (std::size_t index = 0; index < kOptions.size(); ++index)
+        {
+            const bool selected = index < 5 ? index == static_cast<std::size_t>(settings.Shadows) :
+                index < 10 ? index - 5 == static_cast<std::size_t>(settings.AmbientOcclusion) :
+                index - 10 == static_cast<std::size_t>(settings.Reflections);
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"{} | {} {}", index < 5 ? u"Shadow" : index < 10 ? u"AO" : u"Reflection",
+                    selected ? u"[x]" : u"[ ]", kOptions[index]),
+            });
+        }
+        m_options->SetRows(std::move(rows));
+    }
+
+    void RenderSettingsWindow::Click(float x, float y)
+    {
+        if (const auto row = m_options->HitTest(x, y))
+        {
+            const auto index = *row;
+            auto settings = m_engine.GetRenderSettings();
+            if (index < 5)
+            {
+                settings.Shadows = static_cast<ShadowMethod>(index);
+            }
+            else if (index < 10)
+            {
+                settings.AmbientOcclusion = static_cast<AmbientOcclusionMethod>(index - 5);
+            }
+            else
+            {
+                settings.Reflections = static_cast<ReflectionMethod>(index - 10);
+            }
+            m_engine.SetRenderSettings(settings);
+            Refresh();
+        }
+    }
+
+    bool RenderSettingsWindow::Scroll(float vertical) noexcept
+    {
+        return m_options->Scroll(vertical);
+    }
+}

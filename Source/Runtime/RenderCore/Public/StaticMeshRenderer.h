@@ -3,6 +3,7 @@
 #include "Matrix.h"
 #include "Material.h"
 #include "Renderer.h"
+#include "RenderSettings.h"
 #include "RhiViewport.h"
 #include "RhiPipeline.h"
 #include "StaticMesh.h"
@@ -15,27 +16,14 @@
 
 namespace libe
 {
+    class LightingEffectPass;
     class RhiDevice;
     class RhiFrame;
-
-    struct ShadowQuality
-    {
-        uint32_t RayCount = 16;
-        bool HalfResolution = true;
-    };
-
-    struct AmbientOcclusionQuality
-    {
-        uint32_t RayCount = 16;
-        bool HalfResolution = true;
-    };
 
     struct DirectionalLight
     {
         Vector3f TowardLight;
         Vector3f Radiance;
-        ShadowQuality Shadows;
-        AmbientOcclusionQuality AmbientOcclusion;
     };
 
     struct StaticMeshView
@@ -63,10 +51,12 @@ namespace libe
     class StaticMeshRenderer final : public Renderer
     {
     public:
+        StaticMeshRenderer();
+        virtual ~StaticMeshRenderer() noexcept override;
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,
-            const DirectionalLight& light);
+            const DirectionalLight& light, const RenderSettings& settings = RenderSettings());
         virtual void Shutdown() noexcept override;
 
     private:
@@ -83,16 +73,18 @@ namespace libe
             std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
             uint32_t VertexCount;
+            Vector3f Minimum;
+            Vector3f Maximum;
         };
 
-        void PreparePipelines(RhiDevice& device, bool useRayTracing, bool useRayDispatch);
+        void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
         MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const StaticMeshData>& data);
         static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
 
         std::unordered_map<const StaticMeshData*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
-        std::shared_ptr<RhiPipeline> m_rayLighting;
-        std::array<std::shared_ptr<RhiPipeline>, kRayEffectCount> m_rayEffects;
+        std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;
+        std::optional<RenderSettings> m_settings;
     };
 }

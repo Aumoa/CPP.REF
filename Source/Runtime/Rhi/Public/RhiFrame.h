@@ -54,21 +54,28 @@ namespace libe
     // Six rows per instance, followed by the shared local-space mesh normals.
     std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
-    constexpr std::size_t RayEffectIndex(RhiRayEffect effect) noexcept
+    constexpr std::size_t LightingEffectIndex(RhiLightingEffect effect) noexcept
     {
         return static_cast<std::size_t>(effect) - 1;
     }
 
-    inline constexpr std::array kRayGpuPasses
+    inline constexpr std::array kLightingGpuPasses
     {
         RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection,
     };
 
+    struct RhiDepthMapPass
+    {
+        static constexpr uint32_t kResolution = 2048;
+        std::vector<RhiDrawCommand> Commands;
+    };
+
     struct RhiFramePasses
     {
+        RhiDepthMapPass DepthMap;
         std::vector<RhiDrawCommand> GBuffer;
         // Shadow, ambient occlusion, then reflection; each owns a separate output.
-        std::array<std::vector<RhiDrawCommand>, kRayEffectCount> RayEffects;
+        std::array<std::vector<RhiDrawCommand>, kLightingEffectCount> LightingEffects;
         // Scene color includes the background and deferred lighting resolve.
         std::vector<RhiDrawCommand> SceneColor;
         std::vector<RhiDrawCommand> Slate;

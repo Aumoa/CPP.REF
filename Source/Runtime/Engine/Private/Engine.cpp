@@ -38,7 +38,7 @@ namespace libe
     }
 
     RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, const RenderSettings& settings)
     {
         RenderFrameData frame
         {
@@ -48,6 +48,7 @@ namespace libe
             .Draws = std::vector<SlateColorRect>(draws.begin(), draws.end()),
             .Meshes = {},
             .Light = {},
+            .Settings = settings,
         };
         if (views.empty())
         {
@@ -187,7 +188,7 @@ namespace libe
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
-        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws));
+        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws, m_renderSettings));
     }
 
     bool Engine::Tick()
@@ -269,7 +270,7 @@ namespace libe
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
-        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws));
+        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws, m_renderSettings));
         return true;
     }
 
@@ -491,7 +492,7 @@ namespace libe
                 });
             }
 
-            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light);
+            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
         }
 
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
@@ -610,8 +611,19 @@ namespace libe
         m_inputHandler = nullptr;
     }
 
+    const RenderSettings& Engine::GetRenderSettings() const noexcept
+    {
+        return m_renderSettings;
+    }
+
+    void Engine::SetRenderSettings(const RenderSettings& settings) noexcept
+    {
+        m_renderSettings = settings;
+    }
+
     void Engine::SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame)
     {
+        frame.Settings = m_renderSettings;
         if (m_renderThread)
         {
             m_renderThread->Submit(renderer, std::move(frame));

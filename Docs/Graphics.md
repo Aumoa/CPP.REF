@@ -30,29 +30,30 @@ structure. Each mesh caches its bottom-level acceleration structure. The frame t
 Ray shadows cover opaque static meshes and the first Directional Light.
 Docked views share one acceleration structure and use their own clip transforms.
 Each floating native window renders with its own device and frame target.
-With neither ray path available, the lighting resolve uses unoccluded directional
-and ambient light with procedural sky reflection.
+With neither ray path available, requested ray effects use Shadow Map, SSAO,
+and SSR respectively. Disabled effects stay disabled.
 
 ### Frame pass organization
 
 Window and offscreen targets execute the same ordered phases:
 
 1. **GBuffer** rasterizes opaque geometry and records its depth.
-2. **Shadow** traces directional-light visibility into a dedicated texture.
-3. **AO** traces ambient visibility into a second dedicated texture.
-4. **Reflection** traces and shades single-bounce reflections into a radiance texture.
+2. **Shadow** records directional visibility; Shadow Map first rasterizes shared light-space depth.
+3. **AO** records ambient visibility into a second dedicated texture.
+4. **Reflection** records screen-space or single-bounce ray reflections into a radiance texture.
 5. **Slate** draws UI after scene color composition, preserving the composed color.
 
 An internal scene-color phase between Reflection and Slate draws the background
 and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
 geometry-aware weights and combines their results with Reflection. Composition
-performs no ray tracing. Scenes without ray support keep the unoccluded lighting
-and procedural sky-reflection fallback.
+performs no ray tracing. Disabled effects skip their queues and composition reads;
+Shadow/AO become neutral visibility, and No Reflection adds no surface or sky reflection.
 
-`RhiFramePasses` owns the G-buffer, ordered ray-effect, scene-color and Slate
-command queues plus shared ray instances. `RhiRayEffect` identifies the output
+`RhiFramePasses` owns the G-buffer, ordered lighting-effect, scene-color and Slate
+command queues plus shared ray instances. `RhiLightingEffect` identifies the output
 of each effect pipeline; `RhiColorPass` selects scene-color or Slate commands.
-All views of a target use the same tracing path. Each effect retains its own
+All views of a target use the same settings, while different effects may mix
+graphics and ray dispatch. Each effect retains its own
 renderer-owned pipeline and target-owned output; no effects share output channels.
 The target shares cached BLAS/TLAS data across effects and views. Empty queues
 are skipped, and frame cancellation releases every queue's recorded references.
@@ -67,10 +68,55 @@ for writing and subsequent composition; Slate loads existing scene color.
 Shader stage entries remain in `StaticMesh.hlsl`. `RayScene.inc` owns shared
 traversal/resources, `RayVisibility.inc` owns shadow/AO evaluation, and
 `RayReflections.inc` owns reflection hit evaluation. Each reflected Lit hit still
-traces its own single shadow ray as part of the Reflection workload; it does not
+traces its own single shadow ray, unless shadows are disabled, as part of the Reflection workload; it does not
 reuse the camera-visible Shadow texture or evaluate hit-point AO. Reflection
 sample counts and the single-bounce shading model are unchanged. Temporal
 reflection filtering and secondary hit buffers remain future work.
+
+### Render settings and replaceable effect passes
+
+Open **Window → Rendering Settings**. Shadow and AO offer disabled, raster,
+8-ray full resolution, 16-ray half width/height with bilateral upscaling, and
+16-ray full resolution. Reflection offers disabled, SSR and the existing ray
+method. Defaults remain 16-ray upscaled Shadow/AO and ray reflection. Settings
+last for the editor session, apply to Scene/Game View and detached views, and
+do not write scene or project assets.
+
+`Engine` owns the owner-thread `RenderSettings` value and copies it into
+`RenderFrameData`. The render worker never reads mutable editor state.
+`StaticMeshRenderer` resolves a built-in implementation per output slot.
+Internal `LightingEffectPass` implementations receive immutable geometry, views,
+lighting and constants through `LightingEffectContext`, own pipeline resources,
+declare whether they require the ray scene, and record their output. Replacing
+an implementation does not change editor or platform code. Replacement passes
+initialize before committing changes. Ray count/resolution changes reuse their
+pipelines. Acceleration data is requested only when a selected pass needs it.
+
+The factory is explicit. This is the seam for future pipeline authoring, not a
+public Scriptable Render Pipeline API or resource-dependency graph. Current
+contracts fix G-buffer → Shadow → AO → Reflection → composition → Slate and
+three visibility/radiance output slots. Custom resource declarations, arbitrary
+ordering, serialization and C# registration require a later public contract.
+
+Shadow Map uses a 2048-square depth map fitted to transformed cached mesh bounds,
+shared across the target's views, receiver bias and 3×3 PCF. GPU Profiler's Shadow
+interval includes map rasterization and visibility resolve. Cascades and camera
+distance policies are not implemented. SSAO uses sixteen rotated spiral samples,
+reconstructed world positions and a 0.75-unit radius; it affects ambient light
+only. SSR walks at most 512 pixel boundaries with perspective-correct depth
+intervals and tangent-plane intersection. Hits use G-buffer surface color with
+direct/ambient lighting; misses and screen edges fall back to procedural sky.
+It cannot reflect offscreen geometry or reuse hit-point Shadow/AO, and has no
+temporal history. Ray reflection retains its existing quality and surface
+evaluation. No Shadow also disables its secondary shadow ray.
+
+Backends retain independent outputs. Pixel visibility uses RG16F and pixel
+reflection RGBA16F; dispatch keeps the backend's required storage format.
+Outputs are replaced after the previous submission completes when format/usage
+changes. Neighboring slots can remain unchanged. Empty slots retain valid
+bindings but composition never samples them. The existing offscreen workspace
+case covers independent Shadow/AO output, SSR hits, mixed methods, quality
+changes, UI selection and disabling previously active effects.
 
 ### GPU Profiler window
 
@@ -136,17 +182,18 @@ interpolation rejects every sample, a wider geometry-ranked search supplies a
 fallback instead of assuming full illumination. This reconstruction work belongs
 to the scene composition GPU interval.
 
-`ShadowQuality` retains independent `RayCount` (16, 8 or 4) and `HalfResolution`
-settings in the captured directional-light data. Full-resolution tracing remains
-available through `HalfResolution = false`; the temporary toolbar controls have
-been removed. A user-facing quality menu and persistence are not implemented yet.
+`RenderSettings.Shadows` selects the implementation and quality preset. The pass
+resolver derives private ray-count and resolution values from the captured
+settings; directional-light data contains only the light direction and radiance.
+The settings window offers 8-ray full, 16-ray upscaled and 16-ray full tracing.
+Settings persistence is not implemented.
 
 ### Ambient occlusion
 
-The default is sixteen rays at half width and half height. AO is always enabled;
-the temporary comparison controls and optional-pass plumbing have been removed.
-`AmbientOcclusionQuality` retains independent ray count (16, 8 or 4) and resolution
-settings for future quality options, without an off setting.
+The default is sixteen rays at half width and half height.
+`RenderSettings.AmbientOcclusion` independently selects disabled, SSAO, 8-ray full,
+16-ray upscaled or 16-ray full visibility. Disabling AO skips its pass and makes
+ambient visibility neutral during composition.
 
 Half-resolution AO reuses Shadow's full-depth/normal reconstruction and rejected
 sample fallback. Geometry reads are shared, but the spatial tent radii differ:
@@ -522,6 +569,7 @@ numbers as per-type Metal indices. The ray-effect passes map acceleration
 structure `t2` to Metal buffer 2 in its own SPIR-V descriptor set. This pass
 uses no shadow-map constant buffer. SPIRV-Cross lowers HLSL inline RayQuery to
 Metal's intersection_query. Composition additionally binds AO at texture 5 and reflections at texture 4.
+Shadow Map visibility binds the light-space depth texture at texture 6.
 
 The three inline ray-effect passes use `ps_6_5`. On macOS, BuildTool enables optimization in
 both DXC and the Metal compiler for these shaders in Debug, with Metal line

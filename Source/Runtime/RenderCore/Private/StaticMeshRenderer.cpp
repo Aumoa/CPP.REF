@@ -1,19 +1,11 @@
 #include "StaticMeshRenderer.h"
 #include "RhiFrame.h"
 #include "RhiDevice.h"
+#include "LightingEffectPass.h"
 #include "DeferredLightingVertex.generated.h"
-#include "DeferredLightingPixel.generated.h"
-#include "DeferredRayShadowPixel.generated.h"
-#include "DeferredRayAmbientOcclusionPixel.generated.h"
-#include "DeferredRayReflectionPixel.generated.h"
-#if PLATFORM_MACOS
-#include "DeferredAmbientOcclusionCompute.generated.h"
-#include "DeferredReflectionCompute.generated.h"
-#endif
+#include "DeferredCompositePixel.generated.h"
 #include "StaticMeshVertex.generated.h"
 #include "StaticMeshPixel.generated.h"
-#include "DeferredRayDispatch.generated.h"
-#include "DeferredCompositePixel.generated.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +97,9 @@ namespace libe
         }
     }
 
+    StaticMeshRenderer::StaticMeshRenderer() = default;
+    StaticMeshRenderer::~StaticMeshRenderer() noexcept = default;
+
     void StaticMeshRenderer::RemoveExpiredMeshes()
     {
         std::erase_if(m_meshes, [](const auto& entry)
@@ -193,6 +188,16 @@ namespace libe
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
         });
+        Vector3f minimum(std::numeric_limits<float>::infinity());
+        Vector3f maximum(-std::numeric_limits<float>::infinity());
+        for (const auto& position : positions)
+        {
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                minimum[axis] = std::min(minimum[axis], position[axis]);
+                maximum[axis] = std::max(maximum[axis], position[axis]);
+            }
+        }
         const auto vertexCount = static_cast<uint32_t>(vertices.size());
         return m_meshes.emplace(identity, MeshEntry
         {
@@ -201,6 +206,8 @@ namespace libe
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
             .VertexCount = vertexCount,
+            .Minimum = minimum,
+            .Maximum = maximum,
         }).first->second;
     }
 
@@ -233,17 +240,50 @@ namespace libe
     }
 
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-        std::span<const StaticMeshInstance> instances, const DirectionalLight& light)
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& sourceLight, const RenderSettings& settings)
     {
         if (instances.empty() || views.empty())
         {
             return;
         }
 
-        const auto& deviceInfo = device.GetInfo();
-        const bool useRayTracing = (deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) &&
-            std::ranges::any_of(instances, HasInvertibleScale);
-        const bool useRayDispatch = useRayTracing && !deviceInfo.SupportsRayQuery;
+        PreparePipelines(device, settings);
+        const auto& light = sourceLight;
+        RayVisibilityQuality shadows;
+        RayVisibilityQuality ambient;
+        if (settings.Shadows >= ShadowMethod::RayTraced8)
+        {
+            shadows.RayCount = settings.Shadows == ShadowMethod::RayTraced8 ? 8u : 16u;
+            shadows.HalfResolution = settings.Shadows == ShadowMethod::RayTraced16Upscaled;
+        }
+        else
+        {
+            shadows.HalfResolution = false;
+        }
+        if (settings.AmbientOcclusion >= AmbientOcclusionMethod::RayTraced8)
+        {
+            ambient.RayCount = settings.AmbientOcclusion == AmbientOcclusionMethod::RayTraced8 ? 8u : 16u;
+            ambient.HalfResolution = settings.AmbientOcclusion == AmbientOcclusionMethod::RayTraced16Upscaled;
+        }
+        else
+        {
+            ambient.HalfResolution = false;
+        }
+        // Raster fallbacks always produce full-resolution outputs.
+        if (m_effects[0] && !m_effects[0]->RequiresRayScene())
+        {
+            shadows.HalfResolution = false;
+        }
+        if (m_effects[1] && !m_effects[1]->RequiresRayScene())
+        {
+            ambient.HalfResolution = false;
+        }
+        const bool useRayTracing = std::ranges::any_of(m_effects, [](const auto& pass)
+        {
+            return pass && pass->RequiresRayScene();
+        }) && std::ranges::any_of(instances, HasInvertibleScale);
+        std::vector<EffectGeometry> geometry;
+        geometry.reserve(instances.size());
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
         for (const auto& instance : instances)
@@ -295,6 +335,15 @@ namespace libe
                 }
                 target.AddRayInstance(ray);
             }
+            geometry.push_back(EffectGeometry
+            {
+                .Pipeline = mesh.Pipeline,
+                .Mesh = instance.Mesh,
+                .LocalToWorld = localToWorld,
+                .VertexCount = mesh.VertexCount,
+                .Minimum = mesh.Minimum,
+                .Maximum = mesh.Maximum,
+            });
             draws.push_back(MeshDraw
             {
                 .LocalToWorld = localToWorld,
@@ -305,8 +354,8 @@ namespace libe
             });
         }
 
-        PreparePipelines(device, useRayTracing, useRayDispatch);
-        const auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
+        std::vector<RhiDrawConstants> viewConstants;
+        viewConstants.reserve(views.size());
 
         for (const auto& view : views)
         {
@@ -327,140 +376,112 @@ namespace libe
             constants[25] = static_cast<float>(view.Viewport.Y);
             constants[26] = static_cast<float>(view.Viewport.Width);
             constants[27] = static_cast<float>(view.Viewport.Height);
-            check(light.Shadows.RayCount == 16 || light.Shadows.RayCount == 8 || light.Shadows.RayCount == 4);
-            check(light.AmbientOcclusion.RayCount == 16 || light.AmbientOcclusion.RayCount == 8 ||
-                light.AmbientOcclusion.RayCount == 4);
+            check(shadows.RayCount == 16 || shadows.RayCount == 8 || shadows.RayCount == 4);
+            check(ambient.RayCount == 16 || ambient.RayCount == 8 ||
+                ambient.RayCount == 4);
             // Pack only at the shader boundary; the CPU settings remain explicit.
-            constants[23] = static_cast<float>(light.Shadows.RayCount | (light.Shadows.HalfResolution ? 32u : 0u) |
-                (light.AmbientOcclusion.RayCount << 6u) | (light.AmbientOcclusion.HalfResolution ? 2048u : 0u));
+            constants[23] = static_cast<float>(shadows.RayCount | (shadows.HalfResolution ? 32u : 0u) |
+                (ambient.RayCount << 6u) | (ambient.HalfResolution ? 2048u : 0u));
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
 
-            if (useRayTracing)
+            constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
+            // Active bits make skipped outputs neutral and prevent stale-frame reads.
+            constants[23] += static_cast<float>((m_effects[0] && (!m_effects[0]->RequiresRayScene() || useRayTracing) ? 4096u : 0u) |
+                (m_effects[1] && (!m_effects[1]->RequiresRayScene() || useRayTracing) ? 8192u : 0u) |
+                (m_effects[2] && (!m_effects[2]->RequiresRayScene() || useRayTracing) ? 16384u : 0u));
+            viewConstants.push_back(constants);
+        }
+        const LightingEffectContext context
+        {
+            .Device = device,
+            .Frame = target,
+            .Geometry = geometry,
+            .Views = views,
+            .Light = light,
+            .Shadows = shadows,
+            .AmbientOcclusion = ambient,
+            .Constants = viewConstants,
+        };
+        for (const auto& effect : m_effects)
+        {
+            if (effect && (!effect->RequiresRayScene() || useRayTracing))
             {
-                constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
-                for (std::size_t index = 0; index < m_rayEffects.size(); ++index)
-                {
-                    auto viewport = view.Viewport;
-                    if ((index == RayEffectIndex(RhiRayEffect::Shadow) && light.Shadows.HalfResolution) ||
-                        (index == RayEffectIndex(RhiRayEffect::AmbientOcclusion) && light.AmbientOcclusion.HalfResolution))
-                    {
-                        viewport.Width = (viewport.Width + 1) / 2;
-                        viewport.Height = (viewport.Height + 1) / 2;
-                    }
-
-                    target.Draw(RhiDrawCommand
-                    {
-                        .Pipeline = m_rayEffects[index],
-                        .Constants = constants,
-                        .ConstantCount = 32,
-                        .VertexCount = 3,
-                        .Viewport = viewport,
-                    });
-                }
+                effect->Record(context);
             }
-
+        }
+        for (std::size_t index = 0; index < views.size(); ++index)
+        {
             target.Draw(RhiDrawCommand
             {
-                .Pipeline = lighting,
-                .Constants = constants,
+                .Pipeline = m_lighting,
+                .Constants = viewConstants[index],
                 .ConstantCount = 32,
                 .VertexCount = 3,
-                .Viewport = view.Viewport,
+                .Viewport = views[index].Viewport,
             });
         }
     }
 
-    void StaticMeshRenderer::PreparePipelines(RhiDevice& device, bool useRayTracing, bool useRayDispatch)
+    void StaticMeshRenderer::PreparePipelines(RhiDevice& device, const RenderSettings& settings)
     {
-        auto& lighting = useRayTracing ? m_rayLighting : m_lighting;
-        if (useRayTracing && !m_rayEffects[0])
+        const auto methodsFor = [](const RenderSettings& value)
         {
-            const std::array<std::span<const unsigned char>, kRayEffectCount> pixels
+            return std::array
             {
-                shaders::kDeferredRayShadowPixel,
-                shaders::kDeferredRayAmbientOcclusionPixel,
-                shaders::kDeferredRayReflectionPixel,
+                value.Shadows == ShadowMethod::None ? LightingEffectMethod::Disabled :
+                    value.Shadows == ShadowMethod::ShadowMap ? LightingEffectMethod::Raster : LightingEffectMethod::RayTraced,
+                value.AmbientOcclusion == AmbientOcclusionMethod::None ? LightingEffectMethod::Disabled :
+                    value.AmbientOcclusion == AmbientOcclusionMethod::Ssao ? LightingEffectMethod::Raster : LightingEffectMethod::RayTraced,
+                value.Reflections == ReflectionMethod::None ? LightingEffectMethod::Disabled :
+                    value.Reflections == ReflectionMethod::Ssr ? LightingEffectMethod::Raster : LightingEffectMethod::RayTraced,
             };
-            constexpr std::array pixelEntries
+        };
+        const auto methods = methodsFor(settings);
+        const auto previous = methodsFor(m_settings.value_or(settings));
+        std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> replacements;
+        std::array<bool, kLightingEffectCount> changed
+        {
+        };
+        for (std::size_t index = 0; index < methods.size(); ++index)
+        {
+            changed[index] = !m_settings || previous[index] != methods[index];
+            if (changed[index])
             {
-                "RayShadowPixel", "RayAmbientOcclusionPixel", "RayReflectionPixel",
-            };
-#if !PLATFORM_MACOS
-            constexpr std::array rayEntries
-            {
-                "ShadowRayGen", "AmbientOcclusionRayGen", "ReflectionRayGen",
-            };
-#else
-            const std::array<std::span<const unsigned char>, kRayEffectCount> compute
-            {
-                shaders::kDeferredRayDispatch,
-                shaders::kDeferredAmbientOcclusionCompute,
-                shaders::kDeferredReflectionCompute,
-            };
-            constexpr std::array computeEntries
-            {
-                "ShadowCompute", "AmbientOcclusionCompute", "ReflectionCompute",
-            };
-#endif
-            // Commit the set transactionally: a failed shader/pipeline creation is retryable.
-            std::array<std::shared_ptr<RhiPipeline>, kRayEffectCount> effects;
-            for (std::size_t index = 0; index < effects.size(); ++index)
-            {
-                RhiPipelineDesc desc
-                {
-                    .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                    .PixelShader = std::as_bytes(pixels[index]),
-                    .SamplesGBuffer = true,
-                    .SamplesRayScene = true,
-                    .RayEffect = static_cast<RhiRayEffect>(index + 1),
-                    .VertexEntryPoint = "LightingVertex",
-                    .PixelEntryPoint = pixelEntries[index],
-                };
-                if (useRayDispatch)
-                {
-                    desc.VertexShader = {};
-                    desc.PixelShader = {};
-#if PLATFORM_MACOS
-                    desc.RayTracingLibrary = std::as_bytes(compute[index]);
-                    desc.RayEntryPoint = computeEntries[index];
-#else
-                    desc.RayTracingLibrary = std::as_bytes(std::span(shaders::kDeferredRayDispatch));
-                    desc.RayEntryPoint = rayEntries[index];
-#endif
-                }
-                auto pipeline = std::make_shared<RhiPipeline>();
-                pipeline->Initialize(device, desc);
-                effects[index] = std::move(pipeline);
+                replacements[index] = CreateLightingEffectPass(device, static_cast<RhiLightingEffect>(index + 1), methods[index]);
             }
-            m_rayEffects = std::move(effects);
         }
-        if (!lighting)
+        // Commit replacement resources only after every new pass initialized successfully.
+        for (std::size_t index = 0; index < methods.size(); ++index)
+        {
+            if (changed[index])
+            {
+                m_effects[index] = std::move(replacements[index]);
+            }
+        }
+        m_settings = settings;
+        if (!m_lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
-            RhiPipelineDesc lightingDesc
+            pipeline->Initialize(device, RhiPipelineDesc
             {
                 .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
-                .PixelShader = useRayTracing ? std::as_bytes(std::span<const unsigned char>(shaders::kDeferredCompositePixel))
-                    : std::as_bytes(std::span<const unsigned char>(shaders::kDeferredLightingPixel)),
+                .PixelShader = std::as_bytes(std::span(shaders::kDeferredCompositePixel)),
                 .SamplesGBuffer = true,
-                .SamplesRayScene = false,
-                .SamplesRayVisibility = useRayTracing,
-                .SamplesRayReflections = useRayTracing,
+                .SamplesVisibility = true,
+                .SamplesReflections = true,
                 .VertexEntryPoint = "LightingVertex",
-                .PixelEntryPoint = useRayTracing ? "CompositePixel" : "LightingPixel",
-            };
-            pipeline->Initialize(device, lightingDesc);
-            lighting = std::move(pipeline);
+                .PixelEntryPoint = "CompositePixel",
+            });
+            m_lighting = std::move(pipeline);
         }
-
     }
 
     void StaticMeshRenderer::Shutdown() noexcept
     {
         m_meshes.clear();
         m_lighting.reset();
-        m_rayLighting.reset();
-        for (auto& effect : m_rayEffects)
+        m_settings.reset();
+        for (auto& effect : m_effects)
         {
             effect.reset();
         }

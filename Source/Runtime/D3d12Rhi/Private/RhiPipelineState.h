@@ -15,7 +15,8 @@ namespace libe
         constexpr UINT kReflectionSrv = 3;
         constexpr UINT kAmbientOcclusionSrv = 4;
         constexpr UINT kDispatchTable = 5; // One G-buffer SRV and one output UAV per effect.
-        constexpr UINT kFrameDescriptorCount = kDispatchTable + 2 * kRayEffectCount;
+        constexpr UINT kShadowMapSrv = kDispatchTable + 2 * kLightingEffectCount;
+        constexpr UINT kFrameDescriptorCount = kShadowMapSrv + 1;
         constexpr UINT64 kShaderTableStride = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
     }
 

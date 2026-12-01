@@ -20,12 +20,14 @@ namespace libe
         std::vector<SlateColorRect> Draws;
         std::vector<StaticMeshInstance> Meshes;
         DirectionalLight Light;
+        RenderSettings Settings;
     };
 
     // Capture on the scene and widget owner thread. Views and draw lists are copied.
     // Sampled GPU textures are retained and their contents are owned by the rendering path.
     RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws);
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws,
+        const RenderSettings& settings = RenderSettings());
 
     // Render resources for one native surface.
     class WindowRenderer final
