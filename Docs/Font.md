@@ -1,6 +1,6 @@
 # Outline-cached GPU glyph rendering
 
-The default text rendering strategy caches font outlines and evaluates GPU coverage. Repeated glyph coverage may be reused within a Record call; unique glyphs render directly. There is no persistent rasterized glyph atlas or SDF. `libe.Font` remains CPU-only and independent of Engine, Slate, RHI and managed Object.
+The default text rendering strategy caches font outlines and evaluates GPU coverage. Glyph coverage may be reused within a Record call when repetition exists and all keys fit; otherwise the whole call renders directly. There is no persistent rasterized glyph atlas or SDF. `libe.Font` remains CPU-only and independent of Engine, Slate, RHI and managed Object.
 
 ## CPU outline cache
 
@@ -59,8 +59,10 @@ measurement above records its scope and result without adding a permanent suite.
 
 Within each SlateRhiRenderer::Record call, glyph draws are grouped by shared outline identity,
 clipped pixel dimensions and the exact four source coordinates. Those coordinates preserve
-pixel phase and clipping. Only keys used at least twice are packed into a scratch attachment.
-Unique, oversized or unpacked entries keep the direct curve shader. Colors and opacity are
+pixel phase and clipping. When any key repeats, every key is packed into a scratch attachment, including keys used once.
+This keeps final glyphs on one pipeline and texture instead of alternating direct/cached shader
+and descriptor heaps. If there is no repetition, or the complete set cannot fit, the whole
+Record call uses the direct curve shader. Colors and opacity are
 not part of the key: the R16 float texture stores linear coverage alone, and the existing
 straight-alpha/sRGB composition applies the final color in the original draw order.
 
@@ -72,7 +74,7 @@ by at most one channel level. This is not a promise of bit-exact results for eve
 
 Each Record has a pixel budget of one quarter of its output area. The attachment is at most
 1024 pixels wide and 2048 high, with two bytes per pixel; shelf packing may leave unused space.
-This is a capacity policy, not an assumption required for correctness. Overflow draws directly.
+This is a capacity policy, not an assumption required for correctness. Overflow switches the entire Record call to direct drawing.
 Only idle matching allocations are reused across calls/frames: contents and lookup entries
 are rebuilt, never trusted from an earlier frame. Recorded texture passes and image draws
 retain their resources through completion/cancellation. Multiple Record calls cannot overwrite
@@ -107,6 +109,46 @@ and opacity, multiple recordings, cancellation, allocation reuse and clearing be
 Windows D3D12, Linux software Vulkan with synchronization validation, and macOS Metal with API
 Validation passed the focused offscreen case. The Windows Development editor target also built
 successfully. Real-window presentation and the actual Chess scene were not measured in this change.
+
+## Chess workload calibration
+
+The text-only fixture above did not predict the full editor regression. On 2026-12-02 an
+isolated copy loaded the actual ChessOpening scene and saved Chess editor layout at
+2560 x 1350, using Development/D3D12 offscreen rendering. Original game files and the
+user's layout/state were left untouched. A temporary coverage timestamp split the existing
+Slate interval; the final glyph draw order was preserved.
+
+The frame had about 1,331 draws and 1,293 glyph occurrences, but 899 distinct size/source-phase
+keys. The partial cache selected only 125 keys/519 occurrences. Cached pixels numbered 14,793
+and avoided about 49,091 repeated pixels, while the allocated attachment covered 863,232 pixels.
+The main problem was the final draw stream: partial caching increased pipeline changes from
+38 to 158 and interleaved numeric/coverage texture descriptor heaps. Cache generation added
+about 0.062 ms while the final composition retained most of its original cost. In the first
+stable comparison range (frames 40-119), the previous direct path measured approximately
+0.39 ms and the partial cache 0.46 ms, reproducing the reported regression.
+
+Rasterizing all 899 keys increased coverage generation to about 0.147 ms, but returned final
+pipeline changes to 38 and reduced total Slate to about 0.17 ms in that range. These are
+representative offscreen measurements on the RTX 5060 Ti, not a guaranteed displayed-frame
+improvement. The implementation now chooses whole-call coverage or whole-call direct drawing.
+Longer traces also contained spikes in both old and new paths, even after freezing the Slate
+draw data. A concurrent original Chess Release editor (outside the isolated probe) was later
+identified consuming about 82% of the GPU 3D engine while the probe was stopped. These runs
+therefore include GPU contention; they are not uncontended hardware benchmarks. They establish
+the reproduced pipeline-switch regression and the lower-work alternative, not the precise
+cause of each spike observed in the user's original application. Stable-range values above
+are not p95 or maximum frame times. GPU Profiler currently samples the latest completed frame
+at 250 ms UI intervals; it does not display an average or a percentile.
+
+After confirming that the user's editor was Release, the same isolated driver was built in
+Release and ran all three paths for 400 frames each. Over frames 40-399, Slate median/p95/max
+were 0.389/0.640/0.785 ms for direct drawing, 0.460/0.707/0.920 ms for the partial cache, and
+0.170/0.357/0.461 ms for the final whole-call policy. The final coverage-generation median was
+about 0.147 ms. GPU contention from the original editor remained; no user process was closed,
+paused or reconfigured. The offscreen harness does not measure swapchain presentation. The
+new policy passed the focused Windows, Linux and macOS offscreen checks and the Windows
+Development editor build. The existing test also exercises capacity failure after partial
+packing so fallback cannot retain stale cache coordinates.
 
 ## TextBlock string layout
 

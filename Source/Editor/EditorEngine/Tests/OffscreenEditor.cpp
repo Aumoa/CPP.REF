@@ -424,6 +424,24 @@ namespace
         {
             target.BeginFrame(kGlyphWidth, 80, {0.02f, 0.03f, 0.04f, 1});
             renderer.Record(&target, kGlyphWidth, 80, std::span(repeated).first(8));
+            if (frame == 2)
+            {
+                // Exhaust the second Record's coverage budget after smaller keys
+                // were packed. The whole call must fall back without stale cache UVs.
+                // Transparent ink preserves the direct reference image.
+                repeated.push_back(SlateColorRect
+                {
+                    .X = 0,
+                    .Y = 0,
+                    .Width = kGlyphWidth,
+                    .Height = 80,
+                    .Color =
+                    {
+                        0, 0, 0, 0,
+                    },
+                    .Outline = crossing,
+                });
+            }
             renderer.Record(&target, kGlyphWidth, 80, std::span(repeated).subspan(8));
             if (frame == 0)
             {

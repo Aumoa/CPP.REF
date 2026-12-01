@@ -205,14 +205,25 @@ namespace libe
         uint32_t x = 0;
         uint32_t y = 0;
         uint32_t rowHeight = 0;
-        bool hasCoverage = false;
+        // A mixed direct/cached text run creates frequent pipeline and texture-heap
+        // switches. When reuse exists, rasterize every key and compose one text path.
+        // If the complete set does not fit, keep the entire call on the direct path.
+        bool hasCoverage = std::ranges::any_of(entries, [](const Entry& entry)
+        {
+            return entry.Count > 1;
+        });
         for (auto& entry : entries)
         {
             const auto w = entry.Key.Width;
             const auto h = entry.Key.Height;
-            if (entry.Count < 2 || w == 0 || h == 0 || w > atlasWidth || h > atlasHeight)
+            if (!hasCoverage)
             {
-                continue;
+                break;
+            }
+            if (w == 0 || h == 0 || w > atlasWidth || h > atlasHeight)
+            {
+                hasCoverage = false;
+                break;
             }
             if (x + w > atlasWidth)
             {
@@ -222,14 +233,14 @@ namespace libe
             }
             if (y + h > atlasHeight)
             {
-                continue;
+                hasCoverage = false;
+                break;
             }
             entry.X = x;
             entry.Y = y;
             entry.Cached = true;
             x += w;
             rowHeight = std::max(rowHeight, h);
-            hasCoverage = true;
         }
 
         std::shared_ptr<RhiTexture> coverageTexture;
@@ -303,7 +314,7 @@ namespace libe
         {
             const auto& prepared = draws[i];
             const auto* entry = entryIndices[i] != SIZE_MAX ? &entries[entryIndices[i]] : nullptr;
-            const bool cached = entry && entry->Cached;
+            const bool cached = coverageTexture && entry && entry->Cached;
             const auto* glyph = prepared.Outline && !cached ? &GetGlyphData(prepared.Outline) : nullptr;
             RhiDrawCommand draw
             {
