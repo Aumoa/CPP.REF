@@ -13,6 +13,7 @@
 #include <cmath>
 #include <vector>
 #include <stdexcept>
+#include <utility>
 
 namespace libe
 {
@@ -76,23 +77,25 @@ namespace libe
         const auto draws = Prepare(width, height, rectangles);
         for (const auto& prepared : draws)
         {
+            const auto* glyph = prepared.Outline ? &GetGlyphData(prepared.Outline) : nullptr;
             RhiDrawCommand draw
             {
                 .Pipeline = prepared.Outline ? m_glyphPipeline : (prepared.Texture ? m_imagePipeline : m_pipeline),
                 .Constants =
                 {
                 },
-                .ConstantCount = 12,
+                .ConstantCount = prepared.Outline ? 16u : 12u,
                 .VertexCount = 6,
                 .Viewport =
                 {
                     .Width = width,
                     .Height = height,
                 },
-                .Texture = prepared.Outline ? GetGlyphTexture(prepared.Outline) : prepared.Texture,
+                .Texture = glyph ? glyph->Texture : prepared.Texture,
                 .ColorPass = RhiColorPass::Slate,
             };
             std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
+            draw.Constants[12] = glyph ? static_cast<float>(glyph->Offset) : 0.0f;
             target->Draw(draw);
         }
     }
@@ -100,9 +103,10 @@ namespace libe
     void SlateRhiRenderer::ClearGlyphCache() noexcept
     {
         m_glyphs.clear();
+        m_glyphPages.clear();
     }
 
-    std::shared_ptr<RhiTexture> SlateRhiRenderer::GetGlyphTexture(const std::shared_ptr<const GlyphOutline>& outline)
+    const SlateRhiRenderer::GlyphData& SlateRhiRenderer::GetGlyphData(const std::shared_ptr<const GlyphOutline>& outline)
     {
         if (const auto found = m_glyphs.find(outline); found != m_glyphs.end())
         {
@@ -144,9 +148,29 @@ namespace libe
             {
                 static_cast<float>(data.size()), static_cast<float>(outline->Bands[band].size()), 0, 0,
             };
+            const float sampleY = outline->Bounds[1] + height * (static_cast<float>(band) + 0.5f) /
+                static_cast<float>(GlyphOutline::kBandCount);
+            std::vector<std::pair<float, uint32_t>> sorted;
+            sorted.reserve(outline->Bands[band].size());
             for (const auto index : outline->Bands[band])
             {
-                if (index >= outline->Curves.size() || data.size() >= 1048576)
+                if (index >= curves.size())
+                {
+                    throw std::invalid_argument("Invalid glyph band curve index.");
+                }
+                const auto& curve = curves[index];
+                const float u = std::clamp((sampleY - curve.Range[0]) * curve.Range[2], 0.0f, 1.0f);
+                const float k = curve.Polynomial[3];
+                const float denominator = k + std::sqrt(std::max(0.0f, k * k + (1.0f - 2.0f * k) * u));
+                const float t = std::clamp(u / std::max(denominator, 1e-20f), 0.0f, 1.0f);
+                const float x = (curve.Polynomial[0] * t + curve.Polynomial[1]) * t + curve.Polynomial[2];
+                sorted.emplace_back(x, index);
+            }
+            std::ranges::sort(sorted);
+            for (const auto& entry : sorted)
+            {
+                const auto index = entry.second;
+                if (data.size() >= 1048576)
                 {
                     throw std::invalid_argument("Invalid or oversized glyph acceleration data.");
                 }
@@ -155,20 +179,53 @@ namespace libe
                 data.push_back(curve.Range);
             }
         }
-        constexpr uint32_t kDataWidth = 64;
+        // Append immutable curve records to shared numeric pages. Repeated glyphs
+        // bind the same texture; no coverage bitmap or size-dependent atlas is stored.
+        constexpr uint32_t kDataWidth = 512;
+        constexpr uint32_t kPageRows = 128;
         const auto rows = static_cast<uint32_t>((data.size() + kDataWidth - 1) / kDataWidth);
-        data.resize(static_cast<size_t>(kDataWidth) * rows);
+        data.resize(static_cast<std::size_t>(kDataWidth) * rows);
         static_assert(sizeof(Texel) == 16);
-        auto texture = std::make_shared<RhiTexture>();
-        texture->Initialize(*m_device, RhiTextureDesc
+        if (m_glyphPages.empty() || rows > m_glyphPages.back().Height - m_glyphPages.back().UsedRows)
         {
+            const auto heightRows = std::max(kPageRows, rows);
+            auto texture = std::make_shared<RhiTexture>();
+            std::vector<Texel> initial(static_cast<std::size_t>(kDataWidth) * heightRows);
+            std::ranges::copy(data, initial.begin());
+            texture->Initialize(*m_device, RhiTextureDesc
+            {
+                .Width = kDataWidth,
+                .Height = heightRows,
+                .Pixels = std::as_bytes(std::span(initial)),
+                .Format = RhiTextureFormat::Rgba32Float,
+            });
+            m_glyphPages.push_back(GlyphPage
+            {
+                .Texture = std::move(texture),
+                .Height = heightRows,
+                .UsedRows = rows,
+            });
+            return m_glyphs.emplace(outline, GlyphData
+            {
+                .Texture = m_glyphPages.back().Texture,
+                .Offset = 0,
+            }).first->second;
+        }
+        auto& page = m_glyphPages.back();
+        const auto offset = page.UsedRows * kDataWidth;
+        page.Texture->Update(RhiTextureRegion
+        {
+            .Y = page.UsedRows,
             .Width = kDataWidth,
             .Height = rows,
             .Pixels = std::as_bytes(std::span(data)),
-            .Format = RhiTextureFormat::Rgba32Float,
         });
-        m_glyphs.emplace(outline, texture);
-        return texture;
+        page.UsedRows += rows;
+        return m_glyphs.emplace(outline, GlyphData
+        {
+            .Texture = page.Texture,
+            .Offset = offset,
+        }).first->second;
     }
 
 }

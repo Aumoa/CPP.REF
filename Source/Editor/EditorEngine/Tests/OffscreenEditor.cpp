@@ -6,6 +6,7 @@
 #include "Slider.h"
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
+#include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
 #include "EditorWorkspace.h"
@@ -227,6 +228,167 @@ namespace
         requirePixel(8, 4, {0, 188, 0, 255});
         requirePixel(3, 9, {0, 0, 255, 255});
         requirePixel(8, 9, {128, 92, 128, 255});
+
+        // Numeric pages must preserve fill rules, in-band order changes, clipping,
+        // page rollover, and queued draws after the cache relinquishes ownership.
+        const auto makeOutline = [](bool evenOdd, bool crossing)
+        {
+            auto outline = std::make_shared<GlyphOutline>();
+            outline->Bounds =
+            {
+                0, 0, 1, 1,
+            };
+            outline->EvenOddFill = evenOdd;
+            if (crossing)
+            {
+                outline->Curves =
+                {
+                    {
+                        {
+                            0.25f, 0,
+                        },
+                        {
+                            0.50f, 0.5f,
+                        },
+                        {
+                            0.75f, 1,
+                        },
+                    },
+                    {
+                        {
+                            0.26f, 1,
+                        },
+                        {
+                            0.51f, 0.5f,
+                        },
+                        {
+                            0.76f, 0,
+                        },
+                    },
+                };
+            }
+            else
+            {
+                // Two 0.1-pixel strips with opposite contour orientations.
+                outline->Curves =
+                {
+                    {
+                        {
+                            0.1f, 0,
+                        },
+                        {
+                            0.1f, 0.5f,
+                        },
+                        {
+                            0.1f, 1,
+                        },
+                    },
+                    {
+                        {
+                            0.2f, 1,
+                        },
+                        {
+                            0.2f, 0.5f,
+                        },
+                        {
+                            0.2f, 0,
+                        },
+                    },
+                    {
+                        {
+                            0.6f, 1,
+                        },
+                        {
+                            0.6f, 0.5f,
+                        },
+                        {
+                            0.6f, 0,
+                        },
+                    },
+                    {
+                        {
+                            0.7f, 0,
+                        },
+                        {
+                            0.7f, 0.5f,
+                        },
+                        {
+                            0.7f, 1,
+                        },
+                    },
+                };
+            }
+            for (auto& band : outline->Bands)
+            {
+                for (uint32_t curve = 0; curve < outline->Curves.size(); ++curve)
+                {
+                    band.push_back(curve);
+                }
+            }
+            return outline;
+        };
+        constexpr uint32_t kGlyphWidth = 140;
+        target.BeginFrame(kGlyphWidth, 20, {0, 0, 0, 1});
+        std::vector<SlateColorRect> glyphDraws;
+        for (uint32_t index = 0; index < 130; ++index)
+        {
+            glyphDraws.push_back(SlateColorRect
+            {
+                .X = index + 4,
+                .Y = 18,
+                .Width = 1,
+                .Height = 1,
+                .Color =
+                {
+                    1, 1, 1, 1,
+                },
+                .Outline = makeOutline(index % 2 != 0, false),
+            });
+        }
+        for (uint32_t index = 0; index < 2; ++index)
+        {
+            glyphDraws.push_back(SlateColorRect
+            {
+                .X = index,
+                .Y = 0,
+                .Width = 1,
+                .Height = 16,
+                .Color =
+                {
+                    1, 1, 1, 1,
+                },
+                .Outline = makeOutline(index != 0, true),
+            });
+        }
+        renderer.Record(&target, kGlyphWidth, 20, glyphDraws);
+        renderer.ClearGlyphCache();
+        const auto glyphPixels = target.ReadPixels();
+        const auto srgb = [](float linear)
+        {
+            return static_cast<int>(std::round((linear <= 0.0031308f ? linear * 12.92f :
+                1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f) * 255.0f));
+        };
+        for (uint32_t x = 4; x < 134; ++x)
+        {
+            Require(std::abs(glyphPixels[(18 * kGlyphWidth + x) * 4] - srgb(0.2f)) <= 1,
+                "Glyph page allocation or cache clearing changed thin-strip coverage.");
+        }
+        for (uint32_t row = 0; row < 16; ++row)
+        {
+            float coverage = 0;
+            for (uint32_t sample = 0; sample < 16; ++sample)
+            {
+                const float y = (static_cast<float>(row) + (static_cast<float>(sample) + 0.5f) / 16.0f) / 16.0f;
+                coverage += std::abs(0.51f - y) / 16.0f;
+            }
+            for (uint32_t x = 0; x < 2; ++x)
+            {
+                // A one-pixel-wide D3D12 quad already differs by two sRGB levels
+                // from ideal sample coordinates in the original general shader.
+                Require(std::abs(glyphPixels[(row * kGlyphWidth + x) * 4] - srgb(coverage)) <= 2,
+                    "Sorted glyph sweep or order-change fallback changed intersecting contour coverage.");
+            }
+        }
     }
 
     std::vector<uint8_t> TickWorkspace(Engine& engine, uint32_t width, uint32_t height, float deltaTime,

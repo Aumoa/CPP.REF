@@ -5,6 +5,7 @@ struct DrawConstants
     float4 Bounds;
     float4 Color;
     float4 UvBounds;
+    float4 Data;
 };
 
 LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
@@ -37,6 +38,7 @@ LIBE_BINDING(0, 0) Texture2D<float4> CurveData : register(t0);
 
 float4 LoadData(uint index, uint width)
 {
+    index += uint(Draw.Data.x);
     return CurveData.Load(int3(index % width, index / width, 0));
 }
 
@@ -56,7 +58,7 @@ float CrossingX(float4 polynomial, float4 range, float y)
 
 // Integrate filled horizontal intervals exactly. Unlike point samples, a stroke narrower
 // than 1/4 pixel retains its area. Re-scan the band to avoid a fixed crossing-array limit.
-float ScanlineCoverage(float y, float left, float right, float4 header, uint width)
+float GeneralScanlineCoverage(float y, float left, float right, float4 header, uint width)
 {
     if (y < header.x || y >= header.x + header.y)
     {
@@ -96,6 +98,48 @@ float ScanlineCoverage(float y, float left, float right, float4 header, uint wid
     return saturate(covered / (right - left));
 }
 
+// Band records are sorted on the CPU at the band midpoint. Validate that order
+// at the actual sample before accepting a single linear winding/area sweep.
+// Order changes and nonclosed input retain the general path; both paths handle overlaps.
+float ScanlineCoverage(float y, float left, float right, float4 header, uint width)
+{
+    if (y < header.x || y >= header.x + header.y)
+    {
+        return 0.0;
+    }
+    uint band = min(uint((y - header.x) / header.y * header.z), uint(header.z) - 1);
+    float4 range = LoadData(1 + band, width);
+    float previous = -3.402823466e+38;
+    float cursor = left;
+    float covered = 0.0;
+    int winding = 0;
+    [loop]
+    for (uint curve = 0; curve < uint(range.y); ++curve)
+    {
+        float4 curveRange = LoadData(uint(range.x) + curve * 2 + 1, width);
+        if (y >= curveRange.x && y < curveRange.y)
+        {
+            float4 polynomial = LoadData(uint(range.x) + curve * 2, width);
+            float x = CrossingX(polynomial, curveRange, y);
+            if (x < previous)
+            {
+                return GeneralScanlineCoverage(y, left, right, header, width);
+            }
+            previous = x;
+            float next = clamp(x, left, right);
+            bool inside = header.w != 0.0 ? (winding & 1) != 0 : winding != 0;
+            covered += inside ? next - cursor : 0.0;
+            winding += int(curveRange.w);
+            cursor = next;
+        }
+    }
+    if (winding != 0)
+    {
+        return GeneralScanlineCoverage(y, left, right, header, width);
+    }
+    return saturate(covered / (right - left));
+}
+
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
     uint width, height;
@@ -103,6 +147,11 @@ float4 PixelMain(VertexOutput input) : SV_Target0
     // top, height, number of horizontal bands, even-odd flag.
     float4 header = LoadData(0, width);
     float2 pixelSize = float2(abs(ddx(input.Uv.x)), abs(ddy(input.Uv.y)));
+    if (input.Uv.y + 0.5 * pixelSize.y <= header.x ||
+        input.Uv.y - 0.5 * pixelSize.y >= header.x + header.y)
+    {
+        discard;
+    }
     float coverage = 0;
     // Only Y is sampled. X uses exact interval lengths, including holes/overlaps.
     [loop]
