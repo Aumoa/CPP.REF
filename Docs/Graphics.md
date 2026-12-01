@@ -491,6 +491,7 @@ Texture and sampler declarations retain their HLSL registers.
 
 Include-directory membership covers both the source directory and the common root, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
 
+Embedded compiled shader headers use `<Name>.generated.h` on every backend.
 Outputs and generated headers stay under
 `Artifacts/Obj/<Target>/<Platform>/<Architecture>/<Configuration>/<Module>/Shaders/`.
 They are ignored by Git. BuildTool tracks compiler-reported HLSL includes,
@@ -551,7 +552,7 @@ Install Xcode and its optional Metal Toolchain (`xcodebuild -downloadComponent m
 A missing compiler is a build error; no runtime source-compilation fallback is used.
 The compiler uses MSL 3.0, explicit SDK selection, warnings as errors, Debug `-O0`
 with line tables, and Release `-O3`. It produces `.air` and then `.metallib`, and embeds
-library bytes as `libe::shaders::k<Name>` in `<Name>.h`, under the same ignored
+library bytes as `libe::shaders::k<Name>` in `<Name>.generated.h`, under the same ignored
 per-module output directory as other shader backends. A renderer may use the same
 embedded library to resolve both vertex and fragment functions by name.
 

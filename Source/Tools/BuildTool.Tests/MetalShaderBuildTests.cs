@@ -42,7 +42,7 @@ public sealed class MetalShaderBuildTests
         File.WriteAllText(source, validSource);
         File.WriteAllText(Path.Combine(directory, "Entry.mm"), """
             #import <Metal/Metal.h>
-            #include "TestLibrary.h"
+            #include "TestLibrary.generated.h"
             #include <cstdio>
             int main()
             {
@@ -78,7 +78,7 @@ public sealed class MetalShaderBuildTests
             var result = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, timeout.Token, output);
             Assert.Equal(expectWork ? 1 : 0, result.Compiled);
             Assert.Equal(expectWork ? 1 : 0, result.Linked);
-            Assert.Contains(expectWork ? "[1/3] Shader TestLibrary.h" : "0 tasks.", output.ToString());
+            Assert.Contains(expectWork ? "[1/3] Shader TestLibrary.generated.h" : "0 tasks.", output.ToString());
         }
 
         await Build(true);
@@ -94,14 +94,14 @@ public sealed class MetalShaderBuildTests
         await Build(true);
         await Build(false);
         var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "Shaders");
-        File.Delete(Path.Combine(generated, "TestLibrary.h"));
+        File.Delete(Path.Combine(generated, "TestLibrary.generated.h"));
         await Build(true);
         File.Delete(Path.Combine(generated, "TestLibrary.metallib"));
         await Build(true);
         File.WriteAllText(source, "invalid metal source");
         await Assert.ThrowsAsync<InvalidOperationException>(() => Build(true));
         Assert.Empty(Directory.GetFiles(generated, "*.state.json"));
-        Assert.False(File.Exists(Path.Combine(generated, "TestLibrary.h")));
+        Assert.False(File.Exists(Path.Combine(generated, "TestLibrary.generated.h")));
         File.WriteAllText(source, validSource);
         await Build(true);
         await Build(false);

@@ -65,7 +65,7 @@ public sealed class ShaderBuildTests
             """;
         File.WriteAllText(shader, validShader);
         File.WriteAllText(Path.Combine(directory, "Entry.cpp"), """
-            #include "TestVertex.h"
+            #include "TestVertex.generated.h"
             static_assert(sizeof(libe::shaders::kTestVertex) > 0);
             int GetShaderSize()
             {
@@ -84,7 +84,7 @@ public sealed class ShaderBuildTests
             Assert.Equal(expectCompilation ? 1 : 0, result.Compiled);
             Assert.Equal(expectCompilation ? 1 : 0, result.Archived);
             var log = output.ToString();
-            Assert.Contains(expectCompilation ? "[1/3] Shader TestVertex.h" : "0 tasks.", log);
+            Assert.Contains(expectCompilation ? "[1/3] Shader TestVertex.generated.h" : "0 tasks.", log);
             return log;
         }
 
@@ -110,12 +110,12 @@ public sealed class ShaderBuildTests
         await Build(false);
         var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", platform, architecture, "Debug",
             "test.Entry", "Shaders");
-        File.Delete(Path.Combine(generated, "TestVertex.h"));
+        File.Delete(Path.Combine(generated, "TestVertex.generated.h"));
         await Build(true);
         File.WriteAllText(shader, "invalid shader source");
         await Assert.ThrowsAsync<InvalidOperationException>(() => Build(true));
         Assert.Empty(Directory.GetFiles(generated, "*.state.json"));
-        Assert.False(File.Exists(Path.Combine(generated, "TestVertex.h")));
+        Assert.False(File.Exists(Path.Combine(generated, "TestVertex.generated.h")));
         File.WriteAllText(shader, validShader);
         await Build(true);
         await Build(false);

@@ -1,8 +1,8 @@
 #include "RhiDevice.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiPipeline.h"
-#include "TestVertex.h"
-#include "TestPixel.h"
+#include "TestVertex.generated.h"
+#include "TestPixel.generated.h"
 #include <array>
 #include <iostream>
 #include <memory>

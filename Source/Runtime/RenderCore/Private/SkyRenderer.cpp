@@ -1,8 +1,8 @@
 #include "SkyRenderer.h"
 #include "RhiFrame.h"
 #include "ViewRayConstants.h"
-#include "SkyVertex.h"
-#include "SkyPixel.h"
+#include "SkyVertex.generated.h"
+#include "SkyPixel.generated.h"
 
 namespace libe
 {

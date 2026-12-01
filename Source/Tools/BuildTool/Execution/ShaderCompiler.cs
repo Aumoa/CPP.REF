@@ -41,7 +41,7 @@ internal static class ShaderCompiler
             Directory.CreateDirectory(directory);
             var source = Path.GetFullPath(shader.Source, module.Directory);
             var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
-            var header = asset is null ? Path.Combine(directory, shader.Name + ".h") : null;
+            var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
             var command = CreateDxcCommand(project, module, shader, asset?.Configuration ?? module.Configuration,
                 tool, source, binary);
             var search = SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken);
@@ -255,7 +255,7 @@ internal static class ShaderCompiler
         }
         else
         {
-            await WriteHeaderAsync(action.Header!, bytes, cancellationToken);
+            await WriteHeaderAsync(action.Header!, Path.GetFileNameWithoutExtension(action.Binary), bytes, cancellationToken);
         }
 
         var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
@@ -265,9 +265,8 @@ internal static class ShaderCompiler
         return diagnostics;
     }
 
-    private static async Task WriteHeaderAsync(string header, byte[] bytes, CancellationToken cancellationToken)
+    private static async Task WriteHeaderAsync(string header, string name, byte[] bytes, CancellationToken cancellationToken)
     {
-        var name = Path.GetFileNameWithoutExtension(header);
         var text = new StringBuilder("#pragma once\n\nnamespace libe::shaders\n{\n");
         text.Append("    alignas(4) constexpr unsigned char k").Append(name).Append("[] =\n    {\n");
         foreach (var row in bytes.Chunk(16))

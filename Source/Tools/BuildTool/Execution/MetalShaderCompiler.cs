@@ -43,7 +43,7 @@ internal static class MetalShaderCompiler
             var usesDxc = shader.Profile != "metal-library";
             var air = Path.Combine(directory, shader.Name + ".air");
             var binary = Path.Combine(directory, shader.Name + ".metallib");
-            var header = asset is null ? Path.Combine(directory, shader.Name + ".h") : null;
+            var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
             var dependencies = binary + ".d";
             var metalSource = usesDxc ? Path.Combine(directory, shader.Name + ".metal") : source;
             var configuration = asset?.Configuration ?? module.Configuration;

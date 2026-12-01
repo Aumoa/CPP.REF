@@ -1,8 +1,8 @@
 #include "GroundGridRenderer.h"
 #include "RhiFrame.h"
 #include "ViewRayConstants.h"
-#include "GroundGridVertex.h"
-#include "GroundGridPixel.h"
+#include "GroundGridVertex.generated.h"
+#include "GroundGridPixel.generated.h"
 
 namespace libe
 {

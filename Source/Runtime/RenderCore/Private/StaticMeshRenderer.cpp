@@ -1,19 +1,19 @@
 #include "StaticMeshRenderer.h"
 #include "RhiFrame.h"
 #include "RhiDevice.h"
-#include "DeferredLightingVertex.h"
-#include "DeferredLightingPixel.h"
-#include "DeferredRayShadowPixel.h"
-#include "DeferredRayAmbientOcclusionPixel.h"
-#include "DeferredRayReflectionPixel.h"
+#include "DeferredLightingVertex.generated.h"
+#include "DeferredLightingPixel.generated.h"
+#include "DeferredRayShadowPixel.generated.h"
+#include "DeferredRayAmbientOcclusionPixel.generated.h"
+#include "DeferredRayReflectionPixel.generated.h"
 #if PLATFORM_MACOS
-#include "DeferredAmbientOcclusionCompute.h"
-#include "DeferredReflectionCompute.h"
+#include "DeferredAmbientOcclusionCompute.generated.h"
+#include "DeferredReflectionCompute.generated.h"
 #endif
-#include "StaticMeshVertex.h"
-#include "StaticMeshPixel.h"
-#include "DeferredRayDispatch.h"
-#include "DeferredCompositePixel.h"
+#include "StaticMeshVertex.generated.h"
+#include "StaticMeshPixel.generated.h"
+#include "DeferredRayDispatch.generated.h"
+#include "DeferredCompositePixel.generated.h"
 
 #include <algorithm>
 #include <cmath>

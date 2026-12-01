@@ -268,7 +268,7 @@ public sealed class GenerationTests
         {
             var generated = Path.Combine(fixture.Root, "Artifacts", "Obj", "Test", "Windows", "x64", configuration, "test.Entry", "Shaders");
             Directory.CreateDirectory(generated);
-            File.WriteAllText(Path.Combine(generated, "Vertex.h"), "// generated");
+            File.WriteAllText(Path.Combine(generated, "Vertex.generated.h"), "// generated");
         }
         (await fixture.GenerateAsync()).AssertSuccess();
         Assert.Equal(beforeProject, File.ReadAllText(fixture.ProjectPath("Entry")));
@@ -287,8 +287,8 @@ public sealed class GenerationTests
         Assert.Contains("Api", CompileSetting(project, "AdditionalIncludeDirectories"));
         Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Template.inc"));
         Assert.Contains(Items(project, "ClInclude"), item => ((string)item.Attribute("Include")!).EndsWith("Helper.h"));
-        Assert.DoesNotContain("Vertex.h", beforeProject);
-        Assert.DoesNotContain("Vertex.h", beforeFilters);
+        Assert.DoesNotContain("Vertex.generated.h", beforeProject);
+        Assert.DoesNotContain("Vertex.generated.h", beforeFilters);
         Assert.Contains(Items(fixture.Filters("Entry"), "ClCompile"), item =>
             ((string)item.Attribute("Include")!).EndsWith("Check.cpp") && item.Element(Ns + "Filter")!.Value == @"Checks\Nested");
     }

@@ -2,7 +2,7 @@
 #include "RhiPipeline.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiTexture.h"
-#include "MetalTriangleLibrary.h"
+#include "MetalTriangleLibrary.generated.h"
 
 #include <cmath>
 #include <cstdio>
