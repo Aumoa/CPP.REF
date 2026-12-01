@@ -367,8 +367,25 @@ namespace libe
             RhiDrawConstants constants
             {
             };
-            const auto clipToWorld = view.WorldToClip.Inverse();
-            WriteMatrix(clipToWorld, std::span(constants).first<16>());
+            // Perspective view-projection inversion is ill-conditioned at large
+            // camera distances. Avoid amplifying float cofactor cancellation
+            // before the shader even reconstructs its depth sample.
+            Matrix4x4<double> worldToClip;
+            for (std::size_t row = 0; row < 4; ++row)
+            {
+                for (std::size_t column = 0; column < 4; ++column)
+                {
+                    worldToClip[row][column] = view.WorldToClip[row][column];
+                }
+            }
+            const auto clipToWorld = worldToClip.Inverse();
+            for (std::size_t row = 0; row < 4; ++row)
+            {
+                for (std::size_t column = 0; column < 4; ++column)
+                {
+                    constants[row * 4 + column] = static_cast<float>(clipToWorld[row][column]);
+                }
+            }
 
             std::copy_n(light.TowardLight.Values.begin(), 3, constants.begin() + 16);
             std::copy_n(light.Radiance.Values.begin(), 3, constants.begin() + 20);

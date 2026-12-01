@@ -986,6 +986,32 @@ namespace
         const auto redock = Drag(MouseButton::Left, kViewLeft + 15, 14, kRightHandle - kViewLeft - 35, 0);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, redock);
 
+        // A lone distant receiver must not occlude itself when device-depth
+        // quantization exceeds the close-range ray-origin offset.
+        box.SetActive(false);
+        receiver->GetTransform().Scale = Vector3f(800.0f, 1.0f, 800.0f);
+        camera.GetTransform().Position = Vector3f(0.0f, 80.0f, 160.0f);
+        camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.45f);
+        settings = RenderSettings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+        };
+        engine.SetRenderSettings(settings);
+        const auto distantOpen = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kViewLeft + 4, 14));
+        const std::vector<uint8_t> distantBaseline(distantOpen.begin(), distantOpen.end());
+        settings.Shadows = ShadowMethod::RayTraced16Upscaled;
+        settings.AmbientOcclusion = AmbientOcclusionMethod::RayTraced16Upscaled;
+        engine.SetRenderSettings(settings);
+        const auto distantShaded = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto selfOccluded = darkerPixels(distantShaded, distantBaseline);
+        std::cout << "Distant receiver self-occluded pixels: " << selfOccluded << '\n';
+        Require(selfOccluded == 0, "Distant receiver incorrectly shadowed or occluded itself.");
+        engine.SetRenderSettings(originalSettings);
+        box.SetActive(true);
+
         scene.DestroyActor(receiver);
         camera.GetTransform() = originalCamera;
         box.GetTransform() = originalBox;

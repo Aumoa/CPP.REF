@@ -33,6 +33,17 @@ Each floating native window renders with its own device and frame target.
 With neither ray path available, requested ray effects use Shadow Map, SSAO,
 and SSR respectively. Disabled effects stay disabled.
 
+Depth reconstruction uses a double-precision CPU inversion of each view's
+world-to-clip matrix before uploading float constants. Primary Shadow, AO and
+reflection origins add a normal offset based on the normal-projected derivative
+of reconstructed position with respect to device depth, in addition to their
+close-range offset. This accounts for several float depth steps instead of
+letting distant receivers trace from beneath their own surface. Secondary
+reflection hits retain their hit-position offset; they are not reconstructed
+from device depth. The G-buffer and depth attachment still use forward depth;
+this correction does not improve depth-buffer visibility precision or replace
+a future reversed-depth design.
+
 ### Frame pass organization
 
 Window and offscreen targets execute the same ordered phases:

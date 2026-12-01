@@ -2,7 +2,7 @@ float TraceAmbientOcclusion(uint2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
     const float4 world = TransformPosition(clip, Pass.Rows);
-    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+    const float3 origin = OffsetDepthSurfaceRay(world, normal, kSurfaceRayBias);
 
     float ambient = 1.0;
     if (dot(normal, normal) > 0.0)
@@ -35,7 +35,7 @@ float TraceShadow(uint2 pixel, float4 surface, float4 clip)
     const float3 light = Pass.RotationOrLight.xyz;
     const float diffuse = saturate(dot(normal, light));
     const float4 world = TransformPosition(clip, Pass.Rows);
-    const float3 origin = world.xyz / world.w + normal * kSurfaceRayBias;
+    const float3 origin = OffsetDepthSurfaceRay(world, normal, kSurfaceRayBias);
 
     float visibility = 1.0;
     if (diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))

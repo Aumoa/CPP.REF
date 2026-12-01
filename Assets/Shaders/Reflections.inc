@@ -13,6 +13,18 @@ float3 ReflectionViewForward()
     return -normalize(cross(Pass.Rows[0].xyz, Pass.Rows[1].xyz));
 }
 
+float3 OffsetDepthSurfaceRay(float4 world, float3 normal, float minimumOffset)
+{
+    const float3 position = world.xyz / world.w;
+    // Device depth loses world-space precision with distance. Project its
+    // reconstruction derivative onto the surface normal, allowing four float
+    // depth steps for rasterization and inverse-transform rounding. A fixed
+    // world-space offset alone can leave the origin beneath a distant receiver.
+    const float3 depthDerivative = (Pass.Rows[2].xyz - position * Pass.Rows[2].w) / world.w;
+    const float depthError = abs(dot(normal, depthDerivative)) * 2.384185791015625e-7;
+    return position + normal * (minimumOffset + depthError);
+}
+
 struct ReflectionSample
 {
     float3 Origin;
@@ -52,7 +64,7 @@ ReflectionSample PrepareReflection(float4 surface, float4 clip)
 
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), UnpackAlbedo(surface.z), reflectance.y);
     const float fresnel = pow(1.0 - facing, 5.0);
-    sample.Origin = position + normal * 0.012;
+    sample.Origin = OffsetDepthSurfaceRay(world, normal, 0.012);
     sample.Direction = reflect(-view, normal);
     sample.Normal = normal;
     sample.Weight = (f0 + (1.0 - f0) * fresnel) * materialWeight;
