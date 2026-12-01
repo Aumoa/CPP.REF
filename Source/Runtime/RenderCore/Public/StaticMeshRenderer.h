@@ -4,6 +4,7 @@
 #include "Material.h"
 #include "Renderer.h"
 #include "RhiViewport.h"
+#include "RhiPipeline.h"
 #include "StaticMesh.h"
 #include "Transform.h"
 #include <memory>
@@ -14,14 +15,27 @@
 
 namespace libe
 {
-    class RhiPipeline;
     class RhiDevice;
     class RhiFrame;
+
+    struct ShadowQuality
+    {
+        uint32_t RayCount = 16;
+        bool HalfResolution = true;
+    };
+
+    struct AmbientOcclusionQuality
+    {
+        uint32_t RayCount = 16;
+        bool HalfResolution = true;
+    };
 
     struct DirectionalLight
     {
         Vector3f TowardLight;
         Vector3f Radiance;
+        ShadowQuality Shadows;
+        AmbientOcclusionQuality AmbientOcclusion;
     };
 
     struct StaticMeshView
@@ -71,6 +85,7 @@ namespace libe
             uint32_t VertexCount;
         };
 
+        void PreparePipelines(RhiDevice& device, bool useRayTracing, bool useRayDispatch);
         MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const StaticMeshData>& data);
         static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
@@ -78,6 +93,6 @@ namespace libe
         std::unordered_map<const StaticMeshData*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_rayLighting;
-        std::shared_ptr<RhiPipeline> m_rayVisibility;
+        std::array<std::shared_ptr<RhiPipeline>, kRayEffectCount> m_rayEffects;
     };
 }

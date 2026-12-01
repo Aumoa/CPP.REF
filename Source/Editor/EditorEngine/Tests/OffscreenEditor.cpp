@@ -1,9 +1,11 @@
 #include "ViewportWindows.h"
+#include "DockLayout.h"
 #include "ScriptActorFactory.h"
 #include "ColorBlock.h"
 #include "CheckBox.h"
 #include "Slider.h"
 #include "BuildSettingsWindow.h"
+#include "GpuProfilerWindow.h"
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
 #include "CameraComponent.h"
@@ -672,6 +674,9 @@ namespace
 
     void VerifyReflections(Engine& engine, Scene& scene, Actor& camera, Actor& box, Actor& light)
     {
+        const auto gpuWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
+        Require(!engine.GetGpuProfiler()->IsEnabled(), "GPU queries should be disabled while the profiler is closed.");
+        gpuWindow->OnOpen();
         const auto originalCamera = camera.GetTransform();
         const auto originalBox = box.GetTransform();
         auto& optics = camera.GetComponent<CameraComponent>()->GetCamera();
@@ -746,6 +751,30 @@ namespace
             countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
             "Offscreen reflection did not match the ray-tracing capability or the matte material.");
 
+        const auto timings = engine.GetGpuProfiler()->Read();
+        Require(timings.SampleNumber > 0, "The renderer did not publish completed GPU timings.");
+        std::cout << "GPU timestamps supported: " << timings.IsSupported << '\n';
+        const auto totalGpu = timings.Milliseconds[GpuPassIndex(RhiGpuPass::Total)];
+        Require(!timings.IsSupported || (totalGpu && std::isfinite(*totalGpu) && *totalGpu >= 0),
+            "The renderer did not measure the whole GPU submission.");
+        if (timings.IsSupported)
+        {
+            for (std::size_t index = 0; index < kGpuPassCount; ++index)
+            {
+                if (!supportsRays && index >= GpuPassIndex(RhiGpuPass::Shadow) &&
+                    index <= GpuPassIndex(RhiGpuPass::Reflection))
+                {
+                    Require(!timings.Milliseconds[index], "A skipped ray pass should not report a timestamp.");
+                    continue;
+                }
+                Require(timings.Milliseconds[index] && std::isfinite(*timings.Milliseconds[index]) &&
+                    *timings.Milliseconds[index] >= 0, "Missing or invalid GPU pass timing.");
+                std::cout << "GPU pass " << index << ": " << *timings.Milliseconds[index] << " ms\n";
+            }
+        }
+        gpuWindow->OnClose();
+        Require(!engine.GetGpuProfiler()->IsEnabled(), "Closing the profiler should disable GPU queries.");
+
         scene.DestroyActor(plane);
         mesh->SetMaterial(originalMaterial);
         box.GetTransform() = originalBox;
@@ -793,6 +822,51 @@ namespace
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancelFov);
         Require(std::abs(optics->GetCamera().VerticalFovRadians - originalFov) < 0.00001f,
             "Cancelling the FOV edit did not restore the original value.");
+
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, previewFov);
+        const std::array<PlatformEvent, 1> releaseFov
+        {
+            Button(MouseButton::Left, false, checkboxX + 20, kFovRowY),
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, releaseFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - preview) < 0.00001f,
+            "Releasing a numeric drag reverted its value.");
+
+        std::vector<PlatformEvent> editFov;
+        AppendClick(editFov, MouseButton::Left, kWidth - 30, kFovRowY);
+        editFov.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+            .IsDown = true,
+            .HasShortcutModifier = true,
+        });
+        for (const auto character : U"60.5")
+        {
+            if (character)
+            {
+                editFov.emplace_back(TextInputEvent
+                {
+                    character,
+                });
+            }
+        }
+        for (const auto key : {Key::Home, Key::Right, Key::Delete})
+        {
+            editFov.emplace_back(KeyEvent
+            {
+                .KeyCode = key,
+                .IsDown = true,
+            });
+        }
+        editFov.emplace_back(TextInputEvent
+        {
+            U'5',
+        });
+        AppendClick(editFov, MouseButton::Left, checkboxX, 400);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, editFov);
+        Require(std::abs(optics->GetCamera().VerticalFovRadians - 65.5f * std::numbers::pi_v<float> / 180.0f) < 0.00001f,
+            "Numeric caret editing or click-away commit failed.");
+        optics->GetCamera().VerticalFovRadians = originalFov;
 
         // Add a second Camera through Properties, then remove that exact instance.
         std::vector<PlatformEvent> addCamera;
@@ -1341,6 +1415,23 @@ namespace
             GetApplicationDesc().Configure(engine);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "layout")
+            {
+                Capture(engine, "layout-restored");
+                // Keep the restored custom tab, close its right siblings, then close the final tab.
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 69));
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));
+                DockLayout saved;
+                saved.Main.Tabs.push_back(String(u"test.first"));
+                const auto path = std::filesystem::path("Artifacts/overwrite.layout");
+                WriteDockLayout(path, saved);
+                saved.Main.Tabs[0] = String(u"test.second");
+                WriteDockLayout(path, saved);
+                const auto restored = ReadDockLayout(path);
+                Require(restored && restored->Main.Tabs == saved.Main.Tabs,
+                    "The latest saved layout did not replace the previous session.");
+                return 0;
+            }
             if (probe.Mode == "materials")
             {
                 VerifySurfaceMaterials(engine, *scene);

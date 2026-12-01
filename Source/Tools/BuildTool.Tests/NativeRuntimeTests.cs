@@ -131,7 +131,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         m_fixture.Module("Entry", """
             GenerateReflection = true,
             ManagedReferences = ["libe.Engine", "libe.Slate", "libe.SlateCore"],
-            PrivateDependencies = ["libe.ManagedHost", "libe.Engine", "libe.Font", "libe.Slate", "libe.SlateNullRenderer", "ThirdParty.Abel", "ThirdParty.FreeType"],
+            PrivateDependencies = ["libe.ManagedHost", "libe.Engine", "libe.Font", "libe.Slate", "libe.SlateNullRenderer", "ThirdParty.NotoSans", "ThirdParty.FreeType"],
             PrivateDefinitions = ["LIBE_TEST_SUITE=1"],
             """);
         m_fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";

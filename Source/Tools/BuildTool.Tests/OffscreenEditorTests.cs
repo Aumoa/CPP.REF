@@ -44,7 +44,26 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(startup, startupText.Replace(
             "        CurrentProject = OpenProject",
             "        new SceneActorFactory().RegisterForPlayerStartup();\n        CurrentProject = OpenProject",
+            StringComparison.Ordinal).Replace(
+            "        workspace.Install(",
+            "        outliner.RegisterWindow(\"test.remembered\", \"Remembered\", new LayoutRestoreProbe());\n        workspace.Install(",
             StringComparison.Ordinal));
+        await File.WriteAllTextAsync(Path.Combine(editor, "Scripts", "LayoutRestoreProbe.cs"), """
+            namespace libe;
+
+            internal sealed class LayoutRestoreProbe : EditorWindow
+            {
+                public override void OnOpen()
+                {
+                    Console.WriteLine("Remembered editor window opened.");
+                }
+
+                public override void OnClose()
+                {
+                    Console.WriteLine("Remembered editor window closed.");
+                }
+            }
+            """);
 
         // Supply a console driver in place of Launch's platform entry point.
         var launchRule = Path.Combine(fixture.Root, "Source", "Runtime", "Launch", "Launch.Module.cs");
@@ -122,6 +141,25 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Directory.CreateDirectory(state);
         await File.WriteAllTextAsync(Path.Combine(state, $"Game.{platform}.last-scene"), sceneId, timeout.Token);
         await Run(materialDirectory, "Game.libeproj", "materials");
+
+        var layoutDirectory = Path.Combine(fixture.Root, "Artifacts", "LayoutRestore");
+        var layoutState = Path.Combine(layoutDirectory, "Artifacts", "Editor");
+        Directory.CreateDirectory(layoutState);
+        await File.WriteAllTextAsync(Path.Combine(layoutDirectory, "Game.libeproj"), """
+            { "schemaVersion": 3, "name": "Offscreen", "owner": "Game" }
+            """, timeout.Token);
+        static string Id(string value) => string.Concat(value.Select(unit => ((ushort)unit).ToString("x4"))) + "\n";
+        await File.WriteAllTextAsync(Path.Combine(layoutState, $"Game.{platform}.layout"),
+            "libe-dock-layout-2 0\nS 1 0.31 140 444\nT 4 0\n" +
+            Id("test.remembered") + Id("libe.script-example") + Id("libe.outliner") + Id("libe.project") +
+            "S 1 0.64 220 216\nT 1 0\n" + Id("libe.game-view") + "T 1 0\n" + Id("libe.properties"), timeout.Token);
+        var restoredLayout = await Run(layoutDirectory, "Game.libeproj", "layout");
+        Assert.Contains("Remembered editor window opened.", restoredLayout, StringComparison.Ordinal);
+        Assert.Contains("Remembered editor window closed.", restoredLayout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Could not restore", restoredLayout, StringComparison.Ordinal);
+        var layoutFrame = await ReadCapture(layoutDirectory, "layout-restored", Width, Height, timeout.Token);
+        Assert.True(layoutFrame.TryGetSplitters(out var restoredHandles) && restoredHandles.Left > Width * 0.30f &&
+            restoredHandles.Left < Width * 0.32f, "The saved splitter ratio was replaced by the default layout.");
     }
 
     private static async Task<string> WriteSurfaceFixture(string engineDirectory, string projectDirectory)

@@ -1,0 +1,129 @@
+#pragma once
+
+#include "RhiGpuProfiler.h"
+#include <d3d12.h>
+#include <wrl/client.h>
+#include <memory>
+#include <stdexcept>
+
+namespace libe
+{
+    class D3d12GpuTimer final
+    {
+    public:
+        void Begin(ID3D12Device* device, ID3D12CommandQueue* queue, const std::shared_ptr<RhiGpuProfiler>& profiler)
+        {
+            m_profiler = profiler && profiler->IsEnabled() ? profiler : nullptr;
+            m_active.fill(false);
+            if (!m_profiler || m_readback)
+            {
+                return;
+            }
+
+            const D3D12_QUERY_HEAP_DESC queries
+            {
+                .Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
+                .Count = static_cast<UINT>(kGpuTimestampCount),
+            };
+            Check(device->CreateQueryHeap(&queries, IID_PPV_ARGS(&m_queries)));
+            Check(queue->GetTimestampFrequency(&m_frequency));
+            const D3D12_HEAP_PROPERTIES heap
+            {
+                .Type = D3D12_HEAP_TYPE_READBACK,
+            };
+            const D3D12_RESOURCE_DESC buffer
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                .Width = kGpuTimestampCount * sizeof(uint64_t),
+                .Height = 1,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            };
+            Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_readback)));
+        }
+
+        void Start(ID3D12GraphicsCommandList* commands, RhiGpuPass pass)
+        {
+            if (m_profiler)
+            {
+                m_active[GpuPassIndex(pass)] = true;
+                commands->EndQuery(m_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(GpuPassIndex(pass) * 2));
+            }
+        }
+
+        void End(ID3D12GraphicsCommandList* commands, RhiGpuPass pass)
+        {
+            if (m_profiler)
+            {
+                commands->EndQuery(m_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<UINT>(GpuPassIndex(pass) * 2 + 1));
+            }
+        }
+
+        void Resolve(ID3D12GraphicsCommandList* commands)
+        {
+            if (!m_profiler)
+            {
+                return;
+            }
+            for (std::size_t index = 0; index < kGpuPassCount; ++index)
+            {
+                if (m_active[index])
+                {
+                    commands->ResolveQueryData(m_queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+                        static_cast<UINT>(index * 2), 2, m_readback.Get(), index * 2 * sizeof(uint64_t));
+                }
+            }
+        }
+
+        // Called after the target's existing submission fence; never introduces a GPU wait.
+        void Publish()
+        {
+            if (!m_profiler)
+            {
+                return;
+            }
+            const D3D12_RANGE read
+            {
+                0, kGpuTimestampCount * sizeof(uint64_t),
+            };
+            void* mapped = nullptr;
+            Check(m_readback->Map(0, &read, &mapped));
+            const auto* ticks = static_cast<const uint64_t*>(mapped);
+            RhiGpuTimings timings;
+            for (std::size_t index = 0; index < kGpuPassCount; ++index)
+            {
+                if (m_active[index] && ticks[index * 2 + 1] >= ticks[index * 2])
+                {
+                    timings.Milliseconds[index] = double(ticks[index * 2 + 1] - ticks[index * 2]) * 1000.0 / double(m_frequency);
+                }
+            }
+            const D3D12_RANGE noWrites
+            {
+            };
+            m_readback->Unmap(0, &noWrites);
+            m_profiler->Publish(timings);
+            m_profiler.reset();
+        }
+
+    private:
+        static void Check(HRESULT result)
+        {
+            if (FAILED(result))
+            {
+                throw std::runtime_error("Cannot create/read D3D12 GPU timestamps.");
+            }
+        }
+
+        Microsoft::WRL::ComPtr<ID3D12QueryHeap> m_queries;
+        Microsoft::WRL::ComPtr<ID3D12Resource> m_readback;
+        UINT64 m_frequency = 0;
+        std::shared_ptr<RhiGpuProfiler> m_profiler;
+        std::array<bool, kGpuPassCount> m_active{};
+    };
+}

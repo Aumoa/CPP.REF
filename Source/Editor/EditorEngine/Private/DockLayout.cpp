@@ -1,4 +1,5 @@
 #include "DockLayout.h"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -10,6 +11,46 @@
 
 namespace libe
 {
+    void PruneDockLayout(DockLayout& layout, const std::function<bool(const String&)>& isAvailable)
+    {
+        const auto prune = [&](this const auto& visit, DockLayoutNode& node) -> bool
+        {
+            if (node.Children[0])
+            {
+                const bool first = visit(*node.Children[0]);
+                const bool second = visit(*node.Children[1]);
+                if (first != second)
+                {
+                    auto remaining = std::move(node.Children[first ? 0 : 1]);
+                    node = std::move(*remaining);
+                }
+                else if (!first)
+                {
+                    node = DockLayoutNode();
+                }
+                return first || second;
+            }
+
+            const auto active = node.Tabs.empty() ? String() : node.Tabs[node.ActiveTab];
+            std::erase_if(node.Tabs, [&](const String& id)
+            {
+                return !isAvailable(id);
+            });
+            const auto selected = std::ranges::find(node.Tabs, active);
+            node.ActiveTab = selected == node.Tabs.end() ? 0 : static_cast<std::size_t>(selected - node.Tabs.begin());
+            return !node.Tabs.empty();
+        };
+        prune(layout.Main);
+        for (auto& window : layout.Floating)
+        {
+            prune(window.Root);
+        }
+        std::erase_if(layout.Floating, [](const FloatingDockLayout& window)
+        {
+            return !window.Root.Children[0] && window.Root.Tabs.empty();
+        });
+    }
+
     namespace
     {
         constexpr std::uintmax_t kMaxFileSize = 1024 * 1024;

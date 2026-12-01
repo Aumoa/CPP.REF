@@ -2,12 +2,12 @@ using BuildTool.Rules;
 
 namespace LibeThirdParty;
 
-public sealed class Abel : ThirdPartyRules
+public sealed class NotoSans : ThirdPartyRules
 {
     public override ThirdPartyDefinition EvaluateThirdParty(BuildContext context) => new()
     {
-        Id = "ThirdParty.Abel",
-        Version = "3b99d83d2625944fc0b8bd328d793fa819b92381",
+        Id = "ThirdParty.NotoSans",
+        Version = "ffebf8c1ee449e544955a7e813c54f9b73848eac",
         PublicIncludePaths = ["include"],
         SolutionDirectories = ["include"],
         SolutionFiles = ["OFL.txt", "UPSTREAM.txt"],

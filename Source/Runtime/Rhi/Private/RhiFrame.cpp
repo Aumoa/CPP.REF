@@ -1,5 +1,6 @@
 #include "RhiFrame.h"
 #include "RhiTexture.h"
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -75,24 +76,24 @@ namespace libe
         {
             throw std::logic_error("Draw texture must belong to the same device.");
         }
-        if (draw.Pipeline->m_samplesGBuffer && m_scenePasses.Geometry.empty())
+        if (draw.Pipeline->m_samplesGBuffer && m_framePasses.GBuffer.empty())
         {
             throw std::logic_error("Lighting requires recorded G-buffer geometry.");
         }
-        if (draw.Pipeline->m_samplesRayScene && m_scenePasses.RayInstances.empty())
+        if (draw.Pipeline->m_samplesRayScene && m_framePasses.RayInstances.empty())
         {
             throw std::logic_error("Ray tracing requires recorded scene instances.");
         }
-        const auto& visibility = m_scenePasses.RayVisibility;
-        if (draw.Pipeline->m_samplesRayVisibility && (visibility.empty() ||
-            draw.Pipeline->m_samplesRayReflections != visibility.back().Pipeline->m_dispatchesRays))
+        if (draw.Pipeline->m_samplesRayVisibility || draw.Pipeline->m_samplesRayReflections)
         {
-            throw std::logic_error("Lighting requires a compatible ray visibility pass.");
-        }
-        if (draw.Pipeline->m_writesRayVisibility && !visibility.empty() &&
-            draw.Pipeline->m_dispatchesRays != visibility.back().Pipeline->m_dispatchesRays)
-        {
-            throw std::logic_error("Ray visibility must use the same tracing path across views.");
+            const auto required = draw.Pipeline->m_samplesRayReflections ? kRayEffectCount : 2;
+            for (std::size_t index = 0; index < required; ++index)
+            {
+                if (m_framePasses.RayEffects[index].empty())
+                {
+                    throw std::logic_error("Lighting requires all recorded ray effect passes.");
+                }
+            }
         }
         const auto count = draw.Pipeline->m_vertexCount;
         if (draw.VertexCount == 0 || draw.VertexCount % 3 != 0 || draw.ConstantCount > draw.Constants.size() ||
@@ -111,9 +112,24 @@ namespace libe
                 throw std::invalid_argument("Draw constants must be finite.");
             }
         }
-        auto& commands = draw.Pipeline->m_writesGBuffer ? m_scenePasses.Geometry :
-            (draw.Pipeline->m_writesRayVisibility ? m_scenePasses.RayVisibility : m_commands);
+        const auto effect = draw.Pipeline->m_rayEffect;
+        check(draw.ColorPass != RhiColorPass::Slate ||
+            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && effect == RhiRayEffect::None));
+        auto& commands = draw.Pipeline->m_writesGBuffer ? m_framePasses.GBuffer :
+            (effect != RhiRayEffect::None ? m_framePasses.RayEffects[RayEffectIndex(effect)] :
+                (draw.ColorPass == RhiColorPass::Slate ? m_framePasses.Slate : m_framePasses.SceneColor));
+        // A target uses one tracing path for all effects and views.
+        check(effect == RhiRayEffect::None || std::ranges::all_of(m_framePasses.RayEffects, [&](const auto& pass)
+        {
+            return pass.empty() || pass.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays;
+        }));
         commands.push_back(draw);
+    }
+
+    void RhiFrame::SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler)
+    {
+        check(m_recording);
+        m_framePasses.Profiler = profiler;
     }
 
     void RhiFrame::EndRecording()
@@ -135,15 +151,20 @@ namespace libe
         {
             throw std::logic_error("Ray queries require a mesh pipeline from this device.");
         }
-        m_scenePasses.RayInstances.push_back(instance);
+        m_framePasses.RayInstances.push_back(instance);
     }
 
     void RhiFrame::CancelFrame() noexcept
     {
-        m_commands.clear();
-        m_scenePasses.Geometry.clear();
-        m_scenePasses.RayVisibility.clear();
-        m_scenePasses.RayInstances.clear();
+        m_framePasses.SceneColor.clear();
+        m_framePasses.GBuffer.clear();
+        m_framePasses.Slate.clear();
+        m_framePasses.Profiler.reset();
+        for (auto& effect : m_framePasses.RayEffects)
+        {
+            effect.clear();
+        }
+        m_framePasses.RayInstances.clear();
         m_recording = false;
     }
 }

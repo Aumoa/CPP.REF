@@ -87,7 +87,7 @@ namespace libe
             id<MTLLibrary> vertexLibrary = LoadLibrary(native, desc.VertexShader);
             MTLRenderPipelineDescriptor* pipeline = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             pipeline.vertexFunction = FindFunction(vertexLibrary, desc.VertexEntryPoint, MTLFunctionTypeVertex);
-            pipeline.depthAttachmentPixelFormat = desc.WritesRayVisibility ?
+            pipeline.depthAttachmentPixelFormat = (desc.RayEffect != RhiRayEffect::None) ?
                 MTLPixelFormatInvalid : MTLPixelFormatDepth32Float;
             pipeline.rasterSampleCount = 1;
             id<MTLLibrary> pixelLibrary = desc.VertexShader.data() == desc.PixelShader.data() &&
@@ -96,7 +96,8 @@ namespace libe
             pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             auto* color = pipeline.colorAttachments[0];
             color.pixelFormat = desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
-                (desc.WritesRayVisibility ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB);
+                (desc.RayEffect == RhiRayEffect::Reflection ? MTLPixelFormatRGBA16Float :
+                    (desc.RayEffect != RhiRayEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
             color.blendingEnabled = desc.AlphaBlend;
             color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
             color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;

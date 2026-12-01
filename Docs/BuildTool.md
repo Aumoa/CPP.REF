@@ -250,7 +250,7 @@ ThirdPartyRules and ModuleRules use the same native graph and common NativeDefin
 
 ThirdParty dependencies with native sources appear as NMake projects under `ThirdParty`. Their display names omit the `ThirdParty.` prefix (for example `fmt`, `FreeType`, `stb`); full IDs remain authoritative for project paths, GUIDs, native outputs and `--module` arguments. Individual builds delegate to BuildTool. They are excluded from default solution builds and emit no native ProjectReference items, so the selected entry still requests the target once. Include paths, definitions and local warning exclusions are available from the same evaluated native settings.
 
-Header/resource-only dependencies, such as Abel, remain solution folders/items under `ThirdParty/<name>/`. The files selected by SolutionDirectories and SolutionFiles remain visible in either representation, including licenses and CMakeLists.txt. Project filters preserve relative source directories. Source files shown only for browsing receive ExcludedFromBuild metadata for each configuration; their presence in a project never changes BuildTool source membership. Generated files under Artifacts remain excluded.
+Header/resource-only dependencies, such as Noto Sans, remain solution folders/items under `ThirdParty/<name>/`. The files selected by SolutionDirectories and SolutionFiles remain visible in either representation, including licenses and CMakeLists.txt. Project filters preserve relative source directories. Source files shown only for browsing receive ExcludedFromBuild metadata for each configuration; their presence in a project never changes BuildTool source membership. Generated files under Artifacts remain excluded.
 
 
 ## Managed pairs and manual mappings

@@ -3,6 +3,7 @@
 #include "RhiDeviceState.h"
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
+#include "VulkanGpuTimer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -47,6 +48,8 @@ namespace libe
         VkBuffer Readback = VK_NULL_HANDLE;
         VkDeviceMemory ReadbackMemory = VK_NULL_HANDLE;
         VkRenderPass RenderPass = VK_NULL_HANDLE;
+        VkRenderPass SlatePass = VK_NULL_HANDLE;
+        VulkanGpuTimer GpuTimer;
         VkFormat Format = VK_FORMAT_UNDEFINED;
         VkImage DepthImage = VK_NULL_HANDLE;
         VkDeviceMemory DepthMemory = VK_NULL_HANDLE;
@@ -85,8 +88,7 @@ namespace libe
             }
         };
         std::unique_ptr<SampledColorState> GBuffer;
-        std::unique_ptr<SampledColorState> RayVisibility;
-        std::unique_ptr<SampledColorState> RayReflections;
+        std::array<std::unique_ptr<SampledColorState>, kRayEffectCount> RayOutputs;
 
         struct RayDispatchDescriptors
         {
@@ -99,7 +101,7 @@ namespace libe
                 vkDestroyDescriptorPool(Device, Pool, nullptr);
             }
         };
-        std::unique_ptr<RayDispatchDescriptors> DispatchDescriptors;
+        std::array<std::unique_ptr<RayDispatchDescriptors>, kRayEffectCount> DispatchDescriptors;
         VkFormat DepthFormat = VK_FORMAT_UNDEFINED;
 
         struct RaySceneState
@@ -211,7 +213,7 @@ namespace libe
                 VK_IMAGE_ASPECT_DEPTH_BIT, depthImage, depthMemory, depthView);
         }
 
-        VkRenderPass CreateColorPass(VkFormat format, VkFormat depthFormat, bool sampleable)
+        VkRenderPass CreateColorPass(VkFormat format, VkFormat depthFormat, bool sampleable, bool loadColor = false)
         {
             const bool hasDepth = depthFormat != VK_FORMAT_UNDEFINED;
             const VkAttachmentDescription attachments[]
@@ -220,7 +222,7 @@ namespace libe
                     .flags = 0,
                     .format = format,
                     .samples = VK_SAMPLE_COUNT_1_BIT,
-                    .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                    .loadOp = loadColor ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
                     .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
                     .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                     .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
@@ -271,6 +273,19 @@ namespace libe
                 .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
                 .dependencyFlags = 0,
             };
+            const VkSubpassDependency load
+            {
+                .srcSubpass = VK_SUBPASS_EXTERNAL,
+                .dstSubpass = 0,
+                .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                    VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
+            };
             const VkRenderPassCreateInfo pass
             {
                 .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
@@ -280,8 +295,8 @@ namespace libe
                 .pAttachments = attachments,
                 .subpassCount = 1,
                 .pSubpasses = &subpass,
-                .dependencyCount = sampleable ? 1u : 0u,
-                .pDependencies = sampleable ? &read : nullptr,
+                .dependencyCount = 1,
+                .pDependencies = sampleable ? &read : &load,
             };
             VkRenderPass result = VK_NULL_HANDLE;
             Check(vkCreateRenderPass(Device->Device, &pass, nullptr, &result), "Create render pass");
@@ -298,6 +313,7 @@ namespace libe
             CreateDepthAttachment(depthFormat, Extent, 0, DepthImage, DepthMemory, DepthView);
 
             RenderPass = CreateColorPass(format, depthFormat, false);
+            SlatePass = CreateColorPass(format, depthFormat, false, true);
             Views.reserve(Images.size());
             Framebuffers.reserve(Images.size());
             for (auto image : Images)
@@ -352,9 +368,11 @@ namespace libe
         void DestroySwapchain() noexcept
         {
             GBuffer.reset();
-            DispatchDescriptors.reset();
-            RayVisibility.reset();
-            RayReflections.reset();
+            for (std::size_t index = 0; index < kRayEffectCount; ++index)
+            {
+                DispatchDescriptors[index].reset();
+                RayOutputs[index].reset();
+            }
             for (auto frame : Framebuffers)
             {
                 vkDestroyFramebuffer(Device->Device, frame, nullptr);
@@ -370,6 +388,8 @@ namespace libe
             vkDestroyImageView(Device->Device, std::exchange(DepthView, VK_NULL_HANDLE), nullptr);
             vkDestroyImage(Device->Device, std::exchange(DepthImage, VK_NULL_HANDLE), nullptr);
             vkFreeMemory(Device->Device, std::exchange(DepthMemory, VK_NULL_HANDLE), nullptr);
+            vkDestroyRenderPass(Device->Device, SlatePass, nullptr);
+            SlatePass = VK_NULL_HANDLE;
             vkDestroyRenderPass(Device->Device, RenderPass, nullptr);
             RenderPass = VK_NULL_HANDLE;
             for (auto semaphore : Finished)
@@ -573,12 +593,12 @@ namespace libe
             return true;
         }
         void Initialize();
-        void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene);
+        void PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene);
         std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent,
             bool storage = false);
-        void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout);
+        void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout, std::size_t effect);
         void RecordRayEffects(std::span<const RhiDrawCommand> draws);
-        void UpdateRayDispatchDescriptors();
+        void UpdateRayDispatchDescriptors(std::size_t effect);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
@@ -586,7 +606,8 @@ namespace libe
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
         void EncodeDraws(std::span<const RhiDrawCommand> commands);
         void BeginCommands();
-        void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands);
+        void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
+            bool loadColor = false);
     };
 
     void VulkanFrameTarget::Initialize()
@@ -956,7 +977,7 @@ namespace libe
         return result;
     }
 
-    void VulkanFrameTarget::CreateRayDispatchDescriptors(VkDescriptorSetLayout layout)
+    void VulkanFrameTarget::CreateRayDispatchDescriptors(VkDescriptorSetLayout layout, std::size_t effect)
     {
         const auto device = Device->Device;
         auto descriptors = std::make_unique<RayDispatchDescriptors>(device);
@@ -972,7 +993,7 @@ namespace libe
                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
             },
             {
-                VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2,
+                VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
             },
         };
         const VkDescriptorPoolCreateInfo pool
@@ -994,10 +1015,10 @@ namespace libe
             .pSetLayouts = &layout,
         };
         Check(vkAllocateDescriptorSets(device, &allocation, &descriptors->Set), "Allocate Vulkan ray dispatch set");
-        DispatchDescriptors = std::move(descriptors);
+        DispatchDescriptors[effect] = std::move(descriptors);
     }
 
-    void VulkanFrameTarget::UpdateRayDispatchDescriptors()
+    void VulkanFrameTarget::UpdateRayDispatchDescriptors(std::size_t effect)
     {
         const VkDescriptorImageInfo geometry
         {
@@ -1008,13 +1029,7 @@ namespace libe
         const VkDescriptorImageInfo visibility
         {
             .sampler = VK_NULL_HANDLE,
-            .imageView = RayVisibility->View,
-            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
-        };
-        const VkDescriptorImageInfo reflections
-        {
-            .sampler = VK_NULL_HANDLE,
-            .imageView = RayReflections->View,
+            .imageView = RayOutputs[effect]->View,
             .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
         };
         const VkWriteDescriptorSetAccelerationStructureKHR acceleration
@@ -1037,7 +1052,7 @@ namespace libe
             {
                 .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                 .pNext = nullptr,
-                .dstSet = DispatchDescriptors->Set,
+                .dstSet = DispatchDescriptors[effect]->Set,
                 .dstBinding = kRayDispatchBindings[index].binding,
                 .dstArrayElement = 0,
                 .descriptorCount = 1,
@@ -1051,7 +1066,6 @@ namespace libe
         writes[1].pNext = &acceleration;
         writes[2].pBufferInfo = &surfaces;
         writes[3].pImageInfo = &visibility;
-        writes[4].pImageInfo = &reflections;
         vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
@@ -1061,19 +1075,23 @@ namespace libe
         {
             return;
         }
+        const auto pass = kRayGpuPasses[RayEffectIndex(draws.front().Pipeline->m_rayEffect)];
+        GpuTimer.Start(Commands, pass);
         if (draws.front().Pipeline->m_dispatchesRays)
         {
             RecordRayDispatch(draws);
         }
         else
         {
-            RecordSampledColor(draws, RayVisibility.get());
+            RecordSampledColor(draws, RayOutputs[RayEffectIndex(draws.front().Pipeline->m_rayEffect)].get());
         }
+        GpuTimer.End(Commands, pass);
     }
 
     void VulkanFrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws)
     {
-        UpdateRayDispatchDescriptors();
+        const auto effect = RayEffectIndex(draws.front().Pipeline->m_rayEffect);
+        UpdateRayDispatchDescriptors(effect);
         const auto makeBarrier = [](VkImage image)
         {
             return VkImageMemoryBarrier
@@ -1099,8 +1117,7 @@ namespace libe
         };
         VkImageMemoryBarrier outputs[]
         {
-            makeBarrier(RayVisibility->Image),
-            makeBarrier(RayReflections->Image),
+            makeBarrier(RayOutputs[effect]->Image),
         };
         constexpr auto kRayStage = VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, kRayStage,
@@ -1114,7 +1131,7 @@ namespace libe
             const auto& pipeline = *draw.Pipeline->m_state;
             vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline.Pipeline);
             vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, pipeline.Layout,
-                0, 1, &DispatchDescriptors->Set, 0, nullptr);
+                0, 1, &DispatchDescriptors[effect]->Set, 0, nullptr);
 
             const auto rowsPerDispatch = pipeline.MaxRayDispatchInvocations / draw.Viewport.Width;
             if (rowsPerDispatch == 0)
@@ -1154,6 +1171,10 @@ namespace libe
         {
             return;
         }
+        if (target == GBuffer.get())
+        {
+            GpuTimer.Start(Commands, RhiGpuPass::GBuffer);
+        }
         const VkClearValue clears[]
         {
             {
@@ -1192,50 +1213,54 @@ namespace libe
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
         EncodeDraws(draws);
         vkCmdEndRenderPass(Commands);
+        if (target == GBuffer.get())
+        {
+            GpuTimer.End(Commands, RhiGpuPass::GBuffer);
+        }
     }
 
-    void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiScenePasses& scene)
+    void VulkanFrameTarget::PrepareFrame(std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene)
     {
         if (RayCache)
         {
             RayCache->Temporary.clear();
         }
-        if (!scene.Geometry.empty())
+        if (!scene.GBuffer.empty())
         {
             if (!GBuffer)
             {
                 GBuffer = CreateSampledColor(kGBufferFormat, true, Extent);
             }
-            PrepareDraws(scene.Geometry, kGBufferFormat, GBuffer->Pass, Extent);
+            PrepareDraws(scene.GBuffer, kGBufferFormat, GBuffer->Pass, Extent);
         }
-        if (!scene.RayVisibility.empty())
+        for (std::size_t effect = 0; effect < kRayEffectCount; ++effect)
         {
-            const auto& pipeline = *scene.RayVisibility.front().Pipeline;
+            const auto& draws = scene.RayEffects[effect];
+            if (draws.empty())
+            {
+                continue;
+            }
+            const auto& pipeline = *draws.front().Pipeline;
+            const auto format = pipeline.m_dispatchesRays ? kRayDispatchFormat :
+                (effect == RayEffectIndex(RhiRayEffect::Reflection) ? VK_FORMAT_R16G16B16A16_SFLOAT : kRayVisibilityFormat);
+            if (!RayOutputs[effect])
+            {
+                RayOutputs[effect] = CreateSampledColor(format, false, Extent, pipeline.m_dispatchesRays);
+            }
             if (pipeline.m_dispatchesRays)
             {
-                if (!RayVisibility)
+                if (!DispatchDescriptors[effect])
                 {
-                    RayVisibility = CreateSampledColor(kRayDispatchFormat, false, Extent, true);
-                }
-                if (!RayReflections)
-                {
-                    RayReflections = CreateSampledColor(kRayDispatchFormat, false, Extent, true);
-                }
-                if (!DispatchDescriptors)
-                {
-                    CreateRayDispatchDescriptors(pipeline.m_state->SceneInputLayout);
+                    CreateRayDispatchDescriptors(pipeline.m_state->SceneInputLayout, effect);
                 }
             }
             else
             {
-                if (!RayVisibility)
-                {
-                    RayVisibility = CreateSampledColor(kRayVisibilityFormat, false, Extent);
-                }
-                PrepareDraws(scene.RayVisibility, kRayVisibilityFormat, RayVisibility->Pass, Extent);
+                PrepareDraws(draws, format, RayOutputs[effect]->Pass, Extent);
             }
         }
         PrepareDraws(commands, Format, RenderPass, Extent);
+        PrepareDraws(scene.Slate, Format, SlatePass, Extent);
     }
 
     void VulkanFrameTarget::PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format,
@@ -1265,8 +1290,10 @@ namespace libe
     }
 
     void VulkanFrameTarget::Record(uint32_t index, const std::array<float, 4>& clearColor,
-        std::span<const RhiDrawCommand> commands)
+        std::span<const RhiDrawCommand> commands, bool loadColor)
     {
+        const auto pass = loadColor ? RhiGpuPass::Slate : RhiGpuPass::SceneColor;
+        GpuTimer.Start(Commands, pass);
         const VkClearValue clears[]
         {
             {
@@ -1290,7 +1317,7 @@ namespace libe
         {
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = RenderPass,
+            .renderPass = loadColor ? SlatePass : RenderPass,
             .framebuffer = Framebuffers[index],
             .renderArea =
             {
@@ -1305,6 +1332,7 @@ namespace libe
         vkCmdBeginRenderPass(Commands, &render, VK_SUBPASS_CONTENTS_INLINE);
         EncodeDraws(commands);
         vkCmdEndRenderPass(Commands);
+        GpuTimer.End(Commands, pass);
     }
 
     void VulkanFrameTarget::EncodeDraws(std::span<const RhiDrawCommand> commands)
@@ -1340,12 +1368,14 @@ namespace libe
             if (draw.Pipeline->m_samplesRayVisibility)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    0, 1, &RayVisibility->Set, 0, nullptr);
+                    0, 1, &RayOutputs[0]->Set, 0, nullptr);
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    3, 1, &RayOutputs[1]->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayReflections)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
-                    2, 1, &RayReflections->Set, 0, nullptr);
+                    2, 1, &RayOutputs[2]->Set, 0, nullptr);
             }
             if (draw.Pipeline->m_samplesRayScene)
             {
@@ -1392,7 +1422,7 @@ namespace libe
 
     void RhiSwapchain::PresentNative(uint32_t width, uint32_t height,
         const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
-        const RhiScenePasses& scene)
+        const RhiFramePasses& scene)
     {
         check(m_state);
 
@@ -1431,6 +1461,8 @@ namespace libe
             }
 
             state.BeginCommands();
+            state.GpuTimer.Begin(state.Device->PhysicalDevice, device, state.Device->GraphicsFamily, state.Commands, scene.Profiler);
+            state.GpuTimer.Start(state.Commands, RhiGpuPass::Total);
             state.RecordRayScene(scene.RayInstances);
             VkImageMemoryBarrier barrier
             {
@@ -1455,15 +1487,23 @@ namespace libe
             // Match the acquire semaphore's wait stage so the layout transition cannot run before acquisition.
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            state.RecordSampledColor(scene.Geometry, state.GBuffer.get());
-            state.RecordRayEffects(scene.RayVisibility);
+            state.RecordSampledColor(scene.GBuffer, state.GBuffer.get());
+            for (const auto& effect : scene.RayEffects)
+            {
+                state.RecordRayEffects(effect);
+            }
             state.Record(index, clearColor, commands);
+            if (!scene.Slate.empty())
+            {
+                state.Record(index, clearColor, scene.Slate, true);
+            }
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
             barrier.dstAccessMask = 0;
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
+            state.GpuTimer.End(state.Commands, RhiGpuPass::Total);
             Check(vkEndCommandBuffer(state.Commands), "vkEndCommandBuffer");
             Check(vkResetFences(device, 1, &state.Fence), "vkResetFences");
             const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -1480,6 +1520,7 @@ namespace libe
                 .pSignalSemaphores = &state.Finished[index],
             };
             Check(vkQueueSubmit(state.Device->GraphicsQueue, 1, &submit, state.Fence), "vkQueueSubmit");
+            state.GpuTimer.MarkSubmitted();
             state.PublishRayScene();
             state.Initialized[index] = true;
             const VkPresentInfoKHR present
@@ -1595,11 +1636,13 @@ namespace libe
         }
 
         std::vector<uint8_t> Read(const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
-            const RhiScenePasses& scene)
+            const RhiFramePasses& scene)
         {
             auto device = Device->Device;
             PrepareFrame(commands, scene);
             BeginCommands();
+            GpuTimer.Begin(Device->PhysicalDevice, device, Device->GraphicsFamily, Commands, scene.Profiler);
+            GpuTimer.Start(Commands, RhiGpuPass::Total);
             RecordRayScene(scene.RayInstances);
 
             VkImageMemoryBarrier barrier
@@ -1625,9 +1668,16 @@ namespace libe
             // Each read waits for its submission. The next frame discards the previous color.
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
-            RecordSampledColor(scene.Geometry, GBuffer.get());
-            RecordRayEffects(scene.RayVisibility);
+            RecordSampledColor(scene.GBuffer, GBuffer.get());
+            for (const auto& effect : scene.RayEffects)
+            {
+                RecordRayEffects(effect);
+            }
             Record(0, clearColor, commands);
+            if (!scene.Slate.empty())
+            {
+                Record(0, clearColor, scene.Slate, true);
+            }
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
             barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
@@ -1674,6 +1724,7 @@ namespace libe
             };
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                 0, 0, nullptr, 1, &hostBarrier, 0, nullptr);
+            GpuTimer.End(Commands, RhiGpuPass::Total);
             Check(vkEndCommandBuffer(Commands), "End offscreen frame");
             Check(vkResetFences(device, 1, &Fence), "Reset offscreen fence");
             const VkSubmitInfo submit
@@ -1689,8 +1740,10 @@ namespace libe
                 .pSignalSemaphores = nullptr,
             };
             Check(vkQueueSubmit(Device->GraphicsQueue, 1, &submit, Fence), "Submit offscreen frame");
+            GpuTimer.MarkSubmitted();
             PublishRayScene();
             Check(vkWaitForFences(device, 1, &Fence, VK_TRUE, 10000000000ULL), "Wait for offscreen frame");
+            GpuTimer.Publish();
 
             std::vector<uint8_t> pixels(static_cast<size_t>(Extent.width) * Extent.height * 4);
             void* mapped = nullptr;
@@ -1744,7 +1797,7 @@ namespace libe
                 m_state = std::move(resized);
             }
 
-            auto pixels = m_state->Read(m_clearColor, m_commands, m_scenePasses);
+            auto pixels = m_state->Read(m_clearColor, m_framePasses.SceneColor, m_framePasses);
             CancelFrame();
             return pixels;
         }

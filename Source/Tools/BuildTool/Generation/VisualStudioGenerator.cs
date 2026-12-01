@@ -63,6 +63,11 @@ internal static class VisualStudioGenerator
         ManagedProjectGenerator.Generate(project);
         // Prepare everything before replacing IDE files. Invalid graphs leave the previous solution intact.
         var outputs = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (owner, root, path) in AssetProjects(project))
+        {
+            outputs.Add(path, AssetProject(project, owner, root, path));
+        }
+
         foreach (var module in project.Configurations[0].Modules.Values.Where(HasNativeProject).OrderBy(m => m.Id, StringComparer.Ordinal))
         {
             var path = ProjectPath(project, module.Id);
@@ -83,6 +88,48 @@ internal static class VisualStudioGenerator
         }
 
         return solution;
+    }
+
+    private static IEnumerable<(string Owner, string Root, string Path)> AssetProjects(EvaluatedProject project)
+    {
+        string ProjectFile(string owner) => Path.Combine(project.Root, "Artifacts", "Projects", project.Target.Name,
+            "Assets", owner, owner + ".Assets.csproj");
+
+        // Include an empty/missing Assets folder too: the glob picks up its first file without regeneration.
+        yield return (project.Manifest.Owner.ToString(), project.Root, ProjectFile(project.Manifest.Owner.ToString()));
+        if (project.EngineRoot is { } engineRoot)
+        {
+            yield return ("Engine", engineRoot, ProjectFile("Engine"));
+        }
+    }
+
+    private static string AssetProject(EvaluatedProject project, string owner, string root, string path)
+    {
+        static XElement Property(string name, string value) => new(name, value);
+        var assets = Relative(Path.GetDirectoryName(path)!, Path.Combine(root, "Assets")) + "\\**\\*";
+        var intermediate = Path.Combine(project.Root, "Artifacts", "Obj", "AssetProjects", project.Target.Name, owner)
+            .Replace('\\', '/') + "/";
+
+        return new XElement("Project",
+            new XElement("PropertyGroup",
+                Property("ImportDirectoryBuildProps", "false"), Property("ImportDirectoryBuildTargets", "false"),
+                Property("BaseIntermediateOutputPath", intermediate), Property("MSBuildProjectExtensionsPath", intermediate)),
+            new XElement("Import", new XAttribute("Project", "Sdk.props"), new XAttribute("Sdk", "Microsoft.NET.Sdk")),
+            new XElement("PropertyGroup",
+                Property("TargetFramework", "net11.0"), Property("EnableDefaultItems", "false"),
+                Property("Configurations", string.Join(';', Enum.GetNames<BuildConfiguration>())),
+                Property("Platforms", "AnyCPU"), Property("IsPackable", "false"), Property("IsPublishable", "false")),
+            new XElement("ItemGroup",
+                new XElement("None", new XAttribute("Include", assets),
+                    Property("Link", "%(RecursiveDir)%(Filename)%(Extension)"),
+                    Property("CopyToOutputDirectory", "Never"), Property("CopyToPublishDirectory", "Never"))),
+            new XElement("Import", new XAttribute("Project", "Sdk.targets"), new XAttribute("Sdk", "Microsoft.NET.Sdk")),
+            // Browsing only, even when explicitly built from the project's context menu.
+            new[]
+            {
+                "Build", "Rebuild", "Clean",
+            }.Select(name => new XElement("Target", new XAttribute("Name", name))))
+            .ToString() + "\n";
     }
 
     private sealed record NativeItem(string Kind, string Path, string Filter);
@@ -340,6 +387,15 @@ internal static class VisualStudioGenerator
         {
             Folder("Engine").Add(new XElement("File", new XAttribute("Path", SolutionPath(engine))));
         }
+
+        foreach (var (assetOwner, _, path) in AssetProjects(project))
+        {
+            Folder(assetOwner).Add(new XElement("Project",
+                new XAttribute("Path", SolutionPath(path)), new XAttribute("DisplayName", "Assets"),
+                new XElement("Platform", new XAttribute("Project", "Any CPU")),
+                new XElement("Build", new XAttribute("Project", "false"))));
+        }
+
         var engineTool = project.EngineRoot is { } engineRoot
             ? Path.Combine(engineRoot, "Source", "Tools", "BuildTool", "BuildTool.csproj") : null;
         var buildTool = project.Tools.FirstOrDefault(path => engineTool is null

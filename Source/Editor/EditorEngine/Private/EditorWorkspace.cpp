@@ -2,6 +2,7 @@
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "BuildSettingsWindow.h"
+#include "GpuProfilerWindow.h"
 #include "ComponentInspector.h"
 #include "DockLayout.h"
 #include "EditorText.h"
@@ -111,6 +112,7 @@ namespace libe
             Outliner,
             AddComponent,
             RemoveComponent,
+            Tab,
         };
 
         enum class MenuCommand
@@ -133,6 +135,7 @@ namespace libe
         const String kSceneViewId(u"libe.scene-view");
         const String kProjectId(u"libe.project");
         const String kBuildSettingsId(u"libe.build-settings");
+        const String kGpuProfilerId(u"libe.gpu-profiler");
 
         struct MenuItem
         {
@@ -201,6 +204,9 @@ namespace libe
             {
                 "Game View", MenuCommand::ShowWindow, &kGameViewId,
             },
+            {
+                "GPU Profiler", MenuCommand::ShowWindow, &kGpuProfilerId,
+            },
         };
 
         struct MainMenu
@@ -237,6 +243,7 @@ namespace libe
             RhiViewport Bounds;
             MenuKind Kind;
             WeakPtr<Component> ComponentTarget;
+            WeakPtr<EditorWindow> WindowTarget;
         };
 
         constexpr std::array<float, 4> kTextColor
@@ -484,7 +491,7 @@ namespace libe
         {
             static constexpr uint8_t kEditorFont[]
             {
-#include <AbelRegular.inc>
+#include <NotoSansRegular.inc>
             };
             static const auto font = std::make_shared<FontFace>(std::as_bytes(std::span(kEditorFont)));
             return font;
@@ -593,6 +600,13 @@ namespace libe
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
                 m_properties->GetEditor().AddHeading(String(u"No Actor selected"));
+                std::vector<SharedPtr<EditorTabGroup>> groups;
+                CollectGroups(*m_root, groups);
+                if (!groups.empty())
+                {
+                    m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
+                    groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"), m_gpuProfilerWindow.AsRef());
+                }
                 RestoreDockLayout();
 
                 if (!m_openNewScene)
@@ -618,6 +632,14 @@ namespace libe
                         font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
+                constexpr const char16_t* tabActions[]
+                {
+                    u"Close", u"Close Other Tabs", u"Close Tabs to the Right",
+                };
+                for (std::size_t index = 0; index < std::size(tabActions); ++index)
+                {
+                    m_tabMenuLabels[index] = MakeShared<TextBlock>(String(tabActions[index]), font, 16.0f, kTextColor);
+                }
                 const auto* componentType = Component::StaticType();
                 for (const auto* type : componentType->GetAssembly()->GetTypes())
                 {
@@ -655,7 +677,7 @@ namespace libe
                     };
                     for (const auto& window : m_floatingWindows)
                     {
-                        if (window->IsClosing || window->IsUtility || !FindGroup(*window->Root, true))
+                        if (window->IsClosing || (!window->IsUtility && !FindGroup(*window->Root, true)))
                         {
                             continue;
                         }
@@ -665,7 +687,10 @@ namespace libe
                             layout.Floating.push_back(FloatingDockLayout
                             {
                                 .Geometry = geometry,
-                                .Root = CaptureLayout(*window->Root),
+                                .Root = window->IsUtility ? DockLayoutNode
+                                {
+                                    .Tabs = {kBuildSettingsId},
+                                } : CaptureLayout(*window->Root),
                             });
                         }
                     }
@@ -721,7 +746,7 @@ namespace libe
                     FinishDrag(true);
                     if (m_root->GetGeometry().Scale != dpiScale)
                     {
-                        m_properties->GetEditor().FinishEdit(true);
+                        m_properties->GetEditor().FinishEdit(false);
                     }
                     CancelTabDrag();
                     m_sceneView->ResetGizmo();
@@ -840,8 +865,6 @@ namespace libe
                             CloseMenu();
                             capture.Mouse = true;
                             if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
-
-
                             {
                                 if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
                                 {
@@ -887,7 +910,7 @@ namespace libe
                                 m_sceneView->EndLook();
                             }
                         }
-                        else if (!wasLooking && m_captured.IsExpired() && OpenOutlinerMenu(*button))
+                        else if (!wasLooking && m_captured.IsExpired() && (OpenTabMenu(*button) || OpenOutlinerMenu(*button)))
                         {
                             capture.Mouse = true;
                             capture.Keyboard = true;
@@ -895,7 +918,7 @@ namespace libe
                         }
                         else if (IsSceneView() && m_captured.IsExpired() && m_sceneView->BeginLook(*button))
                         {
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             m_pointer = MouseMoveEvent{button->X, button->Y};
                         }
                         capture.Keyboard |= wasLooking || WantsMouseLook(*layout);
@@ -908,7 +931,7 @@ namespace libe
                         {
                             if (m_properties->GetEditor().IsDragging())
                             {
-                                m_properties->GetEditor().FinishEdit(true);
+                                m_properties->GetEditor().FinishEdit(false);
                             }
                             FinishDrag(false);
                             m_editorClick = false;
@@ -927,7 +950,7 @@ namespace libe
                             if (IsInLayout(*properties, *layout) && IsActiveTab(*properties) && m_properties->GetEditor().GetTextField())
                             {
                                 const auto hit = m_properties->GetEditor().GetFieldAt(*properties, x, y);
-                                if (hit && hit->Index == m_properties->GetEditor().GetTextField())
+                                if (hit && !hit->IsLabel && hit->Index == m_properties->GetEditor().GetTextField())
                                 {
                                     PlaceTextCaret(*properties, hit->Index, x, true);
                                     m_editorClick = true;
@@ -937,7 +960,7 @@ namespace libe
                                 }
                             }
 
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             if (auto* splitter = FindSplitterHandle(*m_inputLayout->Get(), x, y); splitter && splitter->BeginDrag(x, y))
                             {
                                 m_captured = splitter->AsRef().AsPtr();
@@ -1026,7 +1049,7 @@ namespace libe
                         {
                             m_paintDirty |= m_project->GetBrowser().Blur();
                         }
-                        m_properties->GetEditor().FinishEdit(m_properties->GetEditor().IsDragging());
+                        m_properties->GetEditor().FinishEdit(false);
                         m_editorClick = false;
                         if (WantsMouseLook(*layout))
                         {
@@ -1051,7 +1074,7 @@ namespace libe
                         }
                         else if (key->KeyCode == Key::S && key->HasShortcutModifier && !key->IsRepeat && !m_gameScene.IsExpired())
                         {
-                            m_properties->GetEditor().FinishEdit(true);
+                            m_properties->GetEditor().FinishEdit(false);
                             m_project->GetBrowser().Blur();
                             const bool saveAs = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
                             HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
@@ -1207,6 +1230,10 @@ namespace libe
 
             virtual std::span<const SlateColorRect> Paint() override
             {
+                if (m_gpuProfilerWindow)
+                {
+                    m_gpuProfilerWindow->Refresh();
+                }
                 RefreshProperties();
                 if (m_root->HasPendingLayout())
                 {
@@ -1293,6 +1320,10 @@ namespace libe
                 {
                     RefreshProperties();
                 }
+                if (m_gpuProfilerWindow)
+                {
+                    m_gpuProfilerWindow->Refresh();
+                }
                 if (m_buildSettings)
                 {
                     m_buildSettings->PollBuild();
@@ -1351,7 +1382,7 @@ namespace libe
                             CancelTabDrag();
                         }
                         FinishDrag(true);
-                        m_properties->GetEditor().FinishEdit(true);
+                        m_properties->GetEditor().FinishEdit(false);
                         CloseMenu();
                         window.Root->ArrangeGeometry(geometry);
                         m_pointer.reset();
@@ -1454,7 +1485,6 @@ namespace libe
             }
 
             void PaintToolbar(SlatePaintContext& draws) const
-
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
                 const auto play = ToPixels(GetPlayControl(false));
@@ -1528,7 +1558,7 @@ namespace libe
                 {
                     m_outlinerFocused = false;
                     m_paintDirty |= m_project->GetBrowser().Blur();
-                    m_properties->GetEditor().FinishEdit(true);
+                    m_properties->GetEditor().FinishEdit(false);
                 }
                 return true;
             }
@@ -1589,7 +1619,7 @@ namespace libe
                     return;
                 }
                 auto& properties = m_properties->GetEditor();
-                properties.FinishEdit(properties.IsDragging());
+                properties.FinishEdit(false);
                 m_playErrorLabel->SetText(String());
                 SharedPtr<Scene> scene;
                 try
@@ -1703,6 +1733,52 @@ namespace libe
                 }
             }
 
+            bool OpenTabMenu(const MouseButtonEvent& button)
+            {
+                const auto x = static_cast<float>(button.X);
+                const auto y = static_cast<float>(button.Y);
+                auto* group = FindTabGroup(**m_inputLayout, x, y);
+                auto* window = group ? group->GetTabAt(x, y) : nullptr;
+                if (!window)
+                {
+                    return false;
+                }
+
+                m_properties->GetEditor().FinishEdit(false);
+                OpenMenu(button.X, button.Y, MenuKind::Tab, m_tabMenuLabels.size());
+                if (m_menu)
+                {
+                    m_menu->WindowTarget = window->AsRef().AsPtr();
+                }
+                return true;
+            }
+
+            void RunTabMenuAction(std::size_t row, const WeakPtr<EditorWindow>& target)
+            {
+                const auto window = target.Lock();
+                auto* group = window ? dynamic_cast<EditorTabGroup*>(window->GetParent()) : nullptr;
+                if (!group)
+                {
+                    return;
+                }
+
+                // Snapshot IDs: close callbacks can change the group's tab storage.
+                const auto ids = group->GetOpenTabIds();
+                bool isToRight = false;
+                for (const auto& id : ids)
+                {
+                    const bool isTarget = group->FindOpenTab(id) == window.Get();
+                    if ((row == 0 && isTarget) || (row == 1 && !isTarget) || (row == 2 && isToRight))
+                    {
+                        group->Close(id);
+                    }
+                    isToRight |= isTarget;
+                }
+                CollapseEmptyGroup(*group, *m_inputLayout);
+                m_paintDirty = true;
+                m_cursorDirty = true;
+            }
+
             bool OpenOutlinerMenu(const MouseButtonEvent& button)
             {
                 const auto outliner = m_outlinerRegion;
@@ -1714,7 +1790,7 @@ namespace libe
                     return false;
                 }
 
-                m_properties->GetEditor().FinishEdit(true);
+                m_properties->GetEditor().FinishEdit(false);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
                 OpenMenu(button.X, button.Y, MenuKind::Outliner, kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0));
@@ -1796,6 +1872,7 @@ namespace libe
                         const auto row = GetMenuRowAt(button->X, button->Y);
                         const auto kind = m_menu->Kind;
                         auto component = std::move(m_menu->ComponentTarget);
+                        auto window = std::move(m_menu->WindowTarget);
                         CloseMenu();
                         if (button->Button == MouseButton::Right)
                         {
@@ -1807,7 +1884,14 @@ namespace libe
                             m_editorClick = true;
                             if (row)
                             {
-                                RunPopupAction(kind, *row, component);
+                                if (kind == MenuKind::Tab)
+                                {
+                                    RunTabMenuAction(*row, window);
+                                }
+                                else
+                                {
+                                    RunPopupAction(kind, *row, component);
+                                }
                             }
                         }
                     }
@@ -2102,7 +2186,8 @@ namespace libe
                     {
                         Fill(draws, row, kRowHighlight);
                     }
-                    const auto& label = m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
+                    const auto& label = m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
+                        m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
                         (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
                 }
@@ -2981,6 +3066,17 @@ namespace libe
                 return window;
             }
 
+            std::unique_ptr<FloatingWindow> CreateBuildSettings(const WindowGeometry& bounds)
+            {
+                const auto settings = MakeShared<BuildSettingsWindow>(
+                    m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
+                settings->OnOpen();
+                auto window = CreateFloatingWindow(settings, bounds, "Build Settings");
+                window->IsUtility = true;
+                m_buildSettings = settings;
+                return window;
+            }
+
             void OpenBuildSettings()
             {
                 for (const auto& window : m_floatingWindows)
@@ -2994,11 +3090,8 @@ namespace libe
 
                 try
                 {
-                    const auto settings = MakeShared<BuildSettingsWindow>(
-                        m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
-                    settings->OnOpen();
                     const auto main = m_mainApplication->GetWindowGeometry();
-                    auto window = CreateFloatingWindow(settings, WindowGeometry
+                    auto window = CreateBuildSettings(WindowGeometry
                     {
                         .Position =
                         {
@@ -3006,10 +3099,8 @@ namespace libe
                         },
                         .Width = 600,
                         .Height = 420,
-                    }, "Build Settings");
-                    window->IsUtility = true;
+                    });
                     m_floatingWindows.push_back(std::move(window));
-                    m_buildSettings = settings;
                 }
                 catch (const std::exception& error)
                 {
@@ -3019,7 +3110,7 @@ namespace libe
 
             void RestoreDockLayout()
             {
-                if (m_layoutPath.empty() || !m_mainApplication->HasWindow())
+                if (m_layoutPath.empty())
                 {
                     return;
                 }
@@ -3033,7 +3124,7 @@ namespace libe
                 {
                     const auto source = std::ranges::find_if(sources, [&](const auto& group)
                     {
-                        return group->FindOpenTab(id) != nullptr;
+                        return group->FindRegisteredWindow(id) != nullptr;
                     });
                     return source == sources.end() ? nullptr : source->Get();
                 };
@@ -3049,30 +3140,27 @@ namespace libe
                         AddProjectToLegacyLayout(*layout);
                     }
 
-                    const auto removeBuildSettings = [](this const auto& visit, DockLayoutNode& node) -> void
-                    {
-                        for (const auto& child : node.Children)
-                        {
-                            if (child)
-                            {
-                                visit(*child);
-                            }
-                        }
-                        if (std::erase(node.Tabs, kBuildSettingsId) && !node.Tabs.empty())
-                        {
-                            node.ActiveTab = std::min(node.ActiveTab, node.Tabs.size() - 1);
-                        }
-                    };
-                    removeBuildSettings(layout->Main);
-                    for (auto& window : layout->Floating)
-                    {
-                        removeBuildSettings(window.Root);
-                    }
                     CollectGroups(*m_root, sources);
+                    PruneDockLayout(*layout, [&](const String& id)
+                    {
+                        return sourceOf(id) || id == kBuildSettingsId;
+                    });
+                    // Offscreen hosts restore the main tree without opening OS windows.
+                    if (!m_mainApplication->HasWindow() && !layout->Floating.empty())
+                    {
+                        return;
+                    }
                     root = StageLayout(layout->Main, targets);
                     for (const auto& window : layout->Floating)
                     {
-                        floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                        if (window.Root.Tabs == std::vector<String>{kBuildSettingsId})
+                        {
+                            floating.push_back(CreateBuildSettings(window.Geometry));
+                        }
+                        else
+                        {
+                            floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                        }
                     }
 
                     std::set<String> used;
@@ -3082,8 +3170,15 @@ namespace libe
                         {
                             if (!sourceOf(id) || !used.insert(id).second)
                             {
-                                throw std::runtime_error("The layout contains an unknown or duplicate editor tab ID.");
+                                throw std::runtime_error("The layout contains an unavailable or duplicate editor tab ID.");
                             }
+                        }
+                    }
+                    for (const auto& id : used)
+                    {
+                        if (!sourceOf(id)->Open(id))
+                        {
+                            throw std::runtime_error("Could not reopen a saved editor window.");
                         }
                     }
                 }
@@ -3595,7 +3690,7 @@ namespace libe
 
             void RebuildProperties(const SharedPtr<Actor>& actor)
             {
-                m_properties->GetEditor().FinishEdit(true);
+                m_properties->GetEditor().FinishEdit(false);
                 m_properties->GetEditor().Clear();
                 m_paintDirty = true;
                 m_properties->ClearRows();
@@ -3836,6 +3931,7 @@ namespace libe
             SharedRef<ProjectBrowserWindow> m_project;
             SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
+            SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
@@ -3859,6 +3955,7 @@ namespace libe
             SharedPtr<TextBlock> m_playLabel;
             SharedPtr<TextBlock> m_stopLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
+            std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
@@ -4682,6 +4779,12 @@ namespace libe
         return tab && IsOpen(*tab) ? tab->Window.Get() : nullptr;
     }
 
+    EditorWindow* EditorTabGroup::FindRegisteredWindow(const String& id) noexcept
+    {
+        const auto* tab = FindTab(id);
+        return tab ? tab->Window.Get() : nullptr;
+    }
+
 
     const EditorWindow* EditorTabGroup::GetActiveWindow() const noexcept
     {
@@ -5106,7 +5209,7 @@ namespace libe
 
     void PropertiesWindow::OnDeactivate()
     {
-        m_editor.FinishEdit(true);
+        m_editor.FinishEdit(false);
     }
 
     void PropertiesWindow::PaintContent(SlatePaintContext& draws) const

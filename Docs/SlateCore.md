@@ -20,6 +20,12 @@ C# modules that reference `libe.Slate` and `libe.SlateCore` can construct the co
 
 ### Editor workspace
 
+Properties numeric fields use the same caret positioning, Left/Right and Home/End navigation, Backspace/Delete and select-all editing as text fields. Click the value to edit text; drag its label to adjust the number. Releasing a drag, pressing Enter/Tab, clicking elsewhere or losing focus commits the latest valid value. Escape restores the original value, including the drawer's captured restore state. Partial numeric text is kept during editing; only finite, fully parsed values are applied. An incomplete value on commit leaves the latest valid value in place.
+
+Right-click a tab button to close that tab, close the other tabs in its group, or close the tabs to its right. Actions target the clicked tab without activating it. Middle-click still closes a tab directly. Empty groups collapse, and registered windows remain available for reopening through Window.
+
+Project-local layouts under `Artifacts/Editor/<Project>.<Platform>.layout` retain open tabs, active tabs, splitter ratios and floating-window geometry on normal main-window close. Build Settings is remembered as a utility window too. Register native and C# editor windows with stable IDs during Script startup, before the native workspace is configured. Registration makes a window available for restoration; it does not need to be opened by default. The next startup reopens saved registered windows, including custom windows, and keeps windows absent from the saved layout closed. Removed or unavailable IDs are skipped, and empty groups are collapsed without discarding the surviving layout. The former Script example window is no longer registered in production. Offscreen hosts can restore layouts without floating windows without creating OS windows.
+
 `EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Outliner and Properties surround a central pane with Game View and Scene View tabs. The native editor retains the tree and paints the tabs, content and handles. Opening a game creates a new, unsaved scene with one Actor named Main Camera carrying a CameraComponent. Game View opens first and uses that camera. If no active scene camera is available, Game View shows a black background and the “No camera” label.
 
 Scene View uses an editor-owned camera pose outside the Scene and Outliner. Hold the right mouse button within the view to look around and move with WASD. Space and Left Control ascend and descend along world Y. Release the button, press Escape or leave window focus to stop navigating. Both views render a directional procedural sky. Scene View also shows a world-space ground grid at Y = 0. The red X axis and blue Z axis cross at a gold origin marker, making camera translation and altitude changes visible.
@@ -131,7 +137,7 @@ ColorBlock has a parameterless constructor and reflected SetSize/SetColor for li
 C# controls. Its paint implementation, TextBlock, ImageWidget and GlyphWidget implement
 the common draw hook. Custom native widgets can emit draw data through AppendDraws.
 
-TextBlock exposes a parameterless runtime constructor using the embedded Abel font at
+TextBlock exposes a parameterless runtime constructor using the embedded Noto Sans font at
 24 backing pixels with white text. Its C# partial supplies `SetText(string)` through
 the public ScriptText value mapping. Native callers can still construct TextBlock with
 an explicit face, size and color. Slate owns the embedded default-font dependency so

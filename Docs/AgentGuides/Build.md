@@ -28,6 +28,8 @@
 
 ### Visual Studio Solution Layout
 
+- Generate an SDK-style Assets browsing project directly under each owning Engine/Game solution folder. Keep its csproj under the solution owner's Artifacts/Projects and link the owner's Assets tree with a recursive None glob, including all extensions. Do not enumerate individual assets into the solution or project. Disable implicit compile/resource items, copying and Build/Rebuild/Clean work; exclude the project from solution builds. File membership changes do not require BuildTool regeneration. External game solutions include separate engine and game Assets projects.
+
 - Solution folders are a virtual editing layout, independent of physical source directories. Use only these categories: `Engine/Runtime`, `Engine/Editor`, `Game/Runtime`, `Game/Editor`, a shared `Tools` folder containing both engine and game tools, and `ThirdParty` for external dependency projects and solution items.
 - Omit categories with no projects. Do not add placeholder projects merely to populate the hierarchy.
 - Generate one `.vcxproj` per engine or game C++ module and per ThirdParty dependency that has native sources. Header/resource-only ThirdParty dependencies remain solution folders/items. Existing C# tools use their tracked `.csproj` files. The managed layout pairs CoreObject and its direct/transitive dependent modules with generated C# projects beside their owners in the Runtime or Editor category; CoreObject pairs with C# Core. See Docs/BuildTool.md and Docs/Bindings.md for managed projects and the implemented limited callable wrappers.

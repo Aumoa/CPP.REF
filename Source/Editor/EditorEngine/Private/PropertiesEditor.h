@@ -144,9 +144,6 @@ namespace libe
             Restore RestoreValue;
             std::optional<int32_t> DragX;
             int32_t LastX = 0;
-            std::array<char, 32> Buffer = {};
-            std::size_t Length = 0;
-            bool HasTyped = false;
             bool HasAppliedValue = false;
         };
 

@@ -36,11 +36,14 @@ namespace libe
         void Render(const RenderFrameData& frame);
         std::vector<uint8_t> RenderOffscreen(const RenderFrameData& frame);
         void Shutdown() noexcept;
+        const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
+
 
     private:
         void InitializeRenderers();
         void RecordFrame(RhiFrame& target, const RenderFrameData& frame);
 
+        std::shared_ptr<RhiGpuProfiler> m_gpuProfiler;
         RenderContext m_renderContext;
         SkyRenderer m_skyRenderer;
         GroundGridRenderer m_groundGridRenderer;

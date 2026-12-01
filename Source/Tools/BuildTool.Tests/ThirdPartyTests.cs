@@ -59,7 +59,7 @@ public sealed class ThirdPartyTests
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
-        fixture.Module("Entry", "PrivateDependencies = [\"ThirdParty.FreeType\", \"ThirdParty.stb\", \"ThirdParty.Abel\"],");
+        fixture.Module("Entry", "PrivateDependencies = [\"ThirdParty.FreeType\", \"ThirdParty.stb\", \"ThirdParty.NotoSans\"],");
         (await fixture.GenerateAsync()).AssertSuccess();
         var solution = XDocument.Load(fixture.SolutionPath);
         var folders = solution.Root!.Elements("Folder").ToDictionary(
@@ -69,12 +69,12 @@ public sealed class ThirdPartyTests
             "FreeType", "stb",
         }, folders["/ThirdParty/"].Elements("Project").Select(value => (string)value.Attribute("DisplayName")!)
             .Order(StringComparer.Ordinal));
-        Assert.Contains(folders["/ThirdParty/Abel/"].Elements("File"), value =>
+        Assert.Contains(folders["/ThirdParty/NotoSans/"].Elements("File"), value =>
             ((string)value.Attribute("Path")!).EndsWith("OFL.txt", StringComparison.Ordinal));
-        Assert.Contains(folders["/ThirdParty/Abel/include/"].Elements("File"), value =>
-            ((string)value.Attribute("Path")!).EndsWith("AbelRegular.inc", StringComparison.Ordinal));
+        Assert.Contains(folders["/ThirdParty/NotoSans/include/"].Elements("File"), value =>
+            ((string)value.Attribute("Path")!).EndsWith("NotoSansRegular.inc", StringComparison.Ordinal));
         Assert.DoesNotContain(solution.Descendants("Project"), value =>
-            ((string)value.Attribute("Path")!).Contains("ThirdParty.Abel", StringComparison.Ordinal));
+            ((string)value.Attribute("Path")!).Contains("ThirdParty.NotoSans", StringComparison.Ordinal));
         Assert.DoesNotContain(folders.Keys, name => name.StartsWith("/ThirdParty/ThirdParty.", StringComparison.Ordinal));
 
         var freeType = folders["/ThirdParty/"].Elements("Project").Single(value =>

@@ -2,6 +2,7 @@
 
 #include "RhiViewport.h"
 #include "RhiPipeline.h"
+#include "RhiGpuProfiler.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,11 @@ namespace libe
     // 128 bytes is the Vulkan minimum guaranteed push-constant capacity.
     using RhiDrawConstants = std::array<float, 32>;
 
+    enum class RhiColorPass
+    {
+        Scene,
+        Slate,
+    };
 
     struct RhiDrawCommand
     {
@@ -26,6 +32,7 @@ namespace libe
         uint32_t VertexCount;
         RhiViewport Viewport;
         std::shared_ptr<class RhiTexture> Texture = nullptr;
+        RhiColorPass ColorPass = RhiColorPass::Scene;
     };
 
     using RhiRaySurfaceRow = std::array<float, 4>;
@@ -47,19 +54,35 @@ namespace libe
     // Six rows per instance, followed by the shared local-space mesh normals.
     std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
-    struct RhiScenePasses
+    constexpr std::size_t RayEffectIndex(RhiRayEffect effect) noexcept
     {
-        std::vector<RhiDrawCommand> Geometry;
-        std::vector<RhiDrawCommand> RayVisibility;
-        std::vector<RhiRayInstance> RayInstances;
+        return static_cast<std::size_t>(effect) - 1;
+    }
+
+    inline constexpr std::array kRayGpuPasses
+    {
+        RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection,
     };
 
-    // Main-thread command recording shared by window and offscreen targets.
+    struct RhiFramePasses
+    {
+        std::vector<RhiDrawCommand> GBuffer;
+        // Shadow, ambient occlusion, then reflection; each owns a separate output.
+        std::array<std::vector<RhiDrawCommand>, kRayEffectCount> RayEffects;
+        // Scene color includes the background and deferred lighting resolve.
+        std::vector<RhiDrawCommand> SceneColor;
+        std::vector<RhiDrawCommand> Slate;
+        std::vector<RhiRayInstance> RayInstances;
+        std::shared_ptr<RhiGpuProfiler> Profiler;
+    };
+
+    // CPU command recording shared by window and offscreen targets.
     // Recorded resource references are retained until submission or cancellation.
     class RhiFrame
     {
     public:
         void AddRayInstance(const RhiRayInstance& instance);
+        void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
@@ -78,8 +101,7 @@ namespace libe
         void CancelFrame() noexcept;
 
         const void* m_deviceIdentity = nullptr;
-        std::vector<RhiDrawCommand> m_commands;
-        RhiScenePasses m_scenePasses;
+        RhiFramePasses m_framePasses;
         std::array<float, 4> m_clearColor{};
         uint32_t m_width = 0;
         uint32_t m_height = 0;
