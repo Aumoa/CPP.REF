@@ -1,8 +1,11 @@
 #include "Launch.h"
 #include "PlatformProcess.h"
 
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <Windows.h>
 #include <Shellapi.h>
+#pragma pop_macro("TEXT")
 #include <exception>
 #include <memory>
 #include <vector>

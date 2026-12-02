@@ -1,6 +1,9 @@
 #include "PlatformProcess.h"
 
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <Windows.h>
+#pragma pop_macro("TEXT")
 #include <algorithm>
 #include <cstdio>
 #include <system_error>

@@ -5,4 +5,5 @@
 
 #ifdef __cplusplus
 #include "AssertionMacros.h"
+#include "TextMacros.h"
 #endif

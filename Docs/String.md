@@ -4,6 +4,15 @@
 
 `Length`, indexing, searching, and substring offsets count `char16_t` code units, as with C# `string`. Supplementary Unicode characters occupy two units. Embedded nulls and unpaired surrogates are preserved; this type does not validate or normalize Unicode. Comparisons and searches are ordinal, case-sensitive code-unit operations. `Substring` throws `std::out_of_range` for a start beyond the end and clamps its length to the remaining units.
 
+Use `TEXT("literal")` to construct an owning `String` from a UTF-16 literal.
+Include `"String_.h"` as usual. The macro prefixes the literal with `u` and passes
+its compile-time code-unit length, excluding only the final terminator, so
+`TEXT("A\0B")` has length three. Adjacent literals, raw literals and macros that
+expand to a narrow literal are supported. Pass an unprefixed literal, not a
+pointer, runtime expression or already-prefixed `u`/`L` literal. The result has
+ordinary String ownership and allocation semantics; this is no static-storage
+optimization. See [macro boundaries](Macros.md) for Windows SDK includes.
+
 The pointer-and-length constructor requires a valid range, including when the length is zero. `Data()` is null-terminated, but embedded nulls require passing `Length()` to consumers. `View()` and `Data()` borrow storage and are valid only while a String sharing that storage remains alive. C# interop can copy UTF-16 units with an explicit length without transcoding; pinning, ownership and actual bindings are future work. There is no implicit conversion from UTF-8, platform strings, or culture-aware comparison. Platform APIs retain their current representations until their encoding boundaries are designed.
 
 
@@ -40,7 +49,7 @@ The following reference APIs are deliberately **not** ported verbatim:
 
 - `CurrentCulture`/`CurrentCultureIgnoreCase`, `ToLower`/`ToUpper`: the reference relies on process/platform character handling that is not a portable Unicode UTF-16 implementation. Do not apply narrow `std::tolower`/`std::toupper` to UTF-16 units or advertise ASCII-only results as general casing. A Unicode data/locale policy is required before adding these names.
 - Narrow/wide constructors, `FromCodepage`, `AsCodepage`, narrow/wide string conversions and character-specific formatting conversions: these infer platform-dependent encodings or depend on `wchar_t` width. Add explicit encoding boundaries separately instead of weakening the UTF-16 contract.
-- `FromLiteral`/`TEXT`, `IsStringView`, `IsNullTerminate`, and `lock_thread_local`: the reference's literal helper also accepts borrowed arbitrary buffers inside String. String here always owns immutable, null-terminated storage, and `Data`/`View` already provide access without a thread-local copy. Static-literal storage optimization would require a distinct lifetime-safe design; no redundant copying factory is added under that name.
+- `FromLiteral`, `IsStringView`, `IsNullTerminate`, and `lock_thread_local`: the reference's literal helper also accepts borrowed arbitrary buffers inside String. String here always owns immutable, null-terminated storage, and `Data`/`View` already provide access without a thread-local copy. `TEXT` is only literal construction syntax. Static-literal storage optimization would require a distinct lifetime-safe design; no redundant copying factory is added under that name.
 - `std::basic_format_string<wchar_t>` conversion and broad `std::formatter` extensions: formatting uses {fmt} with `char16_t`, with opt-in per-type formatters and the scoped fallback above.
 
 

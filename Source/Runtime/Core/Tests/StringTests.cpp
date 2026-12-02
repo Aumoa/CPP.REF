@@ -14,13 +14,21 @@
 #include <string>
 #include <utility>
 
+#if PLATFORM_WINDOWS
+#pragma push_macro("TEXT")
+#undef TEXT
+#include <Windows.h>
+static_assert(sizeof(TEXT("SDK")[0]) == sizeof(wchar_t));
+#pragma pop_macro("TEXT")
+#endif
+
 namespace
 {
     struct Printable
     {
         libe::String ToString() const
         {
-            return libe::String(u"printable");
+            return TEXT("printable");
         }
     };
 
@@ -85,6 +93,13 @@ int main()
     Require(evaluations == DO_CHECK + 2);
 
     using libe::String;
+    Require(TEXT("").IsEmpty());
+    Require(TEXT("한글\U0001F600").Length() == 4);
+    const auto literal = TEXT("A\0B");
+    Require(literal.Length() == 3 && literal[1] == u'\0' && literal[2] == u'B');
+    Require(TEXT("joined" " literal").View() == u"joined literal");
+    Require(TEXT(R"(raw\text)").View() == u"raw\\text");
+
     String empty;
     Require(empty.IsEmpty() && empty.Data()[0] == u'\0');
     std::u16string source = u"Hello";

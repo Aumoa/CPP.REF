@@ -1,8 +1,11 @@
 #include "PlatformApplication.h"
 
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <windows.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#pragma pop_macro("TEXT")
 #include <memory>
 #include <system_error>
 

@@ -24,12 +24,12 @@ namespace libe
         content->SetSpacing(5);
         content->AddChild(CreateLabel(EditorText
         {
-            .Value = String(u"Session settings - Scene and Game View"),
+            .Value = TEXT("Session settings - Scene and Game View"),
         }));
         content->AddStretchChild(m_options, 1);
         content->AddChild(CreateLabel(EditorText
         {
-            .Value = String(u"Upscaled = half width/height.\nWithout ray support: Shadow Map / SSAO / SSR."),
+            .Value = TEXT("Upscaled = half width/height.\nWithout ray support: Shadow Map / SSAO / SSR."),
         }));
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);

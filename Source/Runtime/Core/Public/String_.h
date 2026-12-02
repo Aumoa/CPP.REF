@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TextMacros.h"
+
 // Keep engine diagnostics out of external headers parsed through String.
 #pragma push_macro("check")
 #pragma push_macro("ensure")

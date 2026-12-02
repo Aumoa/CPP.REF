@@ -1,8 +1,11 @@
 #pragma once
 
 #include "RhiGpuProfiler.h"
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <d3d12.h>
 #include <wrl/client.h>
+#pragma pop_macro("TEXT")
 #include <memory>
 #include <stdexcept>
 

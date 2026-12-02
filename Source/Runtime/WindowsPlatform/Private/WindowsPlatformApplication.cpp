@@ -1,8 +1,11 @@
 #include "PlatformApplication.h"
 
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <Windows.h>
 #include <windowsx.h>
 #include <imm.h>
+#pragma pop_macro("TEXT")
 #include <exception>
 #include <algorithm>
 #include <limits>

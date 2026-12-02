@@ -1,7 +1,10 @@
 #if defined(_WIN32)
 #include "Matrix.h"
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <DirectXMath.h>
 #include <Windows.h>
+#pragma pop_macro("TEXT")
 
 #include <algorithm>
 #include <array>

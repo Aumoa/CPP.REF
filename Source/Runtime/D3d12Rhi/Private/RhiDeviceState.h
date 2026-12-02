@@ -1,10 +1,13 @@
 #pragma once
 
 #include "RhiDevice.h"
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <Windows.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#pragma pop_macro("TEXT")
 
 namespace libe
 {

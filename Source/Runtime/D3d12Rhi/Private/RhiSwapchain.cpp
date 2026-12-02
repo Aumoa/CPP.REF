@@ -9,7 +9,10 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#pragma push_macro("TEXT")
+#undef TEXT
 #include <d3d12sdklayers.h>
+#pragma pop_macro("TEXT")
 #include <vector>
 #include <format>
 #include <stdexcept>

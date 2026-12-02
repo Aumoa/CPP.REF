@@ -6,6 +6,27 @@ use -include. Visual Studio IntelliSense and the compilation database use the sa
 header. It provides platform and build configuration definitions and, in C++,
 the engine diagnostic macros.
 
+It also provides `TEXT("literal")` through the lightweight `"TextMacros.h"`.
+Include `"String_.h"` before using the macro; the forced include does not pull
+String or fmt into every translation unit. TEXT produces an owning UTF-16
+String with the literal's explicit length. It is an exception to the usual
+LIBE-prefixed macro naming convention.
+
+Windows SDK include boundaries save the engine TEXT, undefine it so the SDK can
+define its own version, and restore the engine version after all related SDK
+headers. Use explicit wide Win32 APIs and `L"..."` for native arguments:
+
+```cpp
+#pragma push_macro("TEXT")
+#undef TEXT
+#include <Windows.h>
+#include <Shellapi.h>
+#pragma pop_macro("TEXT")
+```
+
+Apply the same boundary when another external SDK defines TEXT. Do not use the
+engine TEXT to supply a Windows `wchar_t*` argument.
+
 "PlatformDefines.h" provides PLATFORM_WINDOWS, PLATFORM_LINUX, PLATFORM_MACOS,
 PLATFORM_ANDROID and PLATFORM_IOS. Exactly one is 1 on supported targets and the others
 are 0. Apple SDK target detection distinguishes iOS from macOS; Android is not Linux.
