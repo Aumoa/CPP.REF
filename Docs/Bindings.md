@@ -200,7 +200,7 @@ HeaderTool writes per-module `ObjectFactories.gen.cpp` below `<Configuration>/Na
 
 The exported function returns a versioned, sized C-compatible function table. The host passes its address to `NativeObjectRuntime.Initialize`; this establishes a single owner-thread session. The host must serialize initialization/shutdown and keep the native code loaded until session disposal has finished. Desktop Launch now invokes a generated managed entrypoint for targets declaring scriptEntryPoint; it opens this session before running authored startup code. CPU integration tests load one test-only native shared library to exercise the same generated tables; production module layout stays static.
 
-After initialization, `new Actor()` creates one native Actor through the generated factory. Derived constructors forward the most-derived native type name without constructing native base objects separately. Factories use native compiler traits to reject abstract types, inaccessible constructors and classes requiring arguments with a native error; the parser does not infer C++ abstractness or constructor signatures. Constructor arguments, fields, native runtime property metadata, richer method signatures, managed callbacks, reflection lookup of existing native instances and resource-owning conversions remain future work. A constructor without an initialized session fails explicitly.
+After initialization, `new Actor()` creates one native Actor through the generated factory. Derived constructors forward the most-derived native type name without constructing native base objects separately. Factories use native compiler traits to reject abstract types, inaccessible constructors and classes requiring arguments with a native error; the parser does not infer C++ abstractness or constructor signatures. Constructor arguments, fields, native runtime property metadata, richer method signatures, managed callbacks, reflection lookup of existing native instances and general resource-owning conversions remain future work. A constructor without an initialized session fails explicitly.
 
 Each wrapper privately owns a SafeHandle lease containing one native SharedPtr. `Dispose()` releases that wrapper's strong reference; it does not force native destruction if another native owner remains. `Object.Destroy(value)` invalidates the native object through its existing control block, independent of remaining references. Repeated Destroy/Dispose are harmless; IsAlive reports false after invalidation, disposal or session shutdown. Ordinary registered wrappers use weak session identity. Managed virtual peers additionally root their receiver while external native owners remain, as described above. The API does not expose raw Object pointers or permit adoption into a second reference group.
 
@@ -225,7 +225,7 @@ public:
 
 HeaderTool records the function name, marker line, const qualification, return type and ordered parameter types/names. It uses the existing token stream and class access/scope tracking, skipping unmarked methods, comments and bodies. Both declarations and inline definitions are accepted. Supported parameter types are the C++ built-ins `int`, `float` and `bool`, passed by value; return types are those three plus `void`. Explicitly mapped value types are also supported as values/returns and as const-reference inputs when Forms allows them. Parameter names are preserved (and escaped for C# keywords); unnamed native parameters receive collision-free `argN` names. Top-level const value parameters and `(void)` empty lists are accepted; `const`, plain `noexcept`, native virtual/override/final and pure virtual declarations are accepted. Native virtual dispatch is preserved; supported managed virtual callbacks are described above. An explicitly typed member pointer selects the annotated const/non-const overload even when an unmarked overload exists.
 
-Unmapped types/aliases, string ownership conversions, unsupported object ownership forms, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
+Unmapped types/aliases, unsupported object ownership forms, pointer/array/mutable-reference parameters, reference returns, default arguments, variadics, static/free functions, templates, ref qualifiers, conditional noexcept, non-public functions and multiple marked overloads of the same name are rejected with header/line diagnostics. Markers outside reflected class scope and names conflicting with the implemented managed Object API are also diagnosed. Functions require Object ancestry. Manual type mappings still override the complete automatically generated class, including its members; this stage does not inject methods into manual types, but their declared value converters are used by generated callers. The parser still does not preprocess conditional declarations or perform complete C++ semantic analysis; the native compiler checks declaration validity.
 
 The method is emitted into its existing per-header `.g.cs` beside the constructor. Module `ObjectFactories.gen.cpp` now also owns immutable method-signature/thunk tables. Target aggregation references those tables explicitly through the existing static-link build graph. NativeObjectApi version 7 separates ResolveMethod from InvokeMethod and provides GetInfo for object identity and ResolveType for runtime metadata. Calls use an argument word buffer and a variable-size result output buffer (the table is 104 bytes on supported 64-bit hosts); both sides validate the ABI header once at session initialization. No per-module P/Invoke library is required. Each function has a deterministic binding-specific mangled identifier: LibeFn_ followed by the full lowercase SHA-256 of its canonical qualified signature and consumed mapping contract IDs. This is independent of compiler-specific C++ symbol mangling, platform and table order. The canonical signature remains available for diagnostics.
 
@@ -241,7 +241,7 @@ Primitive int/float/bool values occupy one 32-bit word each: int preserves its s
 
 C# uses stack spans for arguments/results and unmanaged wire copies without boxing or per-call argument arrays. It converts mapped parameters through ManagedToBoundary and results through ManagedFromBoundary. Native thunks apply NativeFromBoundary before invoking the typed method and NativeToBoundary before writing the result. Both compiler pipelines check the converter calls against their declared boundary types. Native boundary types must be trivial standard-layout values and satisfy a compile-time sizeof == BoundarySize assertion. Managed wire types must satisfy the unmanaged constraint; a generated file-local adapter validates their size on first use, not on every call. Matching field order/offsets and wire semantics remain the mapping author's explicit contract; equal sizes alone do not prove compatibility.
 
-A callable mapping requires complete boundary type/converter declarations, a positive BoundarySize, Ownership.Value, the appropriate Forms.Value / Forms.ReadOnlyReference / Forms.ReturnValue bits, and no cleanup hooks. Borrowed/retained objects, mutable references and resource-owning boundary cleanup are deliberately outside this value-call implementation. Type-only mappings remain valid for identity/base generation and fail with header/line context only if used as function values. The native declaration module and ProviderModule must be native dependencies; BuildTool infers the managed provider reference and propagates mapping inputs. Authored C# still declares its own ManagedReferences when it directly uses other assemblies' types.
+A callable mapping requires complete boundary type/converter declarations, a positive BoundarySize, Ownership.Value, the appropriate Forms.Value / Forms.ReadOnlyReference / Forms.ReturnValue bits, and no cleanup hooks. Borrowed/retained objects, mutable references and general resource-owning boundary cleanup are deliberately outside this value-call implementation. StringResult is a return-only consuming converter described below; it does not enable general cleanup hooks. Type-only mappings remain valid for identity/base generation and fail with header/line context only if used as function values. The native declaration module and ProviderModule must be native dependencies; BuildTool infers the managed provider reference and propagates mapping inputs. Authored C# still declares its own ManagedReferences when it directly uses other assemblies' types.
 
 For example, CoreObject's existing public rule for Vector3f now includes:
 
@@ -271,6 +271,17 @@ Engine exposes MoveWorld(const Vector3f&) and Actor.SetTransform(const Transform
 
 Use the literal flag `LIBEFUNCTION(Property)` on an accessor function. `LIBEFUNCTION()` still emits an ordinary public method even when its name starts with Is/Get/Set; `LIBEPROPERTY` is unchanged and remains reserved.
 
+`LIBEFUNCTION(Property, Name)` supplies an identifier for the public property
+when a native binding adapter has a different suffix. For example,
+`GetScriptName()` returning String and `SetScriptName(const ScriptText&)` both
+use `LIBEFUNCTION(Property, Name)` to produce `string Name { get; set; }`.
+This changes only the exposed name; accessor shape, type matching, visibility
+and conflict checks remain the same. Prefer properties for ordinary state
+access; keep actions, searches with arguments and lifecycle callbacks as methods.
+Actor exposes Name, Transform, OwningScene and GameViewport; Scene and Component
+also expose GameViewport, and TextBlock exposes Text. Transform is a value
+snapshot in C#: edit a local copy and assign the complete value back.
+
 ```cpp
 protected:
     LIBEFUNCTION(Property)
@@ -297,7 +308,7 @@ public bool ActiveSelf
 }
 ```
 
-The private generated helpers use the existing function-call bridge. A zero-parameter non-void GetName() is a getter; IsName() additionally requires managed bool. A one-parameter void SetName(value) is a setter. The name is the exact nonempty suffix after Is/Get/Set. Only explicitly flagged functions declared in the same native class are grouped; inherited properties remain ordinary inherited CLR members, and unmarked functions are not inferred into a property. A read-only or write-only property is valid. Accessors do not also become public method bindings.
+The private generated helpers use the existing function-call bridge. A zero-parameter non-void GetName() is a getter; IsName() additionally requires managed bool. A one-parameter void SetName(value) is a setter. The name is the exact nonempty suffix after Is/Get/Set unless the marker supplies an explicit identifier. Only explicitly flagged functions declared in the same native class are grouped; inherited properties remain ordinary inherited CLR members, and unmarked functions are not inferred into a property. A read-only or write-only property is valid. Accessors do not also become public method bindings.
 
 Getter/setter managed types must match after resolving public value mappings (including canonical primitive aliases). The property uses the more accessible of private/protected/public; the more restrictive accessor carries its own modifier. For equal access levels or a single accessor, the property alone carries that access. Thus private/private stays a private property, protected-only getters stay protected, and protected-get/public-set becomes public with protected get. No accessibility is widened. Ordinary non-public LIBEFUNCTION() calls remain unsupported.
 
@@ -513,3 +524,17 @@ including exception paths. Such mappings support inputs only. ScriptText.Pin pin
 the UTF-16 string, preserving lengths and embedded nulls. Callback conversion copies
 the borrowed native text into an owning managed string. Script authors use string
 and never construct or retain the wire value.
+
+String value returns map to System.String through the return-only StringResult
+wire. Its UTF-16 buffer, code-unit length and release callback transfer together.
+The receiving converter copies to its owning String/string and consumes the
+buffer exactly once, including failed conversions. Native allocations are
+released by the native callback; managed callback results use NativeMemory and
+its managed release callback. Empty strings carry no allocation. This works in
+ordinary native returns and managed virtual/base-call round trips; embedded
+nulls and unpaired surrogates are preserved. StringResult is a consuming
+return-only conversion, not a borrowable or reusable wire value. Never use it
+as a parameter mapping or retain/copy it for a second conversion. General
+NativeCleanup/ManagedCleanup hooks remain unsupported; StringResult's explicit
+converters implement this return ownership contract. Getter and setter may
+use different native mappings when both resolve to the same managed type.

@@ -46,8 +46,10 @@ public sealed class PropertyTests
             public:
                 LIBEFUNCTION(Property)
                 void SetActiveSelf(bool enabled);
-                LIBEFUNCTION(Property)
-                int GetDisplayName() const;
+                LIBEFUNCTION(Property, DisplayName)
+                int GetScriptDisplayName() const;
+                LIBEFUNCTION(Property, DisplayName)
+                void SetScriptDisplayName(int value);
                 LIBEFUNCTION()
                 int GetOrdinaryFunction() const;
             """);
@@ -58,6 +60,7 @@ public sealed class PropertyTests
         Assert.Equal("public", active.Setter!.Access);
         Assert.Equal("bool", active.Type);
         Assert.Equal("DisplayName", properties[1].Name);
+        Assert.NotNull(properties[1].Setter);
         var source = CSharpGenerator.Generate([type]);
         Assert.Contains("public bool ActiveSelf", source);
         Assert.Contains("protected get", source);

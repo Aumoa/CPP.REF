@@ -117,7 +117,7 @@ of Engine. Switching simulation scenes or stopping PIE destroys the previous vie
 its remaining widget tree. Scene files do not serialize this runtime UI.
 
 C++ game startup can call `GetGameViewport()->AddWidget(MakeShared<MyHud>())`.
-C# game startup can call `GetGameViewport()!.AddWidget(new MyHud())`. `AddWidgetAtOrder`
+C# game startup can call `GameViewport!.AddWidget(new MyHud())`. `AddWidgetAtOrder`
 accepts an explicit integer Z order, with higher values painted last and hit-tested first.
 `RemoveWidget` detaches a live widget for reuse. Root widgets fill the viewport. Panels
 arrange descendants normally. Rendering clips texture and glyph source coordinates to the
@@ -138,8 +138,8 @@ C# controls. Its paint implementation, TextBlock, ImageWidget and GlyphWidget im
 the common draw hook. Custom native widgets can emit draw data through AppendDraws.
 
 TextBlock exposes a parameterless runtime constructor using the embedded Noto Sans font at
-24 backing pixels with white text. Its C# partial supplies `SetText(string)` through
-the public ScriptText value mapping. Native callers can still construct TextBlock with
+24 backing pixels with white text. C# uses the `Text` get/set property through
+the public String return and ScriptText input mappings. Native callers can still construct TextBlock with
 an explicit face, size and color. Slate owns the embedded default-font dependency so
 standalone games use the same text path as editor-hosted Game View.
 

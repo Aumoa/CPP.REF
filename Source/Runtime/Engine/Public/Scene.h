@@ -30,7 +30,7 @@ namespace libe
         struct State;
 
     public:
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         SharedPtr<GameViewport> GetGameViewport() noexcept;
 
         Scene();

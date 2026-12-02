@@ -30,6 +30,11 @@ namespace libe
         return scene ? scene->AsRef().AsPtr() : SharedPtr<Scene>();
     }
 
+    String Actor::GetScriptName() const
+    {
+        return GetName();
+    }
+
     void Actor::SetScriptName(const ScriptText& name)
     {
         SetName(name.Value);

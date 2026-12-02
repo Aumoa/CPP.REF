@@ -4,7 +4,7 @@ public sealed class GameViewportProbe : Actor
 {
     public override void BeginPlay()
     {
-        var viewport = GetGameViewport() ?? throw new InvalidOperationException("Missing runtime viewport.");
+        var viewport = GameViewport ?? throw new InvalidOperationException("Missing runtime viewport.");
         viewport.AddWidget(new InputBlock());
     }
 

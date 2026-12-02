@@ -256,6 +256,30 @@ public sealed class ObjectBindingTests
                         return value.Value.View() == std::u16string_view(u"한글\0끝", 4);
                     }
 
+                    LIBEFUNCTION(Property, Name)
+                    libe::String GetScriptName() const
+                    {
+                        return m_name;
+                    }
+
+                    LIBEFUNCTION(Property, Name)
+                    void SetScriptName(const libe::ScriptText& value)
+                    {
+                        m_name = value.Value;
+                    }
+
+                    LIBEFUNCTION()
+                    virtual libe::String GetCaption()
+                    {
+                        return TEXT("native caption");
+                    }
+
+                    LIBEFUNCTION()
+                    libe::String InvokeCaption()
+                    {
+                        return GetCaption();
+                    }
+
                     LIBEFUNCTION()
                     bool InvokeText(const libe::ScriptText& value)
                     {
@@ -583,6 +607,7 @@ public sealed class ObjectBindingTests
                     }
 
                 private:
+                    libe::String m_name;
                     libe::SharedPtr<Base> m_stored;
                     int m_value = 0;
                 };
@@ -1049,6 +1074,11 @@ public sealed class ObjectBindingTests
             public int VoidCalls;
             public string? LastText;
 
+            public override string GetCaption()
+            {
+                return base.GetCaption() + " 한글\0끝";
+            }
+
             public override bool AcceptText(string value)
             {
                 GC.Collect();
@@ -1298,6 +1328,11 @@ public sealed class ObjectBindingTests
                     Require((int)read.GetValue(first)! == 37, "Single accessors must retain native invocation.");
                 }
                 first.ActiveSelf = true;
+                Require(first.Name == string.Empty, "Default native names must become empty managed strings.");
+                first.Name = "한글\0끝";
+                Require(first.Name == "한글\0끝", "Named string properties must preserve UTF-16 and embedded nulls.");
+                Require(typeof(Base).GetMethod("SetScriptName") is null && typeof(Base).GetMethod("GetScriptName") is null,
+                    "Binding adapter names must not leak as public methods.");
                 Require(first.ReadActiveSelf(), "A derived managed class must be able to use a protected getter.");
                 var positionProperty = typeof(Base).GetProperty("Position")!;
                 Require(positionProperty.GetSetMethod(true)!.IsFamily, "Mapped setter accessibility must be preserved.");
@@ -1679,6 +1714,8 @@ public sealed class ObjectBindingTests
                 {
                     using var owner = new Base();
                     var script = new ScriptBase();
+                    Require(script.InvokeCaption() == "native caption 한글\0끝",
+                        "Owned string results must survive native/managed virtual and base-call round trips.");
                     Require(script.InvokeText("한글\0끝") && script.LastText == "한글\0끝",
                         "Native virtual callbacks receive an owning string and support reentrant base calls.");
 

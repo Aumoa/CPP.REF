@@ -30,6 +30,11 @@ namespace libe
     {
     }
 
+    String TextBlock::GetScriptText() const
+    {
+        return GetText();
+    }
+
     void TextBlock::SetTextValue(const ScriptText& text)
     {
         SetText(text.Value);

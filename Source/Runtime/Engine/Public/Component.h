@@ -17,7 +17,7 @@ namespace libe
         GENERATED_BODY()
 
     public:
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         SharedPtr<GameViewport> GetGameViewport() noexcept;
 
         virtual ~Component() noexcept override;

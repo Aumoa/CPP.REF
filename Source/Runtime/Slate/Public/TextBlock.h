@@ -22,7 +22,9 @@ namespace libe
 
     public:
         TextBlock();
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property, Text)
+        String GetScriptText() const;
+        LIBEFUNCTION(Property, Text)
         void SetTextValue(const ScriptText& text);
         TextBlock(String text, std::shared_ptr<FontFace> font, float pixelHeight, const std::array<float, 4>& color,
             std::span<const std::shared_ptr<FontFace>> fallbackFonts = {});

@@ -31,7 +31,7 @@ namespace libe
         GENERATED_BODY()
 
     public:
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         SharedPtr<GameViewport> GetGameViewport() noexcept;
 
         Actor() noexcept;
@@ -53,9 +53,11 @@ namespace libe
         LIBEFUNCTION()
         virtual void OnPointerPressed(const Vector3f& nearPoint, const Vector3f& farPoint);
 
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         SharedPtr<Scene> GetOwningScene() noexcept;
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property, Name)
+        String GetScriptName() const;
+        LIBEFUNCTION(Property, Name)
         void SetScriptName(const ScriptText& name);
 
         const String& GetScriptType() const noexcept
@@ -83,12 +85,12 @@ namespace libe
 
         Transformf& GetTransform() noexcept;
         const Transformf& GetTransform() const noexcept;
-        LIBEFUNCTION()
-        Transformf ReadTransform() const noexcept
+        LIBEFUNCTION(Property, Transform)
+        Transformf GetScriptTransform() const noexcept
         {
             return GetTransform();
         }
-        LIBEFUNCTION()
+        LIBEFUNCTION(Property)
         void SetTransform(const Transformf& transform) noexcept;
 
         SharedRef<Component> AddComponent(const Type& type);

@@ -38,9 +38,14 @@ public static partial class MetadataGenerator
             {
                 property = tokens[index + 2].Text;
             }
+            else if (end == index + 5 && tokens[index + 2].Text == "Property" &&
+                tokens[index + 3].Text == "," && IsIdentifier(tokens[index + 4].Text))
+            {
+                property = tokens[index + 4].Text;
+            }
             else if (end != index + 2)
             {
-                throw Error(sourcePath, line, "Expected LIBEFUNCTION() or LIBEFUNCTION(Property).");
+                throw Error(sourcePath, line, "Expected LIBEFUNCTION(), LIBEFUNCTION(Property) or LIBEFUNCTION(Property, Name).");
             }
             if (property is null && access != "public")
             {
@@ -68,7 +73,10 @@ public static partial class MetadataGenerator
                 {
                     throw Error(sourcePath, line, "LIBEFUNCTION(Property) requires an Is/Get/Set prefix and a nonempty property name.");
                 }
-                property = name[prefix..];
+                if (end == index + 3)
+                {
+                    property = name[prefix..];
+                }
             }
             if (!names.Add(name))
             {
