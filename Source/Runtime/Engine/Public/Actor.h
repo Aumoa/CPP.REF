@@ -60,16 +60,6 @@ namespace libe
         LIBEFUNCTION(Property, Name)
         void SetScriptName(const ScriptText& name);
 
-        const String& GetScriptType() const noexcept
-        {
-            return m_scriptType;
-        }
-
-        void SetScriptType(String type) noexcept
-        {
-            m_scriptType = std::move(type);
-        }
-
         // Tick is disabled by default and receives elapsed seconds.
         LIBEFUNCTION()
         virtual void Tick(float deltaTime);
@@ -200,7 +190,6 @@ namespace libe
 
     private:
         String m_name;
-        String m_scriptType;
         bool m_isActive = true;
         bool m_isTickEnabled = false;
         friend class Scene;

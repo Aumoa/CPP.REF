@@ -281,6 +281,20 @@ public sealed class ObjectBindingTests
                     }
 
                     LIBEFUNCTION()
+                    libe::String ReadManagedIdentity() const
+                    {
+                        const auto* type = GetManagedType();
+                        return type == nullptr ? libe::String() : type->GetQualifiedName();
+                    }
+
+                    LIBEFUNCTION()
+                    bool SharesManagedIdentity(const libe::SharedRef<Base>& other) const
+                    {
+                        return GetManagedType() != nullptr && GetManagedType() == other->GetManagedType() &&
+                            GetType() == Base::StaticType();
+                    }
+
+                    LIBEFUNCTION()
                     bool InvokeText(const libe::ScriptText& value)
                     {
                         return AcceptText(value);
@@ -1329,6 +1343,7 @@ public sealed class ObjectBindingTests
                 }
                 first.ActiveSelf = true;
                 Require(first.Name == string.Empty, "Default native names must become empty managed strings.");
+                Require(first.ReadManagedIdentity() == string.Empty, "Native instances must not acquire a CLR subtype identity.");
                 first.Name = "한글\0끝";
                 Require(first.Name == "한글\0끝", "Named string properties must preserve UTF-16 and embedded nulls.");
                 Require(typeof(Base).GetMethod("SetScriptName") is null && typeof(Base).GetMethod("GetScriptName") is null,
@@ -1714,6 +1729,14 @@ public sealed class ObjectBindingTests
                 {
                     using var owner = new Base();
                     var script = new ScriptBase();
+                    var expectedIdentity = typeof(ScriptBase).FullName + ", " + typeof(ScriptBase).Assembly.GetName().Name;
+                    Require(script.ReadManagedIdentity() == expectedIdentity,
+                        "Object must automatically record the actual CLR type during binding attachment.");
+                    using (var sameType = new ScriptBase())
+                    {
+                        Require(script.SharesManagedIdentity(sameType),
+                            "Instances of one CLR class must share metadata while preserving their native GetType.");
+                    }
                     Require(script.InvokeCaption() == "native caption 한글\0끝",
                         "Owned string results must survive native/managed virtual and base-call round trips.");
                     Require(script.InvokeText("한글\0끝") && script.LastText == "한글\0끝",

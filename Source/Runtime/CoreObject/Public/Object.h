@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Type.h"
+#include "ManagedTypeInfo.h"
+#include <memory>
 #include <optional>
 
 namespace libe
@@ -39,6 +41,12 @@ namespace libe
         static const Type* StaticType() noexcept;
         virtual const Type* GetType() const noexcept;
 
+        // Borrowed CLR identity for authored managed subclasses; null for native instances.
+        const ManagedTypeInfo* GetManagedType() const noexcept
+        {
+            return m_managedType.get();
+        }
+
     protected:
         Object() noexcept;
         // Internal lifetime bookkeeping, not a gameplay destruction callback.
@@ -50,5 +58,6 @@ namespace libe
         friend class NativeManagedPeer;
         friend class ObjectReferencer;
         ObjectReferencer* m_referencer = nullptr;
+        std::shared_ptr<const ManagedTypeInfo> m_managedType;
     };
 }

@@ -468,7 +468,8 @@ namespace libe
             const auto name = QuoteName(actor.GetName());
             try
             {
-                if (actor.GetScriptType().IsEmpty() && typeid(actor) != typeid(Actor))
+                const auto* managedType = actor.GetManagedType();
+                if (managedType == nullptr && typeid(actor) != typeid(Actor))
                 {
                     throw std::runtime_error("Only the base Actor is supported by scene version 1.");
                 }
@@ -481,9 +482,9 @@ namespace libe
                     FloatList(rotation.Imaginary[0], rotation.Imaginary[1], rotation.Imaginary[2], rotation.W),
                     VectorText(transform.Scale));
 
-                if (!actor.GetScriptType().IsEmpty())
+                if (managedType != nullptr)
                 {
-                    result += fmt::format("\n    script: {}", QuoteName(actor.GetScriptType()));
+                    result += fmt::format("\n    script: {}", QuoteName(managedType->GetQualifiedName()));
                 }
                 result += "\n    components:";
 
@@ -593,7 +594,6 @@ namespace libe
         }
 
         const auto actor = constructor(scriptType);
-        actor->SetScriptType(scriptType);
         scene.AddActor(actor);
         return actor;
     }

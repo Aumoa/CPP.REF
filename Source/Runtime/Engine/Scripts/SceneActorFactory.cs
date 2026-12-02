@@ -8,16 +8,18 @@ public sealed class SceneActorFactory : ScriptActorFactory
 {
     public override void Create(string type)
     {
-        var identity = type.Split(',', 2, StringSplitOptions.TrimEntries);
-        if (identity.Length != 2 || identity[1].Length == 0 ||
-            identity[1].Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-')))
+        var separator = type.LastIndexOf(',');
+        var fullName = separator < 0 ? string.Empty : type[..separator].Trim();
+        var simpleAssemblyName = separator < 0 ? string.Empty : type[(separator + 1)..].Trim();
+        if (fullName.Length == 0 || simpleAssemblyName.Length == 0 ||
+            simpleAssemblyName.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-')))
         {
             throw new ArgumentException("A Script actor requires 'TypeName, AssemblyName'.", nameof(type));
         }
 
         var engine = typeof(Actor).Assembly;
         var loadContext = AssemblyLoadContext.GetLoadContext(engine)!;
-        var assemblyName = new AssemblyName(identity[1]);
+        var assemblyName = new AssemblyName(simpleAssemblyName);
         Assembly assembly;
         try
         {
@@ -25,11 +27,11 @@ public sealed class SceneActorFactory : ScriptActorFactory
         }
         catch (FileNotFoundException)
         {
-            var path = Path.Combine(Path.GetDirectoryName(engine.Location)!, identity[1] + ".dll");
+            var path = Path.Combine(Path.GetDirectoryName(engine.Location)!, simpleAssemblyName + ".dll");
             assembly = loadContext.LoadFromAssemblyPath(path);
         }
 
-        var actorType = assembly.GetType(identity[0], throwOnError: true)!;
+        var actorType = assembly.GetType(fullName, throwOnError: true)!;
         if (!actorType.IsSubclassOf(typeof(Actor)) || actorType.IsAbstract || !actorType.IsVisible ||
             NativeObjectRuntime.GetMappedType(actorType) == actorType)
         {

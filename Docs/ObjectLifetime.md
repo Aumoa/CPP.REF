@@ -2,6 +2,13 @@
 
 ## Available behavior
 
+Object additionally retains optional shared immutable `ManagedTypeInfo` for an
+authored C# subclass. Peer attachment assigns it once from the actual CLR type;
+it has no public setter and ordinary native instances leave it empty. It stores
+only owning strings, so peer detach/session shutdown does not invalidate its
+identity. `GetManagedType()` is a borrowed view bounded by the Object lifetime.
+It neither owns the managed wrapper nor changes reference-counting behavior.
+
 Managed virtual proxy objects can attach one internal owner-thread lifetime observer to
 their referencer. Count changes and logical invalidation notify it without allocation;
 ordinary objects have no observer. The observer roots the managed receiver while native

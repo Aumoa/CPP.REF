@@ -71,7 +71,7 @@ namespace libe
     public:
         virtual ~NativeManagedPeer() noexcept;
         virtual bool InvokeNativeBase(std::u16string_view method, const uint32_t* arguments, uint32_t* output) = 0;
-        void Attach(Object& object, NativeManagedCallbacks callbacks);
+        void Attach(Object& object, NativeManagedCallbacks callbacks, std::shared_ptr<const ManagedTypeInfo> managedType);
         void Detach() noexcept;
         bool HasManagedPeer() const noexcept;
         void InvokeManaged(std::u16string_view method, std::span<const uint32_t> arguments, std::span<uint32_t> result) const;
@@ -139,7 +139,8 @@ namespace libe
         int32_t (*InvokeMethod)(void*, const NativeObjectMethod*, const uint32_t*, uint32_t*, void**) noexcept;
         int32_t (*GetInfo)(void*, const char16_t*, uint32_t, NativeObjectInfo*, void**) noexcept;
         int32_t (*ResolveType)(const char16_t*, uint32_t, const Type**, void**) noexcept;
-        int32_t (*CreateManaged)(const char16_t*, uint32_t, const NativeManagedCallbacks*, void**, void**) noexcept;
+        int32_t (*CreateManaged)(const char16_t*, uint32_t, const char16_t*, uint32_t,
+            const char16_t*, uint32_t, const NativeManagedCallbacks*, void**, void**) noexcept;
         void* (*ManagedError)(void*) noexcept;
     };
 

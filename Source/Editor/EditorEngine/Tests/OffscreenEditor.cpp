@@ -24,6 +24,7 @@
 #include "RhiTexture.h"
 #include "RotatorComponent.h"
 #include "SceneFile.h"
+#include "PlayScene.h"
 #include "SlateRhiRenderer.h"
 #include "Splitter.h"
 #include "StaticMeshComponent.h"
@@ -78,6 +79,22 @@ namespace
         Require(static_cast<bool>(factory), "Managed viewport factory missing.");
         const auto actor = factory->Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
         scene->AddActor(actor);
+        const auto* managedType = actor->GetManagedType();
+        Require(managedType && managedType->GetFullName() == TEXT("libe.GameViewportProbe") &&
+            managedType->GetAssemblyName() == TEXT("libe.EditorEngine"),
+            "An independently constructed managed Actor lost its Object type identity.");
+        const auto snapshot = SerializeScene(*scene);
+        Require(snapshot.find("libe.GameViewportProbe, libe.EditorEngine") != std::string::npos,
+            "Scene serialization did not discover the Object's managed type automatically.");
+        {
+            String unsupported;
+            const auto clone = CreatePlayScene(*scene, unsupported, [&](const String& type)
+            {
+                return factory->Construct(type);
+            });
+            Require(clone && SerializeScene(*clone) == snapshot,
+                "PIE cloning did not preserve automatic managed type identity.");
+        }
         scene->BeginPlay();
         const auto viewport = actor->GetGameViewport();
         Require(viewport && scene->GetGameViewport() == viewport, "Actor viewport context mismatch.");

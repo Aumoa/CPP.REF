@@ -68,14 +68,16 @@ namespace libe
             {
                 return;
             }
-            if (actor.GetScriptType().IsEmpty() && typeid(actor) != typeid(Actor))
+            const auto* managedType = actor.GetManagedType();
+            if (managedType == nullptr && typeid(actor) != typeid(Actor))
             {
                 unsupportedType = DescribeType(actor, *Actor::StaticType());
                 copied = false;
                 return;
             }
 
-            const auto copy = ConstructSceneActor(*target, actor.GetScriptType(), constructor);
+            const auto copy = ConstructSceneActor(*target,
+                managedType == nullptr ? String() : managedType->GetQualifiedName(), constructor);
             copy->SetName(actor.GetName());
             copy->SetTransform(actor.GetTransform());
             copy->SetActive(actor.IsActive());

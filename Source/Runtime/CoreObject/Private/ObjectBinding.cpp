@@ -6,6 +6,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <unordered_map>
 
 namespace libe
 {
@@ -24,6 +25,7 @@ namespace libe
             NativeObjectFactoryLookup Lookup = nullptr;
             NativeObjectMethodLookup Methods = nullptr;
             std::unordered_set<NativeManagedPeer*> Peers;
+            std::unordered_map<std::u16string, std::shared_ptr<const ManagedTypeInfo>> ManagedTypes;
             std::thread::id Owner;
             std::unordered_set<Lease*> Leases;
             std::atomic<Lease*> Pending = nullptr;
@@ -134,7 +136,9 @@ namespace libe
             });
         }
 
-        int32_t CreateManaged(const char16_t* name, uint32_t length, const NativeManagedCallbacks* callbacks,
+        int32_t CreateManaged(const char16_t* name, uint32_t length,
+            const char16_t* managedName, uint32_t managedLength, const char16_t* assemblyName, uint32_t assemblyLength,
+            const NativeManagedCallbacks* callbacks,
             void** result, void** error) noexcept
         {
             *result = nullptr;
@@ -145,6 +149,20 @@ namespace libe
                 {
                     throw std::invalid_argument("This native class does not support managed virtual overrides.");
                 }
+                const std::u16string_view fullName(managedName, managedLength);
+                const std::u16string_view assembly(assemblyName, assemblyLength);
+                std::u16string identity(fullName);
+                identity.append(u", ");
+                identity.append(assembly);
+                auto& types = State().ManagedTypes;
+                auto entry = types.find(identity);
+                if (entry == types.end())
+                {
+                    auto metadata = std::make_shared<const ManagedTypeInfo>(String(fullName), String(assembly));
+                    entry = types.emplace(std::move(identity), std::move(metadata)).first;
+                }
+                const auto managedType = entry->second;
+
                 auto lease = std::make_unique<Lease>();
                 lease->Value = factory->CreateManaged();
                 auto* peer = dynamic_cast<NativeManagedPeer*>(lease->Value.Get());
@@ -152,7 +170,7 @@ namespace libe
                 auto* stored = Store(std::move(lease));
                 try
                 {
-                    peer->Attach(*stored->Value, *callbacks);
+                    peer->Attach(*stored->Value, *callbacks, managedType);
                     *result = stored;
                 }
                 catch (...)
@@ -322,6 +340,7 @@ namespace libe
                 delete lease;
             }
             state.Pending = nullptr;
+            state.ManagedTypes.clear();
             state.IsActive = false;
             return 0;
         }
@@ -357,9 +376,11 @@ namespace libe
         Detach();
     }
 
-    void NativeManagedPeer::Attach(Object& object, NativeManagedCallbacks callbacks)
+    void NativeManagedPeer::Attach(Object& object, NativeManagedCallbacks callbacks,
+        std::shared_ptr<const ManagedTypeInfo> managedType)
     {
         State().Peers.insert(this);
+        object.m_managedType = std::move(managedType);
         m_callbacks = callbacks;
         m_referencer = object.m_referencer;
         m_referencer->m_lifetimeContext = this;
@@ -451,7 +472,7 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 9, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
+                sizeof(NativeObjectApi), 10, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
             };
             return &api;
         }

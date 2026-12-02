@@ -237,6 +237,26 @@ The generator derives wire offsets, buffer sizes and descriptor counts from the 
 
 ABI 9 extends wrapper registration's existing `GetInfo` call with the expected native identity of the nearest generated CLR ancestor. Every configuration checks that identity while associating the wrapper with its lease, including authored constructors and factory adoption. An exact type match uses the name already read for the object catalog. A derived native type must name the generated ancestor in its reflected base chain. Session, thread and lease lifetime checks still run on every call.
 
+The current ABI is 10. CreateManaged also receives the actual CLR full type name
+and simple assembly name. During peer attachment CoreObject interns immutable
+`ManagedTypeInfo` per identity in the current binding session and stores a shared
+reference on Object. `Object.GetManagedType()` returns a borrowed const pointer
+for authored C# subclasses, and null for native objects, including ordinary
+generated CLR wrappers. Metadata exposes FullName, AssemblyName and the stable
+`FullName, AssemblyName` qualified name. It contains no CLR handles or callbacks;
+an Object retains its metadata after peer detach or session shutdown. The
+session cache is cleared at shutdown; metadata pointers are not persistent IDs.
+Consumers serialize the qualified name, not an address. There is no public
+metadata setter, and `Object.GetType()` continues to report native reflection
+metadata. This applies equally to Actor, Component, Widget and other Objects.
+
+Scene serialization and PIE cloning query this common Object metadata instead
+of an Actor-specific script field. The scene `script` representation remains
+compatible. Scene loading constructs the requested CLR class through the
+existing factory and receives its identity automatically; it does not overwrite
+the native object's type identity. Script Component serialization is still
+outside the currently supported scene format.
+
 Primitive int/float/bool values occupy one 32-bit word each: int preserves its signed bits, float preserves IEEE-754 single bits, and bool is 0/1. Mapped values occupy ceil(BoundarySize / 4) words. Padding in the final word is not part of the wire value. Native reads/writes copy exactly the declared wire type size with memcpy into correctly aligned local values, rather than casting an unaligned word pointer to a native value. Void calls do not write a result and may pass a null result pointer. Float transfer does no arithmetic; a called function's own arithmetic follows its ordinary semantics.
 
 C# uses stack spans for arguments/results and unmanaged wire copies without boxing or per-call argument arrays. It converts mapped parameters through ManagedToBoundary and results through ManagedFromBoundary. Native thunks apply NativeFromBoundary before invoking the typed method and NativeToBoundary before writing the result. Both compiler pipelines check the converter calls against their declared boundary types. Native boundary types must be trivial standard-layout values and satisfy a compile-time sizeof == BoundarySize assertion. Managed wire types must satisfy the unmanaged constraint; a generated file-local adapter validates their size on first use, not on every call. Matching field order/offsets and wire semantics remain the mapping author's explicit contract; equal sizes alone do not prove compatibility.

@@ -36,7 +36,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<nint, nint, uint*, uint*, nint*, int> InvokeMethod;
         public delegate* unmanaged[Cdecl]<nint, char*, uint, ObjectInfo*, nint*, int> GetInfo;
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveType;
-        public delegate* unmanaged[Cdecl]<char*, uint, ManagedCallbacks*, nint*, nint*, int> CreateManaged;
+        public delegate* unmanaged[Cdecl]<char*, uint, char*, uint, char*, uint, ManagedCallbacks*, nint*, nint*, int> CreateManaged;
         public delegate* unmanaged[Cdecl]<nint, nint> ManagedError;
     }
 
@@ -91,7 +91,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 9)
+            if (header[0] != sizeof(Api) || header[1] != 10)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
@@ -396,13 +396,19 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             runtime.RequireOwner();
             nint handle = 0;
             nint error = 0;
-            var peer = !s_typeNames.ContainsKey(wrapper.GetType()) ? new ManagedPeer(wrapper) : null;
+            var managedType = wrapper.GetType();
+            var peer = !s_typeNames.ContainsKey(managedType) ? new ManagedPeer(wrapper) : null;
+            var fullName = peer is null ? string.Empty : managedType.FullName!;
+            var assemblyName = peer is null ? string.Empty : managedType.Assembly.GetName().Name!;
             var callbacks = peer is null ? default : peer.CreateCallbacks();
             fixed (char* name = nativeType)
+            fixed (char* managedName = fullName)
+            fixed (char* assembly = assemblyName)
             {
                 var status = peer is null
                     ? runtime.m_api.Create(name, (uint)nativeType.Length, &handle, &error)
-                    : runtime.m_api.CreateManaged(name, (uint)nativeType.Length, &callbacks, &handle, &error);
+                    : runtime.m_api.CreateManaged(name, (uint)nativeType.Length, managedName, (uint)fullName.Length,
+                        assembly, (uint)assemblyName.Length, &callbacks, &handle, &error);
                 if (status != 0 && peer is not null)
                 {
                     GCHandle.FromIntPtr(callbacks.Context).Free();
