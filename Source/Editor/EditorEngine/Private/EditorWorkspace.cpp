@@ -582,6 +582,22 @@ namespace libe
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
             {
+                if (!m_layoutPath.empty())
+                {
+                    try
+                    {
+                        m_startupLayout = ReadDockLayout(m_layoutPath);
+                    }
+                    catch (const std::exception& error)
+                    {
+                        std::fprintf(stderr, "Could not read the editor layout: %s\n", error.what());
+                    }
+                }
+            }
+
+            std::optional<WindowPlacement> GetMainWindowPlacement() const noexcept
+            {
+                return m_startupLayout ? m_startupLayout->MainPlacement : std::nullopt;
             }
 
             virtual ~WorkspaceOverlay() override
@@ -685,6 +701,7 @@ namespace libe
                     {
                         .Main = CaptureLayout(*m_root),
                         .Floating = {},
+                        .MainPlacement = m_mainApplication->GetWindowPlacement(),
                     };
                     for (const auto& window : m_floatingWindows)
                     {
@@ -692,12 +709,11 @@ namespace libe
                         {
                             continue;
                         }
-                        const auto geometry = window->Application.GetWindowGeometry();
-                        if (geometry.Width != 0 && geometry.Height != 0)
+                        if (const auto placement = window->Application.GetWindowPlacement())
                         {
                             layout.Floating.push_back(FloatingDockLayout
                             {
-                                .Geometry = geometry,
+                                .Placement = *placement,
                                 .Root = window->IsUtility ? DockLayoutNode
                                 {
                                     .Tabs = {kBuildSettingsId},
@@ -3098,7 +3114,8 @@ namespace libe
             }
 
             std::unique_ptr<FloatingWindow> CreateFloatingWindow(const SharedRef<Widget>& root,
-                const WindowGeometry& bounds, std::string title = "libeEngine - Floating")
+                const WindowGeometry& bounds, std::string title = "libeEngine - Floating",
+                std::optional<WindowPlacement> placement = std::nullopt)
             {
                 auto window = std::make_unique<FloatingWindow>();
                 window->Owner = m_engine;
@@ -3109,6 +3126,7 @@ namespace libe
                     .Width = bounds.Width,
                     .Height = bounds.Height,
                     .Position = bounds.Position,
+                    .Placement = placement,
                 });
 
                 const auto surface = window->Application.GetWindowSurface();
@@ -3121,12 +3139,13 @@ namespace libe
                 return window;
             }
 
-            std::unique_ptr<FloatingWindow> CreateBuildSettings(const WindowGeometry& bounds)
+            std::unique_ptr<FloatingWindow> CreateBuildSettings(const WindowGeometry& bounds,
+                std::optional<WindowPlacement> placement = std::nullopt)
             {
                 const auto settings = MakeShared<BuildSettingsWindow>(
                     m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
                 settings->OnOpen();
-                auto window = CreateFloatingWindow(settings, bounds, "Build Settings");
+                auto window = CreateFloatingWindow(settings, bounds, "Build Settings", placement);
                 window->IsUtility = true;
                 m_buildSettings = settings;
                 return window;
@@ -3165,12 +3184,12 @@ namespace libe
 
             void RestoreDockLayout()
             {
-                if (m_layoutPath.empty())
+                auto layout = std::exchange(m_startupLayout, std::nullopt);
+                if (!layout)
                 {
                     return;
                 }
 
-                std::optional<DockLayout> layout;
                 std::vector<SharedPtr<EditorTabGroup>> sources;
                 std::vector<StagedTabGroup> targets;
                 std::vector<std::unique_ptr<FloatingWindow>> floating;
@@ -3185,11 +3204,6 @@ namespace libe
                 };
                 try
                 {
-                    layout = ReadDockLayout(m_layoutPath);
-                    if (!layout)
-                    {
-                        return;
-                    }
                     if (layout->IsLegacy)
                     {
                         AddProjectToLegacyLayout(*layout);
@@ -3208,13 +3222,16 @@ namespace libe
                     root = StageLayout(layout->Main, targets);
                     for (const auto& window : layout->Floating)
                     {
+                        const auto placement = layout->HasFramePlacements
+                            ? std::optional(window.Placement) : std::nullopt;
                         if (window.Root.Tabs == std::vector<String>{kBuildSettingsId})
                         {
-                            floating.push_back(CreateBuildSettings(window.Geometry));
+                            floating.push_back(CreateBuildSettings(window.Placement.Normal, placement));
                         }
                         else
                         {
-                            floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets), window.Geometry));
+                            floating.push_back(CreateFloatingWindow(StageLayout(window.Root, targets),
+                                window.Placement.Normal, "libeEngine - Floating", placement));
                         }
                     }
 
@@ -4086,6 +4103,7 @@ namespace libe
             ComponentInspector m_componentInspector;
             uint64_t m_componentRevision = 0;
             std::filesystem::path m_layoutPath;
+            std::optional<DockLayout> m_startupLayout;
             bool m_openNewScene;
             WeakPtr<Scene> m_gameScene;
             std::filesystem::path m_scenePath;
@@ -5627,6 +5645,11 @@ namespace libe
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
             outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene,
             m_buildService, m_scriptActorFactory);
+    }
+
+    std::optional<WindowPlacement> GetEditorWindowPlacement() noexcept
+    {
+        return s_pendingWorkspace ? s_pendingWorkspace->GetMainWindowPlacement() : std::nullopt;
     }
 
     void ConfigureEditorWorkspace(Engine& engine)

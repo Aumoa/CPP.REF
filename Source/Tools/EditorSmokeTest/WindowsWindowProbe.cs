@@ -73,6 +73,52 @@ internal sealed class WindowsWindowProbe : WindowProbe
 
     public override bool IsSuspended() => IsIconic(window);
 
+    public override bool SupportsMaximizing() => true;
+
+    public override bool IsMaximized() => IsZoomed(window);
+
+    public override void SetMaximized(bool maximized) => ShowWindow(window, maximized ? 3 : 9);
+
+    public nint GetDisplay() => MonitorFromWindow(window, 2);
+
+    public bool MoveToAnotherDisplay()
+    {
+        var current = GetDisplay();
+        nint destination = 0;
+        Rectangle bounds = default;
+        EnumDisplayMonitors(0, 0, (monitor, _, rectangle, _) =>
+        {
+            if (monitor == current)
+            {
+                return true;
+            }
+            destination = monitor;
+            bounds = Marshal.PtrToStructure<Rectangle>(rectangle);
+            return false;
+        }, 0);
+        if (destination == 0)
+        {
+            return false;
+        }
+        if (!SetWindowPos(window, 0, bounds.Left + 48, bounds.Top + 48, 760, 520, 0x0004 | 0x0010) ||
+            GetDisplay() != destination)
+        {
+            throw new InvalidOperationException("Could not move the editor to a second display.");
+        }
+        return true;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(nint window);
+
+    private delegate bool DisplayMonitorCallback(nint monitor, nint context, nint rectangle, nint parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumDisplayMonitors(nint context, nint clip, DisplayMonitorCallback callback, nint parameter);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint window, uint flags);
+
     public override void SetSuspended(bool suspended)
     {
         ShowWindow(window, suspended ? 6 : 9);

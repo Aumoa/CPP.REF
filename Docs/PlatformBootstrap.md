@@ -119,6 +119,11 @@ a pixel probe times out.
 
 The script publishes the Linux smoke tool self-contained under `Artifacts/Bin/Tools/EditorSmokeTest/Linux/x64/<Configuration>/`, so an older WSL .NET installation does not prevent GUI validation. It does not install a system-wide runtime. A visible Windows desktop or working DISPLAY/WSLg session is required; a headless invocation must not be reported as a passing GUI test.
 
+For window placement alone, run `EditorSmokeTest <editor> <artifacts-directory> <game-manifest> --placement`.
+This uses an isolated copy of the manifest and reopens the editor to check the normal size and position,
+maximization on supported window managers, and recovery from a disconnected display. On Windows it
+also tries a second display when one is available.
+
 BuildTool's C# tests evaluate the real Launch rules in Runtime products for Windows GUI/console and Linux targets, preserve the Core static-library target, reject invalid whole-archive requests, and cover executable linking through transitive/diamond dependencies, header-only handling, platform-specific graph/source selection, portable diagnostic paths, configuration isolation, and stable generation. They do not substitute for native builds and GUI smoke tests. A WSLg pass validates this Linux/X11 path, not every Linux desktop or GPU driver.
 
 References: [WSL GUI support](https://learn.microsoft.com/en-us/windows/wsl/tutorials/gui-apps), [Xlib reference](https://www.x.org/releases/current/doc/libX11/libX11/libX11.html).

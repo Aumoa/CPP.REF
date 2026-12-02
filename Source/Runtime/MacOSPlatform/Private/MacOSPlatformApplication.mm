@@ -11,6 +11,17 @@
 
 namespace
 {
+    libe::WindowGeometry GetFrameGeometry(NSWindow* window) noexcept
+    {
+        const auto frame = [window frame];
+        return libe::WindowGeometry
+        {
+            .Position = libe::WindowPoint{NSMinX(frame), NSMaxY(frame)},
+            .Width = static_cast<uint32_t>(std::round(frame.size.width)),
+            .Height = static_cast<uint32_t>(std::round(frame.size.height)),
+        };
+    }
+
     struct WindowState
     {
         NSWindow* Window = nil;
@@ -19,6 +30,8 @@ namespace
         bool Closing = false;
         bool WaitingForEvent = false;
         bool MouseLook = false;
+        bool WasZoomedBeforeFullScreen = false;
+        libe::WindowGeometry NormalGeometry;
         libe::MouseCursor Cursor = libe::MouseCursor::Arrow;
         std::vector<libe::PlatformEvent> Events;
         libe::KeyboardState Keyboard;
@@ -209,6 +222,24 @@ namespace
     State->Push(libe::WindowResizeEvent{
         static_cast<uint32_t>(std::max(0.0, rect.size.width)),
         static_cast<uint32_t>(std::max(0.0, rect.size.height))});
+}
+- (BOOL)windowShouldZoom:(NSWindow*)window toFrame:(NSRect)frame
+{
+    (void)frame;
+    if (![window isZoomed])
+    {
+        State->NormalGeometry = GetFrameGeometry(window);
+    }
+    return YES;
+}
+- (void)windowWillEnterFullScreen:(NSNotification*)notification
+{
+    (void)notification;
+    State->WasZoomedBeforeFullScreen = [State->Window isZoomed];
+    if (!State->WasZoomedBeforeFullScreen)
+    {
+        State->NormalGeometry = GetFrameGeometry(State->Window);
+    }
 }
 - (void)windowDidChangeBackingProperties:(NSNotification*)notification
 {
@@ -596,7 +627,36 @@ namespace libe
             [state->Window setContentView:view];
             [state->Window setTitle:title];
             [state->Window setAcceptsMouseMovedEvents:YES];
-            if (desc.Position)
+            if (desc.Placement)
+            {
+                const auto& normal = desc.Placement->Normal;
+                const auto display = desc.Placement->Display.value_or(normal.Position);
+                NSScreen* nearest = nil;
+                double distance = 0;
+                for (NSScreen* screen in [NSScreen screens])
+                {
+                    const auto area = [screen frame];
+                    const auto dx = display.X - std::clamp(display.X, NSMinX(area), NSMaxX(area));
+                    const auto dy = display.Y - std::clamp(display.Y, NSMinY(area), NSMaxY(area));
+                    const auto squaredDistance = dx * dx + dy * dy;
+                    if (nearest == nil || squaredDistance < distance)
+                    {
+                        nearest = screen;
+                        distance = squaredDistance;
+                    }
+                }
+                auto frame = NSMakeRect(normal.Position.X, normal.Position.Y - normal.Height, normal.Width, normal.Height);
+                if (nearest != nil)
+                {
+                    const auto work = [nearest visibleFrame];
+                    frame.size.width = std::min(frame.size.width, NSWidth(work));
+                    frame.size.height = std::min(frame.size.height, NSHeight(work));
+                    frame.origin.x = std::clamp(frame.origin.x, NSMinX(work), NSMaxX(work) - NSWidth(frame));
+                    frame.origin.y = std::clamp(frame.origin.y, NSMinY(work), NSMaxY(work) - NSHeight(frame));
+                }
+                [state->Window setFrame:frame display:NO];
+            }
+            else if (desc.Position)
             {
                 [state->Window setFrameTopLeftPoint:NSMakePoint(desc.Position->X, desc.Position->Y)];
             }
@@ -604,7 +664,12 @@ namespace libe
             {
                 [state->Window center];
             }
+            state->NormalGeometry = GetFrameGeometry(state->Window);
             [state->Window makeKeyAndOrderFront:nil];
+            if (desc.Placement && desc.Placement->IsMaximized && ![state->Window isZoomed])
+            {
+                [state->Window zoom:nil];
+            }
             [state->Window makeFirstResponder:view];
             [NSApp activateIgnoringOtherApps:YES];
             state->RethrowError();
@@ -621,6 +686,25 @@ namespace libe
             .Position = WindowPoint{NSMinX(frame), NSMaxY(frame)},
             .Width = static_cast<uint32_t>(std::round(content.size.width)),
             .Height = static_cast<uint32_t>(std::round(content.size.height)),
+        };
+    }
+
+    std::optional<WindowPlacement> PlatformApplication::GetWindowPlacement() const noexcept
+    {
+        if (!m_state || m_state->Window == nil)
+        {
+            return std::nullopt;
+        }
+        NSWindow* window = m_state->Window;
+        const bool fullScreen = ([window styleMask] & NSWindowStyleMaskFullScreen) != 0;
+        const bool maximized = fullScreen ? m_state->WasZoomedBeforeFullScreen : [window isZoomed];
+        NSScreen* screen = [window screen];
+        const auto displayFrame = [screen frame];
+        return WindowPlacement
+        {
+            .Normal = maximized || fullScreen ? m_state->NormalGeometry : GetFrameGeometry(window),
+            .IsMaximized = maximized,
+            .Display = screen != nil ? std::optional(WindowPoint{NSMidX(displayFrame), NSMidY(displayFrame)}) : std::nullopt,
         };
     }
 

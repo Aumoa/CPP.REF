@@ -7,9 +7,10 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
-        if (args.Length is < 1 or > 3)
+        var placementOnly = args.Length == 4 && args[3] == "--placement";
+        if (!placementOnly && (args.Length is < 1 or > 3))
         {
-            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory [game-manifest]]");
+            Console.Error.WriteLine("EditorSmokeTest <editor-executable> [capture-directory [game-manifest [--placement]]]");
             return 1;
         }
 
@@ -23,7 +24,7 @@ internal static class Program
                 WorkingDirectory = Path.GetTempPath(),
             },
         };
-        var project = args.Length == 3 ? Path.GetFullPath(args[2]) : null;
+        var project = args.Length >= 3 ? Path.GetFullPath(args[2]) : null;
         if (project is not null)
         {
             var fixture = Path.Combine(Path.GetFullPath(args[1]), "LayoutFixtures", Guid.NewGuid().ToString("N"));
@@ -77,6 +78,13 @@ internal static class Program
             if (original.Width <= 0 || original.Height <= 0)
             {
                 throw new InvalidOperationException("The window has no visible client area.");
+            }
+
+            if (placementOnly)
+            {
+                await VerifyPlacementAsync(process, probe, expectedTitle, project!);
+                Console.WriteLine("WINDOW_PLACEMENT_PASS");
+                return 0;
             }
 
             string captures;
@@ -553,6 +561,115 @@ internal static class Program
             }
         }
     }
+
+    private static async Task VerifyPlacementAsync(Process process, WindowProbe probe, string title, string project)
+    {
+        static async Task WaitForAsync(Func<bool> condition, string failure)
+        {
+            var timeout = Stopwatch.StartNew();
+            while (!condition())
+            {
+                if (timeout.Elapsed > TimeSpan.FromSeconds(10))
+                {
+                    throw new TimeoutException(failure);
+                }
+                await Task.Delay(50);
+            }
+        }
+
+        async Task CloseAsync()
+        {
+            probe.Close();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await process.WaitForExitAsync(timeout.Token);
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"Editor exited with {process.ExitCode} while saving placement.");
+            }
+        }
+
+        async Task ReopenAsync()
+        {
+            process.Start();
+            _ = process.StandardError.ReadToEndAsync();
+            _ = process.StandardOutput.ReadToEndAsync();
+            await WaitForAsync(() => probe.Find(process.Id, title) && probe.GetSize().Width > 0 && HasDisplayPosition(),
+                "The editor did not reopen the project layout.");
+        }
+
+        bool HasDisplayPosition()
+        {
+            var position = probe.GetScreenOrigin();
+            return Math.Abs(position.X) <= 16000 && Math.Abs(position.Y) <= 16000;
+        }
+
+        await WaitForAsync(HasDisplayPosition, "The window manager did not place the editor on a display.");
+        var windows = probe as WindowsWindowProbe;
+        var movedDisplays = windows?.MoveToAnotherDisplay() == true;
+        var display = windows?.GetDisplay();
+        var initialSize = probe.GetSize();
+        probe.Resize(840, 560);
+        await WaitForAsync(() => probe.GetSize() != initialSize && HasDisplayPosition(),
+            "The editor did not resize before saving.");
+        // Let XWayland finish mapping and the editor consume the normal resize before requesting maximize.
+        if (OperatingSystem.IsLinux())
+        {
+            await Task.Delay(300);
+        }
+        var normalSize = probe.GetSize();
+        var normalOrigin = probe.GetScreenOrigin();
+        bool HasNormalPlacement() => probe.GetSize() == normalSize &&
+            Math.Abs(probe.GetScreenOrigin().X - normalOrigin.X) <= 2 &&
+            Math.Abs(probe.GetScreenOrigin().Y - normalOrigin.Y) <= 2;
+
+        var canMaximize = probe.SupportsMaximizing();
+        if (canMaximize)
+        {
+            probe.SetMaximized(true);
+            await WaitForAsync(() => probe.IsMaximized() && probe.GetSize() != normalSize,
+                "The window manager did not maximize the editor.");
+        }
+        await CloseAsync();
+        await ReopenAsync();
+        if (canMaximize)
+        {
+            await WaitForAsync(() => probe.IsMaximized() && probe.GetSize() != normalSize,
+                "The editor did not reopen maximized.");
+        }
+        if (windows?.GetDisplay() != display)
+        {
+            throw new InvalidOperationException("The editor reopened on a different display.");
+        }
+        if (canMaximize)
+        {
+            probe.SetMaximized(false);
+        }
+        try
+        {
+            await WaitForAsync(HasNormalPlacement, "The editor did not restore the normal size and position.");
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException($"{error.Message} Expected {normalOrigin} {normalSize}, " +
+                $"got {probe.GetScreenOrigin()} {probe.GetSize()}.", error);
+        }
+        await CloseAsync();
+
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var path = Path.Combine(Path.GetDirectoryName(project)!, "Artifacts", "Editor",
+            $"{Path.GetFileNameWithoutExtension(project)}.{platform}.layout");
+        var lines = File.ReadAllLines(path);
+        if (lines.Length < 4 || !lines[0].StartsWith("libe-dock-layout-3 ", StringComparison.Ordinal) || lines[1] != "1")
+        {
+            throw new InvalidOperationException("The layout did not contain a saved main window placement.");
+        }
+        // Emulate the saved display being disconnected without changing the machine's desktop.
+        lines[2] = "-90000 -90000 840 560 0 1 -89580 -89720";
+        File.WriteAllLines(path, lines);
+        await ReopenAsync();
+        await CloseAsync();
+        Console.WriteLine($"Maximize checked: {canMaximize}. Moved to another display: {movedDisplays}.");
+    }
 }
 
 internal abstract class WindowProbe : IDisposable
@@ -565,6 +682,9 @@ internal abstract class WindowProbe : IDisposable
     public abstract WindowCapture Capture();
     public abstract bool IsSuspended();
     public abstract void SetSuspended(bool suspended);
+    public abstract bool SupportsMaximizing();
+    public abstract bool IsMaximized();
+    public abstract void SetMaximized(bool maximized);
     public abstract void Click(int x, int y, bool rightButton = false);
     public abstract void CloseTab(int x, int y);
     public abstract void TypeText(string text);

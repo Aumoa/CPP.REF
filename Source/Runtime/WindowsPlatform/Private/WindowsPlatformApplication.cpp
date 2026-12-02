@@ -578,34 +578,97 @@ namespace libe
         }
 
         auto state = std::make_unique<State>();
+        const auto position = desc.Placement ? std::optional(desc.Placement->Normal.Position) : desc.Position;
+        int width = desc.Placement ? static_cast<int>(desc.Placement->Normal.Width) : rectangle.right - rectangle.left;
+        int height = desc.Placement ? static_cast<int>(desc.Placement->Normal.Height) : rectangle.bottom - rectangle.top;
         int x = CW_USEDEFAULT;
         int y = CW_USEDEFAULT;
-        if (desc.Position)
+        if (position)
         {
-            const POINT point{static_cast<LONG>(desc.Position->X), static_cast<LONG>(desc.Position->Y)};
+            const POINT point{static_cast<LONG>(position->X), static_cast<LONG>(position->Y)};
+            const auto display = desc.Placement ? desc.Placement->Display.value_or(*position) : *position;
+            const POINT monitorPoint{static_cast<LONG>(display.X), static_cast<LONG>(display.Y)};
             MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
-            if (GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor))
+            if (GetMonitorInfoW(MonitorFromPoint(monitorPoint, MONITOR_DEFAULTTONEAREST), &monitor))
             {
                 const auto& work = monitor.rcWork;
-                x = std::clamp(point.x, work.left, std::max(work.left, work.right - (rectangle.right - rectangle.left)));
-                y = std::clamp(point.y, work.top, std::max(work.top, work.bottom - (rectangle.bottom - rectangle.top)));
+                if (desc.Placement)
+                {
+                    width = std::min(width, static_cast<int>(work.right - work.left));
+                    height = std::min(height, static_cast<int>(work.bottom - work.top));
+                }
+                x = std::clamp(point.x, work.left, std::max(work.left, work.right - width));
+                y = std::clamp(point.y, work.top, std::max(work.top, work.bottom - height));
             }
         }
         state->WindowHandle = CreateWindowExW(0, kWindowClassName, title.c_str(), WS_OVERLAPPEDWINDOW,
-            x, y, rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
+            x, y, width, height,
             nullptr, nullptr, instance, state.get());
         if (state->WindowHandle == nullptr)
         {
             ThrowWindowsError("CreateWindowExW");
         }
 
-        ShowWindow(state->WindowHandle, SW_SHOW);
+        ShowWindow(state->WindowHandle, desc.Placement && desc.Placement->IsMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
         m_state = std::move(state);
     }
 
     WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
     {
         return m_state->RestoredGeometry;
+    }
+
+    std::optional<WindowPlacement> PlatformApplication::GetWindowPlacement() const noexcept
+    {
+        if (!m_state || !m_state->WindowHandle)
+        {
+            return std::nullopt;
+        }
+        const auto window = m_state->WindowHandle;
+        WINDOWPLACEMENT placement{.length = sizeof(WINDOWPLACEMENT)};
+        if (!::GetWindowPlacement(window, &placement))
+        {
+            return std::nullopt;
+        }
+
+        const bool minimized = IsIconic(window) != FALSE;
+        const bool maximized = IsZoomed(window) != FALSE ||
+            (minimized && (placement.flags & WPF_RESTORETOMAXIMIZED) != 0);
+        MONITORINFO monitor{.cbSize = sizeof(MONITORINFO)};
+        const bool hasDisplay = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) != FALSE;
+        auto bounds = placement.rcNormalPosition;
+        if (minimized || maximized)
+        {
+            // Win32 reports the restore rectangle in workspace coordinates.
+            if (hasDisplay)
+            {
+                OffsetRect(&bounds, monitor.rcWork.left - monitor.rcMonitor.left,
+                    monitor.rcWork.top - monitor.rcMonitor.top);
+            }
+        }
+        else if (!GetWindowRect(window, &bounds))
+        {
+            return std::nullopt;
+        }
+        if (bounds.right <= bounds.left || bounds.bottom <= bounds.top)
+        {
+            return std::nullopt;
+        }
+        return WindowPlacement
+        {
+            .Normal =
+            {
+                .Position = WindowPoint{static_cast<double>(bounds.left), static_cast<double>(bounds.top)},
+                .Width = static_cast<uint32_t>(bounds.right - bounds.left),
+                .Height = static_cast<uint32_t>(bounds.bottom - bounds.top),
+            },
+            .IsMaximized = maximized,
+            .Display = hasDisplay ? std::optional(WindowPoint
+            {
+                (monitor.rcMonitor.left + monitor.rcMonitor.right) * 0.5,
+                (monitor.rcMonitor.top + monitor.rcMonitor.bottom) * 0.5,
+            }) : std::nullopt,
+        };
     }
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept

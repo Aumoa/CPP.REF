@@ -7,6 +7,7 @@
 #include "PropertiesEditor.h"
 #include "ProjectBrowser.h"
 #include "TextBlock.h"
+#include "WindowDesc.h"
 #include <filesystem>
 #include <optional>
 #include "EditorWorkspace.generated.h"
@@ -122,5 +123,6 @@ namespace libe
         SharedPtr<EditorBuildService> m_buildService;
     };
 
+    std::optional<WindowPlacement> GetEditorWindowPlacement() noexcept;
     void ConfigureEditorWorkspace(Engine& engine);
 }

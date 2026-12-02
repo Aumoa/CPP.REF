@@ -23,7 +23,7 @@ namespace libe
 
     struct FloatingDockLayout
     {
-        WindowGeometry Geometry;
+        WindowPlacement Placement;
         DockLayoutNode Root;
     };
 
@@ -31,6 +31,8 @@ namespace libe
     {
         DockLayoutNode Main;
         std::vector<FloatingDockLayout> Floating;
+        std::optional<WindowPlacement> MainPlacement = std::nullopt;
+        bool HasFramePlacements = true;
         bool IsLegacy = false;
     };
 

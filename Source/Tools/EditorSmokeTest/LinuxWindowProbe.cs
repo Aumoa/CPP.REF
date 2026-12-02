@@ -177,6 +177,63 @@ internal sealed class LinuxWindowProbe : WindowProbe
         XSync(display, false);
     }
 
+    public override bool SupportsMaximizing() => HasMaximizeAtoms(XDefaultRootWindow(display), "_NET_SUPPORTED");
+
+    public override bool IsMaximized() => HasMaximizeAtoms(window, "_NET_WM_STATE");
+
+    private bool HasMaximizeAtoms(nuint target, string property)
+    {
+        const int atomType = 4;
+        var horizontal = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", false);
+        var vertical = XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", false);
+        XGetWindowProperty(display, target, XInternAtom(display, property, false), 0, 256,
+            false, atomType, out var type, out var format, out var items, out _, out var value);
+        try
+        {
+            if (type != atomType || format != 32 || value == 0)
+            {
+                return false;
+            }
+            var hasHorizontal = false;
+            var hasVertical = false;
+            for (var index = 0; index < (int)items; ++index)
+            {
+                var atom = (nuint)Marshal.ReadIntPtr(value, index * IntPtr.Size);
+                hasHorizontal |= atom == horizontal;
+                hasVertical |= atom == vertical;
+            }
+            return hasHorizontal && hasVertical;
+        }
+        finally
+        {
+            if (value != 0)
+            {
+                XFree(value);
+            }
+        }
+    }
+
+    public override void SetMaximized(bool maximized)
+    {
+        var message = new ClientMessage
+        {
+            Type = 33,
+            Display = display,
+            Window = window,
+            MessageType = XInternAtom(display, "_NET_WM_STATE", false),
+            Format = 32,
+            Data0 = maximized ? 1 : 0,
+            Data1 = (nint)XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_HORZ", false),
+            Data2 = (nint)XInternAtom(display, "_NET_WM_STATE_MAXIMIZED_VERT", false),
+            Data3 = 1,
+        };
+        if (XSendEvent(display, XDefaultRootWindow(display), false, (1 << 19) | (1 << 20), ref message) == 0)
+        {
+            throw new InvalidOperationException("Sending the X11 maximize request failed.");
+        }
+        XSync(display, false);
+    }
+
     public override WindowCapture Capture()
     {
         var size = GetSize();
@@ -373,6 +430,9 @@ internal sealed class LinuxWindowProbe : WindowProbe
         [FieldOffset(40)] public nuint MessageType;
         [FieldOffset(48)] public int Format;
         [FieldOffset(56)] public nint Data0;
+        [FieldOffset(64)] public nint Data1;
+        [FieldOffset(72)] public nint Data2;
+        [FieldOffset(80)] public nint Data3;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 192)]

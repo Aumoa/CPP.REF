@@ -1982,6 +1982,33 @@ namespace
                 (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));
                 DockLayout saved;
                 saved.Main.Tabs.push_back(String(u"test.first"));
+                saved.MainPlacement = WindowPlacement
+                {
+                    .Normal =
+                    {
+                        .Position = WindowPoint{-1800, 30},
+                        .Width = 1180,
+                        .Height = 750,
+                    },
+                    .IsMaximized = true,
+                    .Display = WindowPoint{-960, 540},
+                };
+                saved.Floating.push_back(FloatingDockLayout
+                {
+                    .Placement =
+                    {
+                        .Normal =
+                        {
+                            .Position = WindowPoint{40, 50},
+                            .Width = 480,
+                            .Height = 300,
+                        },
+                    },
+                    .Root = DockLayoutNode
+                    {
+                        .Tabs = {String(u"test.floating")},
+                    },
+                });
                 const auto path = std::filesystem::path("Artifacts/overwrite.layout");
                 WriteDockLayout(path, saved);
                 saved.Main.Tabs[0] = String(u"test.second");
@@ -1989,6 +2016,14 @@ namespace
                 const auto restored = ReadDockLayout(path);
                 Require(restored && restored->Main.Tabs == saved.Main.Tabs,
                     "The latest saved layout did not replace the previous session.");
+                Require(restored->MainPlacement && restored->MainPlacement->IsMaximized &&
+                    restored->MainPlacement->Display && restored->MainPlacement->Display->X == -960 &&
+                    restored->MainPlacement->Display->Y == 540 && restored->MainPlacement->Normal.Position.X == -1800 &&
+                    restored->MainPlacement->Normal.Position.Y == 30 && restored->MainPlacement->Normal.Width == 1180 &&
+                    restored->MainPlacement->Normal.Height == 750 && restored->Floating.size() == 1 &&
+                    !restored->Floating[0].Placement.IsMaximized && !restored->Floating[0].Placement.Display &&
+                    restored->Floating[0].Placement.Normal.Width == 480,
+                    "The saved layout did not preserve the main and floating window placements.");
                 return 0;
             }
             if (probe.Mode == "materials")

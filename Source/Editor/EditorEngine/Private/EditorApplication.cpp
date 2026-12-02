@@ -10,6 +10,7 @@ namespace libe
             .Window =
             {
                 .Title = "libeEngine Editor",
+                .Placement = GetEditorWindowPlacement(),
             },
             .Configure = ConfigureEditorWorkspace,
         };

@@ -260,6 +260,11 @@ namespace libe
         };
         std::optional<WindowPoint> InitialPosition;
         std::optional<PlacementRequest> Placement;
+        bool MaximizeAfterPlacement = false;
+        WindowGeometry NormalGeometry;
+        Atom WindowState = 0;
+        Atom MaximizedHorizontal = 0;
+        Atom MaximizedVertical = 0;
         MouseCursor DesiredMouseCursor = MouseCursor::Arrow;
         Cursor HorizontalCursor = 0;
         Cursor VerticalCursor = 0;
@@ -305,6 +310,32 @@ namespace libe
             }
         }
 
+        bool IsMaximized() const noexcept
+        {
+            Atom type = 0;
+            int format = 0;
+            unsigned long count = 0;
+            unsigned long remaining = 0;
+            unsigned char* data = nullptr;
+            bool horizontal = false;
+            bool vertical = false;
+            if (XGetWindowProperty(DisplayHandle, WindowHandle, WindowState, 0, 64, False, XA_ATOM,
+                &type, &format, &count, &remaining, &data) == Success && type == XA_ATOM && format == 32)
+            {
+                const auto* atoms = reinterpret_cast<const Atom*>(data);
+                for (unsigned long index = 0; index < count; ++index)
+                {
+                    horizontal |= atoms[index] == MaximizedHorizontal;
+                    vertical |= atoms[index] == MaximizedVertical;
+                }
+            }
+            if (data != nullptr)
+            {
+                XFree(data);
+            }
+            return horizontal && vertical;
+        }
+
         void RequestPosition(WindowPoint position)
         {
             const auto x = static_cast<int>(position.X);
@@ -321,6 +352,22 @@ namespace libe
             request.xclient.data.l[0] = StaticGravity | kHasPosition | kFromApplication;
             request.xclient.data.l[1] = x;
             request.xclient.data.l[2] = y;
+            XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
+                SubstructureNotifyMask | SubstructureRedirectMask, &request);
+            XFlush(DisplayHandle);
+        }
+
+        void RequestMaximize()
+        {
+            XEvent request{};
+            request.xclient.type = ClientMessage;
+            request.xclient.window = WindowHandle;
+            request.xclient.message_type = WindowState;
+            request.xclient.format = 32;
+            request.xclient.data.l[0] = 1; // Add the two maximize states.
+            request.xclient.data.l[1] = static_cast<long>(MaximizedHorizontal);
+            request.xclient.data.l[2] = static_cast<long>(MaximizedVertical);
+            request.xclient.data.l[3] = 1; // Application request.
             XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
                 SubstructureNotifyMask | SubstructureRedirectMask, &request);
             XFlush(DisplayHandle);
@@ -383,10 +430,70 @@ namespace libe
         }
 
         const int screen = DefaultScreen(state->DisplayHandle);
-        const int x = desc.Position ? static_cast<int>(desc.Position->X) : 100;
-        const int y = desc.Position ? static_cast<int>(desc.Position->Y) : 100;
-        state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, RootWindow(state->DisplayHandle, screen),
-            x, y, desc.Width, desc.Height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+        const auto root = RootWindow(state->DisplayHandle, screen);
+        int randrError = 0;
+        int major = 1;
+        int minor = 5;
+        if (!XRRQueryExtension(state->DisplayHandle, &state->RandrEvent, &randrError) ||
+            !XRRQueryVersion(state->DisplayHandle, &major, &minor) || major < 1 || (major == 1 && minor < 5))
+        {
+            state->RandrEvent = 0;
+        }
+
+        const auto position = desc.Placement ? std::optional(desc.Placement->Normal.Position) : desc.Position;
+        int x = position ? static_cast<int>(position->X) : 100;
+        int y = position ? static_cast<int>(position->Y) : 100;
+        auto width = desc.Width;
+        auto height = desc.Height;
+        if (desc.Placement)
+        {
+            const auto display = desc.Placement->Display.value_or(desc.Placement->Normal.Position);
+            int count = 0;
+            auto* monitors = state->RandrEvent != 0 ? XRRGetMonitors(state->DisplayHandle, root, True, &count) : nullptr;
+            int displayX = 0;
+            int displayY = 0;
+            int displayWidth = DisplayWidth(state->DisplayHandle, screen);
+            int displayHeight = DisplayHeight(state->DisplayHandle, screen);
+            auto distance = std::numeric_limits<double>::infinity();
+            for (int index = 0; index < count; ++index)
+            {
+                const auto& monitor = monitors[index];
+                if (monitor.width <= 0 || monitor.height <= 0)
+                {
+                    continue;
+                }
+                const double dx = display.X - std::clamp(display.X, static_cast<double>(monitor.x),
+                    static_cast<double>(monitor.x + monitor.width - 1));
+                const double dy = display.Y - std::clamp(display.Y, static_cast<double>(monitor.y),
+                    static_cast<double>(monitor.y + monitor.height - 1));
+                const auto squaredDistance = dx * dx + dy * dy;
+                if (squaredDistance < distance)
+                {
+                    displayX = monitor.x;
+                    displayY = monitor.y;
+                    displayWidth = monitor.width;
+                    displayHeight = monitor.height;
+                    distance = squaredDistance;
+                }
+            }
+            if (monitors != nullptr)
+            {
+                XRRFreeMonitors(monitors);
+            }
+            width = std::min(desc.Placement->Normal.Width, static_cast<uint32_t>(displayWidth));
+            height = std::min(desc.Placement->Normal.Height, static_cast<uint32_t>(displayHeight));
+            x = std::clamp(x, displayX, displayX + displayWidth - static_cast<int>(width));
+            y = std::clamp(y, displayY, displayY + displayHeight - static_cast<int>(height));
+        }
+
+        state->NormalGeometry = WindowGeometry
+        {
+            .Position = WindowPoint{static_cast<double>(x), static_cast<double>(y)},
+            .Width = width,
+            .Height = height,
+        };
+        state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, root,
+            x, y, width, height, 0, 0, WhitePixel(state->DisplayHandle, screen));
         if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
@@ -418,22 +525,14 @@ namespace libe
         }
         XSelectInput(state->DisplayHandle, state->WindowHandle,
             inputMask | StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
-            PointerMotionMask | ButtonPressMask | ButtonReleaseMask);
+            PointerMotionMask | ButtonPressMask | ButtonReleaseMask | PropertyChangeMask);
         XrmInitialize();
-        int randrError = 0;
-        int major = 1;
-        int minor = 5;
-        if (XRRQueryExtension(state->DisplayHandle, &state->RandrEvent, &randrError) &&
-            XRRQueryVersion(state->DisplayHandle, &major, &minor) && (major > 1 || (major == 1 && minor >= 5)))
+        if (state->RandrEvent != 0)
         {
-            XRRSelectInput(state->DisplayHandle, DefaultRootWindow(state->DisplayHandle),
+            XRRSelectInput(state->DisplayHandle, root,
                 RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
         }
-        else
-        {
-            state->RandrEvent = 0;
-        }
-        XSelectInput(state->DisplayHandle, DefaultRootWindow(state->DisplayHandle), PropertyChangeMask);
+        XSelectInput(state->DisplayHandle, root, PropertyChangeMask);
         state->UpdateDpi();
         XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
         const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
@@ -444,7 +543,11 @@ namespace libe
         const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
         XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
-        if (desc.Position)
+        state->WindowState = XInternAtom(state->DisplayHandle, "_NET_WM_STATE", False);
+        state->MaximizedHorizontal = XInternAtom(state->DisplayHandle, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        state->MaximizedVertical = XInternAtom(state->DisplayHandle, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+        state->MaximizeAfterPlacement = desc.Placement && desc.Placement->IsMaximized;
+        if (position)
         {
             XSizeHints hints{};
             hints.flags = USPosition | PWinGravity;
@@ -452,7 +555,7 @@ namespace libe
             hints.x = x;
             hints.y = y;
             XSetWMNormalHints(state->DisplayHandle, state->WindowHandle, &hints);
-            state->InitialPosition = desc.Position;
+            state->InitialPosition = state->NormalGeometry.Position;
         }
         XMapWindow(state->DisplayHandle, state->WindowHandle);
         XFlush(state->DisplayHandle);
@@ -473,6 +576,32 @@ namespace libe
             .Width = static_cast<uint32_t>(attributes.width),
             .Height = static_cast<uint32_t>(attributes.height),
         };
+    }
+
+    std::optional<WindowPlacement> PlatformApplication::GetWindowPlacement() const noexcept
+    {
+        if (!m_state || m_state->WindowHandle == 0)
+        {
+            return std::nullopt;
+        }
+        const bool maximized = m_state->IsMaximized();
+        XWindowAttributes attributes{};
+        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes))
+        {
+            const auto position = ToScreen(WindowPoint());
+            return WindowPlacement
+            {
+                .Normal = !maximized && attributes.map_state == IsViewable ? WindowGeometry
+                {
+                    .Position = position,
+                    .Width = static_cast<uint32_t>(attributes.width),
+                    .Height = static_cast<uint32_t>(attributes.height),
+                } : m_state->NormalGeometry,
+                .IsMaximized = maximized,
+                .Display = WindowPoint{position.X + attributes.width * 0.5, position.Y + attributes.height * 0.5},
+            };
+        }
+        return WindowPlacement{.Normal = m_state->NormalGeometry, .IsMaximized = maximized};
     }
 
     WindowPoint PlatformApplication::ToScreen(WindowPoint client) const noexcept
@@ -736,6 +865,7 @@ namespace libe
         {
             m_state->MenuBar->Poll();
         }
+        bool placementChanged = false;
         while (XPending(m_state->DisplayHandle) > 0)
         {
             XEvent event;
@@ -914,10 +1044,18 @@ namespace libe
                 (m_state->RandrEvent != 0 && (event.type == m_state->RandrEvent + RRScreenChangeNotify ||
                     event.type == m_state->RandrEvent + RRNotify)))
             {
-                m_state->UpdateDpi();
+                if (event.type == PropertyNotify && event.xproperty.atom == m_state->WindowState)
+                {
+                    placementChanged = true;
+                }
+                else
+                {
+                    m_state->UpdateDpi();
+                }
             }
             else if (event.type == ConfigureNotify)
             {
+                placementChanged = true;
                 m_state->UpdateDpi();
                 if (m_state->MenuBar)
                 {
@@ -948,6 +1086,15 @@ namespace libe
             }
         }
 
+        if (placementChanged)
+        {
+            if (const auto placement = GetWindowPlacement(); placement && !placement->IsMaximized &&
+                placement->Normal.Width != 0 && placement->Normal.Height != 0)
+            {
+                m_state->NormalGeometry = placement->Normal;
+            }
+        }
+
         const auto now = std::chrono::steady_clock::now();
         if (m_state->Placement && !m_state->IsClosing && now >= m_state->Placement->CheckAt)
         {
@@ -968,6 +1115,11 @@ namespace libe
             else
             {
                 m_state->Placement.reset();
+                // Let the WM record the corrected normal position before maximizing on that display.
+                if (std::exchange(m_state->MaximizeAfterPlacement, false))
+                {
+                    m_state->RequestMaximize();
+                }
             }
         }
 

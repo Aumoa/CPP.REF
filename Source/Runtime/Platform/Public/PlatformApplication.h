@@ -69,6 +69,7 @@ namespace libe
         uint32_t GetMenuBarHeight() const noexcept;
         WindowSurface GetWindowSurface() const;
         WindowGeometry GetWindowGeometry() const noexcept;
+        std::optional<WindowPlacement> GetWindowPlacement() const noexcept;
         WindowPoint ToScreen(WindowPoint client) const noexcept;
         WindowPoint FromScreen(WindowPoint screen) const noexcept;
         // Shows a modal desktop save picker. Returns no path if the user cancels.

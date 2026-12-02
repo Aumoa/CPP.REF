@@ -58,12 +58,59 @@ namespace libe
         constexpr unsigned kMaxFloatingWindows = 32;
         constexpr unsigned kMaxTabsPerGroup = 256;
         constexpr std::size_t kMaxIdUnits = 256;
-        constexpr std::string_view kVersion = "libe-dock-layout-2";
+        constexpr std::string_view kVersion = "libe-dock-layout-3";
+        constexpr std::string_view kClientBoundsVersion = "libe-dock-layout-2";
         constexpr std::string_view kLegacyVersion = "libe-dock-layout-1";
 
         [[noreturn]] void InvalidLayout()
         {
             throw std::runtime_error("Invalid or unsupported editor layout.");
+        }
+
+        WindowPoint ReadPosition(std::istream& input)
+        {
+            WindowPoint position;
+            if (!(input >> position.X >> position.Y) || !std::isfinite(position.X) || !std::isfinite(position.Y) ||
+                std::abs(position.X) > 100000 || std::abs(position.Y) > 100000)
+            {
+                InvalidLayout();
+            }
+            return position;
+        }
+
+        WindowPlacement ReadPlacement(std::istream& input, bool hasMaximized)
+        {
+            WindowPlacement placement;
+            auto& bounds = placement.Normal;
+            bounds.Position = ReadPosition(input);
+            int maximized = 0;
+            int displayPresent = 0;
+            if (!(input >> bounds.Width >> bounds.Height) ||
+                bounds.Width == 0 || bounds.Height == 0 || bounds.Width > 16384 || bounds.Height > 16384 ||
+                (hasMaximized && (!(input >> maximized >> displayPresent) || (maximized != 0 && maximized != 1) ||
+                    (displayPresent != 0 && displayPresent != 1))))
+            {
+                InvalidLayout();
+            }
+            placement.IsMaximized = maximized != 0;
+            if (displayPresent != 0)
+            {
+                placement.Display = ReadPosition(input);
+            }
+            return placement;
+        }
+
+        void WritePlacement(std::string& output, const WindowPlacement& placement)
+        {
+            const auto& bounds = placement.Normal;
+            fmt::format_to(std::back_inserter(output), "{} {} {} {} {} {}",
+                bounds.Position.X, bounds.Position.Y, bounds.Width, bounds.Height, placement.IsMaximized ? 1 : 0,
+                placement.Display ? 1 : 0);
+            if (placement.Display)
+            {
+                fmt::format_to(std::back_inserter(output), " {} {}", placement.Display->X, placement.Display->Y);
+            }
+            output.push_back('\n');
         }
 
         // Encode the exact UTF-16 units, including ID whitespace and unpaired surrogates.
@@ -189,32 +236,42 @@ namespace libe
         input.imbue(std::locale::classic());
         std::string version;
         unsigned count = 0;
-        if (!(input >> version >> count) || (version != kVersion && version != kLegacyVersion) ||
+        if (!(input >> version >> count) ||
+            (version != kVersion && version != kClientBoundsVersion && version != kLegacyVersion) ||
             count > kMaxFloatingWindows)
         {
             InvalidLayout();
+        }
+
+        const bool hasFramePlacements = version == kVersion;
+        std::optional<WindowPlacement> mainPlacement;
+        if (hasFramePlacements)
+        {
+            int present = 0;
+            if (!(input >> present) || (present != 0 && present != 1))
+            {
+                InvalidLayout();
+            }
+            if (present != 0)
+            {
+                mainPlacement = ReadPlacement(input, true);
+            }
         }
 
         DockLayout layout
         {
             .Main = ReadNode(input, 0),
             .Floating = {},
+            .MainPlacement = mainPlacement,
+            .HasFramePlacements = hasFramePlacements,
             .IsLegacy = version == kLegacyVersion,
         };
         layout.Floating.reserve(count);
         for (unsigned index = 0; index < count; ++index)
         {
-            WindowGeometry bounds;
-            if (!(input >> bounds.Position.X >> bounds.Position.Y >> bounds.Width >> bounds.Height) ||
-                !std::isfinite(bounds.Position.X) || !std::isfinite(bounds.Position.Y) ||
-                std::abs(bounds.Position.X) > 100000 || std::abs(bounds.Position.Y) > 100000 ||
-                bounds.Width == 0 || bounds.Height == 0 || bounds.Width > 16384 || bounds.Height > 16384)
-            {
-                InvalidLayout();
-            }
             layout.Floating.push_back(FloatingDockLayout
             {
-                .Geometry = bounds,
+                .Placement = ReadPlacement(input, hasFramePlacements),
                 .Root = ReadNode(input, 0),
             });
         }
@@ -233,13 +290,15 @@ namespace libe
         {
             InvalidLayout();
         }
-        auto output = fmt::format("{} {}\n", kVersion, layout.Floating.size());
+        auto output = fmt::format("{} {}\n{}\n", kVersion, layout.Floating.size(), layout.MainPlacement ? 1 : 0);
+        if (layout.MainPlacement)
+        {
+            WritePlacement(output, *layout.MainPlacement);
+        }
         WriteNode(output, layout.Main, 0);
         for (const auto& window : layout.Floating)
         {
-            const auto& bounds = window.Geometry;
-            fmt::format_to(std::back_inserter(output), "{} {} {} {}\n",
-                bounds.Position.X, bounds.Position.Y, bounds.Width, bounds.Height);
+            WritePlacement(output, window.Placement);
             WriteNode(output, window.Root, 0);
         }
         if (output.size() > kMaxFileSize)
