@@ -17,6 +17,29 @@ public sealed class CoreObject : ModuleRules
         [
             new()
             {
+                NativeType = "libe::Colorf",
+                ManagedType = "libe.Colorf",
+                ProviderModule = "libe.CoreObject",
+                NativeHeader = "NumericsBinding.h",
+                BoundarySize = 16,
+                NativeBoundaryType = "libe::bindings::NumericValue<4>",
+                ManagedBoundaryType = "libe.Colorf",
+                NativeToBoundary = "libe::bindings::ColorfToBoundary",
+                NativeFromBoundary = "libe::bindings::ColorfFromBoundary",
+                ManagedToBoundary = "libe.NumericsBinding.ToBoundary",
+                ManagedFromBoundary = "libe.NumericsBinding.FromBoundary",
+                Ownership = BindingOwnership.Value,
+                Forms = BindingValueForms.Value | BindingValueForms.ReadOnlyReference | BindingValueForms.ReturnValue,
+                InputFiles =
+                [
+                    "../Numerics/Public/Color.h",
+                    "../Numerics/Public/NumericsBinding.h",
+                    "Scripts/Numerics/Colorf.cs",
+                    "Scripts/Numerics/NumericsBinding.cs",
+                ],
+            },
+            new()
+            {
                 NativeType = "libe::ScriptText",
                 ManagedType = "System.String",
                 ProviderModule = "libe.CoreObject",

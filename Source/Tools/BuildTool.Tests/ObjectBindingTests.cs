@@ -201,6 +201,7 @@ public sealed class ObjectBindingTests
             #include "Object.h"
             #include "ReflectionMacros.h"
             #include "Transform.h"
+            #include "Color.h"
             #include "Values.h"
             #include "SharedRef.h"
             #include "Manual.h"
@@ -210,6 +211,12 @@ public sealed class ObjectBindingTests
 
             namespace bindings::test
             {
+                static_assert(libe::Colorf() == libe::Colorf::Transparent());
+                static_assert(libe::Color<double>(1, 2, 3).A == 1);
+                static_assert(libe::Colorf::Lerp(libe::Colorf::Black(), libe::Colorf::White(), 2).R == 2);
+                static_assert((libe::Colorf(2, 3, 4, 0.5f) * libe::Colorf(3, 2, 1, 0.5f)).ToArray()[3] == 0.25f);
+                static_assert(libe::Colorf(libe::Vector4f(1, 2, 3, 4)).ToVector()[2] == 3);
+
                 LIBECLASS()
                 class Base : public libe::Object
                 {
@@ -450,6 +457,18 @@ public sealed class ObjectBindingTests
                     libe::Vector4f EchoVector4f(libe::Vector4f value) const noexcept
                     {
                         return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Colorf EchoColor(const libe::Colorf& value) const noexcept
+                    {
+                        return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Colorf DecodeColor(libe::Colorf value) const noexcept
+                    {
+                        return libe::Colorf::FromSrgb(value);
                     }
 
                     LIBEFUNCTION()
@@ -1337,6 +1356,18 @@ public sealed class ObjectBindingTests
                 }
                 Require(first.EchoVector2f(new Vector2f(1, 2)) == new Vector2f(1, 2), "Vector2f conversion failed.");
                 Require(first.EchoVector4f(new Vector4f(1, 2, 3, 4)) == new Vector4f(1, 2, 3, 4), "Vector4f conversion failed.");
+                var color = new Colorf(-0.25f, 2, 0.5f, 0.375f);
+                Require(first.EchoColor(color) == color && first.EchoColor(default) == Colorf.Transparent(),
+                    "Colorf mapping must preserve RGBA, HDR and default transparent values.");
+                var encoded = new Colorf(0.02f, 0.5f, 1, 0.375f);
+                var linear = first.DecodeColor(encoded);
+                Require(linear.ToVector().NearlyEquals(Colorf.FromSrgb(encoded).ToVector()) &&
+                    MathF.Abs(linear.G - 0.21404114f) < 1e-6f && linear.A == encoded.A &&
+                    linear.ToSrgb().ToVector().NearlyEquals(encoded.ToVector()),
+                    "Native and managed sRGB conversion must agree and preserve alpha.");
+                Require(Colorf.Lerp(Colorf.Black(), Colorf.White(), 2).R == 2 &&
+                    (color * 2).WithAlpha(1).ToVector() == new Vector4f(-0.5f, 4, 1, 1),
+                    "Color arithmetic must preserve unclamped channel semantics.");
                 var rotation = new Quaternionf(1, 2, 3, 4);
                 Require(first.EchoQuaternionf(rotation) == rotation, "Quaternion conversion must preserve XYZW order.");
                 var matrix2 = new Matrix2x2f(new Vector2f(1, 2), new Vector2f(3, 4));

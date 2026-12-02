@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Color.h"
 #include "Transform.h"
 #include <array>
 #include <cstddef>
@@ -12,6 +13,19 @@ namespace libe::bindings
     {
         std::array<float, Count> Values;
     };
+
+    inline NumericValue<4> ColorfToBoundary(const Colorf& value) noexcept
+    {
+        return NumericValue<4>
+        {
+            .Values = value.ToArray(),
+        };
+    }
+
+    inline Colorf ColorfFromBoundary(const NumericValue<4>& value) noexcept
+    {
+        return Colorf(value.Values[0], value.Values[1], value.Values[2], value.Values[3]);
+    }
 
     inline NumericValue<2> Vector2fToBoundary(const Vector2f& value) noexcept
     {

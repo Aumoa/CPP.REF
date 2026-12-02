@@ -21,6 +21,9 @@ reference's CoreMinimal, reflection, strings or DirectXMath dependencies.
 Common runtime float operations have measured SIMD/fixed-expression paths;
 see [NumericsOptimization.md](NumericsOptimization.md) for scope and results.
 
+`Color<T>` and its `Colorf` alias provide linear RGBA values, explicit sRGB
+conversion and C# value bindings; see [Color values](Color.md).
+
 - `Vector<T, N>` stores floating-point components in `Values`, accessed with
   `operator[]`. `Vector2<T>`, `Vector3<T>`, `Vector4<T>` default to float;
   `Vector2f`, `Vector3f`, `Vector4f` are explicit float aliases.
