@@ -296,7 +296,7 @@ namespace libe
                 throw std::runtime_error("could not read Material.");
             }
 
-            const auto document = ParseAssetYaml(contents);
+            const auto document = ParseAssetDocument(contents);
             std::map<std::string_view, const YamlNode*> fields;
             const auto entries = Mapping(document);
             for (std::size_t entry = 0; entry < entries.size(); entry += 2)

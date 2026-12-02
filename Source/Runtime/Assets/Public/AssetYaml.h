@@ -8,9 +8,9 @@ namespace libe
 {
     enum class YamlKind
     {
-        Scalar,
-        Mapping,
-        Sequence,
+        Scalar = 0,
+        Mapping = 1,
+        Sequence = 2,
     };
 
     struct YamlNode
@@ -22,4 +22,7 @@ namespace libe
 
     // Reads one document without custom tags, anchors or aliases.
     YamlNode ParseAssetYaml(std::string_view contents);
+    std::string WriteAssetYaml(const YamlNode& document);
+    // YAML source or versioned binary package document (LBA1).
+    YamlNode ParseAssetDocument(std::string_view contents);
 }

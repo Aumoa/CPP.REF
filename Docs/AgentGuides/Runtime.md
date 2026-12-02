@@ -37,7 +37,7 @@
 
 ## Reference ownership
 
-- Object provides native `Serialize(Archive&)`; see [serialization](../Serialization.md) for base chaining, portable values, payload scope and failure behavior. Actor/Component serialize their declared scalar state; graph ownership, type construction and reference/asset resolution belong to the enclosing format. Runtime identity is not payload. Do not assume inherited serializers or this native hook capture undeclared C# fields.
+- Object provides native `Serialize(Archive&)`; see [serialization](../Serialization.md) for base chaining, portable values, payload scope and failure behavior. LIBEPROPERTY fields generate Actor/Component serializers; YAML scene version 2 uses those value payloads while retaining version 1 loading; graph ownership, type construction and reference/asset resolution belong to the enclosing format. Runtime identity is not payload. Do not assume inherited serializers or this native hook capture undeclared C# fields.
 
 - Read [Native and managed bindings plan](../Bindings.md) before migrating Scene/Actor/Component ownership to ObjectReferencer and SharedPtr/WeakPtr. Scene-to-Actor and Actor-to-Component ownership has migrated; preserve invalidation, active-call and iteration safety. Panel/Widget trees and Engine-owned root Scene also use SharedPtr; see the graphics and Object lifetime contracts.
 

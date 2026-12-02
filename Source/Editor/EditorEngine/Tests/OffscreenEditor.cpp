@@ -24,6 +24,7 @@
 #include "RhiTexture.h"
 #include "RotatorComponent.h"
 #include "SceneFile.h"
+#include "AssetYaml.h"
 #include "PlayScene.h"
 #include "SlateRhiRenderer.h"
 #include "Splitter.h"
@@ -2000,7 +2001,8 @@ namespace
                 std::ifstream saved("Assets/Scenes/RenamedScene.libeasset", std::ios::binary);
                 Require(saved.is_open(), "Could not read the relocated scene fixture.");
                 const std::string expected(std::istreambuf_iterator<char>{saved}, std::istreambuf_iterator<char>{});
-                Require(SerializeScene(*scene) == expected, "Editor startup did not restore the renamed scene by GUID.");
+                Require(WriteAssetYaml(ParseAssetYaml(SerializeScene(*scene))) == WriteAssetYaml(ParseAssetDocument(expected)),
+                    "Editor startup did not restore the renamed scene by GUID.");
                 return 0;
             }
 

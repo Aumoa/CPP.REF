@@ -165,6 +165,44 @@ public sealed class MetadataGeneratorTests
         Assert.Contains("inside the project root", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void ParsesSerializedFieldsSeparatelyFromAccessorProperties()
+    {
+        const string source = """
+            LIBECLASS()
+            class Example : public Object
+            {
+                GENERATED_BODY()
+            public:
+                LIBEFUNCTION(Property)
+                int GetCount() const;
+            protected:
+                LIBEPROPERTY()
+                int32_t m_count = Compute(1, 2);
+            private:
+                LIBEPROPERTY()
+                String m_name{};
+                struct Internal
+                {
+                    int Ignored;
+                };
+            };
+            """;
+        var type = Assert.Single(MetadataGenerator.ParseHeader(source, "Example.h"));
+        Assert.Equal(
+        [
+            "m_count",
+            "m_name",
+        ], type.Fields.Select(field => field.Name));
+        Assert.Equal("protected", type.Fields[0].Access);
+        Assert.Equal("int32_t", type.Fields[0].Type);
+        Assert.Equal("Count", Assert.Single(type.Functions).PropertyName);
+        Assert.Throws<InvalidOperationException>(() => MetadataGenerator.ParseHeader(
+            source.Replace("int32_t m_count = Compute(1, 2)", "static int32_t m_count"), "Example.h"));
+        Assert.Throws<InvalidOperationException>(() => MetadataGenerator.ParseHeader(
+            source.Replace("int32_t m_count = Compute(1, 2)", "int32_t* m_count"), "Example.h"));
+    }
+
     private sealed class Fixture : IDisposable
     {
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "libe-header-tool-" + Guid.NewGuid().ToString("N"));

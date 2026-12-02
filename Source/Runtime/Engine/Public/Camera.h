@@ -26,4 +26,15 @@ namespace libe
         // Ignores pose.Scale. Requires a nonempty, representable pixel rectangle.
         RenderView CreateRenderView(const Transformf& pose, const RhiViewport& viewport) const;
     };
+
+    template<class ArchiveType>
+    void SerializeArchive(ArchiveType& archive, Camera& camera)
+    {
+        archive.Field("Projection", camera.Projection);
+        archive.Field("VerticalFovRadians", camera.VerticalFovRadians);
+        archive.Field("OrthographicHeight", camera.OrthographicHeight);
+        archive.Field("NearPlane", camera.NearPlane);
+        archive.Field("FarPlane", camera.FarPlane);
+    }
+
 }

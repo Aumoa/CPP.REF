@@ -1,5 +1,7 @@
 #include "Actor.h"
 #include "MemoryArchive.h"
+#include "BinarySerializer.h"
+#include "YamlSerializer.h"
 
 #include <iostream>
 #include <limits>
@@ -41,7 +43,7 @@ namespace
                 }
             }
             Actor::Serialize(archive);
-            archive << Health;
+            archive.Field("Health", Health);
         }
 
     private:
@@ -430,6 +432,67 @@ int main()
                 "Object serialization must dispatch derived/base payload without overwriting lifetime identity.");
         }
         Require(root.Destroy() && !root, "Polymorphic root destruction invalidates the reference.");
+        {
+            const auto source = libe::MakeShared<ArchivedActor>();
+            source->SetName(TEXT("archive name"));
+            source->Health = 42;
+            source->GetTransform().Position = libe::Vector3f(1, 2, 3);
+            libe::YamlWriter yaml;
+            source->Serialize(yaml);
+            auto document = yaml.GetSerializer().GetText();
+            const auto restored = libe::MakeShared<ArchivedActor>();
+            libe::YamlReader yamlReader(document);
+            restored->Serialize(yamlReader);
+            Require(restored->GetName() == source->GetName() && restored->Health == 42 &&
+                restored->GetTransform().Position == source->GetTransform().Position, "Generated YAML fields.");
+            libe::BinaryWriter binary;
+            source->Serialize(binary);
+            libe::BinaryReader binaryReader(binary.GetSerializer().GetData());
+            restored->SetName(TEXT("changed"));
+            restored->Serialize(binaryReader);
+            Require(restored->GetName() == source->GetName() && binaryReader.GetRemainingBytes() == 0,
+                "Generated binary fields.");
+            libe::YamlReader missing("{}");
+            restored->Serialize(missing);
+            Require(restored->GetName() == source->GetName() && restored->Health == 42, "Missing YAML fields preserve defaults.");
+
+            libe::String unusual(std::u16string_view(u"a\0\xd800", 3));
+            libe::YamlWriter textWriter;
+            textWriter.Field("Text", unusual);
+            libe::String text;
+            libe::YamlReader textReader(textWriter.GetSerializer().GetText());
+            textReader.Field("Text", text);
+            Require(text == unusual, "YAML preserves every UTF-16 code unit.");
+            libe::YamlReader limited(libe::ArchiveOptions
+            {
+                .MaxStringCodeUnits = 2,
+            }, std::in_place, textWriter.GetSerializer().GetText());
+            bool rejected = false;
+            try
+            {
+                limited.Field("Text", text);
+            }
+            catch (const std::runtime_error&)
+            {
+                rejected = true;
+            }
+            Require(rejected && text == unusual, "YAML string limits preserve the previous value on failure.");
+
+            auto renamed = binary.GetSerializer().GetData();
+            libe::BinaryReader wrongSchema(renamed);
+            int32_t other = 0;
+            rejected = false;
+            try
+            {
+                wrongSchema.Field("Other", other);
+            }
+            catch (const std::runtime_error&)
+            {
+                rejected = true;
+            }
+            Require(rejected, "Binary schema mismatch must fail before applying a value.");
+        }
+
         {
             bool destroyed = false;
             const auto dying = libe::MakeShared<ArchivedActor>(destroyed);

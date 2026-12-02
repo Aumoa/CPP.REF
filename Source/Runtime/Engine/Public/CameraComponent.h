@@ -20,6 +20,7 @@ namespace libe
         RenderView CreateRenderView(const RhiViewport& viewport) const;
 
     private:
+        LIBEPROPERTY()
         Camera m_camera;
     };
 }

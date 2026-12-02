@@ -20,8 +20,26 @@ internal static class GamePackage
                 var source = Manifest.InputPath(binaryRoot, relative);
                 var output = Manifest.InputPath(temporary, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                await using (var input = File.OpenRead(source))
+                var metadataPath = source + ".meta";
+                var compileDocument = false;
+                if (source.EndsWith(".libeasset", StringComparison.OrdinalIgnoreCase) && File.Exists(metadataPath))
                 {
+                    var metadata = new YamlDotNet.RepresentationModel.YamlStream();
+                    using var reader = File.OpenText(metadataPath);
+                    metadata.Load(reader);
+                    compileDocument = metadata.Documents.Count == 1 &&
+                        metadata.Documents[0].RootNode is YamlDotNet.RepresentationModel.YamlMappingNode mapping &&
+                        mapping.Children.TryGetValue(new YamlDotNet.RepresentationModel.YamlScalarNode("type"), out var type) &&
+                        type is YamlDotNet.RepresentationModel.YamlScalarNode scalar &&
+                        scalar.Value is "Scene" or "Material";
+                }
+                if (compileDocument)
+                {
+                    await File.WriteAllBytesAsync(output, BinaryAssetDocument.Compile(source), cancellationToken);
+                }
+                else
+                {
+                    await using var input = File.OpenRead(source);
                     await using var file = new FileStream(output, FileMode.CreateNew);
                     await input.CopyToAsync(file, cancellationToken);
                 }

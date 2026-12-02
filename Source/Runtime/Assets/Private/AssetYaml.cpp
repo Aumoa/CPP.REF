@@ -1,6 +1,7 @@
 #include "AssetYaml.h"
 
 #include <new>
+#include <cstdint>
 #include <stdexcept>
 #include <yaml.h>
 
@@ -127,4 +128,127 @@ namespace libe
     {
         return YamlReader(contents).Read();
     }
+
+    std::string WriteAssetYaml(const YamlNode& document)
+    {
+        std::string output;
+        const auto quote = [&](std::string_view text)
+        {
+            constexpr char kHex[] = "0123456789abcdef";
+            output += '"';
+            for (const unsigned char character : text)
+            {
+                if (character == '"' || character == '\\')
+                {
+                    output += '\\';
+                    output += static_cast<char>(character);
+                }
+                else if (character < 0x20 || character == 0x7f)
+                {
+                    output += "\\x";
+                    output += kHex[character >> 4];
+                    output += kHex[character & 15];
+                }
+                else
+                {
+                    output += static_cast<char>(character);
+                }
+            }
+            output += '"';
+        };
+        const auto write = [&](auto&& self, const YamlNode& node) -> void
+        {
+            if (node.Type == YamlKind::Scalar)
+            {
+                quote(node.Text);
+                return;
+            }
+            const bool mapping = node.Type == YamlKind::Mapping;
+            output += mapping ? '{' : '[';
+            for (std::size_t index = 0; index < node.Children.size(); ++index)
+            {
+                if (index != 0)
+                {
+                    output += mapping && index % 2 != 0 ? ": " : ", ";
+                }
+                self(self, node.Children[index]);
+            }
+            output += mapping ? '}' : ']';
+        };
+        write(write, document);
+        return output;
+    }
+
+    YamlNode ParseAssetDocument(std::string_view contents)
+    {
+        if (!contents.starts_with("LBA1"))
+        {
+            return ParseAssetYaml(contents);
+        }
+        if (contents.size() > 32 * 1024 * 1024)
+        {
+            throw std::runtime_error("Binary asset document exceeds the size limit.");
+        }
+        std::size_t position = 4;
+        const auto read = [&](unsigned count)
+        {
+            if (count > contents.size() - position)
+            {
+                throw std::runtime_error("Truncated binary asset document.");
+            }
+            uint32_t value = 0;
+            for (unsigned index = 0; index < count; ++index)
+            {
+                value |= uint32_t(static_cast<unsigned char>(contents[position++])) << (index * 8);
+            }
+            return value;
+        };
+        const auto node = [&](auto&& self, unsigned depth) -> YamlNode
+        {
+            if (depth == 12)
+            {
+                throw std::runtime_error("Binary asset document is nested too deeply.");
+            }
+            const auto tag = read(1);
+            const auto count = read(4);
+            if (tag > 2 || count > contents.size() - position)
+            {
+                throw std::runtime_error("Invalid binary asset document record.");
+            }
+            YamlNode result
+            {
+                .Type = static_cast<YamlKind>(tag),
+                .Text = {},
+                .Children = {},
+            };
+            if (tag == 0)
+            {
+                result.Text = contents.substr(position, count);
+                position += count;
+            }
+            else
+            {
+                if (tag == 1 && count % 2 != 0)
+                {
+                    throw std::runtime_error("Invalid binary asset mapping.");
+                }
+                if (count > (contents.size() - position) / 5)
+                {
+                    throw std::runtime_error("Truncated binary asset children.");
+                }
+                for (uint32_t index = 0; index < count; ++index)
+                {
+                    result.Children.push_back(self(self, depth + 1));
+                }
+            }
+            return result;
+        };
+        auto document = node(node, 0);
+        if (position != contents.size())
+        {
+            throw std::runtime_error("Trailing binary asset data.");
+        }
+        return document;
+    }
+
 }

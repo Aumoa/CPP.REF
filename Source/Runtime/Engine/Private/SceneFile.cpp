@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
+#include "YamlSerializer.h"
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <array>
@@ -47,6 +48,36 @@ namespace libe
                 throw std::runtime_error("Expected a sequence.");
             }
             return node.Children;
+        }
+
+        const YamlNode* OptionalField(const YamlNode& node, std::string_view name)
+        {
+            for (std::size_t index = 0; index + 1 < node.Children.size(); index += 2)
+            {
+                if (Scalar(node.Children[index]) == name)
+                {
+                    return &node.Children[index + 1];
+                }
+            }
+            return nullptr;
+        }
+
+        std::string WriteProperties(const Object& object)
+        {
+            YamlWriter writer;
+            // Serialize's shared save/load hook is non-const; saving must not mutate logical state.
+            // Scene visitation retains this instance through the complete dispatch.
+            const_cast<Object&>(object).Serialize(writer);
+            return writer.GetSerializer().GetText();
+        }
+
+        void ReadProperties(Object& object, const YamlNode& node)
+        {
+            if (const auto* properties = OptionalField(node, "properties"))
+            {
+                YamlReader reader(*properties);
+                object.Serialize(reader);
+            }
         }
 
         class Record
@@ -223,43 +254,12 @@ namespace libe
             return FloatList(value[0], value[1], value[2]);
         }
 
-        std::string FloatText(float value)
-        {
-            if (!std::isfinite(value))
-            {
-                throw std::runtime_error("Scene values must be finite.");
-            }
-            return fmt::format("{}", value);
-        }
-
         struct ComponentLoadContext
         {
             const AssetRegistry& Assets;
             std::map<std::string, SharedPtr<StaticMesh>, std::less<>> Meshes;
             std::map<std::string, SharedPtr<Material>, std::less<>> Materials;
         };
-
-        template<typename T>
-        std::string WriteSettings(const T&)
-        {
-            return "{}";
-        }
-
-        std::string WriteSettings(const CameraComponent& component)
-        {
-            const auto& camera = component.GetCamera();
-            (void)camera.GetProjectionMatrix(1.0f);
-            return fmt::format("{{projection: {}, fov: {}, height: {}, near: {}, far: {}}}",
-                camera.Projection == CameraProjection::Perspective ? "Perspective" : "Orthographic",
-                FloatText(camera.VerticalFovRadians), FloatText(camera.OrthographicHeight),
-                FloatText(camera.NearPlane), FloatText(camera.FarPlane));
-        }
-
-        std::string WriteSettings(const DirectionalLightComponent& component)
-        {
-            return fmt::format("{{color: {}, intensity: {}}}",
-                VectorText(component.GetColor()), FloatText(component.GetIntensity()));
-        }
 
         std::string WriteSettings(const StaticMeshComponent& component)
         {
@@ -350,7 +350,7 @@ namespace libe
             std::string_view Name;
             const std::type_info& NativeType;
             std::string (*Write)(const Component&);
-            void (*Read)(Actor&, bool, ComponentLoadContext&, const YamlNode&);
+            SharedRef<Component> (*Read)(Actor&, bool, bool, ComponentLoadContext&, const YamlNode&);
         };
 
         template<typename T>
@@ -362,13 +362,36 @@ namespace libe
                 .NativeType = typeid(T),
                 .Write = [](const Component& component)
                 {
-                    return WriteSettings(static_cast<const T&>(component));
+                    if constexpr (std::is_same_v<T, StaticMeshComponent>)
+                    {
+                        return WriteSettings(static_cast<const T&>(component));
+                    }
+                    else
+                    {
+                        if constexpr (std::is_same_v<T, CameraComponent>)
+                        {
+                            (void)static_cast<const T&>(component).GetCamera().GetProjectionMatrix(1.0f);
+                        }
+                        else
+                        {
+                            (void)component;
+                        }
+                        return std::string("{}");
+                    }
                 },
-                .Read = [](Actor& owner, bool tick, ComponentLoadContext& context, const YamlNode& node)
+                .Read = [](Actor& owner, bool tick, bool generated, ComponentLoadContext& context, const YamlNode& node)
                 {
                     const auto component = owner.AddComponent<T>();
-                    ReadSettings(*component, context, node);
+                    if (!generated || std::is_same_v<T, StaticMeshComponent>)
+                    {
+                        ReadSettings(*component, context, node);
+                    }
+                    else
+                    {
+                        (void)Record(node, 0);
+                    }
                     component->SetTickEnabled(tick);
+                    return SharedRef<Component>(component);
                 },
             };
         }
@@ -390,7 +413,24 @@ namespace libe
             {
                 if (codec.Name == name)
                 {
-                    codec.Read(actor, Boolean(entry.Get("tick")), context, entry.Get("settings"));
+                    const auto* tick = OptionalField(node, "tick");
+                    const auto* properties = OptionalField(node, "properties");
+                    if ((tick == nullptr) == (properties == nullptr))
+                    {
+                        throw std::runtime_error("Expected either legacy component tick or generated properties.");
+                    }
+                    const auto component = codec.Read(actor, tick ? Boolean(*tick) : false,
+                        properties != nullptr, context, entry.Get("settings"));
+                    ReadProperties(*component, node);
+                    if (auto* camera = dynamic_cast<CameraComponent*>(component.Get()))
+                    {
+                        (void)camera->GetCamera().GetProjectionMatrix(1.0f);
+                    }
+                    if (auto* light = dynamic_cast<DirectionalLightComponent*>(component.Get()))
+                    {
+                        light->SetColor(light->GetColor());
+                        light->SetIntensity(light->GetIntensity());
+                    }
                     return;
                 }
             }
@@ -400,30 +440,39 @@ namespace libe
         void ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
             const ScriptActorConstructor& constructor)
         {
-            const bool scripted = node.Children.size() == 16;
-            const Record entry(node, scripted ? 8 : 7);
-            const auto name = Scalar(entry.Get("name"));
+            const bool scripted = OptionalField(node, "script") != nullptr;
+            const bool generated = OptionalField(node, "properties") != nullptr;
+            const Record entry(node, (generated ? 2 : 7) + (scripted ? 1 : 0));
+            const auto name = generated ? std::string_view("serialized actor") : Scalar(entry.Get("name"));
             try
             {
-                const auto [x, y, z, w] = ReadNumbers<4>(entry.Get("rotation"));
-                const Quaternionf rotation(x, y, z, w);
-                (void)rotation.Normalized();
-                const Transformf transform
-                {
-                    .Position = ReadVector(entry.Get("position")),
-                    .Rotation = rotation,
-                    .Scale = ReadVector(entry.Get("scale")),
-                };
                 const auto scriptType = scripted ? ReadName(Scalar(entry.Get("script"))) : String();
                 if (scripted && scriptType.IsEmpty())
                 {
                     throw std::runtime_error("Script actor type is empty.");
                 }
                 const auto actor = ConstructSceneActor(scene, scriptType, constructor);
-                actor->SetName(ReadName(name));
-                actor->SetActive(Boolean(entry.Get("active")));
-                actor->SetTickEnabled(Boolean(entry.Get("tick")));
-                actor->SetTransform(transform);
+                if (!generated)
+                {
+                    const auto [x, y, z, w] = ReadNumbers<4>(entry.Get("rotation"));
+                    const Quaternionf rotation(x, y, z, w);
+                    (void)rotation.Normalized();
+                    const Transformf transform
+                    {
+                        .Position = ReadVector(entry.Get("position")),
+                        .Rotation = rotation,
+                        .Scale = ReadVector(entry.Get("scale")),
+                    };
+                    actor->SetName(ReadName(name));
+                    actor->SetActive(Boolean(entry.Get("active")));
+                    actor->SetTickEnabled(Boolean(entry.Get("tick")));
+                    actor->SetTransform(transform);
+                }
+                ReadProperties(*actor, node);
+                const auto& loaded = actor->GetTransform();
+                (void)loaded.Rotation.Normalized();
+                (void)VectorText(loaded.Position);
+                (void)VectorText(loaded.Scale);
                 for (const auto& component : Sequence(entry.Get("components")))
                 {
                     ReadComponent(*actor, context, component);
@@ -461,26 +510,23 @@ namespace libe
 
     std::string SerializeScene(const Scene& scene)
     {
-        std::string result = "version: 1\nactors:";
+        std::string result = "version: 2\nactors:";
         bool hasActors = false;
         scene.ForEachActor([&](const Actor& actor)
         {
-            const auto name = QuoteName(actor.GetName());
             try
             {
                 const auto* managedType = actor.GetManagedType();
                 if (managedType == nullptr && typeid(actor) != typeid(Actor))
                 {
-                    throw std::runtime_error("Only the base Actor is supported by scene version 1.");
+                    throw std::runtime_error("Native derived Actor construction is not supported by this scene format.");
                 }
                 const auto& transform = actor.GetTransform();
                 const auto& rotation = transform.Rotation;
                 (void)rotation.Normalized();
-                result += fmt::format("\n  - name: {}\n    active: {}\n    tick: {}\n"
-                    "    position: {}\n    rotation: {}\n    scale: {}",
-                    name, actor.IsActive(), actor.IsTickEnabled(), VectorText(transform.Position),
-                    FloatList(rotation.Imaginary[0], rotation.Imaginary[1], rotation.Imaginary[2], rotation.W),
-                    VectorText(transform.Scale));
+                (void)VectorText(transform.Position);
+                (void)VectorText(transform.Scale);
+                result += "\n  - properties: " + WriteProperties(actor);
 
                 if (managedType != nullptr)
                 {
@@ -495,8 +541,8 @@ namespace libe
                     {
                         if (codec.NativeType == typeid(component))
                         {
-                            result += fmt::format("\n      - type: {}\n        tick: {}\n        settings: {}",
-                                codec.Name, component.IsTickEnabled(), codec.Write(component));
+                            result += fmt::format("\n      - type: {}\n        settings: {}\n        properties: {}",
+                                codec.Name, codec.Write(component), WriteProperties(component));
                             hasComponents = true;
                             return;
                         }
@@ -512,7 +558,7 @@ namespace libe
             }
             catch (const std::exception& error)
             {
-                throw std::runtime_error(fmt::format("Actor {}: {}", name, error.what()));
+                throw std::runtime_error(fmt::format("Actor payload: {}", error.what()));
             }
         });
         if (!hasActors)
@@ -617,9 +663,9 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
-        const auto yaml = ParseAssetYaml(contents);
+        const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
-        if (Scalar(root.Get("version")) != "1")
+        if (Scalar(root.Get("version")) != "1" && Scalar(root.Get("version")) != "2")
         {
             throw std::runtime_error("Unsupported scene version.");
         }

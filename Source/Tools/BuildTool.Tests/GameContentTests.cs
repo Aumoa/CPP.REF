@@ -80,6 +80,11 @@ public sealed class GameContentTests
         Assert.Equal("native", await File.ReadAllTextAsync(Path.Combine(player, "game")));
         Assert.False(File.Exists(Path.Combine(player, "game.pdb")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Material.libeasset")));
+        Assert.Equal("LBA1", System.Text.Encoding.ASCII.GetString(
+            (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
+        Assert.Equal("LBA1", System.Text.Encoding.ASCII.GetString(
+            (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "First.libeasset"))).AsSpan(0, 4)));
+        Assert.StartsWith("version:", await File.ReadAllTextAsync(Path.Combine(staged, "First.libeasset")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset.meta")));
         Assert.True(File.Exists(Path.Combine(player, "Shaders", shader + ".bin")));
 

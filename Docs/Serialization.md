@@ -1,110 +1,161 @@
 # Object serialization
 
-`Object::Serialize(Archive&)` is the native virtual payload hook. A derived class
-calls its base and lists its persistent fields once, for loading and saving:
+`Object::Serialize(Archive&)` is the native virtual payload hook. `Archive` stays
+non-template so calls through Object dispatch normally. The concrete archive is
+`BasicArchive<Serializer>`, which owns a compile-time selected serializer policy.
+Neither Archive nor its binary backends depend on reflection, Object or the CLR.
+
+## Reflected fields
+
+Mark mutable instance value fields with `LIBEPROPERTY()`:
+
+```cpp
+LIBECLASS()
+class Player : public Actor
+{
+    GENERATED_BODY()
+
+private:
+    LIBEPROPERTY()
+    int32_t m_health = 100;
+
+    LIBEPROPERTY()
+    String m_displayName;
+};
+```
+
+HeaderTool records name, native type, access and source line independently of
+`LIBEFUNCTION(Property)`. The latter still generates C# properties from methods;
+LIBEPROPERTY does not yet expose fields to C# or runtime property enumeration.
+
+For a reflected class with fields, GENERATED_BODY declares a public virtual
+Serialize override and the matching `.gen.cpp` defines it. Do not declare a
+second Serialize in that class. Generation calls the base once, then visits
+fields in declaration order within a record named by the qualified class name:
 
 ```cpp
 void Player::Serialize(Archive& archive)
 {
     Actor::Serialize(archive);
-    archive << m_health << m_displayName;
+    archive.Record("game::Player", [&]
+    {
+        archive.Field("m_health", m_health);
+        archive.Field("m_displayName", m_displayName);
+    });
 }
 ```
 
-Use a retained object and a caller-owned archive. The free `operator<<` also
-dispatches through Object's virtual Serialize:
+Class records separate same-named fields in different inheritance levels.
+Classes without annotated fields inherit their base serializer and may override
+it manually. Hand-maintained serializers should use named Field/Record calls
+if they must support YAML. Saving must not change logical object state.
+
+The bounded parser supports one ordinary value declaration per annotation,
+including qualified/template type spellings and ordinary initializers. Static,
+const, volatile, pointer/reference, C array and bit-field declarations are
+rejected with source diagnostics. Only empty LIBEPROPERTY() options are accepted.
+Automatic overrides currently require an Object-derived class; reflected value
+struct serialization is not generated. Unsupported value codecs produce C++
+compile diagnostics rather than guessing raw layout.
+
+Field dispatch supports primitives, String and enums, an ADL
+`SerializeArchive(archive, value)` customization, or a member Serialize. Include
+`NumericsArchive.h` to serialize generic Vector, Matrix, Quaternion, Transform and
+Color values. Its dependent templates keep Numerics independent of Core. Camera
+has an equivalent value customization. Ownership handles, raw addresses and CLR
+fields have no implicit wire representation.
+
+## Choosing a format
 
 ```cpp
-const ArchiveOptions options
-{
-    .Version = 1,
-};
-MemoryWriter writer(options);
-source->Serialize(writer);
+YamlWriter yaml;
+source->Serialize(yaml);
+const auto text = yaml.GetSerializer().GetText();
 
-MemoryReader reader(writer.GetData(), options);
-reader << *destination;
+YamlReader yamlInput(text);
+destination->Serialize(yamlInput);
+
+BinaryWriter binary;
+source->Serialize(binary);
+BinaryReader binaryInput(binary.GetSerializer().GetData());
+destination->Serialize(binaryInput);
 ```
 
-Both instances must already have the appropriate concrete type; create Objects
-with MakeShared. Saving uses the same non-const Serialize function as loading;
-implementations must not modify logical state when IsSaving() is true. Call the
-base once before derived fields and preserve field order for each schema version.
+Construct Objects with MakeShared before loading. YAML support lives in Assets,
+which owns the libyaml dependency; binary support lives in Core. There is no
+YAML dependency added to Core. BasicArchive accepts optional options through
+`BinaryReader(options, std::in_place, bytes)` or
+`YamlReader(options, std::in_place, text)`. GetVersion uses the caller's version;
+it is not an automatically persisted class schema version.
 
-## Responsibilities and payloads
+YAML stores named mappings. Unknown fields are skipped, absent fields retain the
+destination's existing/default value, reordered fields are accepted, and a
+requested duplicate key or incompatible value throws. Loading does not reset an
+already-populated object before applying present fields. UTF-16 String values
+use readable UTF-8 scalars; embedded nulls are escaped. Unpaired surrogates use a
+`{$utf16: "..."}` code-unit hex mapping so no units are lost. String length limits
+apply to both directions. YAML positions count scalar operations, not file bytes.
+Archives and their serializer state are noncopyable.
 
-Archive and memory backends live in Core, independent of Object, reflection and
-the managed runtime. CoreObject supplies Object's virtual dispatch.
+BinaryWriter/Reader use the versioned `LRA1` named-payload protocol. Each record
+and field carries a stable FNV-1a 64-bit UTF-8 name identity. Scalars carry kind
+and width; strings have their own marker. Values use little-endian order,
+IEEE-754 float/double bits, bool 0/1, and explicit UTF-16 code-unit lengths.
+Name/order/kind/width mismatches and truncation throw. A collision-free schema
+registry or automatic field migration is not provided; changing a binary schema
+requires rebuilding/cooking its data, or an explicit version migration.
 
-| Class | Declared payload |
-| --- | --- |
-| Object | Empty; lifetime and type identity are runtime state |
-| Actor | Name, active flag, TickEnabled, Position XYZ, Rotation XYZW, Scale XYZ |
-| Component | TickEnabled |
+The earlier MemoryWriter/MemoryReader remain raw sequential value archives for
+custom protocols and existing callers. Their Field/Record names add no bytes;
+they must not be confused with the checked BinaryWriter protocol. Fixed-width
+integrals are recommended for persistent schemas; long/size_t are platform sized.
 
-Actor does not traverse its component list or record Scene/owner relationships.
-Derived components must add their own payload: inherited Component serialization
-alone does not capture Camera optics. Fields are explicit, not discovered by
-reflection. The enclosing format owns concrete-type construction, file headers,
-record boundaries, object IDs, asset GUIDs, reference resolution and attachment.
-SharedPtr/SharedRef/WeakPtr, raw pointers, ObjectReferencer and CLR peers have no
-implicit archive representation. Payload loading preserves ManagedTypeInfo; a
-format can record its stable type name in the construction envelope.
+## Scene assets and packages
 
-The existing YAML scene format and graph/component codecs remain the current
-scene persistence path. This foundation does not replace that format or capture
-additional C# fields. Archive is a native RAII interface, not a generated C#
-binding; C# Serialize overrides require a separate scoped-archive contract.
+The editor writes YAML scene version 2. Actor state and Component Tick, Camera
+optics and Directional Light state use generated field payloads. Type/script
+construction, ordered component ownership and StaticMesh/Material GUID links
+remain scene-envelope responsibilities. The version 1 reader remains available;
+opening an old scene does not rewrite it until Save. Native derived Actor and
+arbitrary component construction remain limited to the existing scene codecs;
+a generated payload alone does not register a graph factory. C# subclass
+identity is preserved, but C# authored fields are not captured.
 
-## Binary values and versions
+BuildTool package converts Scene and Material YAML documents to `LBA1` binary
+asset documents in the package staging directory. Sources and ordinary build
+staging remain YAML. Meshes already have their own binary format; compiled
+Shader assets retain theirs; `.meta` files remain authored metadata. Conversion
+failure preserves the previous installed package through the existing staging
+transaction.
 
-- Integral values of 1, 2, 4 or 8 bytes use little-endian order. Use fixed-width
-  integer types in persistent schemas: native long, size_t and enum underlying
-  widths can differ between platforms.
-- bool occupies one byte, exactly 0 or 1; invalid encodings throw.
-- float/double use IEEE-754 32/64-bit representations, preserving signed zero
-  and NaN payload bits. Enums use their underlying integer type; their semantic
-  validation belongs to the class/format.
-- String uses a uint64 code-unit count followed by UTF-16LE without a terminator.
-  Embedded nulls and unpaired surrogates are preserved. Loading commits String
-  only after reading the complete field; Core privately adopts the owned buffer
-  to avoid another complete string copy.
-- SerializeBytes transfers an explicitly defined byte range. It must not be
-  used to persist object layout, padding or pointers. Backends synchronously
-  consume/fill a complete range or throw.
+LBA1 is the graph/document envelope, distinct from LRA1 object payload streams.
+It stores the same named scalar/mapping/sequence tree without YAML syntax.
+Records use a byte kind (0 scalar, 1 mapping, 2 sequence), a little-endian uint32
+byte/child count and UTF-8 scalar bytes. Scalars retain their textual values;
+this avoids runtime YAML parsing but is not yet a typed, densely packed cooked
+object graph. The native asset reader detects the header, reconstructs the
+bounded document and uses the same field and graph loaders as YAML. Limits are
+32 MiB and depth 12; truncated records, invalid counts and trailing bytes fail.
 
-ReadBytes/WriteBytes expose raw directional I/O as well. WriteBytes accepts a
-const byte span, so an enclosing writer can append another writer's payload
-without casting away constness. Unsupported backend directions throw.
+## Lifetime and errors
 
-ArchiveOptions.Version comes from the enclosing format and is available through
-GetVersion() for schema branches. Memory archives contain payload only: no
-implicit version or class header. Decode with the correct version or an explicit
-migration path. MaxStringCodeUnits defaults to 16 Mi code units (32 MiB), applies
-to reading/writing and is configurable. MemoryReader rejects lengths beyond its
-remaining bytes before allocation. Unknown-length backends still enforce the
-configured string limit; this is not a whole-graph allocation policy.
+Object's base payload is empty: referencers, native/CLR type identity and owner
+back-links are runtime state. Generated fields do not traverse object graphs.
+Use explicit GUID/object-ID resolution in the enclosing format.
 
-## Lifetime, errors and validation
+SharedPtr/SharedRef arrow calls and the free Object archive insertion operator
+pin physical lifetime through dispatch. Destroy invalidates handles immediately;
+physical destruction waits for active serialization to return. Borrowed raw
+Object views still require caller-managed lifetime. Scene save uses its existing
+registry operation pins and the nonmutating save contract to bridge const visits
+to the shared non-const Serialize hook.
 
-MemoryWriter owns its bytes. GetData borrows storage invalidated by the next write
-or writer destruction. MemoryReader borrows immutable input: keep it alive and
-unchanged throughout reading. Bytes sent to a writer must not alias its output.
-Archives are noncopyable; callers serialize access to an instance.
+A failed load is not whole-object transactional: previous fields or the input
+cursor may have advanced. Load a detached candidate graph and install it only
+after decoding and validation, as LoadScene already does. MemoryReader borrows
+its input; keep it unchanged and alive. BinaryWriter's data view is invalidated
+by another write or destruction. Raw write inputs must not alias writer storage.
+The default string bound is 16 Mi UTF-16 code units; ArchiveOptions can lower it.
 
-Truncation, invalid bool values and excessive string lengths throw standard
-exceptions in every configuration. MemoryReader advances only after successful
-raw reads. Whole-object loading is not transactional: earlier fields and the
-cursor may have advanced when a later field fails. Load into a detached candidate
-object/graph and commit ownership after decoding and validation. Discard a failed
-archive unless its format defines recovery. Retain the Object through the call;
-serialization adds no ownership mechanism.
-
-Both SharedPtr/SharedRef arrow calls and the Object archive insertion operator
-pin physical lifetime through dispatch using the existing borrow mechanism.
-Explicit Destroy still invalidates handles immediately; destruction waits for
-the active serialization frame to return.
-
-The existing String, Actor and Component CPU probes cover values, malformed
-input, virtual/base chaining and preserved lifetime/attachment identity. No new
-runtime fixture or real-window test is needed for this contract.
+C# Serialize overrides and automatic reflected-field bindings remain deferred
+until a scoped Archive binding and managed field contract are defined.

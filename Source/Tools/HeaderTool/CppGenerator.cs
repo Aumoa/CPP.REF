@@ -52,6 +52,10 @@ public static partial class MetadataGenerator
 
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module + "/" + relative)))[..16];
             var header = new StringBuilder("#pragma once\n#include \"ReflectionMacros.h\"\n#include \"Type.h\"\n");
+            if (group.Any(type => !type.Fields.IsEmpty))
+            {
+                header.Append("#include \"Archive.h\"\n");
+            }
             header.Append("#undef LIBE_REFLECTION_FILE_ID\n#define LIBE_REFLECTION_FILE_ID LIBE_REFLECTION_").Append(id).Append('\n');
 
             foreach (var type in group.Where(type => type.Functions.Any(function => function.PropertyName is not null)))
@@ -67,6 +71,7 @@ public static partial class MetadataGenerator
                     .Append("public: static const ::libe::Type* StaticType() noexcept; ")
                     .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
                         "virtual const ::libe::Type* GetType() const noexcept override; ")
+                    .Append(type.Fields.IsEmpty ? "" : "virtual void Serialize(::libe::Archive& archive) override; ")
                     .Append(type.BodyAccess).Append(':').Append('\n');
             }
 
@@ -90,6 +95,21 @@ public static partial class MetadataGenerator
                     .Append(", ::libe::GetObjectInstanceFactory<::").Append(type.QualifiedName).Append(">()")
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
+                if (!type.Fields.IsEmpty)
+                {
+                    if (type.BaseTypeSpelling is null)
+                    {
+                        throw new InvalidOperationException($"{type.Source}:{type.Line}: Serialized classes require an Object-derived base.");
+                    }
+                    source.Append("void ").Append(type.QualifiedName).Append("::Serialize(::libe::Archive& archive)\n{\n")
+                        .Append("    ").Append(type.BaseTypeSpelling).Append("::Serialize(archive);\n")
+                        .Append("    archive.Record(\"").Append(type.QualifiedName).Append("\", [&]\n    {\n");
+                    foreach (var field in type.Fields)
+                    {
+                        source.Append("        archive.Field(\"").Append(field.Name).Append("\", ").Append(field.Name).Append(");\n");
+                    }
+                    source.Append("    });\n}\n\n");
+                }
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")
                     .Append("    return StaticType();\n}\n\n");
             }

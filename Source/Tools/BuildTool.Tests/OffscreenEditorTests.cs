@@ -131,6 +131,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var renamed = Path.Combine(runDirectory, "Assets", "Scenes", "RenamedScene.libeasset");
         File.Move(saved, renamed);
         File.Move(saved + ".meta", renamed + ".meta");
+        // Exercise the real C# package compiler against the native scene reader, without another process/build.
+        await File.WriteAllBytesAsync(renamed, BinaryAssetDocument.Compile(renamed), timeout.Token);
         await new NativeCommand(binary, ["Game.libeproj", "restore"], runDirectory, environment).RunAsync(timeout.Token);
 
         File.Delete(renamed);
@@ -140,6 +142,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var state = Path.Combine(materialDirectory, "Artifacts", "Editor");
         Directory.CreateDirectory(state);
         await File.WriteAllTextAsync(Path.Combine(state, $"Game.{platform}.last-scene"), sceneId, timeout.Token);
+        foreach (var asset in Directory.EnumerateFiles(Path.Combine(materialDirectory, "Assets"), "*.libeasset"))
+        {
+            if (File.ReadAllText(asset + ".meta").Contains("type: Material", StringComparison.Ordinal))
+            {
+                await File.WriteAllBytesAsync(asset, BinaryAssetDocument.Compile(asset), timeout.Token);
+            }
+        }
         await Run(materialDirectory, "Game.libeproj", "materials");
 
         var layoutDirectory = Path.Combine(fixture.Root, "Artifacts", "LayoutRestore");

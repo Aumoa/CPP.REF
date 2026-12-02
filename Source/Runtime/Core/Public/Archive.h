@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string_view>
+#include <utility>
 #include <type_traits>
 
 namespace libe
@@ -19,13 +21,21 @@ namespace libe
         Saving,
     };
 
+    enum class ArchiveScalar
+    {
+        Unsigned,
+        Signed,
+        Floating,
+        Boolean,
+    };
+
     struct ArchiveOptions
     {
         uint32_t Version = 0;
         std::size_t MaxStringCodeUnits = 16 * 1024 * 1024;
     };
 
-    // Sequential little-endian values. The enclosing file/record owns its schema and version.
+    // Format-independent typed values. The enclosing file/record owns its schema and version.
     class Archive
     {
     public:
@@ -71,11 +81,11 @@ namespace libe
                 {
                     bytes[index] = static_cast<std::byte>((bits >> (index * 8)) & Bits(0xff));
                 }
-                WriteBytes(bytes);
+                TransferScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
             }
             else
             {
-                ReadBytes(bytes);
+                TransferScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
                 Bits bits = 0;
                 for (std::size_t index = 0; index < bytes.size(); ++index)
                 {
@@ -105,8 +115,55 @@ namespace libe
             return *this;
         }
 
+        template<class Callback>
+        void Record(std::string_view name, Callback&& callback)
+        {
+            if (!BeginField(name))
+            {
+                return;
+            }
+            struct Scope
+            {
+                Archive& Owner;
+                ~Scope() noexcept
+                {
+                    Owner.EndField();
+                }
+            } scope
+            {
+                *this,
+            };
+            std::forward<Callback>(callback)();
+        }
+
+        // Missing named fields preserve the destination's existing/default value.
+        template<class T>
+        void Field(std::string_view name, T& value)
+        {
+            Record(name, [&]
+            {
+                if constexpr (requires { SerializeArchive(*this, value); })
+                {
+                    SerializeArchive(*this, value);
+                }
+                else if constexpr (requires { value.Serialize(*this); })
+                {
+                    value.Serialize(*this);
+                }
+                else
+                {
+                    *this << value;
+                }
+            });
+        }
+
     protected:
         explicit Archive(ArchiveMode mode, ArchiveOptions options = ArchiveOptions()) noexcept;
+
+        virtual bool BeginField(std::string_view name);
+        virtual void EndField() noexcept;
+        virtual void TransferScalar(ArchiveScalar kind, std::span<std::byte> bytes);
+        virtual void TransferString(String& value);
 
     private:
         ArchiveMode m_mode;

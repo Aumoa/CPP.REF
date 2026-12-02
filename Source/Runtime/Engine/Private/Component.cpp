@@ -4,11 +4,6 @@
 
 namespace libe
 {
-    void Component::Serialize(Archive& archive)
-    {
-        Object::Serialize(archive);
-        archive << m_isTickEnabled;
-    }
 
     SharedPtr<GameViewport> Component::GetGameViewport() noexcept
     {

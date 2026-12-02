@@ -1,6 +1,7 @@
 #include "Archive.h"
 #include "String_.h"
 #include <limits>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -39,10 +40,29 @@ namespace libe
         }
     }
 
+    bool Archive::BeginField(std::string_view)
+    {
+        return true;
+    }
+
+    void Archive::EndField() noexcept
+    {
+    }
+
+    void Archive::TransferScalar(ArchiveScalar, std::span<std::byte> bytes)
+    {
+        SerializeBytes(bytes);
+    }
+
     Archive& Archive::operator<<(bool& value)
     {
         uint8_t encoded = IsSaving() && value ? 1 : 0;
-        *this << encoded;
+        std::array bytes
+        {
+            static_cast<std::byte>(encoded),
+        };
+        TransferScalar(ArchiveScalar::Boolean, bytes);
+        encoded = std::to_integer<uint8_t>(bytes[0]);
         if (IsLoading())
         {
             if (encoded > 1)
@@ -58,7 +78,17 @@ namespace libe
     {
         static_assert(sizeof(float) == sizeof(uint32_t) && std::numeric_limits<float>::is_iec559);
         auto bits = IsSaving() ? std::bit_cast<uint32_t>(value) : uint32_t(0);
-        *this << bits;
+        auto bytes = std::bit_cast<std::array<std::byte, sizeof(bits)>>(bits);
+        if constexpr (std::endian::native != std::endian::little)
+        {
+            std::reverse(bytes.begin(), bytes.end());
+        }
+        TransferScalar(ArchiveScalar::Floating, bytes);
+        if constexpr (std::endian::native != std::endian::little)
+        {
+            std::reverse(bytes.begin(), bytes.end());
+        }
+        bits = std::bit_cast<uint32_t>(bytes);
         if (IsLoading())
         {
             value = std::bit_cast<float>(bits);
@@ -70,7 +100,17 @@ namespace libe
     {
         static_assert(sizeof(double) == sizeof(uint64_t) && std::numeric_limits<double>::is_iec559);
         auto bits = IsSaving() ? std::bit_cast<uint64_t>(value) : uint64_t(0);
-        *this << bits;
+        auto bytes = std::bit_cast<std::array<std::byte, sizeof(bits)>>(bits);
+        if constexpr (std::endian::native != std::endian::little)
+        {
+            std::reverse(bytes.begin(), bytes.end());
+        }
+        TransferScalar(ArchiveScalar::Floating, bytes);
+        if constexpr (std::endian::native != std::endian::little)
+        {
+            std::reverse(bytes.begin(), bytes.end());
+        }
+        bits = std::bit_cast<uint64_t>(bytes);
         if (IsLoading())
         {
             value = std::bit_cast<double>(bits);
@@ -79,6 +119,12 @@ namespace libe
     }
 
     Archive& Archive::operator<<(String& value)
+    {
+        TransferString(value);
+        return *this;
+    }
+
+    void Archive::TransferString(String& value)
     {
         static_assert(sizeof(char16_t) == sizeof(uint16_t));
         uint64_t length = IsSaving() ? value.Length() : 0;
@@ -126,6 +172,5 @@ namespace libe
             }
             value = String(std::move(text), std::in_place);
         }
-        return *this;
     }
 }

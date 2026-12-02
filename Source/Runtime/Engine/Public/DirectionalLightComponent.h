@@ -2,6 +2,7 @@
 
 #include "Component.h"
 #include "Vector.h"
+#include "NumericsArchive.h"
 #include "DirectionalLightComponent.generated.h"
 
 namespace libe
@@ -24,7 +25,9 @@ namespace libe
         void SetIntensity(float intensity);
 
     private:
+        LIBEPROPERTY()
         Vector3f m_color = Vector3f(1.0f, 1.0f, 1.0f);
+        LIBEPROPERTY()
         float m_intensity = 1.0f;
     };
 }

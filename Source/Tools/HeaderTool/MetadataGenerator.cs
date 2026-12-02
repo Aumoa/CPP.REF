@@ -6,6 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace HeaderTool;
 
+public sealed record ReflectedField(string Name, string Type, string Access, int Line);
+
 public sealed record ReflectedType(
     string Name,
     string QualifiedName,
@@ -18,6 +20,12 @@ public sealed record ReflectedType(
     [property: JsonIgnore] string? BaseTypeSpelling = null,
     bool IsFinal = false)
 {
+    public ImmutableArray<ReflectedField> Fields
+    {
+        get;
+        init;
+    } = [];
+
     public ImmutableArray<ReflectedFunction> Functions
     {
         get;
@@ -255,6 +263,7 @@ public static partial class MetadataGenerator
         var types = ImmutableArray.CreateBuilder<ReflectedType>();
         var namespaceScopes = NamespaceScopes.Create(tokens);
         var parsedFunctions = new HashSet<int>();
+        var parsedFields = new HashSet<int>();
 
         for (var index = 0; index < tokens.Length; index++)
         {
@@ -320,6 +329,7 @@ public static partial class MetadataGenerator
             types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling,
                 tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final"))
             {
+                Fields = ParseFields(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFields),
                 Functions = ParseFunctions(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFunctions),
             });
             index = annotationEnd;
@@ -327,6 +337,10 @@ public static partial class MetadataGenerator
 
         for (var index = 0; index < tokens.Length; index++)
         {
+            if (tokens[index].Text == "LIBEPROPERTY" && !parsedFields.Contains(index))
+            {
+                throw Error(sourcePath, tokens[index].Line, "LIBEPROPERTY must annotate a field at reflected class scope.");
+            }
             if (tokens[index].Text == "LIBEFUNCTION" && !parsedFunctions.Contains(index))
             {
                 throw Error(sourcePath, tokens[index].Line, "LIBEFUNCTION must annotate a member at reflected class scope.");

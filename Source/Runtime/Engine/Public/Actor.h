@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include "NumericsArchive.h"
 #include "Actor.generated.h"
 
 namespace libe
@@ -37,7 +38,6 @@ namespace libe
         Actor() noexcept;
         virtual ~Actor() noexcept override;
         // Base actor payload only; scene/component ownership is serialized by its graph owner.
-        virtual void Serialize(Archive& archive) override;
 
         const String& GetName() const noexcept;
         void SetName(String name) noexcept;
@@ -191,8 +191,11 @@ namespace libe
         }
 
     private:
+        LIBEPROPERTY()
         String m_name;
+        LIBEPROPERTY()
         bool m_isActive = true;
+        LIBEPROPERTY()
         bool m_isTickEnabled = false;
         friend class Scene;
         friend class Component;
@@ -235,6 +238,7 @@ namespace libe
         bool m_isDestroying = false;
         Scene* m_scene = nullptr;
         uint32_t m_sceneIndex = 0;
+        LIBEPROPERTY()
         Transformf m_transform;
     };
 }
