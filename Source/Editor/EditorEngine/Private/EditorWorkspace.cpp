@@ -1132,6 +1132,14 @@ namespace libe
                             m_properties->GetEditor().HandleKey(key->KeyCode, shift, key->HasShortcutModifier);
                             capture.Keyboard = true;
                         }
+                        else if (!m_playScene && !key->IsRepeat && !key->HasShortcutModifier &&
+                            !m_editKeys.IsDown(Key::LeftAlt) && !m_editKeys.IsDown(Key::RightAlt) &&
+                            !m_menu && m_captured.IsExpired() && IsSceneView() && m_pointer &&
+                            m_sceneView->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)) &&
+                            m_sceneView->HandleGizmoShortcut(key->KeyCode))
+                        {
+                            capture.Keyboard = true;
+                        }
                         else if (key->KeyCode == Key::Escape && !m_captured.IsExpired())
                         {
                             FinishDrag(true);
@@ -4353,7 +4361,7 @@ namespace libe
         }
 
         const auto view = m_camera.CreateRenderView(m_pose, viewport);
-        paintDirty |= selected ? m_gizmo.Update(view, selected->GetTransform().Position, pointer) : m_gizmo.Hide();
+        paintDirty |= selected ? m_gizmo.Update(view, selected->GetTransform(), GetGeometry().Scale, pointer) : m_gizmo.Hide();
         return OverlayView
         {
             .View = view,
@@ -4372,12 +4380,21 @@ namespace libe
             return std::nullopt;
         }
 
-        if (selected && m_gizmo.BeginDrag(selected, Vector2f(x, y)))
+        const auto view = m_camera.CreateRenderView(m_pose, viewport);
+        if (selected)
         {
-            return std::nullopt;
+            const Vector2f pointer(x, y);
+            if (m_gizmo.Update(view, selected->GetTransform(), GetGeometry().Scale, pointer))
+            {
+                InvalidatePaint();
+            }
+            if (m_gizmo.BeginDrag(selected, pointer))
+            {
+                InvalidatePaint();
+                return std::nullopt;
+            }
         }
 
-        const auto view = m_camera.CreateRenderView(m_pose, viewport);
         return PickSceneActor(scene, view, x, y);
     }
 
@@ -4458,6 +4475,30 @@ namespace libe
         }
     }
 
+    bool SceneViewWindow::HandleGizmoShortcut(Key key) noexcept
+    {
+        TransformGizmo::Mode mode;
+        switch (key)
+        {
+        case Key::W:
+            mode = TransformGizmo::Mode::Move;
+            break;
+        case Key::E:
+            mode = TransformGizmo::Mode::Rotate;
+            break;
+        case Key::R:
+            mode = TransformGizmo::Mode::Scale;
+            break;
+        default:
+            return false;
+        }
+        if (m_gizmo.SetMode(mode))
+        {
+            InvalidatePaint();
+        }
+        return true;
+    }
+
     bool SceneViewWindow::HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept
     {
         if (!m_gizmo.IsDragging())
@@ -4476,7 +4517,12 @@ namespace libe
         {
             if (button->Button == MouseButton::Left && !button->IsDown)
             {
-                m_gizmo.FinishDrag(false);
+                if (!button->IsCanceled)
+                {
+                    m_gizmo.DragTo(Vector2f(button->X, button->Y));
+                }
+                m_gizmo.FinishDrag(button->IsCanceled);
+                InvalidatePaint();
             }
             return true;
         }
@@ -4485,6 +4531,7 @@ namespace libe
             if (key->IsDown && key->KeyCode == Key::Escape)
             {
                 m_gizmo.FinishDrag(true);
+                InvalidatePaint();
             }
             return true;
         }

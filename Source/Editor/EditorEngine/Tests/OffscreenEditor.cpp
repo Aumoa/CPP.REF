@@ -423,11 +423,11 @@ namespace
                 {
                     i % 2 == 0 ? 1.0f : 0.25f, 0.5f, 0.75f, i % 3 == 0 ? 0.5f : 1.0f,
                 },
+                .Outline = crossing,
                 .SourceBounds =
                 {
                     i % 4 < 2 ? 0.0f : -0.125f, 0, 1, 1,
                 },
-                .Outline = crossing,
             });
         }
         auto direct = repeated;
@@ -658,6 +658,64 @@ namespace
 
         Capture(engine, "gizmo-committed", drag);
         Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
+        box.GetTransform().Position = start;
+
+        const auto pivot = FindViewportPixel(selected, [](int red, int green, int blue)
+        {
+            return std::abs(red - 226) <= 2 && red == green && green == blue;
+        });
+        const auto edit = [&](std::span<const PlatformEvent> events)
+        {
+            return TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+        const auto tool = [&](Key key)
+        {
+            const std::array<PlatformEvent, 3> events
+            {
+                MouseMoveEvent(pivot.X + 105, pivot.Y),
+                KeyEvent
+                {
+                    .KeyCode = key,
+                    .IsDown = true,
+                },
+                KeyEvent
+                {
+                    .KeyCode = key,
+                },
+            };
+            return edit(events);
+        };
+
+        const auto beforeRotate = box.GetTransform().Rotation;
+        const auto beforeScale = box.GetTransform().Scale;
+        const auto rotation = tool(Key::E);
+        const auto ring = FindViewportPixel(rotation, [](int red, int green, int blue)
+        {
+            return red >= 252 && std::abs(green - 66) <= 3 && std::abs(blue - 77) <= 3;
+        });
+        (void)edit(Drag(MouseButton::Left, ring.X, ring.Y, 26, 11));
+        const auto afterRotate = box.GetTransform().Rotation;
+        const auto delta = afterRotate * beforeRotate.Conjugate();
+        Require(std::abs(delta.Imaginary[0]) > 0.01f &&
+            std::abs(delta.Imaginary[1]) < 1e-5f && std::abs(delta.Imaginary[2]) < 1e-5f &&
+            box.GetTransform().Position == start && box.GetTransform().Scale == beforeScale,
+            "The Scene View X ring did not rotate about world X.");
+
+        (void)tool(Key::R);
+        (void)edit(Drag(MouseButton::Left, pivot.X - 2, pivot.Y + 4, 30, -20));
+        const auto scale = box.GetTransform().Scale;
+        const auto factor = scale[0] / beforeScale[0];
+        Require(factor > 1.1f &&
+            (scale - beforeScale * factor).LengthSquared() < 1e-10f && box.GetTransform().Position == start &&
+            box.GetTransform().Rotation == afterRotate, "The Scene View center handle did not scale uniformly.");
+
+        box.GetTransform().Rotation = beforeRotate;
+        box.GetTransform().Scale = beforeScale;
+        (void)tool(Key::W);
+        (void)edit(Drag(MouseButton::Left, pivot.X + 16, pivot.Y - 17, 22, -19));
+        const auto planar = box.GetTransform().Position;
+        Require(planar[0] > start[0] && planar[1] > start[1] && planar[2] == start[2],
+            "The Scene View XY handle did not move along both selected axes.");
         box.GetTransform().Position = start;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
     }

@@ -3,7 +3,7 @@
 #include "Camera.h"
 #include "EditorWindow.h"
 #include "EngineOverlay.h"
-#include "TranslationGizmo.h"
+#include "TransformGizmo.h"
 #include "ViewportWindows.generated.h"
 
 namespace libe
@@ -26,6 +26,7 @@ namespace libe
         const Transformf& GetCameraPose() const noexcept;
 
         bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept;
+        bool HandleGizmoShortcut(Key key) noexcept;
         std::optional<SharedPtr<Actor>> Pick(Scene& scene, const SharedPtr<Actor>& selected, int32_t x, int32_t y);
         std::optional<Vector3f> FindPlacement(Scene& scene, int32_t x, int32_t y) const;
         void ResetGizmo() noexcept;
@@ -43,7 +44,7 @@ namespace libe
             .Position = Vector3f(0.0f, 3.0f, 6.0f),
             .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.20f),
         };
-        TranslationGizmo m_gizmo;
+        TransformGizmo m_gizmo;
         MouseMoveEvent m_lookPoint;
         float m_yaw = 0.0f;
         float m_pitch = -0.20f;

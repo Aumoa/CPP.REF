@@ -432,8 +432,9 @@ The shared probe adds a Box through the Outliner and verifies that it casts a vi
 Plane receiver, and that lifting it widens the shadow's transition in both views.
 It also checks the default dock layout, both splitter drags and the
 Properties minimum width at a smaller extent. It draws the Scene View grid,
-checks mesh picking and one translation-gizmo axis through preview, Escape and
-commit, simulates right-button camera movement and mouse look, and checks that Game View
+checks mesh picking, an axis move through preview, Escape and commit, and
+W/E/R switching with planar movement, axis rotation and uniform scale. It
+simulates right-button camera movement and mouse look, and checks that Game View
 still uses its own camera. It also checks actor rename, cancel and activation,
 Box rendering, deletion and recreation, camera replacement
 and the no-camera screen. A single Debug fixture build covers the whole sequence.
