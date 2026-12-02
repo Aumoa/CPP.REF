@@ -953,7 +953,8 @@ namespace
         Require(darkerPixels(disabledAgain, baseline) == 0, "Disabling effects retained stale visibility from earlier frames.");
         engine.SetRenderSettings(originalSettings);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(3, 6));
-        const auto aaOffPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto aaOffPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 13 * 22));
         const std::vector<uint8_t> aaOff(aaOffPixels.begin(), aaOffPixels.end());
         engine.GetGpuProfiler()->SetEnabled(true);
         const auto aaOn = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
@@ -1163,8 +1164,11 @@ namespace
             {
                 if (index == GpuPassIndex(RhiGpuPass::AntiAliasing))
                 {
-                    Require(!timings.Milliseconds[index], "Disabled SMAA reported stale GPU timing.");
-                    continue;
+                    if (!engine.GetRenderSettings().SmaaEnabled)
+                    {
+                        Require(!timings.Milliseconds[index], "Disabled SMAA reported stale GPU timing.");
+                        continue;
+                    }
                 }
                 Require(timings.Milliseconds[index] && std::isfinite(*timings.Milliseconds[index]) &&
                     *timings.Milliseconds[index] >= 0, "Missing or invalid GPU pass timing.");

@@ -33,7 +33,7 @@ namespace libe
         ShadowMethod Shadows = ShadowMethod::RayTraced16Upscaled;
         AmbientOcclusionMethod AmbientOcclusion = AmbientOcclusionMethod::RayTraced16Upscaled;
         ReflectionMethod Reflections = ReflectionMethod::RayTraced;
-        bool SmaaEnabled = false;
+        bool SmaaEnabled = true;
         bool operator==(const RenderSettings&) const = default;
     };
 }

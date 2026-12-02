@@ -87,7 +87,7 @@ reflection filtering and secondary hit buffers remain future work.
 
 ### Spatial anti-aliasing
 
-`RenderSettings.SmaaEnabled` enables optional SMAA 1x / High; it defaults to off
+`RenderSettings.SmaaEnabled` enables SMAA 1x / High; it defaults to on
 and is selectable as Off / SMAA 1x in Window → Rendering Settings. RenderCore's
 `SmaaRenderer` owns the official SMAA lookup data, pipelines and reusable color,
 edge and weight attachments. Resources are allocated on first use and replaced
