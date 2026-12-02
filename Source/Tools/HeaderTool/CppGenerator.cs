@@ -52,7 +52,7 @@ public static partial class MetadataGenerator
 
             var id = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module + "/" + relative)))[..16];
             var header = new StringBuilder("#pragma once\n#include \"ReflectionMacros.h\"\n#include \"Type.h\"\n");
-            if (group.Any(type => !type.Fields.IsEmpty))
+            if (group.Any(type => type.IsValueType || !type.Fields.IsEmpty))
             {
                 header.Append("#include \"Archive.h\"\n");
             }
@@ -65,13 +65,20 @@ public static partial class MetadataGenerator
             }
             foreach (var type in group)
             {
+                if (type.IsValueType)
+                {
+                    header.Append("namespace libe::bindings::generated\n{\n    struct ")
+                        .Append(StructBindingGenerator.AccessName(type.QualifiedName)).Append(";\n}\n");
+                }
                 header.Append("#define LIBE_REFLECTION_").Append(id).Append('_').Append(type.BodyLine)
+                    .Append(type.IsValueType ? " friend struct ::libe::bindings::generated::" + StructBindingGenerator.AccessName(type.QualifiedName) + "; " : " ")
                     .Append(type.Functions.Any(function => function.PropertyName is not null)
                         ? " friend struct ::libe::bindings::generated::" + PropertyModel.AccessType(type.QualifiedName) + "; " : " ")
                     .Append("public: static const ::libe::Type* StaticType() noexcept; ")
-                    .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
+                    .Append(type.IsValueType ? "const ::libe::Type* GetType() const noexcept; " : type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
                         "virtual const ::libe::Type* GetType() const noexcept override; ")
-                    .Append(type.Fields.IsEmpty ? "" : "static const ::libe::ArchiveSchema& StaticArchiveSchema(); virtual void Serialize(::libe::Archive& archive) override; ")
+                    .Append(type.IsValueType ? "static const ::libe::ArchiveSchema& StaticArchiveSchema(); void Serialize(::libe::Archive& archive); " :
+                        type.Fields.IsEmpty ? "" : "static const ::libe::ArchiveSchema& StaticArchiveSchema(); virtual void Serialize(::libe::Archive& archive) override; ")
                     .Append(type.BodyAccess).Append(':').Append('\n');
             }
 
@@ -92,10 +99,14 @@ public static partial class MetadataGenerator
                     .Append(type.Name).Append("\"), ::libe::String(u\"").Append(type.QualifiedName)
                     .Append("\"), &::libe::reflection::").Append(assemblyFunction)
                     .Append(type.BaseTypeSpelling is null ? ", nullptr" : ", &" + type.BaseTypeSpelling + "::StaticType")
-                    .Append(", ::libe::GetObjectInstanceFactory<::").Append(type.QualifiedName).Append(">()")
+                    .Append(type.IsValueType ? ", nullptr, true" : ", ::libe::GetObjectInstanceFactory<::" + type.QualifiedName + ">()")
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
-                if (!type.Fields.IsEmpty)
+                if (type.IsValueType)
+                {
+                    AppendStructArchive(source, type);
+                }
+                else if (!type.Fields.IsEmpty)
                 {
                     if (type.BaseTypeSpelling is null)
                     {
@@ -188,5 +199,24 @@ public static partial class MetadataGenerator
         }
 
         return sources.ToImmutable();
+    }
+
+    private static void AppendStructArchive(StringBuilder source, ReflectedType type)
+    {
+        source.Append("const ::libe::ArchiveSchema& ").Append(type.QualifiedName).Append("::StaticArchiveSchema()\n{\n")
+            .Append("    static const auto schema = []\n    {\n")
+            .Append("        ::libe::ArchiveSchemaBuilder builder(\"").Append(type.QualifiedName).Append("\");\n");
+        foreach (var field in type.Fields)
+        {
+            source.Append("        builder.Field<decltype(").Append(field.Name).Append(")>(\"").Append(field.Name).Append("\");\n");
+        }
+        source.Append("        return builder.Build();\n    }();\n    return schema;\n}\n\n")
+            .Append("void ").Append(type.QualifiedName).Append("::Serialize(::libe::Archive& archive)\n{\n")
+            .Append("    archive.Schema(StaticArchiveSchema(), [&]\n    {\n");
+        for (var index = 0; index < type.Fields.Length; ++index)
+        {
+            source.Append("        archive.Field(").Append(index).Append(", ").Append(type.Fields[index].Name).Append(");\n");
+        }
+        source.Append("    });\n}\n\n");
     }
 }

@@ -217,6 +217,7 @@ int main()
 #endif
 {
     static_assert(std::is_copy_constructible_v<libe::RenderView>);
+    static_assert(std::is_copy_constructible_v<libe::Camera> && !std::is_polymorphic_v<libe::Camera>);
     static_assert(!std::is_default_constructible_v<libe::RenderView>);
     static_assert(std::is_same_v<decltype(std::declval<libe::RenderView&>().GetViewMatrix()), const libe::Matrix4x4f&>);
     static_assert(!libe::RhiViewport().Fits(100, 100));
@@ -235,6 +236,8 @@ int main()
     }.Fits(100, 100));
     try
     {
+        Require(libe::Camera::StaticType()->IsValueType() && !libe::Camera::StaticType()->CanCreateInstance(),
+            "Camera is reflected value metadata without Object construction.");
         CheckProjectionMath<float>();
         CheckProjectionMath<double>();
         CheckRenderView();

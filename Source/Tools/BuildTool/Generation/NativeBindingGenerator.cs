@@ -25,6 +25,23 @@ internal static class NativeBindingGenerator
             project.Target.Name, project.Platform, project.Architecture, configuration.Name.ToString(), "Native", module);
         foreach (var pair in pairs)
         {
+            var structOutputs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var structure in pair.Structs)
+            {
+                structOutputs.Add(structure.Conversion.NativeHeader);
+                Write(structure.Conversion.NativeHeader, HeaderTool.StructBindingGenerator.GenerateNative(structure));
+            }
+            var nativeDirectory = DirectoryFor(pair.Module.Id);
+            if (Directory.Exists(nativeDirectory))
+            {
+                foreach (var stale in Directory.EnumerateFiles(nativeDirectory, "LibeStruct_*.generated.h"))
+                {
+                    if (!structOutputs.Contains(stale.Replace('\\', '/')))
+                    {
+                        File.Delete(stale);
+                    }
+                }
+            }
             var path = Path.Combine(DirectoryFor(pair.Module.Id), "ObjectFactories.gen.cpp");
             var manual = pair.Module.Definition.BindingMappings.Where(mapping => mapping.IsObject).Select(mapping =>
                 new HeaderTool.ManagedClassDefinition(string.Concat(mapping.NativeType.Where(character => !char.IsWhiteSpace(character))).TrimStart(':'),

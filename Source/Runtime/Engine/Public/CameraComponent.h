@@ -17,6 +17,10 @@ namespace libe
 
         Camera& GetCamera() noexcept;
         const Camera& GetCamera() const noexcept;
+        LIBEFUNCTION(Property, Camera)
+        Camera GetCameraValue() const noexcept;
+        LIBEFUNCTION(Property, Camera)
+        void SetCamera(const Camera& camera) noexcept;
         RenderView CreateRenderView(const RhiViewport& viewport) const;
 
     private:

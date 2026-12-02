@@ -37,7 +37,7 @@ public sealed class ObjectBindingTests
         fixture.CopyEngineRuntime();
         var valuesRule = fixture.Module("Values", """
             GenerateReflection = true,
-            PublicDependencies = ["libe.CoreObject"],
+            PublicDependencies = ["libe.CoreObject", "libe.Numerics"],
             BindingMappings =
             [
                 new()
@@ -106,6 +106,7 @@ public sealed class ObjectBindingTests
             """);
         File.WriteAllText(Path.Combine(valuesDirectory, "Public", "Values.h"), """
             #pragma once
+            #include <type_traits>
             namespace game
             {
                 struct alignas(64) Payload
@@ -113,6 +114,21 @@ public sealed class ObjectBindingTests
                     int Count;
                     float Position;
                 };
+
+                template<class ArchiveType>
+                void SerializeArchive(ArchiveType& archive, Payload& value)
+                {
+                    archive.Field(0, value.Count);
+                    archive.Field(1, value.Position);
+                }
+
+                template<class Builder>
+                void DescribeArchive(Builder& builder, std::type_identity<Payload>)
+                {
+                    builder.Name("game::Payload");
+                    builder.template Field<int>("Count");
+                    builder.template Field<float>("Position");
+                }
             }
             """);
         File.WriteAllText(Path.Combine(valuesDirectory, "Public", "PayloadBinding.h"), """
@@ -196,6 +212,58 @@ public sealed class ObjectBindingTests
             """);
         fixture.Module("Base", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\", \"libe.Numerics\", \"test.Values\"],");
         var baseDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Base");
+        File.WriteAllText(Path.Combine(valuesDirectory, "Public", "StructValues.h"), """
+            #pragma once
+            #include "Values.h"
+            #include "Vector.h"
+            #include "NumericsArchive.h"
+            #include "StructValues.generated.h"
+            namespace game
+            {
+                LIBESTRUCT()
+                struct InnerValue
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    float Weight = 2;
+                    int NativeOnly = 73;
+                };
+
+                LIBESTRUCT()
+                struct SampleValue
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    InnerValue Part;
+                    LIBEPROPERTY()
+                    libe::Vector3f Position;
+                    LIBEPROPERTY()
+                    Payload Manual
+                    {
+                    };
+                    LIBEPROPERTY()
+                    bool Enabled = false;
+                private:
+                    LIBEPROPERTY()
+                    int m_secret = 17;
+                public:
+                    int GetSecret() const
+                    {
+                        return m_secret;
+                    }
+                };
+            }
+            """);
+        File.WriteAllText(Path.Combine(valuesDirectory, "Scripts", "SampleValue.cs"), """
+            namespace Game;
+            public partial struct SampleValue
+            {
+                public void SetSecret(int value)
+                {
+                    m_secret = value;
+                }
+            }
+            """);
         File.WriteAllText(Path.Combine(baseDirectory, "Public", "Base.h"), """
             #pragma once
             #include "Object.h"
@@ -207,6 +275,10 @@ public sealed class ObjectBindingTests
             #include "Manual.h"
             #include <stdexcept>
             #include "ScriptText.h"
+            #include "StructValues.h"
+            #include "BasicArchive.h"
+            #include "BinarySerializer.h"
+            #include "NumericsArchive.h"
             #include "Base.generated.h"
 
             namespace bindings::test
@@ -225,6 +297,61 @@ public sealed class ObjectBindingTests
                 public:
                     Base();
                     virtual ~Base() noexcept override;
+
+                    LIBEFUNCTION()
+                    virtual game::SampleValue EchoSample(const game::SampleValue& value)
+                    {
+                        if (value.Part.NativeOnly != 73 || value.GetSecret() != 17)
+                        {
+                            throw std::logic_error("Struct wire included hidden state or lost a private field.");
+                        }
+                        auto result = value;
+                        result.Part.NativeOnly = 999;
+                        result.Part.Weight += 3;
+                        result.Position[1] += 7;
+                        result.Manual.Count += 2;
+                        result.Enabled = !result.Enabled;
+                        return result;
+                    }
+
+                    LIBEFUNCTION()
+                    game::SampleValue InvokeSample(game::SampleValue value)
+                    {
+                        return EchoSample(value);
+                    }
+
+                    LIBEFUNCTION(Property)
+                    game::SampleValue GetSample() const
+                    {
+                        return m_sample;
+                    }
+
+                    LIBEFUNCTION(Property)
+                    void SetSample(const game::SampleValue& value)
+                    {
+                        m_sample = value;
+                    }
+
+                    LIBEFUNCTION()
+                    bool RoundTripSample()
+                    {
+                        libe::BinaryWriter writer;
+                        Serialize(writer);
+                        const auto expected = m_sample;
+                        m_sample = {};
+                        libe::BinaryReader reader(writer.GetSerializer().GetData());
+                        // The containing Object schema and nested struct schema share one payload header.
+                        Serialize(reader);
+                        return expected.Part.Weight == m_sample.Part.Weight &&
+                            expected.Position == m_sample.Position &&
+                            expected.Manual.Count == m_sample.Manual.Count &&
+                            expected.Enabled == m_sample.Enabled && m_sample.GetSecret() == 17;
+                    }
+
+                private:
+                    LIBEPROPERTY()
+                    game::SampleValue m_sample;
+                public:
 
                     LIBEFUNCTION()
                     libe::SharedPtr<Base> EchoObject(libe::SharedPtr<Base> value) const
@@ -1179,6 +1306,13 @@ public sealed class ObjectBindingTests
         {
             private sealed class ScriptInherited : Inherited
             {
+                public override Game.SampleValue EchoSample(Game.SampleValue value)
+                {
+                    var result = base.EchoSample(value);
+                    result.Part.Weight += 10;
+                    return result;
+                }
+
                 public override Vector3f ShiftVector(Vector3f value, float scale, int count, bool enabled)
                 {
                     return base.ShiftVector(value, scale, count, enabled) + new Vector3f(3, 2, 1);
@@ -1295,6 +1429,23 @@ public sealed class ObjectBindingTests
                 var first = new Derived();
                 Base alias = first;
                 Require(first.AcceptText("한글\0끝"), "UTF-16 inputs preserve embedded nulls.");
+                var sample = new Game.SampleValue
+                {
+                    Part = new Game.InnerValue
+                    {
+                        Weight = 4,
+                    },
+                    Position = new Vector3f(1, 2, 3),
+                    Manual = new Example.Payload(5, 6),
+                    Enabled = true,
+                };
+                sample.SetSecret(17);
+                var copied = first.EchoSample(sample);
+                Require(copied.Part.Weight == 7 && copied.Position.Y == 9 && copied.Manual.Count == 8 && !copied.Enabled,
+                    "Generated structs copy nested, mapped and bool fields without native-only storage.");
+                first.Sample = copied;
+                Require(first.Sample.Part.Weight == 7 && first.RoundTripSample(),
+                    "Struct properties and fields round-trip through the containing Object archive.");
                 Require(!first.AcceptText(string.Empty), "Empty strings cross the boundary.");
 
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
@@ -1745,6 +1896,8 @@ public sealed class ObjectBindingTests
                     Require(script.InvokeShiftVector(new Vector3f(2, 3, 4), 2, -1, true) == new Vector3f(4, 7, 10),
                         "Mapped const-reference inputs, mixed scalar offsets, results and qualified base calls must round trip through virtual callbacks.");
                     using var inherited = new ScriptInherited();
+                    Require(inherited.InvokeSample(sample).Part.Weight == 17,
+                        "Generated struct values must cross native virtual, managed override and qualified base calls.");
                     Require(inherited.InvokeShiftVector(new Vector3f(2, 3, 4), 2, -1, true) == new Vector3f(16, 17, 18),
                         "Cross-module inherited mapped virtuals must include their converters and retain native base dispatch.");
                     var pose = new Transformf(new Vector3f(2, 3, 4), Quaternionf.Identity(), new Vector3f(5, 6, 7));

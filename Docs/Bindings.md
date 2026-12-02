@@ -2,6 +2,66 @@
 
 Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; C# class identities and explicit manual type mappings are implemented. Generated parameterless Object construction, wrapper retention, deferred finalizer releases and native constructor errors are implemented through an explicitly initialized ABI session. Minimal desktop runtime hosting and public instance method bindings with int/float/bool, explicitly mapped values and Object shared references are implemented; richer callable signatures remain planned. Native lifetime contracts remain authoritative; targets declaring scriptEntryPoint initialize .NET and run their C# startup through Launch. See Docs/BuildTool.md for available APIs and paths.
 
+## Reflected value structs
+
+`LIBESTRUCT()` defines a copyable value type, independent of Object identity:
+
+```cpp
+LIBESTRUCT()
+struct Options
+{
+    GENERATED_BODY()
+
+    LIBEPROPERTY()
+    float Weight = 1;
+
+    LIBEPROPERTY()
+    Vector3f Offset;
+
+    int NativeCache = 0;
+};
+```
+
+Include the matching generated header last, without an intervening blank line.
+HeaderTool generates nonvirtual StaticType/GetType and Serialize/StaticArchiveSchema.
+Type.IsValueType is true; it has no Object creation callback or wrapper lease.
+The Script assembly gets a partial C# struct with only annotated fields, preserving
+public/private accessibility. Protected native fields are private in the non-inheriting
+C# value. Native and C# partial code may provide their own methods.
+
+Generated wire converters copy annotated fields in declaration order into fixed
+32-bit slots. They never memcpy the native struct itself. Native alignment, padding
+and unmarked fields do not affect this layout. Private fields are accessible through
+a generated native friend and the C# partial type. Recursive by-value layouts are
+diagnosed. Manual type mappings retain precedence over automatic struct bindings.
+
+Supported fields are fixed-width primitives, nested LIBESTRUCT values and explicit
+unmanaged bidirectional value mappings, including numerics. Bool occupies a slot
+but retains its declared field representation. Native wire size assertions and
+one-time managed field-wire size checks guard public converter contracts.
+Resource-owning/scoped or return-only mappings such as String/ScriptText are not
+accepted as fields yet: generation fails rather than copying pointers or skipping
+an annotated field. Struct inheritance, template expansion and LIBEFUNCTION receivers
+on structs are outside this initial implementation. Ordinary native methods remain usable.
+
+Automatically generated structs work in existing LIBEFUNCTION value/const-reference
+parameters, results, accessor properties and supported virtual callbacks. Module
+references and mapping inputs follow the same dependency rules as manual values.
+An incoming value constructs a native value normally, then assigns annotated fields;
+unmarked native data receives native defaults. It does not preserve hidden state from
+a previously returned value. C# default/new structs use C# zero initialization;
+arbitrary C++ initializer expressions are not evaluated in C#.
+
+Camera is the first engine value using this path. CameraProjection remains an explicit
+manual enum mapping; no LIBEENUM contract is introduced. CameraComponent.Camera uses
+value semantics, so edits require assignment back:
+
+```csharp
+var camera = component.Camera;
+camera.VerticalFovRadians = 1.2f;
+component.Camera = camera;
+```
+
 ## Native virtual calls to managed overrides
 
 ABI 8 adds generated native proxy construction and synchronous managed callbacks.

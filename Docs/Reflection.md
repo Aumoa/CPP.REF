@@ -19,7 +19,7 @@ namespace libe
 }
 ```
 
-`LIBECLASS` marks a class or struct for type metadata. `GENERATED_BODY` marks the generated-code insertion point. By convention, put `GENERATED_BODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. By convention, every engine-managed class derived from a managed class is marked for reflection; this is not enforced by the compiler or parser. `LIBEFUNCTION` records supported public instance methods with primitive or explicitly mapped value parameters/results for C# bindings. `LIBEFUNCTION(Property)` groups Is/Get/Set accessors into C# properties with their actual private/protected/public visibility. `LIBEPROPERTY()` records mutable instance value fields and generates native Serialize overrides; see [serialization](Serialization.md). It is independent of accessor properties and does not yet expose fields to C#. Runtime method enumeration is not implemented. See [bindings](Bindings.md#minimal-instance-method-bindings) for accepted signatures and diagnostics.
+`LIBECLASS` marks a class or struct for type metadata. `GENERATED_BODY` marks the generated-code insertion point. By convention, put `GENERATED_BODY` first in the class body before any access label; this is guidance, not a parser requirement. `Object` remains a hand-maintained root and is not marked. By convention, every engine-managed class derived from a managed class is marked for reflection; this is not enforced by the compiler or parser. `LIBEFUNCTION` records supported public instance methods with primitive or explicitly mapped value parameters/results for C# bindings. `LIBEFUNCTION(Property)` groups Is/Get/Set accessors into C# properties with their actual private/protected/public visibility. `LIBEPROPERTY()` records mutable instance value fields and generates native Serialize overrides; see [serialization](Serialization.md). It is independent of accessor properties; class fields do not yet expose a C# API, while LIBESTRUCT fields do. Runtime method enumeration is not implemented. See [bindings](Bindings.md#minimal-instance-method-bindings) for accepted signatures and diagnostics.
 
 Set `GenerateReflection = true` in a module's rules to enable HeaderTool. The module must directly or transitively depend on `libe.CoreObject`; CoreObject itself bootstraps reflection. Core contains String and does not depend on the object system. For each reflected header, BuildTool generates a matching `*.generated.h` and `*.gen.cpp` under:
 
@@ -36,6 +36,17 @@ Include the matching generated header as the **last include** in the authored he
 A reflected class with a base requires that base to provide a virtual `GetType()`; the generated declaration overrides it. An unreflected derived class inherits the nearest reflected ancestor's `GetType()`; annotate that class too if its own identity is needed. There is no global Assembly registry or type lookup by name. The preceding access level is restored after the generated declarations, including when an explicit label precedes the marker.
 
 BuildTool references HeaderTool directly and runs it for selected reflection-enabled modules before planning C++ compilation on every build. Changed or missing generated files are written again; unchanged files retain their timestamps. BuildTool exports the generated include directory through module dependencies and compiles the generated sources with their owning module, including when that module has no authored C++ sources. They use the normal dependency cache and are not added to generated Visual Studio project items. Outputs for removed reflected headers are removed. Different build partitions have separate C++ outputs.
+
+## Reflected value structs
+
+Use `LIBESTRUCT()` on an ordinary non-inheriting struct with `GENERATED_BODY()`.
+It generates nonvirtual StaticType/GetType and Serialize/StaticArchiveSchema,
+and participates in its module Assembly with Type.IsValueType set. It has no
+Object instance factory, vtable or reference-counted wrapper. Annotated value
+fields are serialized in declaration order, including nested reflected structs.
+The Script pair receives a C# partial struct and explicit field-copy converters;
+native-only fields and native padding are excluded. See [value bindings](Bindings.md#reflected-value-structs)
+for supported fields, defaults, mapping precedence and current limitations.
 
 ## Managed class declarations
 

@@ -5,7 +5,7 @@
 
 namespace libe
 {
-    class Camera;
+    struct Camera;
 
     struct ViewRay
     {
@@ -27,7 +27,7 @@ namespace libe
         Matrix4x4f GetLocalToClip(const Matrix4x4f& localToWorld) const noexcept;
 
     private:
-        friend class Camera;
+        friend struct Camera;
         RenderView(const Vector3f& position, const Matrix4x4f& view, const Matrix4x4f& projection,
             const RhiViewport& viewport);
 

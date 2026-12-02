@@ -86,6 +86,7 @@ internal static class ManagedBindingGenerator
                 Configuration = configuration.ToString(),
                 Mappings = pair.Module.Definition.BindingMappings,
                 Classes = pair.Classes,
+                Structs = pair.Structs,
                 Inputs = pair.MappingInputs.Select(input => new
                 {
                     Path = Path.GetRelativePath(project.Root, input).Replace('\\', '/'),
@@ -108,17 +109,18 @@ internal static class ManagedBindingGenerator
         var root = Path.Combine(directory, "Headers");
         var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var outputs = new Dictionary<string, string>(comparison);
-        foreach (var group in pair.Classes.GroupBy(type => type.Source!, StringComparer.Ordinal)
-            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        foreach (var source in pair.Classes.Select(type => type.Source!).Concat(pair.Structs.Select(type => type.Source))
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            var path = Path.GetFullPath(Path.Combine(root, Path.ChangeExtension(group.Key, ".g.cs")));
+            var path = Path.GetFullPath(Path.Combine(root, Path.ChangeExtension(source, ".g.cs")));
             var relative = Path.GetRelativePath(root, path);
             if (Path.IsPathRooted(relative) || relative == ".." ||
                 relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException($"{pair.Module.RulesPath}: Reflected binding header must be inside its module: {group.Key}");
+                throw new InvalidOperationException($"{pair.Module.RulesPath}: Reflected binding header must be inside its module: {source}");
             }
-            if (!outputs.TryAdd(path, HeaderTool.CSharpGenerator.Generate(group)))
+            if (!outputs.TryAdd(path, HeaderTool.CSharpGenerator.Generate(pair.Classes.Where(type => type.Source == source)) +
+                HeaderTool.StructBindingGenerator.GenerateManaged(pair.Structs.Where(type => type.Source == source))))
             {
                 throw new InvalidOperationException($"{pair.Module.RulesPath}: Binding output collision: {path}");
             }

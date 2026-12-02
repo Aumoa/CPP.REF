@@ -20,6 +20,12 @@ public sealed record ReflectedType(
     [property: JsonIgnore] string? BaseTypeSpelling = null,
     bool IsFinal = false)
 {
+    public bool IsValueType
+    {
+        get;
+        init;
+    }
+
     public ImmutableArray<ReflectedField> Fields
     {
         get;
@@ -267,7 +273,7 @@ public static partial class MetadataGenerator
 
         for (var index = 0; index < tokens.Length; index++)
         {
-            if (tokens[index].Text != "LIBECLASS")
+            if (tokens[index].Text is not ("LIBECLASS" or "LIBESTRUCT"))
             {
                 continue;
             }
@@ -277,7 +283,8 @@ public static partial class MetadataGenerator
                 throw Error(sourcePath, tokens[index].Line, "Template reflected classes are not supported in metadata v1.");
             }
 
-            var annotationEnd = FindCallEnd(tokens, index, sourcePath, "LIBECLASS");
+            var isValueType = tokens[index].Text == "LIBESTRUCT";
+            var annotationEnd = FindCallEnd(tokens, index, sourcePath, tokens[index].Text);
             var classIndex = FindClassDeclaration(tokens, annotationEnd + 1, sourcePath, tokens[index].Line);
             var classNameIndex = FindClassName(tokens, classIndex, sourcePath);
             var bodyIndex = FindClassBody(tokens, classNameIndex + 1, sourcePath);
@@ -300,6 +307,10 @@ public static partial class MetadataGenerator
             var (baseType, baseTypeSpelling) = ParseBaseType(tokens, classNameIndex + 1, bodyIndex, namespaces, sourcePath);
             var bodyLine = bodyMacros[0];
             var isStruct = tokens[classIndex].Text == "struct";
+            if (isValueType && (!isStruct || baseType is not null))
+            {
+                throw Error(sourcePath, tokens[index].Line, "LIBESTRUCT requires a struct without inheritance.");
+            }
             var access = isStruct ? "public" : "private";
             var depth = 0;
             for (var bodyToken = bodyIndex + 1; bodyToken < classEnd; bodyToken++)
@@ -329,6 +340,7 @@ public static partial class MetadataGenerator
             types.Add(new(name, qualifiedName, baseType, sourcePath, tokens[index].Line, bodyLine, isStruct, access, baseTypeSpelling,
                 tokens.Skip(classNameIndex + 1).Take(bodyIndex - classNameIndex - 1).Any(token => token.Text == "final"))
             {
+                IsValueType = isValueType,
                 Fields = ParseFields(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFields),
                 Functions = ParseFunctions(tokens, bodyIndex, classEnd, isStruct, sourcePath, parsedFunctions),
             });
@@ -382,7 +394,7 @@ public static partial class MetadataGenerator
                 return index;
             }
 
-            if (tokens[index].Text is ";" or "LIBECLASS" or "{")
+            if (tokens[index].Text is ";" or "LIBECLASS" or "LIBESTRUCT" or "{")
             {
                 break;
             }

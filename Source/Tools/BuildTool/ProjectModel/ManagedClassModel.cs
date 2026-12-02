@@ -11,7 +11,8 @@ internal static class ManagedClassModel
 {
     private sealed record Identity(string ManagedName, string Provider, ReflectedType? Type, bool IsObject = false);
 
-    public static ImmutableArray<ManagedProjectModel> Apply(ImmutableArray<ManagedProjectModel> pairs)
+    public static ImmutableArray<ManagedProjectModel> Apply(EvaluatedProject project, EvaluatedConfiguration configuration,
+        ImmutableArray<ManagedProjectModel> pairs)
     {
         var identities = new Dictionary<string, Identity>(StringComparer.Ordinal);
         var managedNames = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -89,6 +90,9 @@ internal static class ManagedClassModel
             return result;
         }
 
+        var structModel = new ManagedStructModel(project, configuration, pairs,
+            identities.ToDictionary(item => item.Key, item => item.Value.ManagedName, StringComparer.Ordinal));
+        var structDefinitions = pairs.SelectMany(structModel.For).ToDictionary(type => type.NativeName, StringComparer.Ordinal);
         var byId = pairs.ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var result = ImmutableArray.CreateBuilder<ManagedProjectModel>();
         foreach (var pair in pairs)
@@ -167,6 +171,17 @@ internal static class ManagedClassModel
                 for (var length = valueName.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; length--)
                 {
                     var candidate = string.Join("::", scope.Take(length).Append(valueName.TrimStart(':')));
+                    if (structDefinitions.TryGetValue(Key(candidate), out var structure))
+                    {
+                        var provider = identities[Key(candidate)].Provider;
+                        if (!reachable.Contains(provider))
+                        {
+                            throw new InvalidOperationException($"{owner.Source}:{line}: Struct provider {provider} must be a native dependency.");
+                        }
+                        structModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
+                        var nativeStruct = "::" + structure.NativeName;
+                        return (readOnly ? "const " + nativeStruct + "&" : nativeStruct, structure.Conversion, null);
+                    }
                     if (!conversions.TryGetValue(Key(candidate), out var item))
                     {
                         continue;
@@ -201,6 +216,10 @@ internal static class ManagedClassModel
             }
             foreach (var type in pair.Module.ReflectedTypes)
             {
+                if (type.IsValueType)
+                {
+                    continue;
+                }
                 var identity = identities[Key(type.QualifiedName)];
                 if (identity.Type != type || identity.Provider != pair.Module.Id)
                 {
@@ -259,9 +278,15 @@ internal static class ManagedClassModel
             {
                 PropertyModel.Create(managedClass);
             }
+            var structs = structModel.For(pair).ToImmutableArray();
+            foreach (var structure in structs)
+            {
+                structModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
+            }
             result.Add(pair with
             {
                 Classes = classes.ToImmutable(),
+                Structs = structs,
                 MappingInputs = mappingInputs.Order(StringComparer.Ordinal).ToImmutableArray(),
                 References = references.Order(StringComparer.Ordinal).ToImmutableArray(),
             });

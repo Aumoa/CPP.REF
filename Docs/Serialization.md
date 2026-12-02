@@ -26,7 +26,8 @@ private:
 
 HeaderTool records name, native type, access and source line independently of
 `LIBEFUNCTION(Property)`. The latter still generates C# properties from methods;
-LIBEPROPERTY does not yet expose fields to C# or runtime property enumeration.
+LIBEPROPERTY exposes value-struct fields to C#; class fields and runtime property
+enumeration remain separate work.
 
 For a reflected class with fields, GENERATED_BODY declares a public virtual
 Serialize override and the matching `.gen.cpp` defines it. Do not declare a
@@ -76,17 +77,20 @@ Do not declare a second Serialize in an automatically generated class.
 The bounded parser supports one mutable ordinary value declaration per
 LIBEPROPERTY(), including qualified/template type spellings. Static, const,
 volatile, pointer/reference, C array and bit-field declarations are rejected.
-Only empty annotation options and Object-derived generated serializers are
-supported. Fields do not yet expose a C# API or native runtime property table.
+Only empty annotation options are supported. Object-derived classes generate
+virtual serializers; LIBESTRUCT values generate nonvirtual serializers.
 
 Custom values can provide ADL DescribeArchive(builder, std::type_identity<T>)
 and SerializeArchive(archive, value), or a static schema plus member Serialize.
 DescribeArchive depends only on the type and must list the exact stable slot
 layout. NumericsArchive.h supplies both for generic Vector, Matrix, Quaternion,
 Transform and Color without coupling the underlying math types to Core. Camera
-has the equivalent bridge. The native archive remains extensible through these
-contracts. The C# cooker currently resolves reflected classes, fixed-width
-primitives, String, Camera and these built-in numeric value shapes; unsupported
+uses LIBESTRUCT and generated serialization. Value structs declare their ordered
+fields directly in their schema, without an Object base or class-owned record.
+Nested LIBEPROPERTY fields use that schema automatically. Unmarked fields are
+neither serialized nor reset by native loading. The native archive remains
+extensible through these contracts. The C# cooker resolves reflected classes
+and structs, fixed-width primitives, String and these built-in numeric shapes; unsupported
 custom cooking codecs fail explicitly rather than guessing their layout.
 
 ## Choosing a format
@@ -196,5 +200,6 @@ its input; keep it unchanged and alive. BinaryWriter's data view is invalidated
 by another write or destruction. Raw write inputs must not alias writer storage.
 The default string bound is 16 Mi UTF-16 code units; ArchiveOptions can lower it.
 
-C# Serialize overrides and automatic reflected-field bindings remain deferred
-until a scoped Archive binding and managed field contract are defined.
+C# Serialize overrides and automatic class-field bindings remain deferred.
+Reflected value-struct fields are copied through generated value bindings; this
+does not expose a live Archive to C#.

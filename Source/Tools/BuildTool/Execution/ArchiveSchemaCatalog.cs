@@ -148,22 +148,36 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types)
             };
             return ArchiveLayout.Record("libe::" + generic.Groups[1].Value, fields);
         }
-        if (shortName == "Camera")
-        {
-            return ArchiveLayout.Record("libe::Camera", Slot("Projection", "CameraProjection"), Slot("VerticalFovRadians", "float"),
-                Slot("OrthographicHeight", "float"), Slot("NearPlane", "float"), Slot("FarPlane", "float"));
-        }
         var type = m_types.GetValueOrDefault(name) ?? m_types.Values.SingleOrDefault(type => type.Name == name);
         if (type is null)
         {
             throw new InvalidDataException($"No cooking schema for native type '{name}'. Use fixed-width fields or a supported value codec.");
+        }
+        if (type.IsValueType)
+        {
+            return ArchiveLayout.Record(type.QualifiedName, type.Fields.Select(field => FieldSlot(type, field)).ToArray());
         }
         var inherited = Resolve(type.BaseType ?? "libe::Object");
         if (type.Fields.IsEmpty)
         {
             return inherited;
         }
-        var own = ArchiveLayout.Record("", type.Fields.Select(field => Slot(field.Name, field.Type)).ToArray());
+        var own = ArchiveLayout.Record("", type.Fields.Select(field => FieldSlot(type, field)).ToArray());
         return ArchiveLayout.Record(type.QualifiedName, [.. inherited.Fields, new(type.QualifiedName, own)]);
+    }
+
+    private ArchiveSlot FieldSlot(ReflectedType owner, ReflectedField field)
+    {
+        var spelling = field.Type.Replace(" ", "");
+        var scope = owner.QualifiedName.Split("::")[..^1];
+        for (var length = spelling.StartsWith("::", StringComparison.Ordinal) ? 0 : scope.Length; length >= 0; --length)
+        {
+            var candidate = string.Join("::", scope.Take(length).Append(spelling.TrimStart(':')));
+            if (m_types.ContainsKey(candidate))
+            {
+                return new(field.Name, Resolve(candidate));
+            }
+        }
+        return new(field.Name, Resolve(spelling));
     }
 }

@@ -359,6 +359,6 @@ public static class CSharpGenerator
         "public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw " +
         "true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while").Split(' '), StringComparer.Ordinal);
 
-    private static string Escape(string qualifiedName) => string.Join('.', qualifiedName.Split('.').Select(name =>
+    internal static string Escape(string qualifiedName) => string.Join('.', qualifiedName.Split('.').Select(name =>
         Keywords.Contains(name) ? "@" + name : name));
 }

@@ -22,6 +22,16 @@ namespace libe
         return m_camera;
     }
 
+    Camera CameraComponent::GetCameraValue() const noexcept
+    {
+        return m_camera;
+    }
+
+    void CameraComponent::SetCamera(const Camera& camera) noexcept
+    {
+        m_camera = camera;
+    }
+
     RenderView CameraComponent::CreateRenderView(const RhiViewport& viewport) const
     {
         const auto* owner = GetOwner();

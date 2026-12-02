@@ -8,6 +8,12 @@ internal sealed record ManagedProjectModel(
     EvaluatedModule Module, string AssemblyName, ImmutableArray<string> Sources,
     ImmutableArray<string> References, ImmutableArray<string> MappingInputs)
 {
+    public ImmutableArray<HeaderTool.ManagedStructDefinition> Structs
+    {
+        get;
+        init;
+    } = [];
+
     public ImmutableArray<HeaderTool.ManagedClassDefinition> Classes
     {
         get;
@@ -135,7 +141,7 @@ internal sealed record ManagedProjectModel(
                 ids.Where(id => !id.Equals(module.Id, StringComparison.OrdinalIgnoreCase)).ToImmutableArray(), inputs.ToImmutableArray()));
         }
 
-        var result = ManagedClassModel.Apply(pairs.ToImmutable());
+        var result = ManagedClassModel.Apply(project, configuration, pairs.ToImmutable());
         var byId = result.ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

@@ -201,6 +201,28 @@ public sealed class MetadataGeneratorTests
             source.Replace("int32_t m_count = Compute(1, 2)", "static int32_t m_count"), "Example.h"));
         Assert.Throws<InvalidOperationException>(() => MetadataGenerator.ParseHeader(
             source.Replace("int32_t m_count = Compute(1, 2)", "int32_t* m_count"), "Example.h"));
+        var value = Assert.Single(MetadataGenerator.ParseHeader("""
+            namespace game
+            {
+                LIBESTRUCT()
+                struct Settings
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    int Count = 3;
+                    float NativeOnly = 4;
+                };
+            }
+            """, "Settings.h"));
+        Assert.True(value.IsValueType);
+        Assert.Equal("Count", Assert.Single(value.Fields).Name);
+        Assert.Throws<InvalidOperationException>(() => MetadataGenerator.ParseHeader("""
+            LIBESTRUCT()
+            struct Derived : public Settings
+            {
+                GENERATED_BODY()
+            };
+            """, "Settings.h"));
     }
 
     private sealed class Fixture : IDisposable
