@@ -589,6 +589,7 @@ namespace libe
         {
         }
 
+        friend class Archive;
         std::shared_ptr<const std::u16string> m_value;
     };
 }

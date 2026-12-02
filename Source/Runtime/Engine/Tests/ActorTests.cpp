@@ -1,4 +1,5 @@
 #include "Actor.h"
+#include "MemoryArchive.h"
 
 #include <iostream>
 #include <limits>
@@ -9,6 +10,44 @@
 
 namespace
 {
+    class ArchivedActor final : public libe::Actor
+    {
+    public:
+        int32_t Health = 100;
+
+        ArchivedActor() = default;
+
+        explicit ArchivedActor(bool& destroyed) : m_destroyed(&destroyed)
+        {
+        }
+
+        virtual ~ArchivedActor() noexcept override
+        {
+            if (m_destroyed != nullptr)
+            {
+                *m_destroyed = true;
+            }
+        }
+
+        virtual void Serialize(libe::Archive& archive) override
+        {
+            if (m_destroyed != nullptr && archive.IsSaving())
+            {
+                auto* destroyed = m_destroyed;
+                Destroy();
+                if (*destroyed)
+                {
+                    throw std::runtime_error("Serialization lost its active object borrow.");
+                }
+            }
+            Actor::Serialize(archive);
+            archive << Health;
+        }
+
+    private:
+        bool* m_destroyed = nullptr;
+    };
+
     void Require(bool condition, const char* message)
     {
         if (!condition)
@@ -359,7 +398,45 @@ int main()
         actor->SetTransform(libe::Transformf::Identity());
         Require(constActor->GetTransform().Position == libe::Vector3f(), "Transform assignment.");
         libe::SharedPtr<libe::Object> root = libe::MakeShared<libe::Actor>();
+        {
+            const auto source = libe::MakeShared<ArchivedActor>();
+            source->SetName(TEXT("archived 한글"));
+            source->SetActive(false);
+            source->SetTickEnabled(true);
+            source->GetTransform().Position = libe::Vector3f(1, 2, 3);
+            source->GetTransform().Rotation = libe::Quaternionf(0.1f, 0.2f, 0.3f, 0.4f);
+            source->GetTransform().Scale = libe::Vector3f(2, 3, -4);
+            source->Health = 37;
+            const libe::SharedPtr<libe::Object> sourceRoot = source;
+            libe::MemoryWriter writer(libe::ArchiveOptions
+            {
+                .Version = 7,
+            });
+            sourceRoot->Serialize(writer);
+
+            const auto target = libe::MakeShared<ArchivedActor>();
+            const auto* identity = target->GetReferencer();
+            libe::SharedPtr<libe::Object> targetRoot = target;
+            libe::MemoryReader reader(writer.GetData(), libe::ArchiveOptions
+            {
+                .Version = 7,
+            });
+            reader << *targetRoot;
+            Require(target->GetName() == source->GetName() && !target->IsActive() && target->IsTickEnabled() &&
+                target->Health == 37 && target->GetTransform().Position == source->GetTransform().Position &&
+                target->GetTransform().Rotation == source->GetTransform().Rotation &&
+                target->GetTransform().Scale == source->GetTransform().Scale &&
+                target->GetReferencer() == identity && reader.GetRemainingBytes() == 0 && reader.GetVersion() == 7,
+                "Object serialization must dispatch derived/base payload without overwriting lifetime identity.");
+        }
         Require(root.Destroy() && !root, "Polymorphic root destruction invalidates the reference.");
+        {
+            bool destroyed = false;
+            const auto dying = libe::MakeShared<ArchivedActor>(destroyed);
+            libe::MemoryWriter writer;
+            writer << *dying;
+            Require(destroyed && !dying, "Destroy during serialization must defer deletion until dispatch returns.");
+        }
         std::cout << "Actor and Numerics checks passed.\n";
         return 0;
     }

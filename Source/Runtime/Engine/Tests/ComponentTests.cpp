@@ -1,4 +1,5 @@
 #include "CameraComponent.h"
+#include "MemoryArchive.h"
 #include "Scene.h"
 #include "WeakPtr.h"
 
@@ -677,6 +678,19 @@ int main()
         CheckCleanupAndIdentity();
         CheckCameraComponent();
         CheckRuntimeTypes();
+        {
+            Counts counts;
+            const auto owner = libe::MakeShared<libe::Actor>();
+            const auto source = owner->AddComponent<Tracked>(counts);
+            source->SetTickEnabled(true);
+            libe::MemoryWriter writer;
+            source->Serialize(writer);
+            const auto target = owner->AddComponent<Tracked>(counts);
+            libe::MemoryReader reader(writer.GetData());
+            target->Serialize(reader);
+            Require(target->IsTickEnabled() && target->GetOwner() == owner.Get(),
+                "Component serialization must restore tick state without changing attachment ownership.");
+        }
         std::cout << "Component and CameraComponent checks passed.\n";
         return 0;
     }

@@ -7,6 +7,7 @@
 
 namespace libe
 {
+    class Archive;
     class ObjectReferencer;
     template<class T> class SharedPtr;
     template<class T> class SharedRef;
@@ -40,6 +41,8 @@ namespace libe
 
         static const Type* StaticType() noexcept;
         virtual const Type* GetType() const noexcept;
+        // Serialize declared payload through a caller-owned archive. Runtime identity is not payload.
+        virtual void Serialize(Archive& archive);
 
         // Borrowed CLR identity for authored managed subclasses; null for native instances.
         const ManagedTypeInfo* GetManagedType() const noexcept
@@ -55,9 +58,12 @@ namespace libe
         std::optional<ObjectBorrow<const Object>> BorrowLifetime() const noexcept;
 
     private:
+        friend Archive& operator<<(Archive& archive, Object& object);
         friend class NativeManagedPeer;
         friend class ObjectReferencer;
         ObjectReferencer* m_referencer = nullptr;
         std::shared_ptr<const ManagedTypeInfo> m_managedType;
     };
+
+    Archive& operator<<(Archive& archive, Object& object);
 }

@@ -36,6 +36,8 @@ namespace libe
 
         Actor() noexcept;
         virtual ~Actor() noexcept override;
+        // Base actor payload only; scene/component ownership is serialized by its graph owner.
+        virtual void Serialize(Archive& archive) override;
 
         const String& GetName() const noexcept;
         void SetName(String name) noexcept;

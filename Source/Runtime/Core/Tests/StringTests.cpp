@@ -3,6 +3,7 @@
 #endif
 #include "PlatformDefines.h"
 #include "String_.h"
+#include "MemoryArchive.h"
 #include <array>
 #include <stdexcept>
 #include <filesystem>
@@ -100,6 +101,57 @@ int main()
     Require(TEXT("joined" " literal").View() == u"joined literal");
     Require(TEXT(R"(raw\text)").View() == u"raw\\text");
 
+    {
+        libe::MemoryWriter writer;
+        uint32_t number = 0x12345678;
+        float scalar = std::bit_cast<float>(uint32_t(0x80000000));
+        bool flag = true;
+        const char16_t units[] =
+        {
+            u'A', u'\0', static_cast<char16_t>(0xd800),
+        };
+        String text(units, 3);
+        writer << number << scalar << flag << text;
+        const auto bytes = writer.GetData();
+        Require(bytes[0] == std::byte(0x78) && bytes[3] == std::byte(0x12) && bytes.back() == std::byte(0xd8));
+
+        libe::MemoryReader reader(bytes);
+        uint32_t loaded = 0;
+        float loadedScalar = 1;
+        bool loadedFlag = false;
+        String loadedText;
+        reader << loaded << loadedScalar << loadedFlag << loadedText;
+        Require(loaded == number && std::bit_cast<uint32_t>(loadedScalar) == 0x80000000 &&
+            loadedFlag && loadedText == text && reader.GetRemainingBytes() == 0);
+
+        libe::MemoryReader truncated(bytes.first(bytes.size() - 1));
+        loadedText = TEXT("unchanged");
+        bool rejected = false;
+        try
+        {
+            truncated << loaded << loadedScalar << loadedFlag << loadedText;
+        }
+        catch (const std::runtime_error&)
+        {
+            rejected = true;
+        }
+        Require(rejected && loadedText == TEXT("unchanged"));
+
+        libe::MemoryReader limited(bytes, libe::ArchiveOptions
+        {
+            .MaxStringCodeUnits = 2,
+        });
+        rejected = false;
+        try
+        {
+            limited << loaded << loadedScalar << loadedFlag << loadedText;
+        }
+        catch (const std::runtime_error&)
+        {
+            rejected = true;
+        }
+        Require(rejected && loadedText == TEXT("unchanged"));
+    }
     String empty;
     Require(empty.IsEmpty() && empty.Data()[0] == u'\0');
     std::u16string source = u"Hello";

@@ -1,5 +1,7 @@
 # CoreObject
 
+- Follow the [serialization contract](../../../Docs/Serialization.md) for Object.Serialize and callers. Keep Archive independent of CoreObject; base serialization excludes lifetime/CLR identity, and graph ownership is an enclosing-format concern. Native Serialize is not a managed callback until a scoped Archive binding contract exists.
+
 - CoreObject depends on Core and owns Object, its reference control block and reflection metadata. `Object` must compile without any generated header or body. Keep its hand-written root metadata and virtual `GetType()`. Preserve Object identity by deleting copy and move construction and assignment. Keep its constructor protected and its destructor virtual and `noexcept`.
 - Before changing ObjectReferencer, SharedRef, SharedPtr, WeakPtr or active-call borrows, read the [object lifetime contract](../../../Docs/ObjectLifetime.md) and the [runtime ownership guide](../../../Docs/AgentGuides/Runtime.md#reference-ownership). These contracts also apply to callers that depend on invalidation or the lifetime of borrowed objects.
 - CoreObject supplies the hand-written C# Core pair. For changes to wrapper leases, type identity or the native/managed boundary, read the [bindings contract](../../../Docs/Bindings.md) and [reflection guide](../../../Docs/AgentGuides/Reflection.md). Preserve owner-thread lease collection and existing-object identity.

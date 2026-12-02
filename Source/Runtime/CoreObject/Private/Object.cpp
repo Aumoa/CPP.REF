@@ -10,6 +10,17 @@ namespace libe::reflection
 
 namespace libe
 {
+    void Object::Serialize(Archive&)
+    {
+    }
+
+    Archive& operator<<(Archive& archive, Object& object)
+    {
+        const auto lifetime = object.BorrowLifetime();
+        object.Serialize(archive);
+        return archive;
+    }
+
     Object::Object() noexcept = default;
 
     Object::~Object() noexcept

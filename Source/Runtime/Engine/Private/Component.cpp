@@ -1,8 +1,15 @@
 #include "Component.h"
+#include "Archive.h"
 #include "Actor.h"
 
 namespace libe
 {
+    void Component::Serialize(Archive& archive)
+    {
+        Object::Serialize(archive);
+        archive << m_isTickEnabled;
+    }
+
     SharedPtr<GameViewport> Component::GetGameViewport() noexcept
     {
         return GetOwner() ? GetOwner()->GetGameViewport() : SharedPtr<GameViewport>();

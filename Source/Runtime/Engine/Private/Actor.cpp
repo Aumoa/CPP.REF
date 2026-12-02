@@ -1,4 +1,5 @@
 #include "Actor.h"
+#include "Archive.h"
 #include "Scene.h"
 
 #include <algorithm>
@@ -7,6 +8,25 @@
 
 namespace libe
 {
+    void Actor::Serialize(Archive& archive)
+    {
+        Object::Serialize(archive);
+        archive << m_name << m_isActive << m_isTickEnabled;
+        for (auto& value : m_transform.Position.Values)
+        {
+            archive << value;
+        }
+        for (auto& value : m_transform.Rotation.Imaginary.Values)
+        {
+            archive << value;
+        }
+        archive << m_transform.Rotation.W;
+        for (auto& value : m_transform.Scale.Values)
+        {
+            archive << value;
+        }
+    }
+
     SharedPtr<GameViewport> Actor::GetGameViewport() noexcept
     {
         return GetScene() ? GetScene()->GetGameViewport() : SharedPtr<GameViewport>();

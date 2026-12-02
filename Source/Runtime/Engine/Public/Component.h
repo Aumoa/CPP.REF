@@ -21,6 +21,7 @@ namespace libe
         SharedPtr<GameViewport> GetGameViewport() noexcept;
 
         virtual ~Component() noexcept override;
+        virtual void Serialize(Archive& archive) override;
 
         // Tick is disabled by default and receives elapsed seconds.
         LIBEFUNCTION()
