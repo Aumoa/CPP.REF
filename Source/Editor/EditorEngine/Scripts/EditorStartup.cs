@@ -62,6 +62,7 @@ public static class EditorStartup
         workspace.SetScriptActorFactory(new SceneActorFactory());
         var inspector = new ActorInspectorConfiguration(workspace);
         inspector.AddProperty(ActorProperties.Transform);
+        ComponentInspectorStartup.Install(workspace);
         workspace.Install(body, outliner, viewport, properties, projectBrowser, CurrentProject is not null);
     }
 

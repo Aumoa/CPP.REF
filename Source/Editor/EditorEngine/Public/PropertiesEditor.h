@@ -97,7 +97,8 @@ namespace libe
         std::vector<Choice> GetChoices(std::size_t row) const;
         void AddRow(String label, std::vector<NumberField> fields);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
-        void AddReadOnlyText(String label, ValueBinding<String> text);
+        void AddCheckbox(String label, ValueBinding<bool> checkbox);
+        void AddText(String label, ValueBinding<String> text);
         void Observe(std::function<bool()> updateSnapshot);
         void Clear() noexcept;
         bool Scroll(const SlateRect& bounds, float steps) noexcept;

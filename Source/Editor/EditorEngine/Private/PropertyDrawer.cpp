@@ -32,13 +32,21 @@ namespace libe
             return;
         }
 
-        const auto drawer = m_drawers.find(property.GetValueType());
-        if (drawer == m_drawers.end())
+        if (!TryBuild(view, property))
         {
             throw std::logic_error("No property drawer was registered for the selected value type.");
         }
+    }
 
+    bool PropertyDrawerRegistry::TryBuild(PropertiesEditor& view, const PropertyHandle& property) const
+    {
+        const auto drawer = m_drawers.find(property.GetValueType());
+        if (drawer == m_drawers.end())
+        {
+            return false;
+        }
         drawer->second->Build(view, property);
+        return true;
     }
 
     std::type_index FloatPropertyDrawer::GetValueType() const noexcept
@@ -54,28 +62,12 @@ namespace libe
     void FloatPropertyDrawer::BuildNumber(PropertiesEditor& view, const PropertyHandle& property, double dragStep)
     {
         const auto& number = dynamic_cast<const TypedPropertyHandle<float>&>(property);
-        auto read = [number]
-        {
-            return number.Read().value_or(0.0f);
-        };
-        view.Observe([read, previous = read()]() mutable
-        {
-            const auto value = read();
-            return std::exchange(previous, value) != value;
-        });
         view.AddRow(property.Label,
         {
             PropertiesEditor::NumberField
             {
                 .Label = String(),
-                .Binding = PropertiesEditor::NumberBinding<float>
-                {
-                    .Read = read,
-                    .Write = [number](float value)
-                    {
-                        number.Write(value);
-                    },
-                },
+                .Binding = PropertyDrawerRegistry::Bind(view, number),
                 .DragStep = dragStep,
                 .CaptureRestore = [number]() -> PropertiesEditor::Restore
                 {

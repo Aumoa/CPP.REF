@@ -54,7 +54,11 @@ public static partial class MetadataGenerator
             var header = new StringBuilder("#pragma once\n#include \"ReflectionMacros.h\"\n#include \"Type.h\"\n");
             if (group.Any(type => type.IsValueType || !type.Fields.IsEmpty))
             {
-                header.Append("#include \"Archive.h\"\n");
+                header.Append("#include \"Archive.h\"\n#include \"BuildConfig.h\"\n");
+            }
+            if (group.Any(type => !type.Fields.IsEmpty))
+            {
+                header.Append("namespace libe { class PropertyVisitor; }\n");
             }
             header.Append("#undef LIBE_REFLECTION_FILE_ID\n#define LIBE_REFLECTION_FILE_ID LIBE_REFLECTION_").Append(id).Append('\n');
 
@@ -70,7 +74,15 @@ public static partial class MetadataGenerator
                     header.Append("namespace libe::bindings::generated\n{\n    struct ")
                         .Append(StructBindingGenerator.AccessName(type.QualifiedName)).Append(";\n}\n");
                 }
-                header.Append("#define LIBE_REFLECTION_").Append(id).Append('_').Append(type.BodyLine)
+                var body = "LIBE_REFLECTION_" + id + "_" + type.BodyLine;
+                if (!type.Fields.IsEmpty)
+                {
+                    header.Append("#if LIBE_EDITOR\n#define ").Append(body).Append("_PROPERTIES ")
+                        .Append(type.IsValueType ? "void VisitProperties(" : "virtual void VisitProperties(")
+                        .Append("::libe::PropertyVisitor& visitor)").Append(type.IsValueType ? ";\n" : " override;\n")
+                        .Append("#else\n#define ").Append(body).Append("_PROPERTIES\n#endif\n");
+                }
+                header.Append("#define ").Append(body)
                     .Append(type.IsValueType ? " friend struct ::libe::bindings::generated::" + StructBindingGenerator.AccessName(type.QualifiedName) + "; " : " ")
                     .Append(type.Functions.Any(function => function.PropertyName is not null)
                         ? " friend struct ::libe::bindings::generated::" + PropertyModel.AccessType(type.QualifiedName) + "; " : " ")
@@ -79,12 +91,17 @@ public static partial class MetadataGenerator
                         "virtual const ::libe::Type* GetType() const noexcept override; ")
                     .Append(type.IsValueType ? "static const ::libe::ArchiveSchema& StaticArchiveSchema(); void Serialize(::libe::Archive& archive); " :
                         type.Fields.IsEmpty ? "" : "static const ::libe::ArchiveSchema& StaticArchiveSchema(); virtual void Serialize(::libe::Archive& archive) override; ")
+                    .Append(type.Fields.IsEmpty ? "" : body + "_PROPERTIES ")
                     .Append(type.BodyAccess).Append(':').Append('\n');
             }
 
             var source = new StringBuilder();
-            source.Append("#include \"").Append(relative).Append("\"\n#include \"SharedRef.h\"\n\n")
-                .Append("namespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
+            source.Append("#include \"").Append(relative).Append("\"\n#include \"SharedRef.h\"\n");
+            if (group.Any(type => !type.Fields.IsEmpty))
+            {
+                source.Append("#if LIBE_EDITOR\n#include \"PropertyVisitor.h\"\n#endif\n");
+            }
+            source.Append("\nnamespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
                 .Append("() noexcept;\n}\n\n");
             foreach (var type in group)
             {
@@ -132,6 +149,20 @@ public static partial class MetadataGenerator
                         source.Append("            archive.Field(").Append(fieldIndex).Append(", ").Append(type.Fields[fieldIndex].Name).Append(");\n");
                     }
                     source.Append("        });\n    });\n}\n\n");
+                }
+                if (!type.Fields.IsEmpty)
+                {
+                    source.Append("#if LIBE_EDITOR\nvoid ").Append(type.QualifiedName)
+                        .Append("::VisitProperties(::libe::PropertyVisitor& visitor)\n{\n");
+                    if (!type.IsValueType)
+                    {
+                        source.Append("    ").Append(type.BaseTypeSpelling).Append("::VisitProperties(visitor);\n");
+                    }
+                    foreach (var field in type.Fields)
+                    {
+                        source.Append("    visitor.Field(\"").Append(field.Name).Append("\", ").Append(field.Name).Append(");\n");
+                    }
+                    source.Append("}\n#endif\n\n");
                 }
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")
                     .Append("    return StaticType();\n}\n\n");

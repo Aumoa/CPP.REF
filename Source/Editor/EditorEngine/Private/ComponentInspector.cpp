@@ -3,12 +3,14 @@
 #include "Actor.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
-#include "PropertiesEditor.h"
+#include "PropertyVisitor.h"
+#include "ScriptComponentInspectorBridge.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 
 namespace libe
 {
@@ -17,6 +19,138 @@ namespace libe
         constexpr float kDegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
         constexpr float kMinClipDistance = 0.0001f;
         constexpr float kMaxClipDistance = 1.0e9f;
+
+        String FieldLabel(std::string_view name)
+        {
+            if (name.starts_with("m_"))
+            {
+                name.remove_prefix(2);
+            }
+            std::u16string label;
+            for (const auto character : name)
+            {
+                if (character >= 'A' && character <= 'Z' && !label.empty() &&
+                    label.back() >= u'a' && label.back() <= u'z')
+                {
+                    label.push_back(u' ');
+                }
+                label.push_back(character == '_' ? u' ' : static_cast<char16_t>(character));
+            }
+            if (!label.empty() && label.front() >= u'a' && label.front() <= u'z')
+            {
+                label.front() -= u'a' - u'A';
+            }
+            return String(std::move(label));
+        }
+
+        class ReflectedComponentFields final : public PropertyVisitor
+        {
+        public:
+            ReflectedComponentFields(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+                const WeakPtr<Component>& target)
+                : m_view(view), m_drawers(drawers), m_target(target)
+            {
+            }
+
+        private:
+            virtual bool BeginRecord(std::string_view name) override
+            {
+                m_records.push_back(m_prefix);
+                m_prefix = m_prefix + FieldLabel(name) + TEXT(" / ");
+                return true;
+            }
+
+            virtual void EndRecord() override
+            {
+                m_prefix = std::move(m_records.back());
+                m_records.pop_back();
+            }
+
+            virtual void Visit(std::string_view name, std::type_index type, void* value) override
+            {
+                const auto label = m_prefix + FieldLabel(name);
+                const auto draw = [&]<class... T>(std::type_identity<T>...)
+                {
+                    return ((type == typeid(T) && Draw(label, *static_cast<T*>(value))) || ...);
+                };
+                if (!draw(std::type_identity<bool>(), std::type_identity<String>(), std::type_identity<float>(),
+                    std::type_identity<double>(), std::type_identity<int8_t>(), std::type_identity<uint8_t>(),
+                    std::type_identity<int16_t>(), std::type_identity<uint16_t>(), std::type_identity<int32_t>(),
+                    std::type_identity<uint32_t>(), std::type_identity<int64_t>(), std::type_identity<uint64_t>(),
+                    std::type_identity<Vector2f>(), std::type_identity<Vector3f>(), std::type_identity<Vector4f>(),
+                    std::type_identity<Transformf>()))
+                {
+                    m_view.AddText(label,
+                    {
+                        .Read = []
+                        {
+                            return TEXT("No drawer");
+                        },
+                        .Write = {},
+                    });
+                }
+            }
+
+            template<class T>
+            TypedPropertyHandle<T> Bind(T& value) const
+            {
+                return TypedPropertyHandle<T>(
+                    [target = m_target, value = &value]() -> std::optional<T>
+                    {
+                        if (const auto owner = target.Lock())
+                        {
+                            return *value;
+                        }
+                        return std::nullopt;
+                    },
+                    [target = m_target, value = &value](const T& replacement)
+                    {
+                        if (const auto owner = target.Lock())
+                        {
+                            *value = replacement;
+                        }
+                    });
+            }
+
+            template<class T>
+            bool Draw(const String& label, T& value)
+            {
+                auto property = Bind(value);
+                property.Label = label;
+                if constexpr (std::same_as<T, Vector2f> || std::same_as<T, Vector3f> || std::same_as<T, Vector4f>)
+                {
+                    if (!m_drawers.TryBuild(m_view, property))
+                    {
+                        constexpr std::u16string_view kAxes = u"XYZW";
+                        std::vector<PropertiesEditor::NumberField> fields;
+                        for (std::size_t axis = 0; axis < std::size(value.Values); ++axis)
+                        {
+                            fields.push_back(PropertiesEditor::NumberField
+                            {
+                                .Label = String(kAxes[axis]),
+                                .Binding = PropertyDrawerRegistry::Bind(m_view, Bind(value[axis])),
+                            });
+                        }
+                        m_view.AddRow(label, std::move(fields));
+                    }
+                }
+                else if constexpr (std::same_as<T, Transformf>)
+                {
+                    return m_drawers.TryBuild(m_view, property);
+                }
+                else
+                {
+                    m_drawers.BuildValue(m_view, property);
+                }
+                return true;
+            }
+
+            PropertiesEditor& m_view;
+            const PropertyDrawerRegistry& m_drawers;
+            WeakPtr<Component> m_target;
+            String m_prefix;
+            std::vector<String> m_records;
+        };
 
         template<class Reader, class Writer>
         void AddCameraField(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, String label,
@@ -81,12 +215,6 @@ namespace libe
                 });
         }
 
-        void BuildDefaultCamera(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-            const WeakPtr<Component>& component)
-        {
-            BuildCameraFields(view, drawers, component);
-        }
-
         void BuildCamera(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
             const WeakPtr<Component>& component)
         {
@@ -143,7 +271,7 @@ namespace libe
                 hadMesh = hasMesh;
                 return true;
             });
-            view.AddReadOnlyText(String(u"Mesh"),
+            view.AddText(String(u"Mesh"),
             {
                 .Read = [getMesh]
                 {
@@ -155,7 +283,7 @@ namespace libe
                 },
                 .Write = {},
             });
-            view.AddReadOnlyText(String(u"Material"),
+            view.AddText(String(u"Material"),
             {
                 .Read = [target]
                 {
@@ -173,31 +301,108 @@ namespace libe
         }
     }
 
-    ComponentInspector::ComponentInspector()
-        : m_editors
-        {
-            {CameraComponent::StaticType(), Entry{&BuildDefaultCamera, &BuildCamera}},
-            {DirectionalLightComponent::StaticType(), Entry{&BuildDirectionalLight}},
-            {StaticMeshComponent::StaticType(), Entry{&BuildStaticMesh}},
-        }
+    void NativeComponentInspector::DrawDefault(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+        const WeakPtr<Component>& component)
     {
+        if (const auto target = component.Lock())
+        {
+            ReflectedComponentFields visitor(view, drawers, component);
+            target->VisitProperties(visitor);
+        }
     }
 
-    void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor)
+    const Type* CameraInspector::GetComponentType() const noexcept
+    {
+        return CameraComponent::StaticType();
+    }
+
+    void CameraInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+        const WeakPtr<Component>& component) const
+    {
+        BuildCamera(view, drawers, component);
+    }
+
+    const Type* DirectionalLightInspector::GetComponentType() const noexcept
+    {
+        return DirectionalLightComponent::StaticType();
+    }
+
+    void DirectionalLightInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+        const WeakPtr<Component>& component) const
+    {
+        BuildDirectionalLight(view, drawers, component);
+    }
+
+    const Type* StaticMeshInspector::GetComponentType() const noexcept
+    {
+        return StaticMeshComponent::StaticType();
+    }
+
+    void StaticMeshInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+        const WeakPtr<Component>& component) const
+    {
+        BuildStaticMesh(view, drawers, component);
+    }
+
+    void ComponentInspector::RegisterAssembly(const Assembly& assembly)
+    {
+        const auto* base = NativeComponentInspector::StaticType();
+        for (const auto* type : assembly.GetTypes())
+        {
+            if (!base->IsAssignableFrom(*type) || !type->CanCreateInstance())
+            {
+                continue;
+            }
+
+            auto inspector = static_pointer_cast<NativeComponentInspector>(type->CreateInstance());
+            const auto* target = inspector->GetComponentType();
+            if (!target || !Component::StaticType()->IsAssignableFrom(*target))
+            {
+                throw std::logic_error("A native Inspector must target a reflected Component type.");
+            }
+            if (!m_inspectors.try_emplace(target, std::move(inspector)).second)
+            {
+                throw std::logic_error("Multiple native Inspectors target the same Component type.");
+            }
+        }
+    }
+
+    const NativeComponentInspector* ComponentInspector::Find(const Type& type) const noexcept
+    {
+        for (auto* current = &type; current; current = current->GetBaseType())
+        {
+            if (const auto entry = m_inspectors.find(current); entry != m_inspectors.end())
+            {
+                return entry->second.Get();
+            }
+        }
+        return nullptr;
+    }
+
+    void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor,
+        const SharedPtr<ScriptComponentInspectorBridge>& scripts)
     {
         m_sections.clear();
         actor.ForEachComponent([&](Component& component)
         {
             const auto* type = component.GetType();
-            const auto row = view.AddComponentSection(type->GetName());
+            const auto* managedType = component.GetManagedType();
+            const auto row = view.AddComponentSection(managedType ? managedType->GetFullName() : type->GetName());
             const WeakPtr<Component> target(component.AsRef());
             m_sections.emplace(row, target);
-            const auto entry = m_editors.find(type);
-            if (entry != m_editors.end())
+            const auto* inspector = Find(*type);
+            if (scripts && scripts->Build(view, drawers, target, inspector))
             {
-                const auto& editor = entry->second;
-                const auto build = editor.CustomEditor ? editor.CustomEditor : editor.DefaultEditor;
-                build(view, drawers, target);
+                return;
+            }
+
+            if (inspector)
+            {
+                inspector->Build(view, drawers, target);
+            }
+            else
+            {
+                NativeComponentInspector::DrawDefault(view, drawers, target);
             }
         }, Actor::ComponentOrder::Attachment);
     }

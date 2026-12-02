@@ -6,6 +6,7 @@
 #include "Panel.h"
 #include "PropertiesEditor.h"
 #include "ProjectBrowser.h"
+#include "ScriptComponentInspectorBridge.h"
 #include "TextBlock.h"
 #include "WindowDesc.h"
 #include <filesystem>
@@ -109,6 +110,8 @@ namespace libe
         LIBEFUNCTION()
         void SetScriptActorFactory(const SharedRef<ScriptActorFactory>& factory);
         LIBEFUNCTION()
+        void SetComponentInspectorBridge(const SharedRef<ScriptComponentInspectorBridge>& bridge);
+        LIBEFUNCTION()
         void SetActorPropertyDrawer(int property, int selectionKind, const SharedRef<InspectorDrawerLayout>& layout);
         LIBEFUNCTION()
         void Install(const SharedRef<Widget>& root, const SharedRef<EditorTabGroup>& outliner,
@@ -118,6 +121,7 @@ namespace libe
     private:
         ActorInspector m_inspector;
         SharedPtr<ScriptActorFactory> m_scriptActorFactory;
+        SharedPtr<ScriptComponentInspectorBridge> m_componentInspectorBridge;
         std::filesystem::path m_layoutPath;
         std::filesystem::path m_projectRoot;
         SharedPtr<EditorBuildService> m_buildService;

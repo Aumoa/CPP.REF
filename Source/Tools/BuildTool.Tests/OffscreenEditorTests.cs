@@ -32,10 +32,60 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["additionalModules"] = new JsonArray("test.PlayProbe");
         var probeRule = game.Module("PlayProbe", """
             PrivateDependencies = ["libe.EditorEngine"],
+            ManagedReferences = ["libe.EditorEngine", "libe.Engine"],
             LinkWholeArchive = true,
             """, role: "Editor");
         File.Copy(Path.Combine(editor, "Tests", "ExternalPlaySession.cpp"),
             Path.Combine(Path.GetDirectoryName(probeRule)!, "Private", "PlayProbe.cpp"), overwrite: true);
+        var probeScripts = Path.Combine(Path.GetDirectoryName(probeRule)!, "Scripts");
+        Directory.CreateDirectory(probeScripts);
+        await File.WriteAllTextAsync(Path.Combine(probeScripts, "InspectorProbe.cs"), """
+            using libe;
+
+            namespace InspectorProbe;
+
+            public sealed class InspectorActor : Actor
+            {
+                public InspectorActor()
+                {
+                    AddComponent<MovementComponent>();
+                    AddComponent<InspectorComponent>();
+                }
+            }
+
+            public sealed class InspectorComponent : Component
+            {
+                [Property]
+                private string m_note = "original";
+
+                internal string Note => m_note;
+
+                [Property]
+                private int Amount
+                {
+                    get => m_amount;
+                    set
+                    {
+                        m_amount = value;
+                        TickEnabled = value != 0;
+                        Console.WriteLine($"Inspector amount: {value}");
+                    }
+                }
+
+                private int m_amount;
+            }
+
+            [CustomComponentInspector(typeof(InspectorComponent))]
+            internal sealed class InspectorLayout : ComponentInspector
+            {
+                public override void Build(ComponentInspectorLayout layout)
+                {
+                    layout.AddHeading("External Inspector");
+                    layout.DrawDefault();
+                    Console.WriteLine($"External component Inspector built. Note: {((InspectorComponent)layout.Target).Note}");
+                }
+            }
+            """);
 
         File.Copy(Path.Combine(editor, "Tests", "GameViewportProbe.cs"),
             Path.Combine(editor, "Scripts", "GameViewportProbe.cs"));
@@ -119,6 +169,9 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         }
 
         var workspaceResult = await Run(runDirectory);
+        Assert.Contains("External component Inspector built.", workspaceResult);
+        Assert.Contains("Inspector amount: 20", workspaceResult);
+        Assert.Contains("Inspector amount: 0", workspaceResult);
         var probeEvents = workspaceResult.Split('\n').Select(line => line.Trim())
             .Where(line => line.StartsWith("PIE session ", StringComparison.Ordinal));
         Assert.Equal(

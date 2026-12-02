@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Type.h"
+#include "BuildConfig.h"
 #include "ManagedTypeInfo.h"
 #include <memory>
 #include <optional>
@@ -10,6 +11,7 @@ namespace libe
     class Archive;
     class ArchiveSchema;
     class ObjectReferencer;
+    class PropertyVisitor;
     template<class T> class SharedPtr;
     template<class T> class SharedRef;
     template<class T> class ObjectBorrow;
@@ -45,6 +47,11 @@ namespace libe
         // Serialize declared payload through a caller-owned archive. Runtime identity is not payload.
         virtual void Serialize(Archive& archive);
         static const ArchiveSchema& StaticArchiveSchema();
+#if LIBE_EDITOR
+        virtual void VisitProperties(PropertyVisitor&)
+        {
+        }
+#endif
 
         // Borrowed CLR identity for authored managed subclasses; null for native instances.
         const ManagedTypeInfo* GetManagedType() const noexcept

@@ -140,7 +140,15 @@ namespace libe
         AddFields(RowKind::Inline, String(), std::move(fields));
     }
 
-    void PropertiesEditor::AddReadOnlyText(String label, ValueBinding<String> text)
+    void PropertiesEditor::AddCheckbox(String label, ValueBinding<bool> checkbox)
+    {
+        AddFields(RowKind::Fields, std::move(label),
+        {
+            std::move(checkbox),
+        });
+    }
+
+    void PropertiesEditor::AddText(String label, ValueBinding<String> text)
     {
         AddFields(RowKind::Fields, std::move(label),
         {
@@ -699,6 +707,12 @@ namespace libe
             };
         }
         auto value = row.GetField(index.Column, fields.size());
+        if (std::holds_alternative<ValueBinding<bool>>(fields[index.Column]))
+        {
+            value.Y += (value.Height - kCheckboxSize) / 2;
+            value.Width = std::min(value.Width, kCheckboxSize);
+            value.Height = kCheckboxSize;
+        }
         SlateRect label;
         const auto& fieldLabel = GetFieldLabel(fields[index.Column]);
         if (fieldLabel)

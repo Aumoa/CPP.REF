@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SharedRef.h"
+#include "PropertiesEditor.h"
 #include <functional>
 #include <optional>
 #include <typeindex>
@@ -10,8 +11,6 @@
 
 namespace libe
 {
-    class PropertiesEditor;
-
     class PropertyHandle
     {
     public:
@@ -68,7 +67,60 @@ namespace libe
         using DrawField = void (*)(PropertiesEditor&, const PropertyHandle&);
 
         void RegisterAssembly(const Assembly& assembly);
+        bool TryBuild(PropertiesEditor& view, const PropertyHandle& property) const;
         void Build(PropertiesEditor& view, const PropertyHandle& property, DrawField custom = nullptr) const;
+
+        template<class T>
+        void BuildValue(PropertiesEditor& view, const TypedPropertyHandle<T>& property) const
+        {
+            if (TryBuild(view, property))
+            {
+                return;
+            }
+
+            auto binding = Bind(view, property);
+            if constexpr (std::same_as<T, bool>)
+            {
+                view.AddCheckbox(property.Label, std::move(binding));
+            }
+            else if constexpr (std::same_as<T, String>)
+            {
+                view.AddText(property.Label, std::move(binding));
+            }
+            else
+            {
+                view.AddRow(property.Label,
+                {
+                    PropertiesEditor::NumberField
+                    {
+                        .Binding = std::move(binding),
+                    },
+                });
+            }
+        }
+
+        template<class T>
+        static PropertiesEditor::ValueBinding<T> Bind(PropertiesEditor& view, const TypedPropertyHandle<T>& property)
+        {
+            auto read = [property]
+            {
+                return property.Read().value_or(T());
+            };
+            view.Observe([read, previous = read()]() mutable
+            {
+                const auto value = read();
+                return std::exchange(previous, value) != value;
+            });
+
+            return PropertiesEditor::ValueBinding<T>
+            {
+                .Read = std::move(read),
+                .Write = [property](T value)
+                {
+                    property.Write(value);
+                },
+            };
+        }
 
     private:
         std::unordered_map<std::type_index, SharedRef<PropertyDrawer>> m_drawers;

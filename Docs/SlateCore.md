@@ -34,7 +34,7 @@ With the pointer in Scene View, press **W** to move, **E** to rotate, or **R** t
 
 Clicking an Actor in the Outliner highlights its row. Properties places the Active checkbox to the left of the name field in the Actor header. Click the name and type to replace it. Enter or clicking elsewhere applies the name and updates the Outliner. Escape discards the edit. Names retain their UTF-16 content. The editor displays unsupported glyphs as `?`. Below the Actor header, Transform is the first section. The native layout can add further component sections using the same section header and property rows. The C# startup registers the Transform property descriptor. For each selection the native descriptor creates a typed value handle that uses a weak reference to the Actor, reads a copy of its Transform and applies writes through `Actor::SetTransform`.
 
-The editor supplies its module Assembly at startup. The registry enumerates reflected, constructible `PropertyDrawer` subclasses, creates one instance of each, and indexes them by their C++ value type. Duplicate claims for the same value type are registration errors. A Drawer builds rows for a supplied property handle and keeps any per-property state with those rows. The inspector explicitly exposes its properties. Type-based Drawer selection is independent of native member enumeration and serialization.
+The editor enumerates the reflected assemblies linked into the target. It creates one instance of each constructible `PropertyDrawer` and indexes it by C++ value type. A drawer builds rows for a property handle and keeps per-property state with those rows. Duplicate claims for the same value type are registration errors.
 
 Each Properties row supplies a label and a list of numeric fields. The panel shares a width-dependent label column across rows and divides the remaining width among each row's fields. At narrower widths the label moves above its fields, which stay in one horizontal group. Each field is clipped to its own rectangle. Painting and pointer hit testing use the same row geometry, including during a splitter drag or window resize.
 
@@ -47,6 +47,30 @@ The C# configurator can register a managed layout override. When requested, it s
 `TransformDrawer` builds the Position, Rotation and Scale rows. Rotation displays local Euler angles in degrees, applied in X, Y, Z order and stored as a quaternion. Click any numeric row and type a replacement. Valid values update the selected Actor as you type. Enter or clicking away keeps the current value. Escape restores the pre-edit value, including the original quaternion for rotation. Writes and restores read the live Transform before changing the edited part.
 
 Pressing a handle captures the drag for that Splitter, even while the pointer is outside the handle. Motion updates its pane sizes. Release commits the ratio, and Escape, focus loss or window resize cancels the drag.
+
+### Component Inspectors
+
+Each attached Component gets a Properties section. The default Inspector visits native `LIBEPROPERTY()` fields in base-first declaration order. It descends into reflected value structs and uses the registered property drawer or the standard number, checkbox, text, and inline float-vector drawers. Writes target the in-place field through a weak component reference. Use a custom Inspector when an edit must go through a setter, clamp a range, or update related fields.
+
+A C++ editor module can declare a reflected, default-constructible `NativeComponentInspector` subclass. Return the target's `StaticType()` from `GetComponentType()` and add rows in `Build()`. `DrawDefault()` adds the reflected fields. The editor discovers and constructs these Inspectors through the target's assembly catalog. `CameraInspector` uses this path to keep the degree-based FOV control and validate near and far distances.
+
+C# components can mark mutable fields and read/write instance properties with `[Property]`. The default managed drawers support `bool`, `int`, `float`, and `string`. Add custom Inspectors in an editor Script module included in the target. The registration attribute names the Component type and the nearest matching type wins. Duplicate declarations for the same target within one language are errors. A managed custom Inspector can use `DrawDefault()` to include the selected native Inspector together with the annotated C# members.
+
+```csharp
+using libe;
+
+[CustomComponentInspector(typeof(CameraComponent))]
+internal sealed class LensInspector : ComponentInspector
+{
+    public override void Build(ComponentInspectorLayout layout)
+    {
+        layout.AddHeading("Camera settings");
+        layout.DrawDefault();
+    }
+}
+```
+
+Use the layout during `Build()`. Values supplied to `AddProperty()` use the same native editing controls and cancel handling. Their read/write delegates run on the editor thread while the section is displayed. `[Property]` controls Inspector exposure. C# field persistence requires a separate serialization contract.
 
 ## Geometry and paint context
 

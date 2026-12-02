@@ -174,7 +174,7 @@ namespace libe
     {
         const bool writable = IsWritable();
         view.AddSection(m_material->GetName() + String(u" (Material)"));
-        view.AddReadOnlyText(String(u"State"),
+        view.AddText(String(u"State"),
         {
             .Read = [this, writable]
             {
@@ -192,7 +192,7 @@ namespace libe
         });
         const auto shaderPath = m_assets.FindPath(m_material->GetShader()->GetGuid());
         const auto shaderLabel = shaderPath ? String(shaderPath->stem().u16string()) : String(u"Unknown");
-        view.AddReadOnlyText(String(u"Shader"),
+        view.AddText(String(u"Shader"),
         {
             .Read = [shaderLabel]
             {
@@ -239,7 +239,7 @@ namespace libe
                 };
                 if (!writable)
                 {
-                    view.AddReadOnlyText(label + String(u" ") + String(kChannels[channel]),
+                    view.AddText(label + String(u" ") + String(kChannels[channel]),
                     {
                         .Read = [read]
                         {
@@ -292,7 +292,7 @@ namespace libe
             };
             if (!writable)
             {
-                view.AddReadOnlyText(label,
+                view.AddText(label,
                 {
                     .Read = [read]
                     {

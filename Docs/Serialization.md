@@ -25,9 +25,10 @@ private:
 ```
 
 HeaderTool records name, native type, access and source line independently of
-`LIBEFUNCTION(Property)`. The latter still generates C# properties from methods;
-LIBEPROPERTY exposes value-struct fields to C#; class fields and runtime property
-enumeration remain separate work.
+`LIBEFUNCTION(Property)` generates C# properties from methods. `LIBEPROPERTY()`
+exposes value-struct fields to C#. Editor targets also get generated field
+traversal for native component inspection. Serialization uses its own ordinal
+path, and C# accessors for native class fields remain separate work.
 
 A `LIBEENUM` field uses its underlying integer in YAML and cooked binary data.
 The cooker reads the width and signedness from HeaderTool metadata. Preserve

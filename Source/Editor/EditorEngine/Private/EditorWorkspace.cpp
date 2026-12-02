@@ -5,6 +5,7 @@
 #include "GpuProfilerWindow.h"
 #include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
+#include "ObjectBinding.h"
 #include "DockLayout.h"
 #include "EditorText.h"
 #include "EditorSelection.h"
@@ -565,7 +566,8 @@ namespace libe
                 const SharedRef<SceneViewWindow>& sceneView, const SharedRef<GameViewWindow>& gameView,
                 const SharedRef<ProjectBrowserWindow>& project,
                 const ActorInspector& inspector, std::filesystem::path layoutPath, bool openNewScene,
-                const SharedPtr<EditorBuildService>& buildService, SharedPtr<ScriptActorFactory> factory)
+                const SharedPtr<EditorBuildService>& buildService, SharedPtr<ScriptActorFactory> factory,
+                SharedPtr<ScriptComponentInspectorBridge> componentInspectorBridge)
                 : m_root(root)
                 , m_outlinerRegion(outliner)
                 , m_properties(properties)
@@ -579,6 +581,7 @@ namespace libe
                 }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders"))
                 , m_scriptActorFactory(std::move(factory))
                 , m_inspector(inspector)
+                , m_componentInspectorBridge(std::move(componentInspectorBridge))
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
             {
@@ -616,7 +619,11 @@ namespace libe
                 engine.SetSimulationScene(nullptr);
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
-                m_drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
+                for (const auto* assembly : bindings::generated::GetTargetObjectAssemblies())
+                {
+                    m_drawers.RegisterAssembly(*assembly);
+                    m_componentInspector.RegisterAssembly(*assembly);
+                }
                 m_root->Measure();
                 const auto& font = GetEditorFont();
                 m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
@@ -3805,7 +3812,7 @@ namespace libe
                     return;
                 }
                 m_properties->GetEditor().AddSection(String(path.stem().u16string()));
-                m_properties->GetEditor().AddReadOnlyText(String(u"Type"),
+                m_properties->GetEditor().AddText(String(u"Type"),
                 {
                     .Read = [type = String(std::u16string(metadata.Type.begin(), metadata.Type.end()))]
                     {
@@ -3813,7 +3820,7 @@ namespace libe
                     },
                     .Write = {},
                 });
-                m_properties->GetEditor().AddReadOnlyText(String(u"File"),
+                m_properties->GetEditor().AddText(String(u"File"),
                 {
                     .Read = [name = String(path.filename().u16string())]
                     {
@@ -3840,7 +3847,7 @@ namespace libe
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera);
-                m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor);
+                m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge);
                 m_properties->GetEditor().AddButton(String(u"Add Component"));
             }
 
@@ -4108,6 +4115,7 @@ namespace libe
             std::vector<SharedPtr<TextBlock>> m_propertyChoiceLabels;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
+            SharedPtr<ScriptComponentInspectorBridge> m_componentInspectorBridge;
             ComponentInspector m_componentInspector;
             uint64_t m_componentRevision = 0;
             std::filesystem::path m_layoutPath;
@@ -5638,6 +5646,11 @@ namespace libe
         m_scriptActorFactory = factory;
     }
 
+    void EditorWorkspace::SetComponentInspectorBridge(const SharedRef<ScriptComponentInspectorBridge>& bridge)
+    {
+        m_componentInspectorBridge = bridge;
+    }
+
     void EditorWorkspace::AddActorProperty(int property)
     {
         m_inspector.AddProperty(property);
@@ -5691,7 +5704,7 @@ namespace libe
 
         s_pendingWorkspace = std::make_unique<WorkspaceOverlay>(root,
             outliner, properties, sceneView, gameView, project, m_inspector, m_layoutPath, openNewScene,
-            m_buildService, m_scriptActorFactory);
+            m_buildService, m_scriptActorFactory, m_componentInspectorBridge);
     }
 
     std::optional<WindowPlacement> GetEditorWindowPlacement() noexcept

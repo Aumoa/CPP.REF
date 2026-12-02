@@ -71,14 +71,12 @@ namespace
         }
     }
 
-    void VerifyGameViewport()
+    void VerifyGameViewport(ScriptActorFactory& factory)
     {
         Engine player;
         player.InitializeOffscreen();
         const auto scene = player.GetScene();
-        auto factory = ScriptActorFactory::TakePlayerStartupFactory();
-        Require(static_cast<bool>(factory), "Managed viewport factory missing.");
-        const auto actor = factory->Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
+        const auto actor = factory.Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
         scene->AddActor(actor);
         const auto* managedType = actor->GetManagedType();
         Require(managedType && managedType->GetFullName() == TEXT("libe.GameViewportProbe") &&
@@ -91,7 +89,7 @@ namespace
             String unsupported;
             const auto clone = CreatePlayScene(*scene, unsupported, [&](const String& type)
             {
-                return factory->Construct(type);
+                return factory.Construct(type);
             });
             Require(clone && SerializeScene(*clone) == snapshot,
                 "PIE cloning did not preserve automatic managed type identity.");
@@ -1387,6 +1385,72 @@ namespace
         Require(box.IsActive(), "The Box was not reactivated.");
     }
 
+    void VerifyComponentInspector(Engine& engine, Scene& scene, ScriptActorFactory& factory)
+    {
+        const auto actor = factory.Construct(TEXT("InspectorProbe.InspectorActor, test.PlayProbe"));
+        actor->SetName(TEXT("Inspector Probe"));
+        scene.AddActor(actor);
+        const auto movement = actor->GetComponent<MovementComponent>();
+        SharedPtr<Component> managed;
+        actor->ForEachComponent([&](Component& component)
+        {
+            if (component.GetManagedType())
+            {
+                managed = component.AsRef();
+            }
+        });
+        Require(movement && managed, "Could not construct the component Inspector fixture.");
+
+        // An editor-created Actor refreshes the Outliner after the fixture was attached directly.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(2, 0));
+        const auto select = Click(MouseButton::Left, 36, 112);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, select);
+        constexpr auto kCheckboxX = kRightHandle + kHandleWidth + 123;
+        const auto toggle = Click(MouseButton::Left, kCheckboxX, 226);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, toggle);
+        Require(movement->IsTickEnabled(), "The inherited native LIBEPROPERTY checkbox did not edit its component.");
+
+        constexpr auto kAmountX = kRightHandle + kHandleWidth + 20;
+        constexpr int32_t kAmountY = 360;
+        const std::array<PlatformEvent, 2> preview
+        {
+            Button(MouseButton::Left, true, kAmountX, kAmountY),
+            MouseMoveEvent
+            {
+                .X = kAmountX + 20,
+                .Y = kAmountY,
+            },
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, preview);
+        Require(managed->IsTickEnabled(), "The managed PropertyAttribute value did not update during a drag.");
+        const std::array<PlatformEvent, 2> cancel
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::Escape,
+                .IsDown = true,
+            },
+            Button(MouseButton::Left, false, kAmountX + 20, kAmountY),
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
+        Require(!managed->IsTickEnabled(), "Cancelling the managed numeric edit did not restore its original value.");
+
+        std::vector<PlatformEvent> remove(select.begin(), select.end());
+        remove.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Delete,
+            .IsDown = true,
+        });
+        remove.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Delete,
+            .IsDown = false,
+        });
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
+        Require(!actor && scene.GetActorCount() == 2, "Could not remove the temporary Inspector fixture.");
+    }
+
     std::vector<PlatformEvent> MenuAction(int32_t openY, int32_t actionY)
     {
         std::vector<PlatformEvent> events;
@@ -2122,7 +2186,10 @@ namespace
 
             VerifySlateImage();
             VerifyDpiChanges(engine, *camera);
-            VerifyGameViewport();
+            const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
+            Require(static_cast<bool>(factory), "Managed probe factory missing.");
+            VerifyGameViewport(*factory);
+            VerifyComponentInspector(engine, *scene, *factory);
 
 
             auto createBox = MainMenuAction(2, 0);
