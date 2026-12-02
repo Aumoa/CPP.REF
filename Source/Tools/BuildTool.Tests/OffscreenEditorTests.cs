@@ -132,7 +132,10 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         File.Move(saved, renamed);
         File.Move(saved + ".meta", renamed + ".meta");
         // Exercise the real C# package compiler against the native scene reader, without another process/build.
-        await File.WriteAllBytesAsync(renamed, BinaryAssetDocument.Compile(renamed), timeout.Token);
+        await File.WriteAllTextAsync(renamed + ".expected", await File.ReadAllTextAsync(renamed), timeout.Token);
+        var archiveSchemas = new ArchiveSchemaCatalog(project.Configurations.Single(configuration => configuration.Name == BuildConfiguration.Debug)
+            .Modules.Values.SelectMany(module => module.ReflectedTypes));
+        await File.WriteAllBytesAsync(renamed, BinaryAssetDocument.Compile(renamed, "Scene", archiveSchemas), timeout.Token);
         await new NativeCommand(binary, ["Game.libeproj", "restore"], runDirectory, environment).RunAsync(timeout.Token);
 
         File.Delete(renamed);
@@ -146,7 +149,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         {
             if (File.ReadAllText(asset + ".meta").Contains("type: Material", StringComparison.Ordinal))
             {
-                await File.WriteAllBytesAsync(asset, BinaryAssetDocument.Compile(asset), timeout.Token);
+                await File.WriteAllBytesAsync(asset, BinaryAssetDocument.Compile(asset, "Material", archiveSchemas,
+                    guid => File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(binary)!, "Shaders", guid + ".bin"))), timeout.Token);
             }
         }
         await Run(materialDirectory, "Game.libeproj", "materials");

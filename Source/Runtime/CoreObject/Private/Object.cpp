@@ -1,4 +1,5 @@
 #include "Object.h"
+#include "Archive.h"
 #include "ObjectReferencer.h"
 #include "ObjectBorrow.h"
 #include <stdexcept>
@@ -10,8 +11,17 @@ namespace libe::reflection
 
 namespace libe
 {
-    void Object::Serialize(Archive&)
+    const ArchiveSchema& Object::StaticArchiveSchema()
     {
+        static const auto schema = ArchiveSchemaBuilder("libe::Object").Build();
+        return schema;
+    }
+
+    void Object::Serialize(Archive& archive)
+    {
+        archive.Schema(StaticArchiveSchema(), []
+        {
+        });
     }
 
     Archive& operator<<(Archive& archive, Object& object)

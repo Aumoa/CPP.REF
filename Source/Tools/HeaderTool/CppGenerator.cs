@@ -71,7 +71,7 @@ public static partial class MetadataGenerator
                     .Append("public: static const ::libe::Type* StaticType() noexcept; ")
                     .Append(type.BaseType is null ? "virtual const ::libe::Type* GetType() const noexcept; " :
                         "virtual const ::libe::Type* GetType() const noexcept override; ")
-                    .Append(type.Fields.IsEmpty ? "" : "virtual void Serialize(::libe::Archive& archive) override; ")
+                    .Append(type.Fields.IsEmpty ? "" : "static const ::libe::ArchiveSchema& StaticArchiveSchema(); virtual void Serialize(::libe::Archive& archive) override; ")
                     .Append(type.BodyAccess).Append(':').Append('\n');
             }
 
@@ -101,14 +101,26 @@ public static partial class MetadataGenerator
                     {
                         throw new InvalidOperationException($"{type.Source}:{type.Line}: Serialized classes require an Object-derived base.");
                     }
-                    source.Append("void ").Append(type.QualifiedName).Append("::Serialize(::libe::Archive& archive)\n{\n")
-                        .Append("    ").Append(type.BaseTypeSpelling).Append("::Serialize(archive);\n")
-                        .Append("    archive.Record(\"").Append(type.QualifiedName).Append("\", [&]\n    {\n");
+                    source.Append("const ::libe::ArchiveSchema& ").Append(type.QualifiedName).Append("::StaticArchiveSchema()\n{\n")
+                        .Append("    static const auto schema = []\n    {\n")
+                        .Append("        ::libe::ArchiveSchemaBuilder builder(\"").Append(type.QualifiedName).Append("\");\n")
+                        .Append("        builder.Include(").Append(type.BaseTypeSpelling).Append("::StaticArchiveSchema());\n")
+                        .Append("        ::libe::ArchiveSchemaBuilder fields;\n");
                     foreach (var field in type.Fields)
                     {
-                        source.Append("        archive.Field(\"").Append(field.Name).Append("\", ").Append(field.Name).Append(");\n");
+                        source.Append("        fields.Field<decltype(").Append(field.Name).Append(")>(\"").Append(field.Name).Append("\");\n");
                     }
-                    source.Append("    });\n}\n\n");
+                    source.Append("        builder.Field(\"").Append(type.QualifiedName).Append("\", fields.Build());\n")
+                        .Append("        return builder.Build();\n    }();\n    return schema;\n}\n\n")
+                        .Append("void ").Append(type.QualifiedName).Append("::Serialize(::libe::Archive& archive)\n{\n")
+                        .Append("    archive.Schema(StaticArchiveSchema(), [&]\n    {\n")
+                        .Append("        ").Append(type.BaseTypeSpelling).Append("::Serialize(archive);\n")
+                        .Append("        archive.Record(").Append(type.BaseTypeSpelling).Append("::StaticArchiveSchema().GetFields().size(), [&]\n        {\n");
+                    for (var fieldIndex = 0; fieldIndex < type.Fields.Length; ++fieldIndex)
+                    {
+                        source.Append("            archive.Field(").Append(fieldIndex).Append(", ").Append(type.Fields[fieldIndex].Name).Append(");\n");
+                    }
+                    source.Append("        });\n    });\n}\n\n");
                 }
                 source.Append("const ::libe::Type* ").Append(type.QualifiedName).Append("::GetType() const noexcept\n{\n")
                     .Append("    return StaticType();\n}\n\n");

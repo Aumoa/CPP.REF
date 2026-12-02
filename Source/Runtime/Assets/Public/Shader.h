@@ -30,6 +30,7 @@ namespace libe
         Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader, bool isUnlit = false, uint32_t rayId = 0);
 
         uint32_t GetRayId() const noexcept;
+        uint64_t GetParameterSchemaIdentity() const noexcept;
         bool IsUnlit() const noexcept;
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
@@ -42,5 +43,6 @@ namespace libe
         std::shared_ptr<const std::vector<std::byte>> m_pixelShader;
         bool m_isUnlit;
         uint32_t m_rayId;
+        uint64_t m_parameterSchemaIdentity;
     };
 }

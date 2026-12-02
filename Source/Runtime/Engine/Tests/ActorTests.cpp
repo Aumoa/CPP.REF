@@ -31,6 +31,18 @@ namespace
             }
         }
 
+        static const libe::ArchiveSchema& StaticArchiveSchema()
+        {
+            static const auto schema = []
+            {
+                libe::ArchiveSchemaBuilder builder("ArchivedActor");
+                builder.Include(Actor::StaticArchiveSchema());
+                builder.Field<int32_t>("Health");
+                return builder.Build();
+            }();
+            return schema;
+        }
+
         virtual void Serialize(libe::Archive& archive) override
         {
             if (m_destroyed != nullptr && archive.IsSaving())
@@ -42,8 +54,11 @@ namespace
                     throw std::runtime_error("Serialization lost its active object borrow.");
                 }
             }
-            Actor::Serialize(archive);
-            archive.Field("Health", Health);
+            archive.Schema(StaticArchiveSchema(), [&]
+            {
+                Actor::Serialize(archive);
+                archive.Field(Actor::StaticArchiveSchema().GetFields().size(), Health);
+            });
         }
 
     private:
@@ -484,13 +499,83 @@ int main()
             rejected = false;
             try
             {
-                wrongSchema.Field("Other", other);
+                libe::ArchiveSchemaBuilder changed("ChangedActor");
+                changed.Field<int32_t>("Other");
+                wrongSchema.Schema(changed.Build(), [&]
+                {
+                    wrongSchema.Field(0, other);
+                });
             }
             catch (const std::runtime_error&)
             {
                 rejected = true;
             }
             Require(rejected, "Binary schema mismatch must fail before applying a value.");
+        }
+
+        {
+            libe::ArchiveSchemaBuilder builder("StableSlots");
+            builder.Field<int32_t>("First");
+            builder.Field<float>("Second");
+            const auto schema = builder.Build();
+            int32_t first = 17;
+            float second = 2.5f;
+            libe::BinaryWriter writer;
+            writer.Schema(schema, [&]
+            {
+                writer.Field(0, first);
+                writer.Field(1, second);
+            });
+            Require(writer.GetSerializer().GetData().size() == 20,
+                "Binary payload must contain one schema header and raw values only.");
+            libe::BinaryReader reversed(writer.GetSerializer().GetData());
+            bool rejected = false;
+            try
+            {
+                reversed.Schema(schema, [&]
+                {
+                    reversed.Field(1, second);
+                    reversed.Field(0, first);
+                });
+            }
+            catch (const std::runtime_error&)
+            {
+                rejected = true;
+            }
+            Require(rejected && first == 17 && second == 2.5f, "Runtime-dependent field order must be rejected.");
+
+            auto corrupted = std::vector<std::byte>(writer.GetSerializer().GetData().begin(), writer.GetSerializer().GetData().end());
+            corrupted[4] ^= std::byte(1);
+            libe::BinaryReader mismatch(std::span<const std::byte>(corrupted.data(), corrupted.size()));
+            bool entered = false;
+            rejected = false;
+            try
+            {
+                mismatch.Schema(schema, [&]
+                {
+                    entered = true;
+                });
+            }
+            catch (const std::runtime_error&)
+            {
+                rejected = true;
+            }
+            Require(rejected && !entered, "Schema mismatch must be detected before modifying the object.");
+
+            libe::BinaryWriter omitted;
+            rejected = false;
+            try
+            {
+                omitted.Schema(schema, [&]
+                {
+                    omitted.Field(0, first);
+                });
+            }
+            catch (const std::runtime_error&)
+            {
+                rejected = true;
+            }
+            Require(rejected, "Conditional omission must not produce a valid positional payload.");
         }
 
         {

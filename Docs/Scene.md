@@ -228,6 +228,6 @@ with its staged content and shaders beside it.
 New saves use YAML scene version 2. Actor and Component value state is generated
 from LIBEPROPERTY fields, while the scene format keeps type construction,
 attachment order and asset GUID resolution. Legacy version 1 scenes still load.
-Packages contain binary LBA1 Scene/Material documents; source assets stay YAML.
+Packages contain typed positional LSC2 Scene/LMT2 Material payloads; source assets stay YAML.
 See [serialization](Serialization.md) for exact format boundaries and current
 native/C# construction limitations.

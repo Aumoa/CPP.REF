@@ -30,11 +30,23 @@ namespace libe
     template<class ArchiveType>
     void SerializeArchive(ArchiveType& archive, Camera& camera)
     {
-        archive.Field("Projection", camera.Projection);
-        archive.Field("VerticalFovRadians", camera.VerticalFovRadians);
-        archive.Field("OrthographicHeight", camera.OrthographicHeight);
-        archive.Field("NearPlane", camera.NearPlane);
-        archive.Field("FarPlane", camera.FarPlane);
+        archive.Field(0, camera.Projection);
+        archive.Field(1, camera.VerticalFovRadians);
+        archive.Field(2, camera.OrthographicHeight);
+        archive.Field(3, camera.NearPlane);
+        archive.Field(4, camera.FarPlane);
+    }
+
+
+    template<class Builder>
+    void DescribeArchive(Builder& builder, std::type_identity<Camera>)
+    {
+        builder.Name("libe::Camera");
+        builder.template Field<CameraProjection>("Projection");
+        builder.template Field<float>("VerticalFovRadians");
+        builder.template Field<float>("OrthographicHeight");
+        builder.template Field<float>("NearPlane");
+        builder.template Field<float>("FarPlane");
     }
 
 }

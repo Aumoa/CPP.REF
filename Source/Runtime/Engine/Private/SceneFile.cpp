@@ -11,6 +11,7 @@
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include "YamlSerializer.h"
+#include "CookedAsset.h"
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <array>
@@ -484,6 +485,80 @@ namespace libe
             }
         }
 
+        SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
+            const ScriptActorConstructor& constructor)
+        {
+            CookedAssetReader input(contents, "LSC2", CookedWireIdentity(kSceneWire));
+            const auto result = MakeShared<Scene>();
+            const auto actors = input.Count(16);
+            for (uint32_t index = 0; index < actors; ++index)
+            {
+                const auto script = input.Text();
+                const auto actor = ConstructSceneActor(*result, script, constructor);
+                input.ObjectValues(*actor);
+                const auto& transform = actor->GetTransform();
+                (void)transform.Rotation.Normalized();
+                (void)VectorText(transform.Position);
+                (void)VectorText(transform.Scale);
+                const auto count = input.Count(17);
+                for (uint32_t componentIndex = 0; componentIndex < count; ++componentIndex)
+                {
+                    const auto tag = input.Value<uint8_t>();
+                    SharedPtr<Component> component;
+                    // Explicit wire tags; source/registry enumeration order never selects the type.
+                    switch (tag)
+                    {
+                    case 0:
+                        component = actor->AddComponent<CameraComponent>();
+                        break;
+                    case 1:
+                        component = actor->AddComponent<DirectionalLightComponent>();
+                        break;
+                    case 2:
+                        component = actor->AddComponent<MovementComponent>();
+                        break;
+                    case 3:
+                        component = actor->AddComponent<RotatorComponent>();
+                        break;
+                    case 4:
+                        component = actor->AddComponent<StaticMeshComponent>();
+                        break;
+                    default:
+                        throw std::runtime_error("Unknown cooked component tag.");
+                    }
+                    input.ObjectValues(*component);
+                    const auto mesh = input.Reference();
+                    const auto material = input.Reference();
+                    if (auto* target = dynamic_cast<StaticMeshComponent*>(component.Get()))
+                    {
+                        if (!mesh.empty())
+                        {
+                            target->SetMesh(assets.LoadStaticMesh(mesh));
+                        }
+                        if (!material.empty())
+                        {
+                            target->SetMaterial(assets.LoadMaterial(material));
+                        }
+                    }
+                    else if (!mesh.empty() || !material.empty())
+                    {
+                        throw std::runtime_error("Unexpected references on cooked component.");
+                    }
+                    if (auto* camera = dynamic_cast<CameraComponent*>(component.Get()))
+                    {
+                        (void)camera->GetCamera().GetProjectionMatrix(1.0f);
+                    }
+                    if (auto* light = dynamic_cast<DirectionalLightComponent*>(component.Get()))
+                    {
+                        light->SetColor(light->GetColor());
+                        light->SetIntensity(light->GetIntensity());
+                    }
+                }
+            }
+            input.Finish();
+            return result;
+        }
+
         std::string NewGuid()
         {
             std::random_device random;
@@ -663,6 +738,10 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
+        if (contents.starts_with("LSC2"))
+        {
+            return ReadCookedScene(contents, assets, constructor);
+        }
         const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
         if (Scalar(root.Get("version")) != "1" && Scalar(root.Get("version")) != "2")

@@ -40,6 +40,81 @@ namespace libe
         }
     }
 
+    void Archive::BeginSchema(const ArchiveSchema&)
+    {
+    }
+
+    bool Archive::UsesFieldNames() const noexcept
+    {
+        return true;
+    }
+
+    bool Archive::BeginSlot(std::size_t index)
+    {
+        if (m_frames.empty())
+        {
+            throw std::logic_error("Ordinal archive fields require a declared schema.");
+        }
+        auto& parent = m_frames.back();
+        if (parent.Layout->GetKind() != ArchiveScalar::Record || index != parent.Next || index >= parent.Layout->GetFields().size())
+        {
+            throw std::runtime_error("Archive field order differs from its declared schema.");
+        }
+        const auto* child = &parent.Layout->GetFields()[index];
+        ++parent.Next;
+        if (UsesFieldNames() && !BeginField(child->GetKey()))
+        {
+            return false;
+        }
+        m_frames.push_back(Frame
+        {
+            child,
+        });
+        return true;
+    }
+
+    void Archive::PopSlot() noexcept
+    {
+        m_frames.pop_back();
+        if (UsesFieldNames())
+        {
+            EndField();
+        }
+    }
+
+    void Archive::ValidateFrame() const
+    {
+        const auto& frame = m_frames.back();
+        if (frame.Layout->GetKind() == ArchiveScalar::Record ? frame.Next != frame.Layout->GetFields().size() : !frame.Consumed)
+        {
+            throw std::runtime_error("Archive serialization omitted declared fields or values.");
+        }
+    }
+
+    void Archive::ValidateValue(ArchiveScalar kind, std::size_t width)
+    {
+        if (m_frames.empty())
+        {
+            if (!UsesFieldNames())
+            {
+                throw std::logic_error("Binary values require a declared schema.");
+            }
+            return;
+        }
+        auto& frame = m_frames.back();
+        if (frame.Consumed || frame.Layout->GetKind() != kind || frame.Layout->GetWidth() != width)
+        {
+            throw std::runtime_error("Archive value differs from its declared schema.");
+        }
+        frame.Consumed = true;
+    }
+
+    void Archive::SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes)
+    {
+        ValidateValue(kind, bytes.size());
+        TransferScalar(kind, bytes);
+    }
+
     bool Archive::BeginField(std::string_view)
     {
         return true;
@@ -61,7 +136,7 @@ namespace libe
         {
             static_cast<std::byte>(encoded),
         };
-        TransferScalar(ArchiveScalar::Boolean, bytes);
+        SerializeScalar(ArchiveScalar::Boolean, bytes);
         encoded = std::to_integer<uint8_t>(bytes[0]);
         if (IsLoading())
         {
@@ -83,7 +158,7 @@ namespace libe
         {
             std::reverse(bytes.begin(), bytes.end());
         }
-        TransferScalar(ArchiveScalar::Floating, bytes);
+        SerializeScalar(ArchiveScalar::Floating, bytes);
         if constexpr (std::endian::native != std::endian::little)
         {
             std::reverse(bytes.begin(), bytes.end());
@@ -105,7 +180,7 @@ namespace libe
         {
             std::reverse(bytes.begin(), bytes.end());
         }
-        TransferScalar(ArchiveScalar::Floating, bytes);
+        SerializeScalar(ArchiveScalar::Floating, bytes);
         if constexpr (std::endian::native != std::endian::little)
         {
             std::reverse(bytes.begin(), bytes.end());
@@ -120,6 +195,7 @@ namespace libe
 
     Archive& Archive::operator<<(String& value)
     {
+        ValidateValue(ArchiveScalar::String, 0);
         TransferString(value);
         return *this;
     }
@@ -128,7 +204,24 @@ namespace libe
     {
         static_assert(sizeof(char16_t) == sizeof(uint16_t));
         uint64_t length = IsSaving() ? value.Length() : 0;
-        *this << length;
+        std::array<std::byte, sizeof(length)> encodedLength
+        {
+        };
+        if (IsSaving())
+        {
+            for (std::size_t index = 0; index < encodedLength.size(); ++index)
+            {
+                encodedLength[index] = static_cast<std::byte>((length >> (index * 8)) & 0xff);
+            }
+        }
+        SerializeBytes(encodedLength);
+        if (IsLoading())
+        {
+            for (std::size_t index = 0; index < encodedLength.size(); ++index)
+            {
+                length |= uint64_t(std::to_integer<unsigned char>(encodedLength[index])) << (index * 8);
+            }
+        }
         if (length > m_options.MaxStringCodeUnits)
         {
             throw std::runtime_error("Archive string exceeds the configured code-unit limit.");
@@ -145,7 +238,12 @@ namespace libe
                 for (const auto character : value.View())
                 {
                     auto unit = static_cast<uint16_t>(character);
-                    *this << unit;
+                    std::array bytes
+                    {
+                        static_cast<std::byte>(unit & 0xff),
+                        static_cast<std::byte>(unit >> 8),
+                    };
+                    WriteBytes(bytes);
                 }
             }
         }
@@ -166,7 +264,10 @@ namespace libe
                 for (auto& character : text)
                 {
                     uint16_t unit = 0;
-                    *this << unit;
+                    std::array<std::byte, 2> bytes;
+                    ReadBytes(bytes);
+                    unit = static_cast<uint16_t>(std::to_integer<unsigned>(bytes[0]) |
+                        (std::to_integer<unsigned>(bytes[1]) << 8));
                     character = static_cast<char16_t>(unit);
                 }
             }

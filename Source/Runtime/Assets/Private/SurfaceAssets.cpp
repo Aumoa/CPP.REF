@@ -1,6 +1,7 @@
 #include "SurfaceAssets.h"
 #include "AssetRegistry.h"
 #include "AssetYaml.h"
+#include "CookedAsset.h"
 
 #include <algorithm>
 #include <bit>
@@ -13,6 +14,28 @@ namespace libe
 {
     namespace
     {
+        uint64_t ParameterSchema(std::span<const SurfaceProperty> properties)
+        {
+            ArchiveSchemaBuilder builder("libe::SurfaceParameters");
+            for (const auto& property : properties)
+            {
+                if (property.ComponentCount == 1)
+                {
+                    builder.Field<float>(property.Name);
+                }
+                else
+                {
+                    ArchiveSchemaBuilder color;
+                    for (uint32_t channel = 0; channel < 4; ++channel)
+                    {
+                        color.Field<float>(std::to_string(channel));
+                    }
+                    builder.Field(property.Name, color.Build());
+                }
+            }
+            return builder.Build().GetIdentity();
+        }
+
         std::runtime_error AssetError(const std::filesystem::path& path, std::string_view reason)
         {
             const auto name = path.u8string();
@@ -103,8 +126,13 @@ namespace libe
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit), m_rayId(rayId)
+        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit), m_rayId(rayId), m_parameterSchemaIdentity(ParameterSchema(m_properties))
     {
+    }
+
+    uint64_t Shader::GetParameterSchemaIdentity() const noexcept
+    {
+        return m_parameterSchemaIdentity;
     }
 
     uint32_t Shader::GetRayId() const noexcept
@@ -296,6 +324,38 @@ namespace libe
                 throw std::runtime_error("could not read Material.");
             }
 
+            if (contents.starts_with("LMT2"))
+            {
+                CookedAssetReader input(contents, "LMT2", CookedWireIdentity(kMaterialWire));
+                const auto shaderGuid = input.Reference();
+                const auto shader = registry.LoadShader(shaderGuid);
+                const auto layout = input.Value<uint64_t>();
+                if (layout != shader->GetParameterSchemaIdentity())
+                {
+                    throw std::runtime_error("Cooked Material Shader parameter schema mismatch.");
+                }
+                SurfacePropertyValues values;
+                for (auto& slot : values)
+                {
+                    for (auto& channel : slot)
+                    {
+                        channel = input.Value<float>();
+                    }
+                }
+                const SurfaceReflectance reflectance
+                {
+                    .Roughness = input.Value<float>(),
+                    .Metallic = input.Value<float>(),
+                };
+                const auto hasTint = input.Value<bool>();
+                const std::array tint
+                {
+                    input.Value<float>(), input.Value<float>(), input.Value<float>(),
+                };
+                input.Finish();
+                return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), shader, values,
+                    reflectance, hasTint ? std::optional(tint) : std::nullopt);
+            }
             const auto document = ParseAssetDocument(contents);
             std::map<std::string_view, const YamlNode*> fields;
             const auto entries = Mapping(document);

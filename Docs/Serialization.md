@@ -31,39 +31,63 @@ LIBEPROPERTY does not yet expose fields to C# or runtime property enumeration.
 For a reflected class with fields, GENERATED_BODY declares a public virtual
 Serialize override and the matching `.gen.cpp` defines it. Do not declare a
 second Serialize in that class. Generation calls the base once, then visits
-fields in declaration order within a record named by the qualified class name:
+fields in declaration order. Each generated class also provides
+`StaticArchiveSchema()`. Its immutable layout includes base records first,
+then the declaring class's record. The Serialize body uses numeric slots:
 
 ```cpp
 void Player::Serialize(Archive& archive)
 {
-    Actor::Serialize(archive);
-    archive.Record("game::Player", [&]
+    archive.Schema(StaticArchiveSchema(), [&]
     {
-        archive.Field("m_health", m_health);
-        archive.Field("m_displayName", m_displayName);
+        Actor::Serialize(archive);
+        archive.Record(Actor::StaticArchiveSchema().GetFields().size(), [&]
+        {
+            archive.Field(0, m_health);
+            archive.Field(1, m_displayName);
+        });
     });
 }
 ```
 
-Class records separate same-named fields in different inheritance levels.
-Classes without annotated fields inherit their base serializer and may override
-it manually. Hand-maintained serializers should use named Field/Record calls
-if they must support YAML. Saving must not change logical object state.
+Field names remain in the static descriptor for YAML. Binary traversal uses
+only numeric ordinals and the expected value kind/width; it does not hash,
+compare, sort or write field-name strings per field. Descriptor identities are
+computed once during lazy static initialization, independent of object values.
 
-The bounded parser supports one ordinary value declaration per annotation,
-including qualified/template type spellings and ordinary initializers. Static,
-const, volatile, pointer/reference, C array and bit-field declarations are
-rejected with source diagnostics. Only empty LIBEPROPERTY() options are accepted.
-Automatic overrides currently require an Object-derived class; reflected value
-struct serialization is not generated. Unsupported value codecs produce C++
-compile diagnostics rather than guessing raw layout.
+The schema fingerprint covers the qualified type name, base records, ordered
+field names, and recursive wire kinds/widths and value layouts. Do not build
+schemas from unordered registries, runtime values or process-dependent type
+names. HeaderTool uses authored declaration order; source/module discovery and
+YAML mapping order do not determine binary slots. Base-prefix slots and generic
+Numerics dimensions are fixed by the descriptor, not object contents.
 
-Field dispatch supports primitives, String and enums, an ADL
-`SerializeArchive(archive, value)` customization, or a member Serialize. Include
-`NumericsArchive.h` to serialize generic Vector, Matrix, Quaternion, Transform and
-Color values. Its dependent templates keep Numerics independent of Core. Camera
-has an equivalent value customization. Ownership handles, raw addresses and CLR
-fields have no implicit wire representation.
+Traversal checks are retained in every configuration: out-of-order, duplicate
+or omitted slots and incompatible primitive accesses throw. In particular,
+conditional field traversal cannot silently write a different binary layout.
+Use a separate declared schema/version for a genuinely different layout. The
+fingerprint is a compatibility check, not a cryptographic authenticity check.
+
+Classes without annotated fields inherit their base serializer/schema. A manual
+serializer can provide a static schema using ArchiveSchemaBuilder, include its
+base layout and add fixed fields; call Schema once around the complete body.
+Do not declare a second Serialize in an automatically generated class.
+
+The bounded parser supports one mutable ordinary value declaration per
+LIBEPROPERTY(), including qualified/template type spellings. Static, const,
+volatile, pointer/reference, C array and bit-field declarations are rejected.
+Only empty annotation options and Object-derived generated serializers are
+supported. Fields do not yet expose a C# API or native runtime property table.
+
+Custom values can provide ADL DescribeArchive(builder, std::type_identity<T>)
+and SerializeArchive(archive, value), or a static schema plus member Serialize.
+DescribeArchive depends only on the type and must list the exact stable slot
+layout. NumericsArchive.h supplies both for generic Vector, Matrix, Quaternion,
+Transform and Color without coupling the underlying math types to Core. Camera
+has the equivalent bridge. The native archive remains extensible through these
+contracts. The C# cooker currently resolves reflected classes, fixed-width
+primitives, String, Camera and these built-in numeric value shapes; unsupported
+custom cooking codecs fail explicitly rather than guessing their layout.
 
 ## Choosing a format
 
@@ -97,13 +121,18 @@ use readable UTF-8 scalars; embedded nulls are escaped. Unpaired surrogates use 
 apply to both directions. YAML positions count scalar operations, not file bytes.
 Archives and their serializer state are noncopyable.
 
-BinaryWriter/Reader use the versioned `LRA1` named-payload protocol. Each record
-and field carries a stable FNV-1a 64-bit UTF-8 name identity. Scalars carry kind
-and width; strings have their own marker. Values use little-endian order,
-IEEE-754 float/double bits, bool 0/1, and explicit UTF-16 code-unit lengths.
-Name/order/kind/width mismatches and truncation throw. A collision-free schema
-registry or automatic field migration is not provided; changing a binary schema
-requires rebuilding/cooking its data, or an explicit version migration.
+BinaryWriter/Reader use the versioned `LRA2` positional protocol: four magic
+bytes, one uint64 schema fingerprint per outer object payload, then values in
+schema order. Base serializers and nested value records add no headers. There
+are no per-field identities, names or kind/width tags. A mismatched fingerprint
+throws before invoking the restore callback. LRA1 streams require recooking.
+
+Integers are little-endian; float/double preserve IEEE-754 bits, bool is 0/1,
+and String stores a uint64 code-unit count plus UTF-16LE units. No native object
+layout, padding or pointers are copied. Binary archives require a declared
+schema and ordinal fields; the old Field(string_view, value) convenience is
+retained only for YAML and raw memory callers. Manual Serialize functions must
+use the declared-schema/slot API to participate in binary persistence.
 
 The earlier MemoryWriter/MemoryReader remain raw sequential value archives for
 custom protocols and existing callers. Their Field/Record names add no bytes;
@@ -121,21 +150,31 @@ arbitrary component construction remain limited to the existing scene codecs;
 a generated payload alone does not register a graph factory. C# subclass
 identity is preserved, but C# authored fields are not captured.
 
-BuildTool package converts Scene and Material YAML documents to `LBA1` binary
-asset documents in the package staging directory. Sources and ordinary build
-staging remain YAML. Meshes already have their own binary format; compiled
-Shader assets retain theirs; `.meta` files remain authored metadata. Conversion
-failure preserves the previous installed package through the existing staging
-transaction.
+BuildTool package cooks Scene and Material into typed positional formats in
+its package staging directory. Sources and ordinary build staging remain YAML;
+mesh and compiled Shader formats are unchanged. `.meta` files retain their
+metadata representation. Failure preserves the previous installed package.
 
-LBA1 is the graph/document envelope, distinct from LRA1 object payload streams.
-It stores the same named scalar/mapping/sequence tree without YAML syntax.
-Records use a byte kind (0 scalar, 1 mapping, 2 sequence), a little-endian uint32
-byte/child count and UTF-8 scalar bytes. Scalars retain their textual values;
-this avoids runtime YAML parsing but is not yet a typed, densely packed cooked
-object graph. The native asset reader detects the header, reconstructs the
-bounded document and uses the same field and graph loaders as YAML. Limits are
-32 MiB and depth 12; truncated records, invalid counts and trailing bytes fail.
+- `LSC2` checks the fixed scene-envelope fingerprint, then reads ordered actor
+  and component sequences. Each actor/component value payload is an LRA2 blob
+  produced from HeaderTool's reflected field catalogue. Native code restores
+  it through Object.Serialize/BinaryReader directly. Component type tags are
+  explicit protocol values, independent of discovery/registration order. Asset
+  GUID resolution and script construction remain envelope responsibilities.
+- `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
+  parameter-layout fingerprint. The cooker reads the actual compiled Shader
+  metadata and applies defaults/overrides to fixed numeric slots. Loading reads
+  those slots directly; it does not look up property-name strings or parse float
+  text. Shader metadata computes/caches its layout fingerprint once on creation.
+
+Neither format reconstructs a named document tree. Lengths, truncated blobs,
+unknown component tags, invalid values, fingerprints and trailing bytes are
+validated. Legacy YAML/LBA1 assets remain readable through the older document
+path, but new packages do not emit LBA1. YAML field reordering cooks to identical
+bytes. Missing source fields cannot be initialized by running C++ constructors
+inside the C# cooker: packaging asks for an editor Save to materialize missing
+values instead of silently choosing defaults. Platform-sized primitive aliases
+are rejected by the cooker; use fixed-width types for persistent fields.
 
 ## Lifetime and errors
 

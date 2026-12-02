@@ -5,7 +5,7 @@ namespace BuildTool.Execution;
 internal static class GamePackage
 {
     public static async Task<int> WriteAsync(string binaryRoot, string destination, IEnumerable<string> files,
-        CancellationToken cancellationToken, bool replaceExisting = true)
+        CancellationToken cancellationToken, bool replaceExisting = true, ArchiveSchemaCatalog? schemas = null)
     {
         var relativeFiles = files.Select(source => Path.GetRelativePath(binaryRoot, source))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -21,21 +21,29 @@ internal static class GamePackage
                 var output = Manifest.InputPath(temporary, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
                 var metadataPath = source + ".meta";
-                var compileDocument = false;
+                string? documentType = null;
                 if (source.EndsWith(".libeasset", StringComparison.OrdinalIgnoreCase) && File.Exists(metadataPath))
                 {
                     var metadata = new YamlDotNet.RepresentationModel.YamlStream();
                     using var reader = File.OpenText(metadataPath);
                     metadata.Load(reader);
-                    compileDocument = metadata.Documents.Count == 1 &&
+                    if (metadata.Documents.Count == 1 &&
                         metadata.Documents[0].RootNode is YamlDotNet.RepresentationModel.YamlMappingNode mapping &&
                         mapping.Children.TryGetValue(new YamlDotNet.RepresentationModel.YamlScalarNode("type"), out var type) &&
                         type is YamlDotNet.RepresentationModel.YamlScalarNode scalar &&
-                        scalar.Value is "Scene" or "Material";
+                        scalar.Value is "Scene" or "Material")
+                    {
+                        documentType = scalar.Value;
+                    }
                 }
-                if (compileDocument)
+                if (documentType is not null)
                 {
-                    await File.WriteAllBytesAsync(output, BinaryAssetDocument.Compile(source), cancellationToken);
+                    await File.WriteAllBytesAsync(output, BinaryAssetDocument.Compile(source, documentType,
+                        schemas ?? new ArchiveSchemaCatalog([]), guid =>
+                        {
+                            var shader = relativeFiles.Single(path => Path.GetFileName(path) == guid + ".bin");
+                            return File.ReadAllBytes(Manifest.InputPath(binaryRoot, shader));
+                        }), cancellationToken);
                 }
                 else
                 {

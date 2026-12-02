@@ -1,73 +1,346 @@
+using System.Globalization;
 using System.Text;
 using YamlDotNet.RepresentationModel;
 
 namespace BuildTool.Execution;
 
-// Matches Assets.ParseAssetDocument: bounded LBA1 tree, UTF-8 scalars and LE uint32 lengths.
 internal static class BinaryAssetDocument
 {
-    public static byte[] Compile(string source)
+    internal const string SceneWire = "scene/2;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string]]";
+    internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
+
+    public static ulong Hash(string text)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var value in Encoding.UTF8.GetBytes(text))
+        {
+            hash = unchecked((hash ^ value) * 1099511628211UL);
+        }
+        return hash;
+    }
+
+    private static YamlNode? Find(YamlNode node, string key) => node is YamlMappingNode mapping &&
+        mapping.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;
+    private static YamlNode Required(YamlNode node, string key) => Find(node, key) ??
+        throw new InvalidDataException($"Missing serialized field '{key}'. Save the asset in the editor to materialize defaults before packaging.");
+    private static string Text(YamlNode node) => (node as YamlScalarNode)?.Value ?? throw new InvalidDataException("Expected a scalar.");
+    private static YamlMappingNode Map(params (string Key, YamlNode Value)[] fields) =>
+        new(fields.Select(field => new KeyValuePair<YamlNode, YamlNode>(new YamlScalarNode(field.Key), field.Value)));
+    private static YamlNode Scalar(string value) => new YamlScalarNode(value);
+    private static YamlNode Vector(YamlNode sequence) => new YamlMappingNode(
+        ((YamlSequenceNode)sequence).Children.Select((value, index) => new KeyValuePair<YamlNode, YamlNode>(Scalar(index.ToString(CultureInfo.InvariantCulture)), value)));
+
+    private static string StringValue(YamlNode node)
+    {
+        if (node is YamlScalarNode)
+        {
+            return Text(node);
+        }
+        var hex = Text(Required(node, "$utf16"));
+        if (hex.Length % 4 != 0)
+        {
+            throw new InvalidDataException("Invalid UTF-16 code units.");
+        }
+        return new string(Enumerable.Range(0, hex.Length / 4).Select(index =>
+            (char)ushort.Parse(hex.AsSpan(index * 4, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture)).ToArray());
+    }
+
+    private static void WriteString(BinaryWriter writer, string text)
+    {
+        writer.Write((ulong)text.Length);
+        foreach (var unit in text)
+        {
+            writer.Write((ushort)unit);
+        }
+    }
+
+    private static void WriteValues(BinaryWriter writer, ArchiveLayout schema, YamlNode value)
+    {
+        if (schema.Kind == 5)
+        {
+            if (value is not YamlMappingNode)
+            {
+                throw new InvalidDataException("Expected a structured value.");
+            }
+            foreach (var field in schema.Fields)
+            {
+                WriteValues(writer, field.Value, Required(value, field.Key));
+            }
+            return;
+        }
+        if (schema.Kind == 4)
+        {
+            WriteString(writer, StringValue(value));
+            return;
+        }
+        var text = Text(value);
+        if (schema.Kind == 3)
+        {
+            writer.Write(text switch
+            {
+                "true" => (byte)1,
+                "false" => (byte)0,
+                _ => throw new InvalidDataException("Invalid boolean."),
+            });
+        }
+        else if (schema.Kind == 2)
+        {
+            if (schema.Width == 4)
+            {
+                writer.Write(float.Parse(text, CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                writer.Write(double.Parse(text, CultureInfo.InvariantCulture));
+            }
+        }
+        else
+        {
+            ulong bits;
+            if (schema.Kind == 1)
+            {
+                var signed = long.Parse(text, CultureInfo.InvariantCulture);
+                if (schema.Width < 8 && (signed < -(1L << (schema.Width * 8 - 1)) || signed >= (1L << (schema.Width * 8 - 1))))
+                {
+                    throw new InvalidDataException("Signed value is outside the declared width.");
+                }
+                bits = unchecked((ulong)signed);
+            }
+            else
+            {
+                bits = ulong.Parse(text, CultureInfo.InvariantCulture);
+                if (schema.Width < 8 && bits >= (1UL << (schema.Width * 8)))
+                {
+                    throw new InvalidDataException("Unsigned value is outside the declared width.");
+                }
+            }
+            for (var index = 0; index < schema.Width; ++index)
+            {
+                writer.Write((byte)(bits >> (index * 8)));
+            }
+        }
+    }
+
+    private static void WriteObject(BinaryWriter writer, ArchiveLayout schema, YamlNode properties)
+    {
+        using var data = new MemoryStream();
+        using (var payload = new BinaryWriter(data, Encoding.UTF8, leaveOpen: true))
+        {
+            payload.Write("LRA2"u8);
+            payload.Write(schema.Identity);
+            WriteValues(payload, schema, properties);
+        }
+        writer.Write(checked((uint)data.Length));
+        writer.Write(data.GetBuffer().AsSpan(0, checked((int)data.Length)));
+    }
+
+    private static YamlNode LegacyActor(YamlNode actor)
+    {
+        var rotation = ((YamlSequenceNode)Required(actor, "rotation")).Children;
+        return Map(("libe::Actor", Map(("m_name", Required(actor, "name")), ("m_isActive", Required(actor, "active")),
+            ("m_isTickEnabled", Required(actor, "tick")), ("m_transform", Map(("Position", Vector(Required(actor, "position"))),
+                ("Rotation", Map(("Imaginary", Vector(new YamlSequenceNode(rotation.Take(3)))), ("W", rotation[3]))),
+                ("Scale", Vector(Required(actor, "scale"))))))));
+    }
+
+    private static YamlNode LegacyComponent(YamlNode component, string type)
+    {
+        var result = Map(("libe::Component", Map(("m_isTickEnabled", Required(component, "tick")))));
+        var settings = Required(component, "settings");
+        if (type == "Camera")
+        {
+            var camera = Map(("Projection", Scalar(Text(Required(settings, "projection")) switch
+            {
+                "Perspective" => "0",
+                "Orthographic" => "1",
+                _ => throw new InvalidDataException("Unknown camera projection."),
+            })), ("VerticalFovRadians", Required(settings, "fov")), ("OrthographicHeight", Required(settings, "height")),
+                ("NearPlane", Required(settings, "near")), ("FarPlane", Required(settings, "far")));
+            result.Add("libe::CameraComponent", Map(("m_camera", camera)));
+        }
+        else if (type == "DirectionalLight")
+        {
+            result.Add("libe::DirectionalLightComponent", Map(("m_color", Vector(Required(settings, "color"))),
+                ("m_intensity", Required(settings, "intensity"))));
+        }
+        return result;
+    }
+
+    public static byte[] Compile(string source, string type, ArchiveSchemaCatalog schemas,
+        Func<string, byte[]>? shaderData = null)
     {
         if (new FileInfo(source).Length > 32 * 1024 * 1024)
         {
-            throw new InvalidDataException($"Asset document exceeds the size limit: {source}");
+            throw new InvalidDataException("Asset source exceeds the size limit.");
         }
         var yaml = new YamlStream();
-        using (var reader = File.OpenText(source))
+        using (var reader = new StreamReader(source, new UTF8Encoding(false, true)))
         {
             yaml.Load(reader);
         }
         if (yaml.Documents.Count != 1)
         {
-            throw new InvalidDataException($"Expected one asset document: {source}");
+            throw new InvalidDataException("Expected one asset document.");
         }
-        using var stream = new MemoryStream();
-        using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true), leaveOpen: true);
-        writer.Write("LBA1"u8);
-        void Write(YamlNode node, int depth)
+        var root = yaml.Documents[0].RootNode;
+        void Validate(YamlNode node, int depth)
         {
-            if (depth == 12 || !node.Anchor.IsEmpty || !node.Tag.IsEmpty)
+            if (depth == 32 || !node.Anchor.IsEmpty || !node.Tag.IsEmpty)
             {
-                throw new InvalidDataException($"Unsupported asset nesting, anchor or tag: {source}");
+                throw new InvalidDataException("Unsupported asset nesting, anchor or tag.");
             }
-            switch (node)
+            if (node is YamlMappingNode mapping)
             {
-                case YamlScalarNode scalar:
-                    var bytes = Encoding.UTF8.GetBytes(scalar.Value ?? "");
-                    writer.Write((byte)0);
-                    writer.Write((uint)bytes.Length);
-                    writer.Write(bytes);
-                    break;
-                case YamlMappingNode mapping:
-                    writer.Write((byte)1);
-                    writer.Write(checked((uint)mapping.Children.Count * 2));
-                    foreach (var (key, value) in mapping.Children)
+                foreach (var (key, value) in mapping.Children)
+                {
+                    if (key is not YamlScalarNode)
                     {
-                        if (key is not YamlScalarNode)
-                        {
-                            throw new InvalidDataException($"Asset mapping keys must be scalar: {source}");
-                        }
-                        Write(key, depth + 1);
-                        Write(value, depth + 1);
+                        throw new InvalidDataException("Asset keys must be scalar.");
                     }
-                    break;
-                case YamlSequenceNode sequence:
-                    writer.Write((byte)2);
-                    writer.Write((uint)sequence.Children.Count);
-                    foreach (var child in sequence.Children)
-                    {
-                        Write(child, depth + 1);
-                    }
-                    break;
-                default:
-                    throw new InvalidDataException($"Unsupported asset value: {source}");
+                    Validate(value, depth + 1);
+                }
             }
-            if (stream.Length > 32 * 1024 * 1024)
+            if (node is YamlSequenceNode sequence)
             {
-                throw new InvalidDataException($"Compiled asset exceeds the size limit: {source}");
+                foreach (var child in sequence.Children)
+                {
+                    Validate(child, depth + 1);
+                }
             }
         }
-        Write(yaml.Documents[0].RootNode, 0);
-        return stream.ToArray();
+        Validate(root, 0);
+        using var output = new MemoryStream();
+        using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
+        if (type == "Scene")
+        {
+            if (Text(Required(root, "version")) is not ("1" or "2"))
+            {
+                throw new InvalidDataException("Unsupported scene version.");
+            }
+            writer.Write("LSC2"u8);
+            writer.Write(Hash(SceneWire));
+            var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
+            writer.Write((uint)actors.Count);
+            foreach (var actor in actors)
+            {
+                WriteString(writer, Find(actor, "script") is { } script ? StringValue(script) : "");
+                WriteObject(writer, schemas.Resolve("libe::Actor"), Find(actor, "properties") ?? LegacyActor(actor));
+                var components = ((YamlSequenceNode)Required(actor, "components")).Children;
+                writer.Write((uint)components.Count);
+                foreach (var component in components)
+                {
+                    var componentType = Text(Required(component, "type"));
+                    var (tag, nativeType) = componentType switch
+                    {
+                        "Camera" => ((byte)0, "CameraComponent"),
+                        "DirectionalLight" => ((byte)1, "DirectionalLightComponent"),
+                        "Movement" => ((byte)2, "MovementComponent"),
+                        "Rotator" => ((byte)3, "RotatorComponent"),
+                        "StaticMesh" => ((byte)4, "StaticMeshComponent"),
+                        _ => throw new InvalidDataException($"Unknown component {componentType}"),
+                    };
+                    writer.Write(tag);
+                    WriteObject(writer, schemas.Resolve("libe::" + nativeType), Find(component, "properties") ?? LegacyComponent(component, componentType));
+                    var settings = Required(component, "settings");
+                    string Reference(string key) => Find(settings, key) is { } node && Text(node) != "null" ? Text(node) : "";
+                    WriteString(writer, Reference("mesh"));
+                    WriteString(writer, Reference("material"));
+                }
+            }
+        }
+        else if (type == "Material")
+        {
+            if (Text(Required(root, "version")) != "1")
+            {
+                throw new InvalidDataException("Unsupported Material version.");
+            }
+            writer.Write("LMT2"u8);
+            writer.Write(Hash(MaterialWire));
+            var shader = Text(Required(root, "shader"));
+            WriteString(writer, shader);
+            var data = shaderData?.Invoke(shader) ?? throw new InvalidDataException("Material cooking needs its compiled Shader layout.");
+            using var input = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
+            if (input.ReadUInt32() != 0x3353464c)
+            {
+                throw new InvalidDataException("Invalid compiled Shader format.");
+            }
+            input.ReadUInt32();
+            input.ReadUInt32();
+            string ReadText()
+            {
+                var length = input.ReadInt32();
+                if (length < 0 || length > 65536)
+                {
+                    throw new InvalidDataException("Invalid Shader text length.");
+                }
+                var text = input.ReadBytes(length);
+                if (text.Length != length)
+                {
+                    throw new EndOfStreamException();
+                }
+                return Encoding.UTF8.GetString(text);
+            }
+            ReadText();
+            var count = input.ReadUInt32();
+            if (count > 2)
+            {
+                throw new InvalidDataException("Unsupported Shader property count.");
+            }
+            var fields = new List<ArchiveSlot>();
+            var values = new float[2, 4];
+            var overrides = Find(root, "properties") as YamlMappingNode;
+            for (var index = 0; index < count; ++index)
+            {
+                var name = ReadText();
+                var channels = input.ReadUInt32();
+                if (channels is not (1 or 4))
+                {
+                    throw new InvalidDataException("Invalid Shader component count.");
+                }
+                var scalar = ArchiveLayout.Scalar(2, 4);
+                fields.Add(new(name, channels == 1 ? scalar : ArchiveLayout.Record("", Enumerable.Range(0, 4)
+                    .Select(channel => new ArchiveSlot(channel.ToString(CultureInfo.InvariantCulture), scalar)).ToArray())));
+                var replacement = overrides is null ? null : Find(overrides, name);
+                if (replacement is not null && channels == 4 &&
+                    (replacement is not YamlSequenceNode color || color.Children.Count != 4))
+                {
+                    throw new InvalidDataException("Expected exactly four Material color channels.");
+                }
+                for (var channel = 0; channel < channels; ++channel)
+                {
+                    values[index, channel] = input.ReadSingle();
+                    if (replacement is not null)
+                    {
+                        values[index, channel] = float.Parse(Text(channels == 1 ? replacement : ((YamlSequenceNode)replacement).Children[channel]), CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+            if (overrides is not null && overrides.Children.Keys.Any(key => fields.All(field => field.Key != Text(key))))
+            {
+                throw new InvalidDataException("Unknown Material property.");
+            }
+            writer.Write(ArchiveLayout.Record("libe::SurfaceParameters", fields.ToArray()).Identity);
+            foreach (var value in values)
+            {
+                writer.Write(value);
+            }
+            writer.Write(Find(root, "roughness") is { } roughness ? float.Parse(Text(roughness), CultureInfo.InvariantCulture) : 1.0f);
+            writer.Write(Find(root, "metallic") is { } metallic ? float.Parse(Text(metallic), CultureInfo.InvariantCulture) : 0.0f);
+            var tint = Find(root, "reflectionTint") as YamlSequenceNode;
+            writer.Write(tint is not null);
+            for (var index = 0; index < 3; ++index)
+            {
+                writer.Write(tint is null ? 1.0f : float.Parse(Text(tint.Children[index]), CultureInfo.InvariantCulture));
+            }
+        }
+        else
+        {
+            throw new InvalidDataException("Unsupported cooked asset type.");
+        }
+        if (output.Length > 32 * 1024 * 1024)
+        {
+            throw new InvalidDataException("Cooked asset exceeds the size limit.");
+        }
+        return output.ToArray();
     }
 }

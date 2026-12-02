@@ -34,6 +34,37 @@ public sealed class GameContentTests
             await File.WriteAllTextAsync(asset + ".meta", $"version: 1\nguid: {guid}\ntype: {type}\n");
         }
 
+        var schemas = new ArchiveSchemaCatalog(HeaderTool.MetadataGenerator.ParseHeader("""
+            namespace libe
+            {
+                LIBECLASS()
+                class Actor : public Object
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    String m_name;
+                    LIBEPROPERTY()
+                    bool m_isActive;
+                    LIBEPROPERTY()
+                    bool m_isTickEnabled;
+                    LIBEPROPERTY()
+                    Transformf m_transform;
+                };
+                LIBECLASS()
+                class Component : public Object
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    bool m_isTickEnabled;
+                };
+                LIBECLASS()
+                class StaticMeshComponent : public Component
+                {
+                    GENERATED_BODY()
+                };
+            }
+            """, "Test.h"));
+
         async Task StageAsync(string? runtimeAsset = null)
         {
             var content = new GameContent(output);
@@ -49,26 +80,65 @@ public sealed class GameContentTests
             }
             content.RemoveObsoleteAssets();
             var files = content.PackageFiles(executableDirectory, CancellationToken.None).Append(executable);
-            await GamePackage.WriteAsync(binary, package, files, CancellationToken.None);
+            await GamePackage.WriteAsync(binary, package, files, CancellationToken.None, schemas: schemas);
         }
 
         var shaders = Path.Combine(executableDirectory, "Shaders");
         Directory.CreateDirectory(shaders);
         await File.WriteAllTextAsync(executable, "native");
         await File.WriteAllTextAsync(executable + ".pdb", "debug");
-        await File.WriteAllTextAsync(Path.Combine(shaders, shader + ".bin"), "compiled");
+        using (var shaderFile = new BinaryWriter(File.Create(Path.Combine(shaders, shader + ".bin"))))
+        {
+            shaderFile.Write(0x3353464c);
+            shaderFile.Write(0);
+            shaderFile.Write(0);
+            shaderFile.Write(0); // Empty name.
+            shaderFile.Write(0); // No parameters.
+            shaderFile.Write(1);
+            shaderFile.Write((byte)0);
+        }
         await WriteAssetAsync("First", first, "Scene", "version: 1\nactors: []\n");
         await WriteAssetAsync("Second", second, "Scene", $$"""
             version: 1
             actors:
-              - components:
+              - name: Test
+                active: true
+                tick: false
+                position: [0, 0, 0]
+                rotation: [0, 0, 0, 1]
+                scale: [1, 1, 1]
+                components:
                   - type: StaticMesh
+                    tick: false
                     settings: {mesh: {{mesh}}, material: {{material}}}
             """);
         await WriteAssetAsync("Mesh", mesh, "StaticMesh");
         await WriteAssetAsync("Material", material, "Material", $"version: 1\nshader: {shader}\n");
         await WriteAssetAsync("Shader", shader, "Shader");
         await File.WriteAllTextAsync(settings, $"version: 1\nscenes:\n  - {second}\n  - {first}\n");
+        var unorderedScene = Path.Combine(fixture.Root, "Assets", "Second.libeasset");
+        var orderedBytes = BinaryAssetDocument.Compile(unorderedScene, "Scene", schemas);
+        var yaml = new YamlDotNet.RepresentationModel.YamlStream();
+        using (var reader = File.OpenText(unorderedScene))
+        {
+            yaml.Load(reader);
+        }
+        YamlDotNet.RepresentationModel.YamlNode ReverseMappings(YamlDotNet.RepresentationModel.YamlNode node) => node switch
+        {
+            YamlDotNet.RepresentationModel.YamlMappingNode mapping => new YamlDotNet.RepresentationModel.YamlMappingNode(
+                mapping.Children.Reverse().Select(pair => new KeyValuePair<YamlDotNet.RepresentationModel.YamlNode, YamlDotNet.RepresentationModel.YamlNode>(
+                    pair.Key, ReverseMappings(pair.Value)))),
+            YamlDotNet.RepresentationModel.YamlSequenceNode sequence => new YamlDotNet.RepresentationModel.YamlSequenceNode(
+                sequence.Children.Select(ReverseMappings)),
+            _ => node,
+        };
+        var shuffled = new YamlDotNet.RepresentationModel.YamlStream(new YamlDotNet.RepresentationModel.YamlDocument(
+            ReverseMappings(yaml.Documents[0].RootNode)));
+        using (var writer = File.CreateText(unorderedScene))
+        {
+            shuffled.Save(writer, assignAnchors: false);
+        }
+        Assert.Equal(orderedBytes, BinaryAssetDocument.Compile(unorderedScene, "Scene", schemas));
         await StageAsync();
 
         var index = Path.Combine(output, "Scenes.txt");
@@ -80,9 +150,9 @@ public sealed class GameContentTests
         Assert.Equal("native", await File.ReadAllTextAsync(Path.Combine(player, "game")));
         Assert.False(File.Exists(Path.Combine(player, "game.pdb")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Material.libeasset")));
-        Assert.Equal("LBA1", System.Text.Encoding.ASCII.GetString(
+        Assert.Equal("LMT2", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
-        Assert.Equal("LBA1", System.Text.Encoding.ASCII.GetString(
+        Assert.Equal("LSC2", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "First.libeasset"))).AsSpan(0, 4)));
         Assert.StartsWith("version:", await File.ReadAllTextAsync(Path.Combine(staged, "First.libeasset")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset.meta")));

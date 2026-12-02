@@ -58,6 +58,19 @@ namespace libe
         }
 
     protected:
+        virtual void BeginSchema(const ArchiveSchema& schema) override
+        {
+            if constexpr (!Serializer::Structured)
+            {
+                m_serializer.BeginSchema(schema);
+            }
+        }
+
+        virtual bool UsesFieldNames() const noexcept override
+        {
+            return Serializer::Structured;
+        }
+
         virtual bool BeginField(std::string_view name) override
         {
             return m_serializer.BeginField(name);
@@ -81,7 +94,6 @@ namespace libe
             }
             else
             {
-                m_serializer.BeginString();
                 Archive::TransferString(value);
             }
         }

@@ -18,9 +18,9 @@ namespace libe
         explicit BinarySerializer(Arguments&&... arguments)
             : m_storage(std::forward<Arguments>(arguments)...)
         {
-            uint32_t header = 0x3141524c; // LRA1: named binary payload protocol v1.
+            uint32_t header = 0x3241524c; // LRA2: schema followed by positional values.
             m_storage << header;
-            if (header != 0x3141524c)
+            if (header != 0x3241524c)
             {
                 throw std::runtime_error("Unsupported binary archive version.");
             }
@@ -41,25 +41,18 @@ namespace libe
             return m_storage.GetRemainingBytes();
         }
 
-        void BeginString()
+        void BeginSchema(const ArchiveSchema& schema)
         {
-            uint8_t tag = 0x80;
-            m_storage << tag;
-            if (tag != 0x80)
+            auto identity = schema.GetIdentity();
+            m_storage << identity;
+            if (identity != schema.GetIdentity())
             {
-                throw std::runtime_error("Binary archive string schema mismatch.");
+                throw std::runtime_error("Binary archive type schema mismatch.");
             }
         }
 
-        void TransferScalar(ArchiveScalar kind, std::span<std::byte> bytes)
+        void TransferScalar(ArchiveScalar, std::span<std::byte> bytes)
         {
-            auto tag = static_cast<uint8_t>(kind);
-            auto width = static_cast<uint8_t>(bytes.size());
-            m_storage << tag << width;
-            if (tag != static_cast<uint8_t>(kind) || width != bytes.size())
-            {
-                throw std::runtime_error("Binary archive scalar schema mismatch.");
-            }
             m_storage.SerializeBytes(bytes);
         }
 
@@ -73,21 +66,9 @@ namespace libe
             m_storage.WriteBytes(bytes);
         }
 
-        bool BeginField(std::string_view name)
+        bool BeginField(std::string_view)
         {
-            // Stable field identity catches changed field order/names before consuming the value.
-            uint64_t identity = 14695981039346656037ull;
-            for (const unsigned char character : name)
-            {
-                identity = (identity ^ character) * 1099511628211ull;
-            }
-            auto encoded = identity;
-            m_storage << encoded;
-            if (encoded != identity)
-            {
-                throw std::runtime_error("Binary archive field schema mismatch.");
-            }
-            return true;
+            throw std::logic_error("Binary archives require a declared schema and ordinal fields.");
         }
 
         void EndField() noexcept

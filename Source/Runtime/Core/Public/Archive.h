@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ArchiveSchema.h"
 #include <array>
 #include <bit>
 #include <concepts>
@@ -10,6 +11,7 @@
 #include <string_view>
 #include <utility>
 #include <type_traits>
+#include <stdexcept>
 
 namespace libe
 {
@@ -19,14 +21,6 @@ namespace libe
     {
         Loading,
         Saving,
-    };
-
-    enum class ArchiveScalar
-    {
-        Unsigned,
-        Signed,
-        Floating,
-        Boolean,
     };
 
     struct ArchiveOptions
@@ -81,11 +75,11 @@ namespace libe
                 {
                     bytes[index] = static_cast<std::byte>((bits >> (index * 8)) & Bits(0xff));
                 }
-                TransferScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
+                SerializeScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
             }
             else
             {
-                TransferScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
+                SerializeScalar(std::is_signed_v<T> ? ArchiveScalar::Signed : ArchiveScalar::Unsigned, bytes);
                 Bits bits = 0;
                 for (std::size_t index = 0; index < bytes.size(); ++index)
                 {
@@ -115,57 +109,146 @@ namespace libe
             return *this;
         }
 
+        // Only the outermost type writes/checks a schema header. Base serializers share its slots.
         template<class Callback>
-        void Record(std::string_view name, Callback&& callback)
+        void Schema(const ArchiveSchema& schema, Callback&& callback)
         {
+            const bool root = m_typeDepth == 0 && m_frames.empty();
+            if (root)
+            {
+                BeginSchema(schema);
+                m_frames.push_back(Frame
+                {
+                    &schema,
+                });
+            }
+            ++m_typeDepth;
+            try
+            {
+                std::forward<Callback>(callback)();
+                if (root)
+                {
+                    ValidateFrame();
+                }
+            }
+            catch (...)
+            {
+                --m_typeDepth;
+                if (root)
+                {
+                    m_frames.pop_back();
+                }
+                throw;
+            }
+            --m_typeDepth;
+            if (root)
+            {
+                m_frames.pop_back();
+            }
+        }
+
+        template<class Callback>
+        void Record(std::size_t index, Callback&& callback)
+        {
+            if (!BeginSlot(index))
+            {
+                return;
+            }
+            try
+            {
+                std::forward<Callback>(callback)();
+                ValidateFrame();
+            }
+            catch (...)
+            {
+                PopSlot();
+                throw;
+            }
+            PopSlot();
+        }
+
+        template<class T>
+        void Field(std::size_t index, T& value)
+        {
+            Record(index, [&]
+            {
+                Value(value);
+            });
+        }
+
+        // Compatibility for ad hoc YAML/raw-memory fields. Positional binary archives reject it.
+        template<class T>
+        void Field(std::string_view name, T& value)
+        {
+            if (!m_frames.empty())
+            {
+                throw std::logic_error("Use ordinal slots inside an archive schema.");
+            }
             if (!BeginField(name))
             {
                 return;
             }
-            struct Scope
+            m_frames.push_back(Frame
             {
-                Archive& Owner;
-                ~Scope() noexcept
-                {
-                    Owner.EndField();
-                }
-            } scope
-            {
-                *this,
-            };
-            std::forward<Callback>(callback)();
-        }
-
-        // Missing named fields preserve the destination's existing/default value.
-        template<class T>
-        void Field(std::string_view name, T& value)
-        {
-            Record(name, [&]
-            {
-                if constexpr (requires { SerializeArchive(*this, value); })
-                {
-                    SerializeArchive(*this, value);
-                }
-                else if constexpr (requires { value.Serialize(*this); })
-                {
-                    value.Serialize(*this);
-                }
-                else
-                {
-                    *this << value;
-                }
+                &GetArchiveSchema<T>(),
             });
+            try
+            {
+                Value(value);
+                ValidateFrame();
+            }
+            catch (...)
+            {
+                m_frames.pop_back();
+                EndField();
+                throw;
+            }
+            m_frames.pop_back();
+            EndField();
         }
 
     protected:
         explicit Archive(ArchiveMode mode, ArchiveOptions options = ArchiveOptions()) noexcept;
 
+        virtual void BeginSchema(const ArchiveSchema& schema);
+        virtual bool UsesFieldNames() const noexcept;
         virtual bool BeginField(std::string_view name);
         virtual void EndField() noexcept;
         virtual void TransferScalar(ArchiveScalar kind, std::span<std::byte> bytes);
         virtual void TransferString(String& value);
 
     private:
+        struct Frame
+        {
+            const ArchiveSchema* Layout;
+            std::size_t Next = 0;
+            bool Consumed = false;
+        };
+
+        template<class T>
+        void Value(T& value)
+        {
+            if constexpr (requires { SerializeArchive(*this, value); })
+            {
+                SerializeArchive(*this, value);
+            }
+            else if constexpr (requires { value.Serialize(*this); })
+            {
+                value.Serialize(*this);
+            }
+            else
+            {
+                *this << value;
+            }
+        }
+
+        bool BeginSlot(std::size_t index);
+        void PopSlot() noexcept;
+        void ValidateFrame() const;
+        void ValidateValue(ArchiveScalar kind, std::size_t width);
+        void SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes);
+        std::vector<Frame> m_frames;
+        std::size_t m_typeDepth = 0;
         ArchiveMode m_mode;
         ArchiveOptions m_options;
     };

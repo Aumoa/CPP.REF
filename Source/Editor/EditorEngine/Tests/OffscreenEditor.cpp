@@ -1998,10 +1998,10 @@ namespace
             }
             if (probe.Mode == "restore")
             {
-                std::ifstream saved("Assets/Scenes/RenamedScene.libeasset", std::ios::binary);
+                std::ifstream saved("Assets/Scenes/RenamedScene.libeasset.expected", std::ios::binary);
                 Require(saved.is_open(), "Could not read the relocated scene fixture.");
                 const std::string expected(std::istreambuf_iterator<char>{saved}, std::istreambuf_iterator<char>{});
-                Require(WriteAssetYaml(ParseAssetYaml(SerializeScene(*scene))) == WriteAssetYaml(ParseAssetDocument(expected)),
+                Require(SerializeScene(*scene) == expected,
                     "Editor startup did not restore the renamed scene by GUID.");
                 return 0;
             }
