@@ -12,25 +12,6 @@ public sealed class Engine : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        BindingMappings =
-        [
-            new()
-            {
-                NativeType = "libe::CameraProjection",
-                ManagedType = "libe.CameraProjection",
-                ProviderModule = "libe.Engine",
-                NativeHeader = "CameraBinding.h",
-                NativeBoundaryType = "int32_t",
-                ManagedBoundaryType = "System.Int32",
-                BoundarySize = 4,
-                NativeToBoundary = "libe::bindings::CameraProjectionToBoundary",
-                NativeFromBoundary = "libe::bindings::CameraProjectionFromBoundary",
-                ManagedToBoundary = "libe.CameraProjectionBinding.ToBoundary",
-                ManagedFromBoundary = "libe.CameraProjectionBinding.FromBoundary",
-                Forms = BindingValueForms.Value | BindingValueForms.ReadOnlyReference | BindingValueForms.ReturnValue,
-                InputFiles = ["Public/Camera.h", "Public/CameraBinding.h", "Scripts/CameraProjection.cs"],
-            },
-        ],
         PublicDependencies = ["libe.Assets", "libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore", "libe.SlateRhiRenderer"],
         PrivateDependencies = context.Platform switch
         {

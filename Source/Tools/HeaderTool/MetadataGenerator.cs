@@ -32,6 +32,12 @@ public sealed record ReflectedType(
         init;
     } = [];
 
+    public ReflectedEnum? Enum
+    {
+        get;
+        init;
+    }
+
     public ImmutableArray<ReflectedFunction> Functions
     {
         get;
@@ -273,7 +279,7 @@ public static partial class MetadataGenerator
 
         for (var index = 0; index < tokens.Length; index++)
         {
-            if (tokens[index].Text is not ("LIBECLASS" or "LIBESTRUCT"))
+            if (tokens[index].Text is not ("LIBECLASS" or "LIBESTRUCT" or "LIBEENUM"))
             {
                 continue;
             }
@@ -285,6 +291,16 @@ public static partial class MetadataGenerator
 
             var isValueType = tokens[index].Text == "LIBESTRUCT";
             var annotationEnd = FindCallEnd(tokens, index, sourcePath, tokens[index].Text);
+            if (tokens[index].Text == "LIBEENUM")
+            {
+                if (namespaceScopes.IsAnonymousAt(index) || !namespaceScopes.IsAtNamespaceScope(index))
+                {
+                    throw Error(sourcePath, tokens[index].Line, "LIBEENUM requires a declaration at named namespace or global scope.");
+                }
+                types.Add(ParseEnum(tokens, index, annotationEnd + 1, sourcePath, namespaceScopes.At(index)));
+                index = annotationEnd;
+                continue;
+            }
             var classIndex = FindClassDeclaration(tokens, annotationEnd + 1, sourcePath, tokens[index].Line);
             var classNameIndex = FindClassName(tokens, classIndex, sourcePath);
             var bodyIndex = FindClassBody(tokens, classNameIndex + 1, sourcePath);
@@ -611,11 +627,16 @@ public static partial class MetadataGenerator
     private sealed class NamespaceScopes
     {
         private readonly ImmutableArray<(int Start, int End, string Name)> m_scopes;
+        private readonly int[] m_depths;
 
-        private NamespaceScopes(ImmutableArray<(int Start, int End, string Name)> scopes)
+        private NamespaceScopes(ImmutableArray<(int Start, int End, string Name)> scopes, int[] depths)
         {
             m_scopes = scopes;
+            m_depths = depths;
         }
+
+        public bool IsAtNamespaceScope(int tokenIndex) => m_depths[tokenIndex] ==
+            m_scopes.Count(scope => scope.Start < tokenIndex && tokenIndex < scope.End);
 
         public bool IsAnonymousAt(int tokenIndex) => m_scopes.Any(scope =>
             scope.Start < tokenIndex && tokenIndex < scope.End && scope.Name.Length == 0);
@@ -666,9 +687,11 @@ public static partial class MetadataGenerator
 
             var scopes = ImmutableArray.CreateBuilder<(int Start, int End, string Name)>();
             var stack = new Stack<(int Start, int Depth, string Name)>();
+            var depths = new int[tokens.Length];
             var braceDepth = 0;
             for (var index = 0; index < tokens.Length; index++)
             {
+                depths[index] = braceDepth;
                 if (tokens[index].Text == "{")
                 {
                     braceDepth++;
@@ -694,7 +717,7 @@ public static partial class MetadataGenerator
                 scopes.Add((scope.Start, tokens.Length, scope.Name));
             }
 
-            return new(scopes.ToImmutable());
+            return new(scopes.ToImmutable(), depths);
         }
     }
 
@@ -788,6 +811,15 @@ public static partial class MetadataGenerator
                 {
                     index++;
                     while (index < source.Length && (char.IsLetterOrDigit(source[index]) || source[index] == '_'))
+                    {
+                        index++;
+                    }
+                }
+                else if (char.IsAsciiDigit(current))
+                {
+                    index++;
+                    while (index < source.Length && (char.IsAsciiLetterOrDigit(source[index]) ||
+                        (source[index] == '\'' && index + 1 < source.Length && char.IsAsciiLetterOrDigit(source[index + 1]))))
                     {
                         index++;
                     }

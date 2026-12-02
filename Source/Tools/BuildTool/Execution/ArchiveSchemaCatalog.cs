@@ -91,7 +91,7 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types)
             "uint8_t" or "unsignedchar" => ArchiveLayout.Scalar(0, 1),
             "int16_t" or "short" => ArchiveLayout.Scalar(1, 2),
             "uint16_t" or "unsignedshort" or "char16_t" => ArchiveLayout.Scalar(0, 2),
-            "int32_t" or "int" or "CameraProjection" => ArchiveLayout.Scalar(1, 4),
+            "int32_t" or "int" => ArchiveLayout.Scalar(1, 4),
             "uint32_t" or "unsigned" or "unsignedint" => ArchiveLayout.Scalar(0, 4),
             "int64_t" or "longlong" => ArchiveLayout.Scalar(1, 8),
             "uint64_t" or "unsignedlonglong" => ArchiveLayout.Scalar(0, 8),
@@ -152,6 +152,10 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types)
         if (type is null)
         {
             throw new InvalidDataException($"No cooking schema for native type '{name}'. Use fixed-width fields or a supported value codec.");
+        }
+        if (type.Enum is { } enumeration)
+        {
+            return ArchiveLayout.Scalar(enumeration.IsSigned ? (byte)1 : (byte)0, (byte)enumeration.Size);
         }
         if (type.IsValueType)
         {

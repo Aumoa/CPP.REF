@@ -212,8 +212,26 @@ public sealed class ObjectBindingTests
             """);
         fixture.Module("Base", "GenerateReflection = true, PublicDependencies = [\"libe.CoreObject\", \"libe.Numerics\", \"test.Values\"],");
         var baseDirectory = Path.Combine(fixture.Root, "Source", "Runtime", "Base");
+        File.WriteAllText(Path.Combine(valuesDirectory, "Public", "SampleKind.h"), """
+            #pragma once
+            #include "ReflectionMacros.h"
+            #include <cstdint>
+
+            namespace game
+            {
+                LIBEENUM()
+                enum class SampleKind : std::int16_t
+                {
+                    Negative = -0x12,
+                    Next,
+                    Alias = Next,
+                    Default = 0,
+                };
+            }
+            """);
         File.WriteAllText(Path.Combine(valuesDirectory, "Public", "StructValues.h"), """
             #pragma once
+            #include "SampleKind.h"
             #include "Values.h"
             #include "Vector.h"
             #include "NumericsArchive.h"
@@ -235,6 +253,8 @@ public sealed class ObjectBindingTests
                     GENERATED_BODY()
                     LIBEPROPERTY()
                     InnerValue Part;
+                    LIBEPROPERTY()
+                    SampleKind Kind = SampleKind::Default;
                     LIBEPROPERTY()
                     libe::Vector3f Position;
                     LIBEPROPERTY()
@@ -320,6 +340,24 @@ public sealed class ObjectBindingTests
                         return EchoSample(value);
                     }
 
+                    LIBEFUNCTION()
+                    game::SampleKind AdvanceKind(const game::SampleKind& value) const
+                    {
+                        bool hasEnum = false;
+                        for (const auto* type : game::SampleValue::StaticType()->GetAssembly()->GetTypes())
+                        {
+                            if (type->GetFullName() == libe::String(u"game::SampleKind"))
+                            {
+                                hasEnum = type->IsEnum() && type->IsValueType() && !type->CanCreateInstance();
+                            }
+                        }
+                        if (!hasEnum)
+                        {
+                            throw std::logic_error("Missing native enum metadata.");
+                        }
+                        return value == game::SampleKind::Negative ? game::SampleKind::Alias : value;
+                    }
+
                     LIBEFUNCTION(Property)
                     game::SampleValue GetSample() const
                     {
@@ -343,6 +381,7 @@ public sealed class ObjectBindingTests
                         // The containing Object schema and nested struct schema share one payload header.
                         Serialize(reader);
                         return expected.Part.Weight == m_sample.Part.Weight &&
+                            expected.Kind == m_sample.Kind &&
                             expected.Position == m_sample.Position &&
                             expected.Manual.Count == m_sample.Manual.Count &&
                             expected.Enabled == m_sample.Enabled && m_sample.GetSecret() == 17;
@@ -1429,19 +1468,24 @@ public sealed class ObjectBindingTests
                 var first = new Derived();
                 Base alias = first;
                 Require(first.AcceptText("한글\0끝"), "UTF-16 inputs preserve embedded nulls.");
+                Require((short)Game.SampleKind.Next == -17 && first.AdvanceKind(Game.SampleKind.Negative) == Game.SampleKind.Alias &&
+                    first.AdvanceKind((Game.SampleKind)91) == (Game.SampleKind)91,
+                    "Generated enums preserve signed values, aliases and unnamed in-range values across calls.");
                 var sample = new Game.SampleValue
                 {
                     Part = new Game.InnerValue
                     {
                         Weight = 4,
                     },
+                    Kind = Game.SampleKind.Negative,
                     Position = new Vector3f(1, 2, 3),
                     Manual = new Example.Payload(5, 6),
                     Enabled = true,
                 };
                 sample.SetSecret(17);
                 var copied = first.EchoSample(sample);
-                Require(copied.Part.Weight == 7 && copied.Position.Y == 9 && copied.Manual.Count == 8 && !copied.Enabled,
+                Require(copied.Part.Weight == 7 && copied.Kind == Game.SampleKind.Negative &&
+                    copied.Position.Y == 9 && copied.Manual.Count == 8 && !copied.Enabled,
                     "Generated structs copy nested, mapped and bool fields without native-only storage.");
                 first.Sample = copied;
                 Require(first.Sample.Part.Weight == 7 && first.RoundTripSample(),

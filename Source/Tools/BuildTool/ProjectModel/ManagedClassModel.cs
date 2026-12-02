@@ -90,9 +90,10 @@ internal static class ManagedClassModel
             return result;
         }
 
-        var structModel = new ManagedStructModel(project, configuration, pairs,
+        var valueModel = new ManagedValueModel(project, configuration, pairs,
             identities.ToDictionary(item => item.Key, item => item.Value.ManagedName, StringComparer.Ordinal));
-        var structDefinitions = pairs.SelectMany(structModel.For).ToDictionary(type => type.NativeName, StringComparer.Ordinal);
+        var structDefinitions = pairs.SelectMany(valueModel.For).ToDictionary(type => type.NativeName, StringComparer.Ordinal);
+        var enumDefinitions = pairs.SelectMany(valueModel.EnumsFor).ToDictionary(type => type.Type.QualifiedName, StringComparer.Ordinal);
         var byId = pairs.ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var result = ImmutableArray.CreateBuilder<ManagedProjectModel>();
         foreach (var pair in pairs)
@@ -178,9 +179,20 @@ internal static class ManagedClassModel
                         {
                             throw new InvalidOperationException($"{owner.Source}:{line}: Struct provider {provider} must be a native dependency.");
                         }
-                        structModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
+                        valueModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
                         var nativeStruct = "::" + structure.NativeName;
                         return (readOnly ? "const " + nativeStruct + "&" : nativeStruct, structure.Conversion, null);
+                    }
+                    if (enumDefinitions.TryGetValue(candidate, out var enumeration))
+                    {
+                        var provider = identities[candidate].Provider;
+                        if (!reachable.Contains(provider))
+                        {
+                            throw new InvalidOperationException($"{owner.Source}:{line}: Enum provider {provider} must be a native dependency.");
+                        }
+                        valueModel.AddDependencies(enumeration, pair.Module.Id, references, mappingInputs);
+                        var nativeEnum = "::" + candidate;
+                        return (readOnly ? "const " + nativeEnum + "&" : nativeEnum, enumeration.Conversion, null);
                     }
                     if (!conversions.TryGetValue(Key(candidate), out var item))
                     {
@@ -216,7 +228,7 @@ internal static class ManagedClassModel
             }
             foreach (var type in pair.Module.ReflectedTypes)
             {
-                if (type.IsValueType)
+                if (type.IsValueType || type.Enum is not null)
                 {
                     continue;
                 }
@@ -278,15 +290,16 @@ internal static class ManagedClassModel
             {
                 PropertyModel.Create(managedClass);
             }
-            var structs = structModel.For(pair).ToImmutableArray();
+            var structs = valueModel.For(pair).ToImmutableArray();
             foreach (var structure in structs)
             {
-                structModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
+                valueModel.AddDependencies(structure, pair.Module.Id, references, mappingInputs);
             }
             result.Add(pair with
             {
                 Classes = classes.ToImmutable(),
                 Structs = structs,
+                Enums = valueModel.EnumsFor(pair).ToImmutableArray(),
                 MappingInputs = mappingInputs.Order(StringComparer.Ordinal).ToImmutableArray(),
                 References = references.Order(StringComparer.Ordinal).ToImmutableArray(),
             });

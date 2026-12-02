@@ -37,6 +37,14 @@ A reflected class with a base requires that base to provide a virtual `GetType()
 
 BuildTool references HeaderTool directly and runs it for selected reflection-enabled modules before planning C++ compilation on every build. Changed or missing generated files are written again; unchanged files retain their timestamps. BuildTool exports the generated include directory through module dependencies and compiles the generated sources with their owning module, including when that module has no authored C++ sources. They use the normal dependency cache and are not added to generated Visual Studio project items. Outputs for removed reflected headers are removed. Different build partitions have separate C++ outputs.
 
+## Reflected enums
+
+`LIBEENUM()` marks a scoped enum at namespace or global scope. Its `Type` in
+the owning `Assembly` reports `IsEnum()` and `IsValueType()`. Enum declarations
+have no generated body or Object factory. A header containing only reflected
+enums includes `ReflectionMacros.h` directly. The [bindings guide](Bindings.md#reflected-enums)
+describes C# generation and supported initializer forms.
+
 ## Reflected value structs
 
 Use `LIBESTRUCT()` on an ordinary non-inheriting struct with `GENERATED_BODY()`.

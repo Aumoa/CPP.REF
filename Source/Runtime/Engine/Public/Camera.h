@@ -7,10 +7,11 @@
 
 namespace libe
 {
+    LIBEENUM()
     enum class CameraProjection : int32_t
     {
-        Perspective,
-        Orthographic,
+        Perspective = 0,
+        Orthographic = 1,
     };
 
     // Scene-independent optics. Pose belongs to the caller, not the camera settings.

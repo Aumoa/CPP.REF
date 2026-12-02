@@ -7,7 +7,7 @@ using HeaderTool;
 
 namespace BuildTool.ProjectModel;
 
-internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConfiguration configuration,
+internal sealed class ManagedValueModel(EvaluatedProject project, EvaluatedConfiguration configuration,
     ImmutableArray<ManagedProjectModel> pairs, IReadOnlyDictionary<string, string> managedNames)
 {
     private readonly Dictionary<string, ManagedStructDefinition> m_completed = new(StringComparer.Ordinal);
@@ -18,6 +18,10 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
     private readonly Dictionary<string, (ManagedProjectModel Pair, BindingTypeMapping Mapping)> m_manual = pairs
         .SelectMany(pair => pair.Module.Definition.BindingMappings.Select(mapping => (Pair: pair, Mapping: mapping)))
         .ToDictionary(item => Key(item.Mapping.NativeType), StringComparer.Ordinal);
+    private readonly Dictionary<string, (ManagedProjectModel Pair, ReflectedType Type)> m_enums = pairs
+        .SelectMany(pair => pair.Module.ReflectedTypes.Where(type => type.Enum is not null).Select(type => (Pair: pair, Type: type)))
+        .ToDictionary(item => Key(item.Type.QualifiedName), StringComparer.Ordinal);
+    private readonly Dictionary<string, ManagedEnumDefinition> m_enumDefinitions = new(StringComparer.Ordinal);
 
     public static string Key(string name) => string.Concat(name.Where(character => !char.IsWhiteSpace(character))).TrimStart(':');
 
@@ -42,6 +46,40 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
         .Where(type => type.IsValueType && !m_manual.ContainsKey(Key(type.QualifiedName)))
         .Select(type => Resolve(type.QualifiedName));
 
+    public IEnumerable<ManagedEnumDefinition> EnumsFor(ManagedProjectModel pair) => pair.Module.ReflectedTypes
+        .Where(type => type.Enum is not null && !m_manual.ContainsKey(Key(type.QualifiedName)))
+        .Select(type => ResolveEnum(type.QualifiedName));
+
+    private string BindingHeader(ManagedProjectModel pair, string access) =>
+        Path.Combine(project.Root, "Artifacts", "Generated", "Bindings", project.Target.Name, project.Platform,
+            project.Architecture, configuration.Name.ToString(), "Native", pair.Module.Id, access + ".generated.h").Replace('\\', '/');
+
+    private ManagedEnumDefinition ResolveEnum(string name)
+    {
+        if (m_enumDefinitions.TryGetValue(name, out var existing))
+        {
+            return existing;
+        }
+        var (pair, type) = m_enums[name];
+        var info = type.Enum!;
+        var managedName = managedNames[name];
+        var access = EnumBindingGenerator.AccessName(name);
+        var nativeAccess = "::libe::bindings::generated::" + access;
+        var separator = managedName.LastIndexOf('.');
+        var managedAccess = managedName[..(separator + 1)] + access;
+        var contract = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            "enum-v1:" + name + ":" + info.ManagedScalar + ":" + JsonSerializer.Serialize(info.Values))))[..24];
+        var conversion = new ValueConversion(managedName, nativeAccess + "::Wire", info.ManagedScalar,
+            nativeAccess + "::ToBoundary", nativeAccess + "::FromBoundary", managedAccess + ".ToBoundary",
+            managedAccess + ".FromBoundary", BindingHeader(pair, access), info.Size, contract);
+        var result = new ManagedEnumDefinition(type, managedName, NativeHeader(pair, type), conversion);
+        m_enumDefinitions.Add(name, result);
+        return result;
+    }
+
+    private static string NativeHeader(ManagedProjectModel pair, ReflectedType type) =>
+        Path.GetFullPath(type.Source, pair.Module.Directory).Replace('\\', '/');
+
     public ManagedStructDefinition Resolve(string name)
     {
         name = Key(name);
@@ -63,8 +101,7 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
             var fields = type.Fields.Select(field => BindField(pair, type, field)).ToImmutableArray();
             var access = StructBindingGenerator.AccessName(name);
             var managedName = managedNames[name];
-            var header = Path.Combine(project.Root, "Artifacts", "Generated", "Bindings", project.Target.Name,
-                project.Platform, project.Architecture, configuration.Name.ToString(), "Native", pair.Module.Id, access + ".generated.h").Replace('\\', '/');
+            var header = BindingHeader(pair, access);
             var size = Math.Max(1, fields.Sum(field => (field.Size + 3) / 4)) * 4;
             var contract = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
                 "struct-v1:" + name + JsonSerializer.Serialize(fields.Select(field => new
@@ -79,8 +116,7 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
                 managedName + "." + access + "Wire", "::libe::bindings::generated::" + access + "::ToBoundary",
                 "::libe::bindings::generated::" + access + "::FromBoundary", managedName + "." + access + "ToBoundary",
                 managedName + "." + access + "FromBoundary", header, size, contract);
-            var result = new ManagedStructDefinition(name, managedName, type.Source,
-                Path.GetFullPath(type.Source, pair.Module.Directory).Replace('\\', '/'), fields, conversion);
+            var result = new ManagedStructDefinition(name, managedName, type.Source, NativeHeader(pair, type), fields, conversion);
             m_completed.Add(name, result);
             return result;
         }
@@ -109,11 +145,25 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
                 }
                 inputs.UnionWith(manual.Pair.MappingInputs);
             }
+            else if (m_enums.ContainsKey(key))
+            {
+                AddDependencies(ResolveEnum(key), consumer, references, inputs);
+            }
             else
             {
                 AddDependencies(Resolve(key), consumer, references, inputs);
             }
         }
+    }
+
+    public void AddDependencies(ManagedEnumDefinition type, string consumer, ISet<string> references, ISet<string> inputs)
+    {
+        var provider = m_enums[type.Type.QualifiedName].Pair.Module.Id;
+        if (!provider.Equals(consumer, StringComparison.OrdinalIgnoreCase))
+        {
+            references.Add(provider);
+        }
+        inputs.Add(type.NativeHeader);
     }
 
     private StructFieldDefinition BindField(ManagedProjectModel pair, ReflectedType owner, ReflectedField field)
@@ -154,6 +204,11 @@ internal sealed class ManagedStructModel(EvaluatedProject project, EvaluatedConf
             {
                 provider = reflected.Pair.Module.Id;
                 conversion = Resolve(candidate).Conversion;
+            }
+            else if (m_enums.TryGetValue(candidate, out var enumeration))
+            {
+                provider = enumeration.Pair.Module.Id;
+                conversion = ResolveEnum(candidate).Conversion;
             }
             else
             {

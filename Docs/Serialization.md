@@ -29,6 +29,10 @@ HeaderTool records name, native type, access and source line independently of
 LIBEPROPERTY exposes value-struct fields to C#; class fields and runtime property
 enumeration remain separate work.
 
+A `LIBEENUM` field uses its underlying integer in YAML and cooked binary data.
+The cooker reads the width and signedness from HeaderTool metadata. Preserve
+explicit enumerator numbers when renaming or reordering published asset values.
+
 For a reflected class with fields, GENERATED_BODY declares a public virtual
 Serialize override and the matching `.gen.cpp` defines it. Do not declare a
 second Serialize in that class. Generation calls the base once, then visits

@@ -2,7 +2,9 @@
 
 ## Reflection Generation
 
-- Reflection annotations are the marker macros `LIBECLASS()`, `LIBESTRUCT()`, `GENERATED_BODY()`, `LIBEPROPERTY()`, and `LIBEFUNCTION()`; they are exceptions to the general macro naming convention.
+- Reflection annotations are the marker macros `LIBECLASS()`, `LIBESTRUCT()`, `LIBEENUM()`, `GENERATED_BODY()`, `LIBEPROPERTY()`, and `LIBEFUNCTION()`; they are exceptions to the general macro naming convention.
+
+- `LIBEENUM()` marks namespace-level scoped enums without `GENERATED_BODY()`. Generate C# values from the native declaration, verify the values and underlying type in native compilation and use the underlying integer for bindings and archive cooking. Keep enum metadata in the owning Assembly without Object creation callbacks. See the reflected enum section in Docs/Bindings.md.
 
 - `LIBESTRUCT()` marks non-template, non-inheriting value structs with GENERATED_BODY. Generate nonvirtual type metadata/Serialize, immutable declaration-ordered schemas and per-header C# partial structs. Only LIBEPROPERTY fields cross the value boundary; reconstruct unmarked native members through ordinary native defaults. Reuse explicit public converters for mapped fields and nested reflected structs, validate wire layouts, infer provider references and reject unsupported resource fields rather than omitting them. Keep Object factories, leases and CLR peer registration out of value structs. See the reflected value structs section in Docs/Bindings.md.
 - By convention, mark each engine-managed subclass of a managed class with `LIBECLASS()` and `GENERATED_BODY()`. Put `GENERATED_BODY()` first in the class body before access labels. These are authoring conventions. Include the matching `*.generated.h` last among the authored header's includes, with no blank line separating it from the preceding include. Object remains the hand-maintained root without a generated body.

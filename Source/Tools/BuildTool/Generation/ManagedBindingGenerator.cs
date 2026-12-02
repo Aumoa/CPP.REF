@@ -87,6 +87,7 @@ internal static class ManagedBindingGenerator
                 Mappings = pair.Module.Definition.BindingMappings,
                 Classes = pair.Classes,
                 Structs = pair.Structs,
+                Enums = pair.Enums,
                 Inputs = pair.MappingInputs.Select(input => new
                 {
                     Path = Path.GetRelativePath(project.Root, input).Replace('\\', '/'),
@@ -110,6 +111,7 @@ internal static class ManagedBindingGenerator
         var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var outputs = new Dictionary<string, string>(comparison);
         foreach (var source in pair.Classes.Select(type => type.Source!).Concat(pair.Structs.Select(type => type.Source))
+            .Concat(pair.Enums.Select(type => type.Type.Source))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             var path = Path.GetFullPath(Path.Combine(root, Path.ChangeExtension(source, ".g.cs")));
@@ -120,7 +122,8 @@ internal static class ManagedBindingGenerator
                 throw new InvalidOperationException($"{pair.Module.RulesPath}: Reflected binding header must be inside its module: {source}");
             }
             if (!outputs.TryAdd(path, HeaderTool.CSharpGenerator.Generate(pair.Classes.Where(type => type.Source == source)) +
-                HeaderTool.StructBindingGenerator.GenerateManaged(pair.Structs.Where(type => type.Source == source))))
+                HeaderTool.StructBindingGenerator.GenerateManaged(pair.Structs.Where(type => type.Source == source)) +
+                HeaderTool.EnumBindingGenerator.GenerateManaged(pair.Enums.Where(type => type.Type.Source == source))))
             {
                 throw new InvalidOperationException($"{pair.Module.RulesPath}: Binding output collision: {path}");
             }

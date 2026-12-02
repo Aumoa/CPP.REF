@@ -16,9 +16,10 @@ namespace libe
     public:
         Type(String namespaceName, String name, String fullName,
             const Assembly* (*getAssembly)() noexcept, const Type* (*getBaseType)() noexcept = nullptr,
-            SharedRef<Object> (*createInstance)() = nullptr, bool isValueType = false) noexcept
+            SharedRef<Object> (*createInstance)() = nullptr, bool isValueType = false, bool isEnum = false) noexcept
             : m_namespace(std::move(namespaceName)), m_name(std::move(name)), m_fullName(std::move(fullName)),
-              m_getAssembly(getAssembly), m_getBaseType(getBaseType), m_createInstance(createInstance), m_isValueType(isValueType)
+              m_getAssembly(getAssembly), m_getBaseType(getBaseType), m_createInstance(createInstance),
+              m_isValueType(isValueType), m_isEnum(isEnum)
         {
         }
 
@@ -55,7 +56,11 @@ namespace libe
         bool IsAssignableFrom(const Type& candidate) const noexcept;
         bool IsValueType() const noexcept
         {
-            return m_isValueType;
+            return m_isValueType || m_isEnum;
+        }
+        bool IsEnum() const noexcept
+        {
+            return m_isEnum;
         }
         bool CanCreateInstance() const noexcept
         {
@@ -71,5 +76,6 @@ namespace libe
         const Type* (*m_getBaseType)() noexcept;
         SharedRef<Object> (*m_createInstance)();
         bool m_isValueType;
+        bool m_isEnum;
     };
 }

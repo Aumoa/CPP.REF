@@ -2,6 +2,23 @@
 
 Status: stage 1 implemented (managed project foundation, public mapping declarations and target build integration). The opt-in native reference-lifetime foundation in stage 2 is implemented (see [Object reference lifetime](ObjectLifetime.md)); native Scene/Actor/Component and Widget-tree ownership migration is implemented; C# class identities and explicit manual type mappings are implemented. Generated parameterless Object construction, wrapper retention, deferred finalizer releases and native constructor errors are implemented through an explicitly initialized ABI session. Minimal desktop runtime hosting and public instance method bindings with int/float/bool, explicitly mapped values and Object shared references are implemented; richer callable signatures remain planned. Native lifetime contracts remain authoritative; targets declaring scriptEntryPoint initialize .NET and run their C# startup through Launch. See Docs/BuildTool.md for available APIs and paths.
 
+## Reflected enums
+
+Mark a namespace-level scoped enum with `LIBEENUM()` to generate its public
+C# enum in the owning module's Script assembly. The declaration needs
+`ReflectionMacros.h` and has no `GENERATED_BODY()`. Use `int` (the scoped-enum
+default) or an `int8_t` through `uint64_t` fixed-width underlying type.
+HeaderTool supports implicit values, signed integer literals and aliases of
+earlier members. Other initializer expressions produce a source diagnostic.
+Native compilation checks the generated values, width and signedness against
+the C++ declaration.
+
+Enums are available in `LIBEFUNCTION` parameters, results, accessor properties
+and supported virtual callbacks, and in reflected `LIBESTRUCT` fields. The wire
+uses the underlying integer and preserves unnamed values. Generated bindings
+infer the owning Script assembly reference. An explicit rules mapping still
+takes precedence over generation.
+
 ## Reflected value structs
 
 `LIBESTRUCT()` defines a copyable value type, independent of Object identity:
@@ -35,7 +52,7 @@ and unmarked fields do not affect this layout. Private fields are accessible thr
 a generated native friend and the C# partial type. Recursive by-value layouts are
 diagnosed. Manual type mappings retain precedence over automatic struct bindings.
 
-Supported fields are fixed-width primitives, nested LIBESTRUCT values and explicit
+Supported fields are fixed-width primitives, LIBEENUM values, nested LIBESTRUCT values and explicit
 unmanaged bidirectional value mappings, including numerics. Bool occupies a slot
 but retains its declared field representation. Native wire size assertions and
 one-time managed field-wire size checks guard public converter contracts.
@@ -52,12 +69,12 @@ unmarked native data receives native defaults. It does not preserve hidden state
 a previously returned value. C# default/new structs use C# zero initialization;
 arbitrary C++ initializer expressions are not evaluated in C#.
 
-Camera is the first engine value using this path. CameraProjection remains an explicit
-manual enum mapping; no LIBEENUM contract is introduced. CameraComponent.Camera uses
-value semantics, so edits require assignment back:
+Camera uses this path and its Projection field uses the generated CameraProjection
+enum. CameraComponent.Camera uses value semantics, so edits require assignment back:
 
 ```csharp
 var camera = component.Camera;
+camera.Projection = CameraProjection.Orthographic;
 camera.VerticalFovRadians = 1.2f;
 component.Camera = camera;
 ```
@@ -222,7 +239,7 @@ A type-only mapping identifies NativeType, ManagedType, ProviderModule and Nativ
 
 Hand-written Object and numerics use this same mechanism. A compatible value layout may permit direct transfer, but do not assume that native SIMD alignment, padding or template representation matches a managed struct. Define and verify the boundary layout first. Strings require explicit UTF-16 length/lifetime handling and preservation of embedded nulls and unpaired surrogates.
 
-HeaderTool eventually generates wrappers and connection code for supported reflected classes, structures, enums and members. Today LIBECLASS/GENERATED_BODY type metadata, C# class generation, parameterless Object constructor bindings and the limited LIBEFUNCTION signatures described below are available; LIBEPROPERTY, LIBESTRUCT, LIBEENUM and richer signatures remain planned extensions. Unsupported forms must be diagnosed rather than guessed. Object remains the hand-maintained reflection-root exception.
+HeaderTool generates metadata, C# classes, value structs and enums, parameterless Object constructor bindings, and the LIBEFUNCTION signatures described below. LIBEPROPERTY generates native field serialization and exposes reflected struct fields in C#. Diagnose unsupported forms with source context. Object remains the hand-maintained reflection-root exception.
 
 ## Generated C# class identities
 

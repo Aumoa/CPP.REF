@@ -25,18 +25,25 @@ internal static class NativeBindingGenerator
             project.Target.Name, project.Platform, project.Architecture, configuration.Name.ToString(), "Native", module);
         foreach (var pair in pairs)
         {
-            var structOutputs = new HashSet<string>(StringComparer.Ordinal);
+            var valueOutputs = new HashSet<string>(StringComparer.Ordinal);
             foreach (var structure in pair.Structs)
             {
-                structOutputs.Add(structure.Conversion.NativeHeader);
+                valueOutputs.Add(structure.Conversion.NativeHeader);
                 Write(structure.Conversion.NativeHeader, HeaderTool.StructBindingGenerator.GenerateNative(structure));
+            }
+            foreach (var enumeration in pair.Enums)
+            {
+                valueOutputs.Add(enumeration.Conversion.NativeHeader);
+                Write(enumeration.Conversion.NativeHeader, HeaderTool.EnumBindingGenerator.GenerateNative(enumeration));
             }
             var nativeDirectory = DirectoryFor(pair.Module.Id);
             if (Directory.Exists(nativeDirectory))
             {
-                foreach (var stale in Directory.EnumerateFiles(nativeDirectory, "LibeStruct_*.generated.h"))
+                var valueHeaders = Directory.EnumerateFiles(nativeDirectory, "LibeStruct_*.generated.h")
+                    .Concat(Directory.EnumerateFiles(nativeDirectory, "LibeEnum_*.generated.h"));
+                foreach (var stale in valueHeaders)
                 {
-                    if (!structOutputs.Contains(stale.Replace('\\', '/')))
+                    if (!valueOutputs.Contains(stale.Replace('\\', '/')))
                     {
                         File.Delete(stale);
                     }

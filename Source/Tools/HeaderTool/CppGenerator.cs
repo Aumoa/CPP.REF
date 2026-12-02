@@ -37,7 +37,7 @@ public static partial class MetadataGenerator
         var isCoreObjectModule = string.Equals(module, "libe.CoreObject", StringComparison.Ordinal);
         var assemblyFunction = isCoreObjectModule ? "GetCoreObjectAssembly" : "GetAssembly_" + moduleId;
         var outputs = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        foreach (var group in result.Metadata.Types.GroupBy(type => type.Source, StringComparer.Ordinal))
+        foreach (var group in result.Metadata.Types.Where(type => type.Enum is null).GroupBy(type => type.Source, StringComparer.Ordinal))
         {
             var relative = IncludePath(group.Key);
             var stem = Path.ChangeExtension(relative, null)!.Replace('/', Path.DirectorySeparatorChar);
@@ -151,6 +151,11 @@ public static partial class MetadataGenerator
             }
 
             var assembly = new StringBuilder("#include \"Assembly.h\"\n#include \"Type.h\"\n");
+            var enums = result.Metadata.Types.Where(type => type.Enum is not null).ToArray();
+            if (enums.Length != 0)
+            {
+                assembly.Append("#include <cstdint>\n#include <type_traits>\n");
+            }
             if (isCoreObjectModule)
             {
                 assembly.Append("#include \"Object.h\"\n");
@@ -163,7 +168,12 @@ public static partial class MetadataGenerator
             }
 
             assembly.Append("\nnamespace libe::reflection\n{\n    const Assembly* ").Append(assemblyFunction)
-                .Append("() noexcept\n    {\n        static const Type* const types[]\n        {\n");
+                .Append("() noexcept\n    {\n");
+            foreach (var type in enums)
+            {
+                EnumBindingGenerator.AppendNativeMetadata(assembly, type, assemblyFunction);
+            }
+            assembly.Append("        static const Type* const types[]\n        {\n");
             if (isCoreObjectModule)
             {
                 assembly.Append("            ::libe::Object::StaticType(),\n");
@@ -171,7 +181,14 @@ public static partial class MetadataGenerator
 
             foreach (var type in result.Metadata.Types)
             {
-                assembly.Append("            ::").Append(type.QualifiedName).Append("::StaticType(),\n");
+                if (type.Enum is not null)
+                {
+                    assembly.Append("            &").Append(EnumBindingGenerator.AccessName(type.QualifiedName)).Append(",\n");
+                }
+                else
+                {
+                    assembly.Append("            ::").Append(type.QualifiedName).Append("::StaticType(),\n");
+                }
             }
 
             assembly.Append("        };\n        static const Assembly assembly(String(u\"").Append(module)

@@ -14,6 +14,12 @@ internal sealed record ManagedProjectModel(
         init;
     } = [];
 
+    public ImmutableArray<HeaderTool.ManagedEnumDefinition> Enums
+    {
+        get;
+        init;
+    } = [];
+
     public ImmutableArray<HeaderTool.ManagedClassDefinition> Classes
     {
         get;

@@ -37,6 +37,19 @@ public sealed class GameContentTests
         var schemas = new ArchiveSchemaCatalog(HeaderTool.MetadataGenerator.ParseHeader("""
             namespace libe
             {
+                LIBEENUM()
+                enum class CameraProjection : uint16_t
+                {
+                    Perspective,
+                    Orthographic,
+                };
+                LIBESTRUCT()
+                struct Camera
+                {
+                    GENERATED_BODY()
+                    LIBEPROPERTY()
+                    CameraProjection Projection;
+                };
                 LIBECLASS()
                 class Actor : public Object
                 {
@@ -64,6 +77,8 @@ public sealed class GameContentTests
                 };
             }
             """, "Test.h"));
+        // The cooker derives the nested layout from the declaration, even for a formerly special-cased enum.
+        Assert.Equal(ArchiveLayout.Scalar(0, 2).Identity, Assert.Single(schemas.Resolve("libe::Camera").Fields).Value.Identity);
 
         async Task StageAsync(string? runtimeAsset = null)
         {
