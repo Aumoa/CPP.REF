@@ -1548,6 +1548,8 @@ public sealed class ObjectBindingTests
                         Require(canceled.CancellationToken == source.Token, "The caller's cancellation token must survive.");
                     }
                     Require(first.WaitAsync(source.Token).IsCanceled, "A pre-canceled token must reach the eager native coroutine.");
+                    Require(first.ReadAsync(true).Exception?.InnerException is NativeException,
+                        "An already faulted native task must return a faulted managed task.");
                     first.WaitAsync().GetAwaiter().GetResult();
                 }
                 Require(first.AcceptText("한글\0끝"), "UTF-16 inputs preserve embedded nulls.");

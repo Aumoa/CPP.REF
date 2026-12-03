@@ -72,12 +72,13 @@ libe::Task<libe::SharedRef<SceneInstance>> LoadSceneAsync(
 Task<SceneInstance> LoadSceneAsync(Scene? scene, CancellationToken cancellationToken = default);
 ```
 
-An already completed task is read during the call. Delayed completion signals
-the [binding session](Bindings.md), which reads results during owner-thread
-`NativeObjectRuntime.Collect()`. Multiple signals coalesce. Hosts must keep
-pumping the session while operations are pending. A blocking wait on that
-thread can prevent the CLR task from completing. Work on a
-foreign thread may only produce thread-safe values and signal readiness.
+An already completed task is read during the call without installing a native
+completion observer. Immediate success uses `Task.FromResult`. Delayed
+completion signals the [binding session](Bindings.md), which reads results
+during owner-thread `NativeObjectRuntime.Collect()`. Multiple signals
+coalesce. Hosts must keep pumping the session while operations are pending.
+A blocking wait on that thread can prevent the CLR task from completing.
+Work on a foreign thread may only produce thread-safe values and signal readiness.
 Native code that owns or returns engine Objects must honor their owner-thread
 lifetime rules, including when those objects live in coroutine captures.
 A native method must retain any values it needs after the synchronous call.

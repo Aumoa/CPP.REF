@@ -486,29 +486,35 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         lock (s_gate)
         {
             RequireOwner();
-            var retained = false;
-            try
-            {
-                handle.DangerousAddRef(ref retained);
-                nint error = 0;
-                var method = function.Resolve(this);
+            InvokeMethodLocked(handle, function, arguments, result);
+        }
+    }
+
+    private void InvokeMethodLocked(NativeBindingHandle handle, NativeFunction function,
+        ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        var retained = false;
+        try
+        {
+            handle.DangerousAddRef(ref retained);
+            nint error = 0;
+            var method = function.Resolve(this);
 #if DEBUG
-                function.ValidateBufferLengths(arguments.Length, result.Length);
+            function.ValidateBufferLengths(arguments.Length, result.Length);
 #endif
-                fixed (uint* values = arguments)
+            fixed (uint* values = arguments)
+            {
+                fixed (uint* output = result)
                 {
-                    fixed (uint* output = result)
-                    {
-                        Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, values, output, &error), error);
-                    }
+                    Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, values, output, &error), error);
                 }
             }
-            finally
+        }
+        finally
+        {
+            if (retained)
             {
-                if (retained)
-                {
-                    handle.DangerousRelease();
-                }
+                handle.DangerousRelease();
             }
         }
     }

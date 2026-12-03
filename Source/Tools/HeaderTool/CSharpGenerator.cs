@@ -254,6 +254,7 @@ public static class CSharpGenerator
             Accessor("Method", "global::System.Threading.Tasks.Task<T> InvokeNativeTask<T>(global::libe.Object receiver, " +
                 "global::libe.NativeFunction function, global::System.Span<uint> arguments, int cancellationOffset, " +
                 "global::System.Threading.CancellationToken token, int resultWords, global::libe.NativeTaskDecoder<T> decode)");
+            Accessor("Method", "T? ReceiveObject<T>(global::libe.NativeObjectRuntime runtime, nint lease, bool required) where T : global::libe.Object");
         }
         result.Append("}\n");
 
@@ -338,8 +339,9 @@ public static class CSharpGenerator
         }
         if (function.TaskResultType is not null)
         {
-            var decoder = function.TaskResultType == "void" ? "static _ => true" :
-                (function.ReturnObject is null ? "static " : "") + $"{returned} => {DecodeResult(function, valueType, returned)}";
+            var runtime = Local("bindingRuntime");
+            var decoder = function.TaskResultType == "void" ? "static (_, _) => true" :
+                $"static ({runtime}, {returned}) => {DecodeResult(function, valueType, returned, runtime)}";
             Line($"return global::LibeGeneratedNativeCalls.InvokeNativeTask<{(valueType == "void" ? "bool" : valueType)}>(");
             Line($"    this, global::{Escape(type.ManagedName)}.s_{function.GetBindingName(type.NativeName)}, {arguments},");
             Line($"    {cancellationOffset}, {cancellationToken}, {function.ValueResultWords}, {decoder});");
@@ -362,12 +364,13 @@ public static class CSharpGenerator
         result.Append(indent).Append("    }\n");
     }
 
-    private static string DecodeResult(ReflectedFunction function, string type, string words)
+    private static string DecodeResult(ReflectedFunction function, string type, string words, string? runtime = null)
     {
         if (function.ReturnObject is { } returnedObject)
         {
-            return $"global::LibeGeneratedNativeCalls.ReceiveNativeObject<{Managed(returnedObject.ManagedType)}>(" +
-                $"this, global::libe.BindingValue.Read<nint>({words}), {(returnedObject.IsRequired ? "true" : "false")})" +
+            var method = runtime is null ? "ReceiveNativeObject" : "ReceiveObject";
+            return $"global::LibeGeneratedNativeCalls.{method}<{Managed(returnedObject.ManagedType)}>(" +
+                $"{runtime ?? "this"}, global::libe.BindingValue.Read<nint>({words}), {(returnedObject.IsRequired ? "true" : "false")})" +
                 (returnedObject.IsRequired ? "!" : "");
         }
         if (function.ReturnConversion is { } conversion)

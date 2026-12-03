@@ -1,7 +1,7 @@
 namespace libe;
 
 // Used by generated wrappers to decode a completion on the binding session's owner thread.
-public delegate T NativeTaskDecoder<T>(ReadOnlySpan<uint> result);
+public delegate T NativeTaskDecoder<T>(NativeObjectRuntime runtime, ReadOnlySpan<uint> result);
 
 public sealed unsafe partial class NativeObjectRuntime
 {
@@ -15,41 +15,71 @@ public sealed unsafe partial class NativeObjectRuntime
         lock (s_gate)
         {
             RequireOwner();
-            var operation = new PendingTask<T>(token, resultWords, decode);
-            var tracked = false;
+            TaskCancellation? cancellation = null;
+            nint handle = 0;
             try
             {
                 if (cancellationOffset >= 0)
                 {
-                    BindingValue.Write(arguments[cancellationOffset..], operation.RegisterCancellation(this));
+                    if (token.CanBeCanceled)
+                    {
+                        cancellation = new TaskCancellation(this);
+                        cancellation.Register(token);
+                    }
+                    BindingValue.Write(arguments[cancellationOffset..], cancellation?.Handle ?? 0);
                 }
 
                 Span<uint> output = stackalloc uint[2];
-                InvokeMethod(receiver, function, arguments, output);
-                operation.Handle = BindingValue.Read<nint>(output);
-                if (!ReadTask(operation))
+                InvokeMethodLocked(receiver, function, arguments, output);
+                handle = BindingValue.Read<nint>(output);
+                var outcome = ReadTask(handle, resultWords, decode);
+                if (outcome.State != TaskReadState.Pending)
                 {
-                    m_tasks.Add(operation);
-                    tracked = true;
+                    return outcome.AsTask(token);
                 }
+
+                var operation = new PendingTask<T>(handle, cancellation, token, resultWords, decode);
+                m_tasks.Add(operation);
+                handle = 0;
+                cancellation = null;
                 return operation.Task;
             }
             finally
             {
-                if (!tracked)
+                cancellation?.Dispose();
+                if (handle != 0)
                 {
-                    operation.Release(this);
+                    m_api.Release(handle);
                 }
             }
         }
     }
 
-    private bool ReadTask(PendingTask operation)
+    private TaskOutcome<T> ReadTask<T>(nint handle, int words, NativeTaskDecoder<T> decode)
     {
         ++m_callbackDepth;
         try
         {
-            return operation.TryRead(this);
+            Span<uint> output = words <= 64 ? stackalloc uint[words] : new uint[words];
+            nint error = 0;
+            fixed (uint* result = output)
+            {
+                var status = m_api.ReadTask(handle, result, &error);
+                if (status == TaskPending)
+                {
+                    return new(TaskReadState.Pending, default!);
+                }
+                if (status == TaskCanceled)
+                {
+                    return new(TaskReadState.Canceled, default!);
+                }
+                Check(status, error);
+            }
+            return new(TaskReadState.Succeeded, decode(this, output));
+        }
+        catch (Exception failure)
+        {
+            return new(TaskReadState.Faulted, default!, failure);
         }
         finally
         {
@@ -67,7 +97,7 @@ public sealed unsafe partial class NativeObjectRuntime
         for (var index = m_tasks.Count - 1; index >= 0; --index)
         {
             var task = m_tasks[index];
-            if (ReadTask(task))
+            if (task.TryComplete(this))
             {
                 m_tasks.RemoveAt(index);
                 task.Release(this);
@@ -79,101 +109,122 @@ public sealed unsafe partial class NativeObjectRuntime
     {
         foreach (var task in m_tasks)
         {
-            task.Cancel(this);
+            task.Cancel();
             task.Release(this);
         }
         m_tasks.Clear();
     }
 
-    private abstract class PendingTask(CancellationToken token)
+    private enum TaskReadState
     {
-        protected CancellationToken Token { get; } = token;
-        private nint m_source;
-        private CancellationTokenRegistration m_registration;
+        Pending,
+        Succeeded,
+        Canceled,
+        Faulted,
+    }
 
-        public nint Handle { get; set; }
-
-        public nint RegisterCancellation(NativeObjectRuntime runtime)
+    private readonly record struct TaskOutcome<T>(TaskReadState State, T Value, Exception? Failure = null)
+    {
+        public Task<T> AsTask(CancellationToken token)
         {
-            if (!Token.CanBeCanceled)
+            if (State == TaskReadState.Succeeded)
             {
-                return 0;
+                return Task.FromResult(Value);
             }
 
+            // Preserve the default token on cancellation initiated by the native operation.
+            var completion = new TaskCompletionSource<T>();
+            Complete(completion, token);
+            return completion.Task;
+        }
+
+        public void Complete(TaskCompletionSource<T> completion, CancellationToken token)
+        {
+            switch (State)
+            {
+                case TaskReadState.Succeeded:
+                    completion.SetResult(Value);
+                    break;
+                case TaskReadState.Canceled:
+                    completion.SetCanceled(token.IsCancellationRequested ? token : default);
+                    break;
+                case TaskReadState.Faulted:
+                    completion.SetException(Failure!);
+                    break;
+            }
+        }
+    }
+
+    private sealed class TaskCancellation(NativeObjectRuntime runtime) : IDisposable
+    {
+        private CancellationTokenRegistration m_registration;
+        public nint Handle { get; private set; }
+
+        public void Register(CancellationToken token)
+        {
             nint source = 0;
             nint error = 0;
             runtime.Check(runtime.m_api.CreateCancellation(&source, &error), error);
-            m_source = source;
-            var cancellationHandle = source;
-            var cancel = runtime.m_api.Cancel;
-            // The callback touches only the independent native cancellation source.
-            m_registration = Token.UnsafeRegister(_ => cancel(cancellationHandle), null);
-            return source;
+            Handle = source;
+            m_registration = token.UnsafeRegister(static state => ((TaskCancellation)state!).Cancel(), this);
         }
 
-        public void Cancel(NativeObjectRuntime runtime)
+        // The CLR callback touches only the independent native cancellation source.
+        public void Cancel()
         {
-            if (m_source != 0)
+            runtime.m_api.Cancel(Handle);
+        }
+
+        public void Dispose()
+        {
+            // Dispose waits for any running callback before the source is freed.
+            m_registration.Dispose();
+            if (Handle != 0)
             {
-                runtime.m_api.Cancel(m_source);
+                runtime.m_api.ReleaseCancellation(Handle);
             }
-            SetCanceled(Token.IsCancellationRequested ? Token : default);
+        }
+    }
+
+    private abstract class PendingTask(nint handle, TaskCancellation? cancellation)
+    {
+        protected nint Handle { get; } = handle;
+
+        public void Cancel()
+        {
+            cancellation?.Cancel();
+            SetCanceled();
         }
 
         public void Release(NativeObjectRuntime runtime)
         {
-            // Dispose waits for any running callback before the source is freed.
-            m_registration.Dispose();
-            if (m_source != 0)
-            {
-                runtime.m_api.ReleaseCancellation(m_source);
-            }
-            if (Handle != 0)
-            {
-                runtime.m_api.Release(Handle);
-            }
+            cancellation?.Dispose();
+            runtime.m_api.Release(Handle);
         }
 
-        protected abstract void SetCanceled(CancellationToken token);
-        public abstract bool TryRead(NativeObjectRuntime runtime);
+        protected abstract void SetCanceled();
+        public abstract bool TryComplete(NativeObjectRuntime runtime);
     }
 
-    private sealed class PendingTask<T>(CancellationToken token, int words, NativeTaskDecoder<T> decode) : PendingTask(token)
+    private sealed class PendingTask<T>(nint handle, TaskCancellation? cancellation, CancellationToken token, int words,
+        NativeTaskDecoder<T> decode) : PendingTask(handle, cancellation)
     {
         private readonly TaskCompletionSource<T> m_completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<T> Task => m_completion.Task;
 
-        protected override void SetCanceled(CancellationToken token)
+        protected override void SetCanceled()
         {
-            m_completion.SetCanceled(token);
+            m_completion.SetCanceled(token.IsCancellationRequested ? token : default);
         }
 
-        public override bool TryRead(NativeObjectRuntime runtime)
+        public override bool TryComplete(NativeObjectRuntime runtime)
         {
-            try
+            var outcome = runtime.ReadTask(Handle, words, decode);
+            if (outcome.State == TaskReadState.Pending)
             {
-                Span<uint> output = words <= 64 ? stackalloc uint[words] : new uint[words];
-                nint error = 0;
-                fixed (uint* result = output)
-                {
-                    var status = runtime.m_api.ReadTask(Handle, result, &error);
-                    if (status == TaskPending)
-                    {
-                        return false;
-                    }
-                    if (status == TaskCanceled)
-                    {
-                        SetCanceled(Token.IsCancellationRequested ? Token : default);
-                        return true;
-                    }
-                    runtime.Check(status, error);
-                }
-                m_completion.SetResult(decode(output));
+                return false;
             }
-            catch (Exception failure)
-            {
-                m_completion.SetException(failure);
-            }
+            outcome.Complete(m_completion, token);
             return true;
         }
     }

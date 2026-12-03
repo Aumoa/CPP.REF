@@ -63,7 +63,10 @@ namespace libe::bindings
             Encode m_encode;
         };
 
-        (void)SignalTaskCompletion(task, GetTaskSignals());
+        if (!task.IsCompleted())
+        {
+            (void)SignalTaskCompletion(task, GetTaskSignals());
+        }
         return StoreBindingTask(std::make_unique<Operation>(std::move(task), std::move(encode)));
     }
 
