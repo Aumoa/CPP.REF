@@ -160,9 +160,14 @@ namespace libe
     void ActorInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
         const WeakPtr<Actor>& target, bool isCamera, EditHistory& history) const
     {
+        const auto firstRow = view.GetRowCount();
         auto active = BindObjectValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);
         auto name = BindObjectValue<String>(view, target, &Actor::GetName, &Actor::SetName);
         view.AddCheckboxAndText(std::move(active), std::move(name));
+        if (const auto actor = target.Lock())
+        {
+            history.TrackObjectEdits(view, firstRow, actor.AsRef());
+        }
 
         for (const auto& property : m_properties)
         {

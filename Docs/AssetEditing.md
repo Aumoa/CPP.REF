@@ -38,7 +38,7 @@ loaded/saved Shader, parameters and reflectance, including the live preview.
 Numeric edits, Shader changes and Revert Asset each form one entry in the shared
 Edit → Undo / Redo history. Escape cancels an active edit without recording it.
 Selection changes and opening another scene retain Material history. Opening another
-scene discards the history of the previous scene's Transform edits.
+scene discards that scene's editing history.
 
 The State row compares the current Shader, parameters and reflectance with the last
 successful load or save. After a save, Undo can make the Material modified again.

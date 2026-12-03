@@ -104,6 +104,121 @@ namespace libe
         const NativeComponentInspector* NativeInspector;
     };
 
+    struct ScriptComponentInspectorBridge::StateContext
+    {
+        SharedPtr<Object> Target;
+        SharedPtr<InspectorScriptState> First;
+        SharedPtr<InspectorScriptState> Second;
+    };
+
+    void InspectorScriptState::Restore()
+    {
+    }
+
+    bool InspectorScriptState::Matches()
+    {
+        return false;
+    }
+
+    SharedPtr<InspectorScriptState> ScriptComponentInspectorBridge::CaptureState(Object& target)
+    {
+        StateContext context
+        {
+            .Target = target.AsRef(),
+        };
+        Transfer(context, StateOperation::Capture);
+        return context.First;
+    }
+
+    void ScriptComponentInspectorBridge::RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state)
+    {
+        if (state)
+        {
+            StateContext context
+            {
+                .Target = target.AsRef(),
+                .First = state,
+            };
+            Transfer(context, StateOperation::Restore);
+        }
+    }
+
+    bool ScriptComponentInspectorBridge::StatesEqual(const SharedPtr<InspectorScriptState>& first,
+        const SharedPtr<InspectorScriptState>& second)
+    {
+        if (!first || !second)
+        {
+            return first == second;
+        }
+        StateContext context
+        {
+            .First = first,
+            .Second = second,
+        };
+        return Transfer(context, StateOperation::Compare);
+    }
+
+    bool ScriptComponentInspectorBridge::Transfer(StateContext& context, StateOperation operation)
+    {
+        if (m_stateContext)
+        {
+            throw std::logic_error("Cannot enter a second Inspector state transfer.");
+        }
+        struct Reset
+        {
+            StateContext*& Context;
+            ~Reset()
+            {
+                Context = nullptr;
+            }
+        };
+        m_stateContext = &context;
+        const Reset reset
+        {
+            .Context = m_stateContext,
+        };
+        switch (operation)
+        {
+        case StateOperation::Capture:
+            CaptureEditState();
+            return true;
+        case StateOperation::Restore:
+            context.First->Restore();
+            return true;
+        case StateOperation::Compare:
+            return context.First->Matches();
+        }
+        return false;
+    }
+
+    ScriptComponentInspectorBridge::StateContext& ScriptComponentInspectorBridge::RequireStateContext() const
+    {
+        if (!m_stateContext)
+        {
+            throw std::logic_error("No active Inspector state transfer.");
+        }
+        return *m_stateContext;
+    }
+
+    void ScriptComponentInspectorBridge::CaptureEditState()
+    {
+    }
+
+    SharedPtr<Object> ScriptComponentInspectorBridge::GetEditTarget() const
+    {
+        return RequireStateContext().Target;
+    }
+
+    SharedPtr<InspectorScriptState> ScriptComponentInspectorBridge::GetComparisonState() const
+    {
+        return RequireStateContext().Second;
+    }
+
+    void ScriptComponentInspectorBridge::SubmitEditState(const SharedRef<InspectorScriptState>& state)
+    {
+        RequireStateContext().First = state;
+    }
+
     bool ScriptComponentInspectorBridge::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
         const WeakPtr<Component>& target, const NativeComponentInspector* nativeInspector)
     {

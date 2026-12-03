@@ -2,6 +2,7 @@
 
 #include "AssetRegistry.h"
 #include "StaticMeshComponent.h"
+#include <algorithm>
 #include <cstdio>
 
 #include <cmath>
@@ -284,6 +285,29 @@ namespace libe
         slot.Next = kInvalidIndex;
         slot.IsPendingDestroy = false;
         ++m_state->ActorCount;
+    }
+
+    void Scene::AddActorAt(const SharedRef<Actor>& actor, std::size_t position)
+    {
+        auto ordered = SnapshotActors();
+        ordered.insert(ordered.begin() + std::min(position, ordered.size()), actor.AsPtr());
+        AddActor(actor);
+
+        std::size_t next = 0;
+        for (auto& slot : m_state->Slots)
+        {
+            if (!slot.Value || slot.IsPendingDestroy)
+            {
+                continue;
+            }
+            auto& wanted = *ordered[next++];
+            auto& current = *slot.Value;
+            if (&wanted != &current)
+            {
+                std::swap(slot, m_state->Slots[wanted.m_sceneIndex]);
+                std::swap(current.m_sceneIndex, wanted.m_sceneIndex);
+            }
+        }
     }
 
     bool Scene::ContainsActor(const SharedPtr<const Actor>& actor) const noexcept

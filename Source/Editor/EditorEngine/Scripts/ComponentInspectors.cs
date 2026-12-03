@@ -140,6 +140,53 @@ internal static class ComponentInspectorStartup
     {
         private readonly Dictionary<Type, Member[]> m_members = new();
 
+        public override void CaptureEditState()
+        {
+            var target = GetEditTarget()!;
+            var members = GetMembers(target.GetType());
+            if (members.Length == 0)
+            {
+                return;
+            }
+            foreach (var member in members)
+            {
+                if (!IsSnapshotValue(member.ValueType))
+                {
+                    throw new InvalidOperationException($"Cannot capture '{member.Label}' of type {member.ValueType} for Undo.");
+                }
+            }
+            SubmitEditState(new PropertySnapshot(this, members, members.Select(member => member.Read(target)).ToArray()));
+        }
+
+        private static bool IsSnapshotValue(Type type)
+        {
+            return type == typeof(string) || type.IsPrimitive || type.IsEnum ||
+                (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                    .All(field => IsSnapshotValue(field.FieldType)));
+        }
+
+        private sealed class PropertySnapshot(SelectionBridge bridge, Member[] members, object?[] values)
+            : InspectorScriptState
+        {
+            private readonly object?[] m_values = values;
+
+            public override bool Matches() =>
+                m_values.SequenceEqual(((PropertySnapshot)bridge.GetComparisonState()!).m_values);
+
+            public override void Restore()
+            {
+                var target = bridge.GetEditTarget()!;
+                for (var index = 0; index < members.Length; ++index)
+                {
+                    var member = members[index];
+                    if (!Equals(member.Read(target), m_values[index]))
+                    {
+                        member.Write(target, m_values[index]);
+                    }
+                }
+            }
+        }
+
         public override bool BuildInspector()
         {
             var component = GetTarget();
@@ -187,7 +234,7 @@ internal static class ComponentInspectorStartup
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public |
                 BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             var hierarchy = new Stack<Type>();
-            for (var current = type; current is not null && typeof(Component).IsAssignableFrom(current);
+            for (var current = type; current is not null && current != typeof(Actor) && current != typeof(Component);
                 current = current.BaseType)
             {
                 hierarchy.Push(current);
@@ -206,11 +253,12 @@ internal static class ComponentInspectorStartup
                     switch (member)
                     {
                     case FieldInfo field when !field.IsInitOnly:
-                        members.Add(new Member(Label(field.Name), drawers.Find(field.FieldType), field.GetValue, field.SetValue));
+                        members.Add(new Member(Label(field.Name), field.FieldType, drawers.Find(field.FieldType),
+                            field.GetValue, field.SetValue));
                         break;
                     case PropertyInfo property when property.GetMethod is not null && property.SetMethod is not null &&
                         property.GetIndexParameters().Length == 0:
-                        members.Add(new Member(Label(property.Name), drawers.Find(property.PropertyType),
+                        members.Add(new Member(Label(property.Name), property.PropertyType, drawers.Find(property.PropertyType),
                             property.GetValue, property.SetValue));
                         break;
                     }
@@ -242,7 +290,7 @@ internal static class ComponentInspectorStartup
             return result.ToString();
         }
 
-        private sealed record Member(string Label, ManagedPropertyDrawer? Drawer, Func<object, object?> Read,
+        private sealed record Member(string Label, Type ValueType, ManagedPropertyDrawer? Drawer, Func<object, object?> Read,
             Action<object, object?> Write)
         {
             public void Draw(ComponentInspectorLayout layout, Component target)

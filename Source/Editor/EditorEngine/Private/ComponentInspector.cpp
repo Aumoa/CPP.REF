@@ -3,6 +3,7 @@
 #include "Actor.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
+#include "EditHistory.h"
 #include "PropertyVisitor.h"
 #include "ScriptComponentInspectorBridge.h"
 #include "StaticMeshComponent.h"
@@ -380,7 +381,7 @@ namespace libe
     }
 
     void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor,
-        const SharedPtr<ScriptComponentInspectorBridge>& scripts)
+        const SharedPtr<ScriptComponentInspectorBridge>& scripts, EditHistory& history)
     {
         m_sections.clear();
         actor.ForEachComponent([&](Component& component)
@@ -391,19 +392,19 @@ namespace libe
             const WeakPtr<Component> target(component.AsRef());
             m_sections.emplace(row, target);
             const auto* inspector = Find(*type);
-            if (scripts && scripts->Build(view, drawers, target, inspector))
+            const auto firstField = view.GetRowCount();
+            if (!scripts || !scripts->Build(view, drawers, target, inspector))
             {
-                return;
+                if (inspector)
+                {
+                    inspector->Build(view, drawers, target);
+                }
+                else
+                {
+                    NativeComponentInspector::DrawDefault(view, drawers, target);
+                }
             }
-
-            if (inspector)
-            {
-                inspector->Build(view, drawers, target);
-            }
-            else
-            {
-                NativeComponentInspector::DrawDefault(view, drawers, target);
-            }
+            history.TrackObjectEdits(view, firstField, component.AsRef());
         }, Actor::ComponentOrder::Attachment);
     }
 

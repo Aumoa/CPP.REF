@@ -23,6 +23,15 @@ namespace libe
     public:
         using Restore = std::function<void()>;
 
+        struct EditCallbacks
+        {
+            Restore Commit;
+            Restore Cancel;
+            bool CanEdit = true;
+        };
+
+        using CaptureEdit = std::function<EditCallbacks()>;
+
         template<class T>
         struct ValueBinding
         {
@@ -98,6 +107,7 @@ namespace libe
         std::vector<Choice> GetChoices(std::size_t row) const;
         void AddRow(String label, std::vector<NumberField> fields);
         void TrackNumberEdits(std::size_t firstRow, const std::function<Restore()>& captureCommit);
+        void TrackEdits(std::size_t firstRow, const CaptureEdit& capture);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
         void AddCheckbox(String label, ValueBinding<bool> checkbox);
         void AddText(String label, ValueBinding<String> text);
@@ -148,6 +158,7 @@ namespace libe
             std::vector<Field> Fields;
             float Top;
             float StackedOffset;
+            CaptureEdit Capture = {};
         };
 
         struct Edit

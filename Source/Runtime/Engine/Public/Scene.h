@@ -47,6 +47,7 @@ namespace libe
 
         LIBEFUNCTION()
         void AddActor(const SharedRef<Actor>& actor);
+        void AddActorAt(const SharedRef<Actor>& actor, std::size_t position);
 
         template<class ActorType = Actor, class... Arguments>
             requires std::derived_from<ActorType, Actor> && std::constructible_from<ActorType, Arguments...>

@@ -232,14 +232,32 @@ namespace libe
         }
     }
 
+    void PropertiesEditor::TrackEdits(std::size_t firstRow, const CaptureEdit& capture)
+    {
+        for (auto& row : std::span(m_rows).subspan(firstRow))
+        {
+            row.Capture = capture;
+        }
+    }
+
     void PropertiesEditor::BeginEdit(FieldIndex index, std::optional<int32_t> dragX)
     {
-        const auto& value = m_rows[index.Row].Fields[index.Column];
+        const auto& row = m_rows[index.Row];
+        const auto& value = row.Fields[index.Column];
         if (!dragX)
         {
             if (const auto* toggle = std::get_if<ValueBinding<bool>>(&value); toggle && toggle->Write)
             {
+                const auto edit = row.Capture ? row.Capture() : EditCallbacks();
+                if (!edit.CanEdit)
+                {
+                    return;
+                }
                 toggle->Write(!toggle->Read());
+                if (edit.Commit)
+                {
+                    edit.Commit();
+                }
                 m_dirty = true;
                 return;
             }
@@ -261,6 +279,15 @@ namespace libe
         }
 
         const auto& field = GetNumberField(index);
+        auto edit = row.Capture ? row.Capture() : EditCallbacks
+        {
+            .Commit = field.CaptureCommit ? field.CaptureCommit() : Restore(),
+            .Cancel = field.CaptureRestore ? field.CaptureRestore() : Restore(),
+        };
+        if (!edit.CanEdit)
+        {
+            return;
+        }
         m_edit = Edit
         {
             .Index = index,
@@ -268,8 +295,8 @@ namespace libe
             {
                 return binding.Read();
             }, field.Binding),
-            .RestoreValue = field.CaptureRestore ? field.CaptureRestore() : Restore(),
-            .CommitChange = field.CaptureCommit ? field.CaptureCommit() : Restore(),
+            .RestoreValue = std::move(edit.Cancel),
+            .CommitChange = std::move(edit.Commit),
             .DragX = dragX,
             .LastX = dragX.value_or(0),
         };
@@ -326,11 +353,20 @@ namespace libe
             if (!cancel)
             {
                 const auto index = m_textEdit->Index;
-                const auto& binding = std::get<ValueBinding<String>>(m_rows[index.Row].Fields[index.Column]);
+                const auto& row = m_rows[index.Row];
+                const auto& binding = std::get<ValueBinding<String>>(row.Fields[index.Column]);
                 const String value(m_textEdit->Buffer);
                 if (value != binding.Read())
                 {
-                    binding.Write(value);
+                    const auto edit = row.Capture ? row.Capture() : EditCallbacks();
+                    if (edit.CanEdit)
+                    {
+                        binding.Write(value);
+                        if (edit.Commit)
+                        {
+                            edit.Commit();
+                        }
+                    }
                 }
             }
             m_textEdit.reset();

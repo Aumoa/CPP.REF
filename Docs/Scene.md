@@ -151,17 +151,31 @@ editing-project regeneration passed on both hosts. The focused Linux Scene probe
 AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, instrumenting Object,
 ObjectReferencer, Type, Actor, Scene and Component. These are CPU/hosting/build checks.
 
-## Transform edit history
+## Edit history
 
 Properties Transform fields and Scene View gizmos update the editing Actor live.
 Each completed field edit or gizmo drag records one before/after change. Escape
 restores the active edit and leaves the history intact. The Edit menu and the
 platform shortcut modifier with Z, Shift+Z, or Y replay committed changes.
 
-Transform entries share the workspace history with [Material edits](AssetEditing.md).
-They survive selection changes and scene saves. Opening or creating another scene
-discards Transform entries for the previous scene. A new committed change after
-Undo discards the redo branch. Deleted Actors are skipped when replaying history.
+Actor name and active state, and editable Component fields drawn by native and
+C# Inspectors, use the same history. The editor captures the affected object's
+state at the start and end of the gesture. Native fields use the in-memory Object
+archive, and C# fields use the values of mutable `[Property]` members. These can
+hold scalars, strings and structs composed of those values. A custom Drawer gets
+the same behavior when it edits that captured state.
+
+Actor and Component creation and deletion record type, owning object, order and
+saved property values. Static Mesh and Material references are retained as shared
+assets. Restoring an object creates a new instance and reconnects its editor ID
+to earlier entries. Existing C++ and C# references to the deleted object remain
+invalid. The editor keeps these IDs and snapshots in memory for the scene session.
+Construction requires a reflected native factory or a supported C# constructor.
+
+Scene entries share the workspace history with [Material edits](AssetEditing.md).
+They survive selection changes and saves. Opening or creating another scene
+discards entries for the previous scene. A new committed change after Undo
+discards the redo branch. Scene asset serialization uses the same disk format.
 
 ## Scene files
 

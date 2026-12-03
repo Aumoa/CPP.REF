@@ -646,6 +646,7 @@ namespace libe
                 }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders"))
                 , m_scriptActorFactory(std::move(factory))
                 , m_inspector(inspector)
+                , m_editHistory(m_scriptActorFactory.Get(), componentInspectorBridge.Get())
                 , m_componentInspectorBridge(std::move(componentInspectorBridge))
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
@@ -2129,10 +2130,17 @@ namespace libe
                 }
                 if (row == kDeleteMenuRow)
                 {
-                    if (scene->DestroyActor(m_selection.GetActor()))
+                    try
                     {
-                        SelectActor(nullptr);
-                        RebuildOutliner(*scene);
+                        if (m_editHistory.RemoveActor(*scene, m_selection.GetActor()))
+                        {
+                            SelectActor(nullptr);
+                            RebuildOutliner(*scene);
+                        }
+                    }
+                    catch (const std::exception& error)
+                    {
+                        ReportSceneError(u"Actor could not be deleted. See the editor log.", error);
                     }
                     return;
                 }
@@ -2154,7 +2162,7 @@ namespace libe
                 {
                     item.Configure(*actor, m_sceneView->GetCameraPose());
                 }
-                scene->AddActor(actor);
+                m_editHistory.AddActor(*scene, actor);
                 RebuildOutliner(*scene);
                 SelectActor(actor);
             }
@@ -2278,13 +2286,30 @@ namespace libe
                 }
 
                 m_sceneView->ResetGizmo();
-                if (redo)
+                const auto scene = m_gameScene.Lock();
+                const auto actorCount = scene ? scene->GetActorCount() : 0;
+                try
                 {
-                    m_editHistory.Redo();
+                    if (redo)
+                    {
+                        m_editHistory.Redo();
+                    }
+                    else
+                    {
+                        m_editHistory.Undo();
+                    }
                 }
-                else
+                catch (const std::exception& error)
                 {
-                    m_editHistory.Undo();
+                    ReportSceneError(u"Edit history could not be applied. See the editor log.", error);
+                }
+                if (scene && scene->GetActorCount() != actorCount)
+                {
+                    RebuildOutliner(*scene);
+                    if (!m_selection.GetAsset() && !m_selection.GetActor())
+                    {
+                        SelectActor(nullptr);
+                    }
                 }
                 RefreshAssetPropertiesSchema();
                 m_paintDirty = true;
@@ -2382,13 +2407,20 @@ namespace libe
                 }
                 else if (const auto actor = m_selection.GetActor())
                 {
-                    if (kind == MenuKind::AddComponent)
+                    try
                     {
-                        actor->AddComponent(*m_addComponentTypes[row]);
+                        if (kind == MenuKind::AddComponent)
+                        {
+                            m_editHistory.AddComponent(*actor, *m_addComponentTypes[row]);
+                        }
+                        else
+                        {
+                            m_editHistory.RemoveComponent(*actor, component.Lock());
+                        }
                     }
-                    else
+                    catch (const std::exception& error)
                     {
-                        actor->RemoveComponent(component.Lock());
+                        ReportSceneError(u"Component could not be changed. See the editor log.", error);
                     }
                     if (const auto selected = m_selection.GetActor())
                     {
@@ -3034,7 +3066,7 @@ namespace libe
                     actor->SetName(drag.Name);
                     actor->GetTransform().Position = *position;
                     actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
-                    scene->AddActor(actor);
+                    m_editHistory.AddActor(*scene, actor);
                     RebuildOutliner(*scene);
                     SelectActor(actor);
                 }
@@ -4048,7 +4080,8 @@ namespace libe
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_editHistory);
-                m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge);
+                m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge,
+                    m_editHistory);
                 m_properties->GetEditor().AddButton(String(u"Add Component"));
             }
 

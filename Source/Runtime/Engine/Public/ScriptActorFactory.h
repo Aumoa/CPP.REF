@@ -24,12 +24,17 @@ namespace libe
 
     public:
         SharedRef<Actor> Construct(const String& type);
+        SharedRef<Component> ConstructComponent(const String& type);
 
         LIBEFUNCTION()
         virtual void Create(const ScriptText& type);
+        LIBEFUNCTION()
+        virtual void CreateComponent(const ScriptText& type);
 
         LIBEFUNCTION()
         void Submit(const SharedRef<Actor>& actor);
+        LIBEFUNCTION()
+        void SubmitComponent(const SharedRef<Component>& component);
 
         std::vector<std::byte> ExchangeProperties(Actor& actor, ScenePropertyOperation operation,
             std::span<const std::byte> bytes = {});
@@ -49,7 +54,8 @@ namespace libe
         static SharedPtr<ScriptActorFactory> TakePlayerStartupFactory() noexcept;
 
     private:
-        SharedPtr<Actor> m_result;
+        SharedRef<Object> ConstructObject(const String& type, bool isComponent);
+        SharedPtr<Object> m_result;
         Actor* m_propertyActor = nullptr;
         std::vector<std::byte> m_propertyBytes;
     };

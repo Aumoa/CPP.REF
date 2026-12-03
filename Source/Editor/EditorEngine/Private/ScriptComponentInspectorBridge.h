@@ -7,6 +7,18 @@
 namespace libe
 {
     LIBECLASS()
+    class InspectorScriptState : public Object
+    {
+        GENERATED_BODY()
+
+    public:
+        LIBEFUNCTION()
+        virtual void Restore();
+        LIBEFUNCTION()
+        virtual bool Matches();
+    };
+
+    LIBECLASS()
     class InspectorScriptValue : public Object
     {
         GENERATED_BODY()
@@ -35,6 +47,19 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        SharedPtr<InspectorScriptState> CaptureState(Object& target);
+        void RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state);
+        bool StatesEqual(const SharedPtr<InspectorScriptState>& first, const SharedPtr<InspectorScriptState>& second);
+
+        LIBEFUNCTION()
+        virtual void CaptureEditState();
+        LIBEFUNCTION()
+        SharedPtr<Object> GetEditTarget() const;
+        LIBEFUNCTION()
+        SharedPtr<InspectorScriptState> GetComparisonState() const;
+        LIBEFUNCTION()
+        void SubmitEditState(const SharedRef<InspectorScriptState>& state);
+
         bool Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
             const WeakPtr<Component>& target, const NativeComponentInspector* nativeInspector);
 
@@ -51,7 +76,17 @@ namespace libe
 
     private:
         struct BuildContext;
+        struct StateContext;
+        enum class StateOperation
+        {
+            Capture,
+            Restore,
+            Compare,
+        };
+        bool Transfer(StateContext& context, StateOperation operation);
+        StateContext& RequireStateContext() const;
         BuildContext& RequireContext() const;
         BuildContext* m_context = nullptr;
+        StateContext* m_stateContext = nullptr;
     };
 }

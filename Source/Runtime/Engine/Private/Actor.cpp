@@ -318,6 +318,21 @@ namespace libe
         InsertComponent(component);
     }
 
+    void Actor::AttachComponentAt(const SharedRef<Component>& component, std::size_t attachmentIndex)
+    {
+        const auto previous = SnapshotComponents(ComponentOrder::Attachment);
+        AttachComponent(component);
+
+        // Shift the ordered stamps while keeping the registry slots and component identities.
+        auto stamp = m_components->Slots[component->m_ownerIndex].AttachmentRevision;
+        for (auto index = previous.size(); index > attachmentIndex; --index)
+        {
+            auto& other = m_components->Slots[previous[index - 1]->m_ownerIndex].AttachmentRevision;
+            std::swap(stamp, other);
+        }
+        m_components->Slots[component->m_ownerIndex].AttachmentRevision = stamp;
+    }
+
     SharedPtr<Component> Actor::FindNextComponent(const Type& type, const SharedPtr<Component>& previous)
     {
         if (!Component::StaticType()->IsAssignableFrom(type))

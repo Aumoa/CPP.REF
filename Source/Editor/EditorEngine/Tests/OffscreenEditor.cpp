@@ -529,6 +529,24 @@ namespace
         return pixels;
     }
 
+    void ReplayEdit(Engine& engine, Key key)
+    {
+        const std::array<PlatformEvent, 2> events
+        {
+            KeyEvent
+            {
+                .KeyCode = key,
+                .IsDown = true,
+                .HasShortcutModifier = true,
+            },
+            KeyEvent
+            {
+                .KeyCode = key,
+            },
+        };
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+    }
+
     void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
         uint32_t width = kWidth, uint32_t height = kHeight, float deltaTime = kDeltaTime)
     {
@@ -1470,6 +1488,17 @@ namespace
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, removeCamera);
         Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
             "Remove Component did not invalidate only the selected duplicate.");
+        ReplayEdit(engine, Key::Z);
+        SharedPtr<Component> restoredCamera;
+        camera.ForEachComponent([&](Component& component)
+        {
+            restoredCamera = component.AsRef();
+        }, Actor::ComponentOrder::Attachment);
+        Require(camera.GetComponentCount() == 2 && restoredCamera && restoredCamera != optics,
+            "Undo Remove Component did not restore the duplicate after the original camera.");
+        ReplayEdit(engine, Key::Z);
+        Require(!restoredCamera && camera.ContainsComponent(optics) && camera.GetComponentCount() == 1,
+            "Undo Add Component did not remove the restored duplicate.");
 
         auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
@@ -1511,6 +1540,9 @@ namespace
         const auto toggle = Click(MouseButton::Left, kCheckboxX, 226);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, toggle);
         Require(movement->IsTickEnabled(), "The inherited native LIBEPROPERTY checkbox did not edit its component.");
+        ReplayEdit(engine, Key::Z);
+        Require(!movement->IsTickEnabled(), "Undo did not restore the native reflected checkbox.");
+        ReplayEdit(engine, Key::Y);
 
         constexpr auto kAmountX = kRightHandle + kHandleWidth + 20;
         constexpr int32_t kAmountY = 360;
@@ -1536,6 +1568,9 @@ namespace
         };
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
         Require(!managed->IsTickEnabled(), "Cancelling the managed numeric edit did not restore its original value.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, kAmountX, kAmountY, 20, 0));
+        Require(managed->IsTickEnabled(), "Could not commit a managed Inspector drag before deletion.");
 
         std::vector<PlatformEvent> remove(select.begin(), select.end());
         remove.emplace_back(KeyEvent
@@ -1549,6 +1584,34 @@ namespace
             .IsDown = false,
         });
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
+        Require(!actor && !managed && !movement, "Delete did not invalidate the script Actor and its components.");
+        ReplayEdit(engine, Key::Z);
+        SharedPtr<Actor> restored;
+        scene.ForEachActor([&](Actor& candidate)
+        {
+            if (candidate.GetName() == TEXT("Inspector Probe"))
+            {
+                restored = candidate.AsRef();
+            }
+        });
+        Require(restored && restored->GetManagedType() && restored->GetComponentCount() == 2,
+            "Undo Delete did not restore the script Actor and its constructor-owned component list.");
+        SharedPtr<Component> restoredManaged;
+        restored->ForEachComponent([&](Component& component)
+        {
+            if (component.GetManagedType())
+            {
+                restoredManaged = component.AsRef();
+            }
+        }, Actor::ComponentOrder::Attachment);
+        Require(restoredManaged && restoredManaged->IsTickEnabled() && restored->GetComponent<MovementComponent>()->IsTickEnabled(),
+            "Undo Delete did not restore managed and native component state.");
+        ReplayEdit(engine, Key::Z);
+        Require(!restoredManaged->IsTickEnabled(), "Undo could not resolve the managed Component after Actor restoration.");
+        ReplayEdit(engine, Key::Y);
+        Require(restoredManaged->IsTickEnabled(), "Redo did not apply the original edit to the restored Component.");
+        ReplayEdit(engine, Key::Y);
+        Require(!restored && !restoredManaged, "Redo Delete did not invalidate the restored Actor and Component.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
         Require(!actor && scene.GetActorCount() == 2, "Could not remove the temporary Inspector fixture.");
     }

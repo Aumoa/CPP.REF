@@ -35,13 +35,19 @@ namespace libe
             return;
         }
 
-        Record(Scope::Scene, [target]
+        const auto original = target.Lock();
+        if (!original)
+        {
+            return;
+        }
+        const auto id = GetId(original.AsRef());
+        Record(Scope::Scene, [this, id]
             {
-                return !target.IsExpired();
+                return static_cast<bool>(Resolve(id));
             },
-            [target, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
+            [this, id, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
             {
-                if (const auto actor = target.Lock())
+                if (const auto actor = static_pointer_cast<Actor>(Resolve(id)))
                 {
                     const auto& value = redo ? after : before;
                     auto transform = actor->GetTransform();
@@ -119,5 +125,6 @@ namespace libe
         const auto end = std::remove_if(m_entries.begin(), middle, isSceneEdit);
         m_cursor = static_cast<std::size_t>(end - m_entries.begin());
         m_entries.erase(end, middle);
+        m_targets.clear();
     }
 }
