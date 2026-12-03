@@ -36,14 +36,26 @@ public partial class EditorWindow
 
 public partial class EditorTabGroup
 {
-    public unsafe void RegisterWindow(string id, string title, EditorWindow window)
+    public void RegisterWindow(string id, string title, EditorWindow window) =>
+        RegisterWindow(id, title, window, null);
+
+    public unsafe void RegisterWindow(string id, string title, EditorWindow window, Widget? content)
     {
         ArgumentNullException.ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(title);
         fixed (char* idData = id)
         fixed (char* titleData = title)
         {
-            RegisterWindow(new EditorText(idData, id.Length), new EditorText(titleData, title.Length), window);
+            var windowId = new EditorText(idData, id.Length);
+            var windowTitle = new EditorText(titleData, title.Length);
+            if (content is null)
+            {
+                RegisterWindow(windowId, windowTitle, window);
+            }
+            else
+            {
+                RegisterWindowWithContent(windowId, windowTitle, window, content);
+            }
         }
     }
 

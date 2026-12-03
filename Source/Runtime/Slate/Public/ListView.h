@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LeafWidget.h"
 #include "TextBlock.h"
 #include <optional>
 #include "ListView.generated.h"
@@ -8,7 +9,7 @@ namespace libe
 {
     // Fixed-height, single-select rows with independent scrolling and recycled visible labels.
     LIBECLASS()
-    class ListView final : public Widget
+    class ListView final : public LeafWidget
     {
         GENERATED_BODY()
 

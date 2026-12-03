@@ -1,13 +1,13 @@
 #pragma once
 
-#include "Widget.h"
+#include "LeafWidget.h"
 #include "Slider.generated.h"
 
 namespace libe
 {
     // Horizontal normalized [0, 1] value. Hosts may map it to application units.
     LIBECLASS()
-    class Slider : public Widget
+    class Slider : public LeafWidget
     {
         GENERATED_BODY()
 

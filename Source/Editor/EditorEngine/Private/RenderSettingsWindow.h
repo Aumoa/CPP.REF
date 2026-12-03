@@ -15,6 +15,7 @@ namespace libe
 
     public:
         RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font);
+        SharedRef<Widget> CreateContent();
         void Click(float x, float y);
         bool Scroll(float vertical) noexcept;
 

@@ -11,6 +11,21 @@ namespace libe
         : m_profiler(std::move(profiler))
     {
         check(m_profiler);
+        for (auto& value : m_values)
+        {
+            value = CreateLabel(EditorText
+            {
+                .Value = String(u"--"),
+            });
+        }
+        m_status = CreateLabel(EditorText
+        {
+            .Value = String(u"Waiting for GPU samples"),
+        });
+    }
+
+    SharedRef<Widget> GpuProfilerWindow::CreateContent()
+    {
         const auto content = MakeShared<VerticalBox>();
         content->SetSpacing(8);
         content->AddChild(CreateLabel(EditorText
@@ -29,18 +44,9 @@ namespace libe
             {
                 .Value = String(names[index]),
             }), 1);
-            const auto value = CreateLabel(EditorText
-            {
-                .Value = String(u"--"),
-            });
-            row->AddStretchChild(value, 1);
-            m_values[index] = value;
+            row->AddStretchChild(m_values[index].AsRef(), 1);
             content->AddChild(row);
         }
-        m_status = CreateLabel(EditorText
-        {
-            .Value = String(u"Waiting for GPU samples"),
-        });
         content->AddChild(m_status.AsRef());
         content->AddChild(CreateLabel(EditorText
         {
@@ -49,7 +55,7 @@ namespace libe
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);
         border->AddChild(content);
-        SetContent(border);
+        return border;
     }
 
     GpuProfilerWindow::~GpuProfilerWindow() noexcept

@@ -14,6 +14,7 @@ namespace libe
 
     public:
         explicit GpuProfilerWindow(std::shared_ptr<RhiGpuProfiler> profiler);
+        SharedRef<Widget> CreateContent();
         virtual ~GpuProfilerWindow() noexcept override;
         virtual void OnOpen() override;
         virtual void OnClose() override;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widget.h"
+#include "LeafWidget.h"
 #include "SlateDrawData.h"
 #include <memory>
 #include "ImageWidget.generated.h"
@@ -8,7 +8,7 @@
 namespace libe
 {
     LIBECLASS()
-    class ImageWidget final : public Widget
+    class ImageWidget final : public LeafWidget
     {
         GENERATED_BODY()
 

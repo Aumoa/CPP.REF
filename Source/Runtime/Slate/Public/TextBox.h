@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LeafWidget.h"
 #include "TextBlock.h"
 #include "TextBox.generated.h"
 
@@ -7,7 +8,7 @@ namespace libe
 {
     // Single-line append/backspace editor. The caller routes focus and platform input.
     LIBECLASS()
-    class TextBox final : public Widget
+    class TextBox final : public LeafWidget
     {
         GENERATED_BODY()
 

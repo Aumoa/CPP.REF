@@ -2139,6 +2139,17 @@ namespace
             if (probe.Mode == "layout")
             {
                 Capture(engine, "layout-restored");
+                constexpr int32_t kDockTabX = static_cast<int32_t>(kWidth * 0.31f) + 12;
+                const auto moved = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+                    Drag(MouseButton::Left, 10, 14, kDockTabX - 10, 0));
+                const auto contentPixel = (40 * kWidth + kDockTabX) * 4;
+                Require(moved[contentPixel] == 255 && moved[contentPixel + 1] == 0 && moved[contentPixel + 2] == 255,
+                    "Docking a managed editor window did not move its content.");
+                const auto returned = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+                    Drag(MouseButton::Left, kDockTabX, 14, 10 - kDockTabX, 0));
+                const auto returnedPixel = (40 * kWidth + 12) * 4;
+                Require(returned[returnedPixel] == 255 && returned[returnedPixel + 1] == 0 && returned[returnedPixel + 2] == 255,
+                    "Returning a managed editor window to its original group lost its content.");
                 // Keep the restored custom tab, close its right siblings, then close the final tab.
                 (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 69));
                 (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));

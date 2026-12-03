@@ -2,6 +2,7 @@
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "BuildSettingsWindow.h"
+#include "EditorWindowHost.h"
 #include "GpuProfilerWindow.h"
 #include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
@@ -41,6 +42,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace libe
 {
@@ -514,6 +516,17 @@ namespace libe
             }));
         }
 
+        const EditorTabGroup* GetDockGroup(const EditorWindow& window) noexcept
+        {
+            const auto* host = dynamic_cast<const EditorWindowHost*>(window.GetParent());
+            return host ? dynamic_cast<const EditorTabGroup*>(host->GetParent()) : nullptr;
+        }
+
+        EditorTabGroup* GetDockGroup(EditorWindow& window) noexcept
+        {
+            return const_cast<EditorTabGroup*>(GetDockGroup(std::as_const(window)));
+        }
+
         EditorTabGroup* FindTabGroup(Widget& widget, float x, float y) noexcept
         {
             if (!widget.ContainsPoint(x, y))
@@ -678,9 +691,11 @@ namespace libe
                 if (!groups.empty())
                 {
                     m_renderSettingsWindow = MakeShared<RenderSettingsWindow>(engine, font);
-                    groups.back()->Register(kRenderSettingsId, String(u"Rendering Settings"), m_renderSettingsWindow.AsRef());
+                    groups.back()->Register(kRenderSettingsId, String(u"Rendering Settings"),
+                        m_renderSettingsWindow.AsRef(), m_renderSettingsWindow->CreateContent());
                     m_gpuProfilerWindow = MakeShared<GpuProfilerWindow>(engine.GetGpuProfiler());
-                    groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"), m_gpuProfilerWindow.AsRef());
+                    groups.back()->Register(kGpuProfilerId, String(u"GPU Profiler"),
+                        m_gpuProfilerWindow.AsRef(), m_gpuProfilerWindow->CreateContent());
                 }
                 RestoreDockLayout();
 
@@ -1595,9 +1610,15 @@ namespace libe
                         m_buildSettingsHasWindow = false;
                         if (IsPackageModalOpen())
                         {
+                            // The main window keeps the modal alive while the cancelled build drains.
+                            static_cast<EditorWindowHost&>(*window->Root).RemoveChild(*m_buildSettings);
                             m_buildSettings->CancelBuild();
                             m_mainApplication->ActivateWindow();
                             m_paintDirty = true;
+                        }
+                        else
+                        {
+                            m_buildSettings.Reset();
                         }
                     }
                     return true;
@@ -1782,7 +1803,7 @@ namespace libe
                         m_playErrorLabel->SetText(String(u"Cannot play: multiple game sessions registered"));
                         return;
                     }
-                    if (auto* group = dynamic_cast<EditorTabGroup*>(m_gameView->GetParent()))
+                    if (auto* group = GetDockGroup(*m_gameView))
                     {
                         group->Open(kGameViewId);
                     }
@@ -1902,7 +1923,7 @@ namespace libe
             void RunTabMenuAction(std::size_t row, const WeakPtr<EditorWindow>& target)
             {
                 const auto window = target.Lock();
-                auto* group = window ? dynamic_cast<EditorTabGroup*>(window->GetParent()) : nullptr;
+                auto* group = window ? GetDockGroup(*window) : nullptr;
                 if (!group)
                 {
                     return;
@@ -2359,7 +2380,7 @@ namespace libe
 
             static bool IsActiveTab(const EditorWindow& window) noexcept
             {
-                const auto* group = dynamic_cast<const EditorTabGroup*>(window.GetParent());
+                const auto* group = GetDockGroup(window);
                 return group && group->GetActiveWindow() == &window;
             }
 
@@ -2705,12 +2726,12 @@ namespace libe
 
             bool IsPackageModalHost(const Widget& root) const noexcept
             {
-                return m_buildSettingsHasWindow ? &root == m_buildSettings.Get() : &root == m_root.Get();
+                return m_buildSettingsHasWindow ? &root == m_buildSettings->GetParent() : &root == m_root.Get();
             }
 
             bool HitsBuildSettings(float x, float y) const noexcept
             {
-                return m_buildSettings && m_buildSettings.Get() == m_inputLayout->Get() &&
+                return m_buildSettings && m_buildSettings->GetParent() == m_inputLayout->Get() &&
                     m_buildSettings->ContainsPoint(x, y);
             }
 
@@ -3284,7 +3305,7 @@ namespace libe
                 const auto settings = MakeShared<BuildSettingsWindow>(
                     m_project->GetBrowser().GetRoot().parent_path(), m_buildService);
                 settings->OnOpen();
-                auto window = CreateFloatingWindow(settings, bounds, "Build Settings", placement);
+                auto window = CreateFloatingWindow(MakeShared<EditorWindowHost>(settings), bounds, "Build Settings", placement);
                 window->IsUtility = true;
                 m_buildSettings = settings;
                 m_buildSettingsHasWindow = true;
@@ -3539,8 +3560,8 @@ namespace libe
                 auto& target = home && IsInLayout(*home, *m_root) ? *home : *activeGroup;
                 while (auto* source = FindGroup(*window.Root, true))
                 {
-                    auto& tab = static_cast<EditorWindow&>(*source->GetChild(0));
-                    source->MoveTab(tab, target, target.GetInsertionIndex(-1, -1));
+                    auto& host = static_cast<EditorWindowHost&>(*source->GetChild(0));
+                    source->MoveTab(*host.GetWindow(), target, target.GetInsertionIndex(-1, -1));
                 }
             }
 
@@ -3722,7 +3743,7 @@ namespace libe
                 }
 
                 const auto window = m_tabDrag->Window.Lock();
-                auto* source = window ? dynamic_cast<EditorTabGroup*>(window->GetParent()) : nullptr;
+                auto* source = window ? GetDockGroup(*window) : nullptr;
                 if (!source)
                 {
                     CancelTabDrag();
@@ -4929,16 +4950,6 @@ namespace libe
         }
     }
 
-    EditorWindow::EditorWindow() noexcept
-        : Panel(1)
-    {
-    }
-
-    void EditorWindow::SetContent(const SharedRef<Widget>& content)
-    {
-        AddChild(content);
-    }
-
     SharedRef<TextBlock> EditorWindow::CreateLabel(const EditorText& text)
     {
         const auto& font = GetEditorFont();
@@ -4966,24 +4977,16 @@ namespace libe
     {
     }
 
-    SlateSize EditorWindow::MeasureContent() noexcept
-    {
-        auto* content = GetChild(0);
-        return content ? content->Measure() : SlateSize();
-    }
-
-    void EditorWindow::ArrangeChildren(const SlateRect& bounds) noexcept
-    {
-        if (auto* content = GetChild(0))
-        {
-            content->Arrange(bounds);
-        }
-    }
-
     void EditorTabGroup::RegisterWindow(const EditorText& id, const EditorText& title,
         const SharedRef<EditorWindow>& window)
     {
         Register(id.Value, title.Value, window);
+    }
+
+    void EditorTabGroup::RegisterWindowWithContent(const EditorText& id, const EditorText& title,
+        const SharedRef<EditorWindow>& window, const SharedRef<Widget>& content)
+    {
+        Register(id.Value, title.Value, window, content);
     }
 
     bool EditorTabGroup::OpenWindow(const EditorText& id)
@@ -4996,28 +4999,32 @@ namespace libe
         return Close(id.Value);
     }
 
-    void EditorTabGroup::Register(String id, String title, const SharedRef<EditorWindow>& window)
+    void EditorTabGroup::Register(String id, String title, const SharedRef<EditorWindow>& window,
+        const SharedPtr<Widget>& content)
     {
         const TabTransition transition(m_isChanging);
-        if (id.IsEmpty() || title.IsEmpty() || FindTab(id) || window->GetParent() ||
-            std::ranges::any_of(m_tabs, [&](const Tab& tab)
-            {
-                return tab.Window.Get() == window.Get();
-            }))
+        if (id.IsEmpty() || title.IsEmpty() || FindTab(id) || window->GetParent())
         {
             throw std::invalid_argument("Expected a unique window ID, title and detached editor window.");
         }
 
+        auto label = window->CreateLabel(EditorText
+        {
+            .Value = std::move(title),
+        });
+        m_tabs.reserve(m_tabs.size() + 1);
         m_tabs.push_back(Tab
         {
             .Id = std::move(id),
-            .Window = window,
-            .Label = window->CreateLabel(EditorText
-            {
-                .Value = std::move(title),
-            }),
+            .Host = MakeShared<EditorWindowHost>(window, content),
+            .Label = std::move(label),
             .Button = SlateRect(),
         });
+    }
+
+    EditorWindow* EditorTabGroup::Tab::GetWindow() const noexcept
+    {
+        return Host ? Host->GetWindow() : nullptr;
     }
 
     EditorTabGroup::Tab* EditorTabGroup::FindTab(const String& id) noexcept
@@ -5028,31 +5035,32 @@ namespace libe
 
     bool EditorTabGroup::IsOpen(const Tab& tab) const noexcept
     {
-        return tab.Window && tab.Window->GetParent() == this;
+        return tab.GetWindow() && tab.Host->GetParent() == this;
     }
 
     bool EditorTabGroup::Open(const String& id)
     {
         const TabTransition transition(m_isChanging);
         auto* tab = FindTab(id);
-        if (!tab || !tab->Window)
+        if (!tab || !tab->GetWindow())
         {
             return false;
         }
 
         if (!IsOpen(*tab))
         {
-            const auto window = tab->Window.AsRef();
-            AddChild(window);
+            const auto host = tab->Host.AsRef();
+            const auto window = tab->GetWindow()->AsRef();
+            AddChild(host);
             try
             {
                 window->OnOpen();
             }
             catch (...)
             {
-                if (window)
+                if (host)
                 {
-                    RemoveChild(*window);
+                    RemoveChild(*host);
                 }
                 throw;
             }
@@ -5075,14 +5083,14 @@ namespace libe
             return false;
         }
 
-        const auto window = tab->Window;
+        const auto window = tab->GetWindow()->AsRef();
         if (m_active.Get() == window.Get())
         {
             window->OnDeactivate();
             m_active.Reset();
         }
-        window->Arrange(SlateRect());
-        RemoveChild(*window);
+        tab->Host->Arrange(SlateRect());
+        RemoveChild(*tab->Host);
         if (!m_active)
         {
             SelectFirstOpen();
@@ -5095,13 +5103,13 @@ namespace libe
 
     void EditorTabGroup::Activate(Tab& tab)
     {
-        if (m_active.Get() != tab.Window.Get())
+        if (m_active.Get() != tab.GetWindow())
         {
             if (m_active)
             {
                 m_active->OnDeactivate();
             }
-            m_active = tab.Window;
+            m_active = tab.GetWindow()->AsRef();
             RefreshLayout();
         }
     }
@@ -5130,7 +5138,8 @@ namespace libe
             }
         }
 
-        const auto content = m_active ? m_active->Measure() : SlateSize();
+        auto* activeHost = m_active ? m_active->GetParent() : nullptr;
+        const auto content = activeHost ? activeHost->Measure() : SlateSize();
         return SlateSize
         {
             .Width = std::max(content.Width, titleWidth),
@@ -5161,7 +5170,7 @@ namespace libe
     {
         for (const auto& tab : m_tabs)
         {
-            if (IsOpen(tab) && tab.Window.Get() == m_active.Get())
+            if (IsOpen(tab) && tab.GetWindow() == m_active.Get())
             {
                 return &tab.Id;
             }
@@ -5172,13 +5181,13 @@ namespace libe
     EditorWindow* EditorTabGroup::FindOpenTab(const String& id) noexcept
     {
         const auto* tab = FindTab(id);
-        return tab && IsOpen(*tab) ? tab->Window.Get() : nullptr;
+        return tab && IsOpen(*tab) ? tab->GetWindow() : nullptr;
     }
 
     EditorWindow* EditorTabGroup::FindRegisteredWindow(const String& id) noexcept
     {
         const auto* tab = FindTab(id);
-        return tab ? tab->Window.Get() : nullptr;
+        return tab ? tab->GetWindow() : nullptr;
     }
 
 
@@ -5224,7 +5233,16 @@ namespace libe
                 x, bounds.Y, width, headerHeight,
             };
             x += width;
-            tab.Window->Arrange(tab.Window.Get() == m_active.Get() ? content : SlateRect());
+            tab.Host->Arrange(tab.GetWindow() == m_active.Get() ? content : SlateRect());
+        }
+    }
+
+    void EditorTabGroup::OnChildrenChanged() noexcept
+    {
+        if (!m_isChanging && (!m_active || GetDockGroup(*m_active) != this))
+        {
+            SelectFirstOpen();
+            m_paintChanged = true;
         }
     }
 
@@ -5239,7 +5257,7 @@ namespace libe
         {
             if (ContainsRect(tab.Button, x, y) && IsOpen(tab))
             {
-                return tab.Window.Get();
+                return tab.GetWindow();
             }
         }
         return nullptr;
@@ -5249,7 +5267,7 @@ namespace libe
     {
         const auto tab = std::ranges::find_if(m_tabs, [&](const Tab& entry)
         {
-            return entry.Window.Get() == &window;
+            return entry.GetWindow() == &window;
         });
         return tab != m_tabs.end() && IsOpen(*tab) &&
             (&destination == this || std::ranges::find(destination.m_tabs, tab->Id, &Tab::Id) == destination.m_tabs.end());
@@ -5301,7 +5319,7 @@ namespace libe
         {
             return IsOpen(candidate);
         });
-        m_active = next == m_tabs.end() ? nullptr : next->Window;
+        m_active = next == m_tabs.end() ? nullptr : next->GetWindow()->AsRef().AsPtr();
     }
 
     void EditorTabGroup::MoveTab(EditorWindow& window, EditorTabGroup& destination, std::size_t index)
@@ -5309,7 +5327,7 @@ namespace libe
         const TabTransition sourceTransition(m_isChanging);
         const auto tab = std::ranges::find_if(m_tabs, [&](const Tab& entry)
         {
-            return entry.Window.Get() == &window;
+            return entry.GetWindow() == &window;
         });
         check(tab != m_tabs.end() && IsOpen(*tab));
         check(index <= destination.m_tabs.size());
@@ -5352,8 +5370,8 @@ namespace libe
             destination.m_active->OnDeactivate();
         }
 
-        const auto retained = tab->Window.AsRef();
-        RemoveChild(window);
+        const auto retained = tab->Host.AsRef();
+        RemoveChild(*retained);
         try
         {
             destination.AddChild(retained);
@@ -5370,7 +5388,7 @@ namespace libe
         {
             SelectFirstOpen();
         }
-        destination.m_active = retained;
+        destination.m_active = window.AsRef();
         RefreshLayout();
         destination.RefreshLayout();
     }
@@ -5415,7 +5433,7 @@ namespace libe
                 continue;
             }
 
-            if (tab.Window.Get() == m_active.Get())
+            if (tab.GetWindow() == m_active.Get())
             {
                 Fill(draws, button, kTabColor);
                 Fill(draws, RhiViewport

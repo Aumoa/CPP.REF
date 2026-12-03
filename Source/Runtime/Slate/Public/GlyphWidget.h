@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widget.h"
+#include "LeafWidget.h"
 #include "GlyphOutline.h"
 #include "SlateDrawData.h"
 #include "GlyphWidget.generated.h"
@@ -10,7 +10,7 @@ namespace libe
     // One glyph, positioned by its bounding box. TextBlock uses bearings and advance
     // for baseline-relative string layout. Display size never changes the cached outline.
     LIBECLASS()
-    class GlyphWidget final : public Widget
+    class GlyphWidget final : public LeafWidget
     {
         GENERATED_BODY()
 

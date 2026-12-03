@@ -1,12 +1,12 @@
 #pragma once
 
-#include "Widget.h"
+#include "LeafWidget.h"
 #include "Spacer.generated.h"
 
 namespace libe
 {
     LIBECLASS()
-    class Spacer final : public Widget
+    class Spacer final : public LeafWidget
     {
         GENERATED_BODY()
 

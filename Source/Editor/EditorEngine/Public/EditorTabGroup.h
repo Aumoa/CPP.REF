@@ -1,10 +1,13 @@
 #pragma once
 
 #include "EditorWindow.h"
+#include "Panel.h"
 #include "EditorTabGroup.generated.h"
 
 namespace libe
 {
+    class EditorWindowHost;
+
     LIBECLASS()
     class EditorTabGroup final : public Panel
     {
@@ -14,11 +17,15 @@ namespace libe
         LIBEFUNCTION()
         void RegisterWindow(const EditorText& id, const EditorText& title, const SharedRef<EditorWindow>& window);
         LIBEFUNCTION()
+        void RegisterWindowWithContent(const EditorText& id, const EditorText& title,
+            const SharedRef<EditorWindow>& window, const SharedRef<Widget>& content);
+        LIBEFUNCTION()
         bool OpenWindow(const EditorText& id);
         LIBEFUNCTION()
         bool CloseWindow(const EditorText& id);
 
-        void Register(String id, String title, const SharedRef<EditorWindow>& window);
+        void Register(String id, String title, const SharedRef<EditorWindow>& window,
+            const SharedPtr<Widget>& content = nullptr);
         bool Open(const String& id);
         bool Close(const String& id);
         bool HasRegisteredWindows() const noexcept;
@@ -41,14 +48,17 @@ namespace libe
     protected:
         virtual SlateSize MeasureContent() noexcept override;
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
+        virtual void OnChildrenChanged() noexcept override;
 
     private:
         struct Tab
         {
             String Id;
-            SharedPtr<EditorWindow> Window;
+            SharedPtr<EditorWindowHost> Host;
             SharedPtr<TextBlock> Label;
             SlateRect Button;
+
+            EditorWindow* GetWindow() const noexcept;
         };
 
         Tab* FindTab(const String& id) noexcept;

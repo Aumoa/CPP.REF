@@ -1,7 +1,7 @@
 #pragma once
 
 #include "SlatePaintContext.h"
-#include "Widget.h"
+#include "LeafWidget.h"
 #include <array>
 #include <cstdint>
 #include "ColorBlock.generated.h"
@@ -9,7 +9,7 @@
 namespace libe
 {
     LIBECLASS()
-    class ColorBlock : public Widget
+    class ColorBlock : public LeafWidget
     {
         GENERATED_BODY()
 

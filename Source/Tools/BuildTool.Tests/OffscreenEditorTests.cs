@@ -185,7 +185,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             "        new SceneActorFactory().RegisterForPlayerStartup();\n        CurrentProject = OpenProject",
             StringComparison.Ordinal).Replace(
             "        workspace.Install(",
-            "        outliner.RegisterWindow(\"test.remembered\", \"Remembered\", new LayoutRestoreProbe());\n        workspace.Install(",
+            """
+                    var rememberedContent = new ColorBlock();
+                    rememberedContent.SetSize(64, 48);
+                    rememberedContent.SetColor(1, 0, 1, 1);
+                    outliner.RegisterWindow("test.remembered", "Remembered", new LayoutRestoreProbe(), rememberedContent);
+                    workspace.Install(
+            """,
             StringComparison.Ordinal));
         await File.WriteAllTextAsync(Path.Combine(editor, "Scripts", "LayoutRestoreProbe.cs"), """
             namespace libe;
@@ -320,12 +326,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             Id("test.remembered") + Id("libe.script-example") + Id("libe.outliner") + Id("libe.project") +
             "S 1 0.64 220 216\nT 1 0\n" + Id("libe.game-view") + "T 1 0\n" + Id("libe.properties"), timeout.Token);
         var restoredLayout = await Run(layoutDirectory, "Game.libeproj", "layout");
-        Assert.Contains("Remembered editor window opened.", restoredLayout, StringComparison.Ordinal);
-        Assert.Contains("Remembered editor window closed.", restoredLayout, StringComparison.Ordinal);
+        var callbacks = restoredLayout.Split('\n');
+        Assert.Single(callbacks, line => line.Trim() == "Remembered editor window opened.");
+        Assert.Single(callbacks, line => line.Trim() == "Remembered editor window closed.");
         Assert.DoesNotContain("Could not restore", restoredLayout, StringComparison.Ordinal);
         var layoutFrame = await ReadCapture(layoutDirectory, "layout-restored", Width, Height, timeout.Token);
         Assert.True(layoutFrame.TryGetSplitters(out var restoredHandles) && restoredHandles.Left > Width * 0.30f &&
             restoredHandles.Left < Width * 0.32f, "The saved splitter ratio was replaced by the default layout.");
+        var contentPixel = (40 * Width + 12) * 3;
+        Assert.Equal(new byte[] { 255, 0, 255 }, layoutFrame.Pixels[contentPixel..(contentPixel + 3)]);
     }
 
     private static async Task<string> WriteSurfaceFixture(string engineDirectory, string projectDirectory)

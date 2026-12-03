@@ -20,6 +20,11 @@ namespace libe
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
         : m_engine(engine), m_options(MakeShared<ListView>(std::move(font)))
     {
+        Refresh();
+    }
+
+    SharedRef<Widget> RenderSettingsWindow::CreateContent()
+    {
         const auto content = MakeShared<VerticalBox>();
         content->SetSpacing(5);
         content->AddChild(CreateLabel(EditorText
@@ -34,8 +39,7 @@ namespace libe
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);
         border->AddChild(content);
-        SetContent(border);
-        Refresh();
+        return border;
     }
 
     void RenderSettingsWindow::Refresh()

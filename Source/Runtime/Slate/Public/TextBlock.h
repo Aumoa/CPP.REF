@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Widget.h"
+#include "LeafWidget.h"
 #include "String_.h"
 #include "ScriptText.h"
 #include "SlateDrawData.h"
@@ -16,7 +16,7 @@ namespace libe
     // UI-thread-confined simple left-to-right text with cached layout and paint data.
     // Retains the face for subsequent edits. Optional ordered fallback faces. No shaping or wrapping yet.
     LIBECLASS()
-    class TextBlock final : public Widget
+    class TextBlock final : public LeafWidget
     {
         GENERATED_BODY()
 
