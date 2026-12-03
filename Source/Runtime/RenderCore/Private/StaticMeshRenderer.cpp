@@ -168,7 +168,7 @@ namespace libe
     }
 
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device,
-        const std::shared_ptr<const StaticMeshData>& data)
+        const std::shared_ptr<const MeshGeometry>& data)
     {
         const auto* identity = data.get();
         if (const auto found = m_meshes.find(identity); found != m_meshes.end())

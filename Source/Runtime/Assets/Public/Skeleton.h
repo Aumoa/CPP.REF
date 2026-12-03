@@ -1,0 +1,36 @@
+#pragma once
+
+#include "Asset.h"
+#include "Transform.h"
+#include <cstdint>
+#include <span>
+#include <vector>
+#include "Skeleton.generated.h"
+
+namespace libe
+{
+    struct SkeletonNode
+    {
+        int32_t Parent;
+        std::u8string Name;
+        Transformf LocalPose;
+    };
+
+    LIBECLASS()
+    class Skeleton final : public Asset
+    {
+        GENERATED_BODY()
+
+    public:
+        Skeleton(std::string guid, std::u8string name, std::vector<SkeletonNode> nodes);
+
+        std::u8string_view GetName() const noexcept;
+        std::span<const SkeletonNode> GetNodes() const noexcept;
+        std::span<const Matrix4x4f> GetReferenceToModel() const noexcept;
+
+    private:
+        std::u8string m_name;
+        std::vector<SkeletonNode> m_nodes;
+        std::vector<Matrix4x4f> m_referenceToModel;
+    };
+}

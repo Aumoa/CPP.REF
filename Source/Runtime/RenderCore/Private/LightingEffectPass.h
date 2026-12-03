@@ -10,7 +10,7 @@ namespace libe
     struct EffectGeometry
     {
         std::shared_ptr<RhiPipeline> Pipeline;
-        std::shared_ptr<const StaticMeshData> Mesh;
+        std::shared_ptr<const MeshGeometry> Mesh;
         Matrix4x4f LocalToWorld;
         uint32_t VertexCount;
         Vector3f Minimum;

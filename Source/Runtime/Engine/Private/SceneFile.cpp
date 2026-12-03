@@ -11,6 +11,7 @@
 #include "SceneScriptProperties.h"
 #include "ScriptActorFactory.h"
 #include "StaticMeshComponent.h"
+#include "SkeletalMeshComponent.h"
 #include "Type.h"
 #include "YamlSerializer.h"
 #include "CookedAsset.h"
@@ -264,7 +265,8 @@ namespace libe
             std::map<std::string, SharedPtr<Material>, std::less<>> Materials;
         };
 
-        std::string WriteSettings(const StaticMeshComponent& component)
+        template<class MeshComponent>
+        std::string WriteMeshSettings(const MeshComponent& component)
         {
             const auto mesh = component.GetMesh();
             const auto material = component.GetMaterial();
@@ -318,19 +320,27 @@ namespace libe
             component.SetIntensity(Number(settings.Get("intensity")));
         }
 
-        void ReadSettings(StaticMeshComponent& component, ComponentLoadContext& context, const YamlNode& node)
+        template<class MeshComponent>
+        void ReadMeshSettings(MeshComponent& component, ComponentLoadContext& context, const YamlNode& node)
         {
             const bool hasMaterial = node.Children.size() == 4;
             const Record settings(node, hasMaterial ? 2 : 1);
             const auto guid = Scalar(settings.Get("mesh"));
             if (guid != "null")
             {
-                auto mesh = context.Meshes.find(guid);
-                if (mesh == context.Meshes.end())
+                if constexpr (std::is_same_v<MeshComponent, StaticMeshComponent>)
                 {
-                    mesh = context.Meshes.emplace(std::string(guid), context.Assets.LoadStaticMesh(guid)).first;
+                    auto mesh = context.Meshes.find(guid);
+                    if (mesh == context.Meshes.end())
+                    {
+                        mesh = context.Meshes.emplace(std::string(guid), context.Assets.LoadStaticMesh(guid)).first;
+                    }
+                    component.SetMesh(mesh->second);
                 }
-                component.SetMesh(mesh->second);
+                else
+                {
+                    component.SetMesh(context.Assets.LoadSkeletalMesh(guid));
+                }
             }
             if (hasMaterial)
             {
@@ -365,9 +375,9 @@ namespace libe
                 .NativeType = typeid(T),
                 .Write = [](const Component& component)
                 {
-                    if constexpr (std::is_same_v<T, StaticMeshComponent>)
+                    if constexpr (std::is_same_v<T, StaticMeshComponent> || std::is_same_v<T, SkeletalMeshComponent>)
                     {
-                        return WriteSettings(static_cast<const T&>(component));
+                        return WriteMeshSettings(static_cast<const T&>(component));
                     }
                     else
                     {
@@ -385,7 +395,12 @@ namespace libe
                 .Read = [](Actor& owner, bool tick, bool generated, ComponentLoadContext& context, const YamlNode& node)
                 {
                     const auto component = owner.AddComponent<T>();
-                    if (!generated || std::is_same_v<T, StaticMeshComponent>)
+                    if constexpr (std::is_same_v<T, StaticMeshComponent> || std::is_same_v<T, SkeletalMeshComponent>)
+                    {
+                        (void)generated;
+                        ReadMeshSettings(*component, context, node);
+                    }
+                    else if (!generated)
                     {
                         ReadSettings(*component, context, node);
                     }
@@ -406,6 +421,7 @@ namespace libe
             Codec<MovementComponent>("Movement"),
             Codec<RotatorComponent>("Rotator"),
             Codec<StaticMeshComponent>("StaticMesh"),
+            Codec<SkeletalMeshComponent>("SkeletalMesh"),
         };
 
         void ReadComponent(Actor& actor, ComponentLoadContext& context, const YamlNode& node)

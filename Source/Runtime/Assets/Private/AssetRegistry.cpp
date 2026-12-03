@@ -1,5 +1,6 @@
 #include "AssetRegistry.h"
 #include "AssetMetadata.h"
+#include "SkeletalAssetFile.h"
 #include "StaticMeshFile.h"
 #include "SurfaceAssets.h"
 
@@ -106,6 +107,8 @@ namespace libe
         }
         m_paths = std::move(paths);
         m_shaders.clear();
+        m_skeletalMeshes.clear();
+        m_skeletons.clear();
         return issues;
     }
 
@@ -146,6 +149,34 @@ namespace libe
             }
         }
         return result;
+    }
+
+    SharedRef<Skeleton> AssetRegistry::LoadSkeleton(std::string_view guid) const
+    {
+        if (const auto cached = m_skeletons.find(guid); cached != m_skeletons.end())
+        {
+            if (const auto skeleton = cached->second.Lock())
+            {
+                return skeleton.AsRef();
+            }
+        }
+        auto skeleton = ReadSkeleton(Resolve(guid, kSkeletonAssetType), guid);
+        m_skeletons.insert_or_assign(std::string(guid), WeakPtr<Skeleton>(skeleton));
+        return skeleton;
+    }
+
+    SharedRef<SkeletalMesh> AssetRegistry::LoadSkeletalMesh(std::string_view guid) const
+    {
+        if (const auto cached = m_skeletalMeshes.find(guid); cached != m_skeletalMeshes.end())
+        {
+            if (const auto mesh = cached->second.Lock())
+            {
+                return mesh.AsRef();
+            }
+        }
+        auto mesh = ReadSkeletalMesh(Resolve(guid, kSkeletalMeshAssetType), guid, *this);
+        m_skeletalMeshes.insert_or_assign(std::string(guid), WeakPtr<SkeletalMesh>(mesh));
+        return mesh;
     }
 
     std::filesystem::path AssetRegistry::Resolve(std::string_view guid, std::string_view type) const

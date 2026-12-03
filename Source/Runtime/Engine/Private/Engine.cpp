@@ -2,6 +2,7 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "RenderThread.h"
+#include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include <array>
 #include <chrono>
@@ -66,20 +67,31 @@ namespace libe
 
             actor.ForEachComponent([&](const Component& component)
             {
-                const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component);
-                if (!staticMesh)
+                std::shared_ptr<const MeshGeometry> geometry;
+                SharedPtr<Material> material;
+                if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
                 {
-                    return;
+                    if (const auto mesh = staticMesh->GetMesh())
+                    {
+                        geometry = mesh->GetData();
+                        material = staticMesh->GetMaterial();
+                    }
                 }
-
-                const auto mesh = staticMesh->GetMesh();
-                if (!mesh)
+                else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
+                {
+                    if (const auto mesh = skeletalMesh->GetMesh())
+                    {
+                        geometry = mesh->GetBindPoseGeometry();
+                        material = skeletalMesh->GetMaterial();
+                    }
+                }
+                if (!geometry)
                 {
                     return;
                 }
 
                 std::optional<StaticMeshSurface> surface;
-                if (const auto material = staticMesh->GetMaterial())
+                if (material)
                 {
                     if (const auto shader = material->GetShader().AsPtr())
                     {
@@ -94,7 +106,7 @@ namespace libe
                 }
                 frame.Meshes.push_back(StaticMeshInstance
                 {
-                    .Mesh = mesh->GetData(),
+                    .Mesh = std::move(geometry),
                     .Transform = actor.GetTransform(),
                     .Surface = std::move(surface),
                     .IsSelected = &actor == outlinedActor,

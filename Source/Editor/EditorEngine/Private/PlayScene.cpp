@@ -4,6 +4,7 @@
 #include "MovementComponent.h"
 #include "RotatorComponent.h"
 #include "ScriptActorFactory.h"
+#include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <typeinfo>
@@ -40,6 +41,14 @@ namespace libe
             {
                 const auto copy = target.AddComponent<StaticMeshComponent>();
                 const auto& mesh = static_cast<const StaticMeshComponent&>(source);
+                copy->SetMesh(mesh.GetMesh());
+                copy->SetMaterial(mesh.GetMaterial());
+                return copy;
+            }
+            if (type == typeid(SkeletalMeshComponent))
+            {
+                const auto copy = target.AddComponent<SkeletalMeshComponent>();
+                const auto& mesh = static_cast<const SkeletalMeshComponent&>(source);
                 copy->SetMesh(mesh.GetMesh());
                 copy->SetMaterial(mesh.GetMaterial());
                 return copy;

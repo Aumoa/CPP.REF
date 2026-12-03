@@ -6,7 +6,7 @@
 #include "RenderSettings.h"
 #include "RhiViewport.h"
 #include "RhiPipeline.h"
-#include "StaticMesh.h"
+#include "MeshAsset.h"
 #include "Transform.h"
 #include <memory>
 #include <optional>
@@ -44,7 +44,7 @@ namespace libe
 
     struct StaticMeshInstance
     {
-        std::shared_ptr<const StaticMeshData> Mesh;
+        std::shared_ptr<const MeshGeometry> Mesh;
         Transformf Transform;
         std::optional<StaticMeshSurface> Surface;
         bool IsSelected = false;
@@ -70,7 +70,7 @@ namespace libe
 
         struct MeshEntry
         {
-            std::weak_ptr<const StaticMeshData> Mesh;
+            std::weak_ptr<const MeshGeometry> Mesh;
             std::shared_ptr<RhiPipeline> Pipeline;
             std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
@@ -80,11 +80,11 @@ namespace libe
         };
 
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
-        MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const StaticMeshData>& data);
+        MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const MeshGeometry>& data);
         static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
 
-        std::unordered_map<const StaticMeshData*, MeshEntry> m_meshes;
+        std::unordered_map<const MeshGeometry*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;

@@ -4,6 +4,7 @@
 
 #include "Actor.h"
 #include "Material.h"
+#include "SkeletalMesh.h"
 #include "StaticMesh.h"
 #include "SharedRef.h"
 #include <concepts>
@@ -82,6 +83,8 @@ namespace libe
         void SetAssets(std::shared_ptr<AssetRegistry> assets) noexcept;
         LIBEFUNCTION()
         SharedRef<StaticMesh> LoadMesh(const ScriptText& guid) const;
+        LIBEFUNCTION()
+        SharedRef<SkeletalMesh> LoadSkeletalMesh(const ScriptText& guid) const;
         LIBEFUNCTION()
         SharedRef<Material> LoadMaterial(const ScriptText& guid) const;
 

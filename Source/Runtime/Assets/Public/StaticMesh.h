@@ -10,14 +10,7 @@
 
 namespace libe
 {
-    struct StaticMeshData
-    {
-        std::vector<Vector3f> Positions;
-        std::vector<uint32_t> Indices;
-        std::vector<Vector3f> Normals = {};
-        std::vector<Vector2f> Uv0 = {};
-        std::vector<Vector4f> Colors0 = {};
-    };
+    using StaticMeshData = MeshGeometry;
 
     LIBECLASS()
     class StaticMesh final : public MeshAsset

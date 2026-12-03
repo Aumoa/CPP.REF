@@ -21,6 +21,7 @@
 #include "PlaySession.h"
 #include "PlatformProcess.h"
 #include "StaticMeshComponent.h"
+#include "SkeletalMeshComponent.h"
 #include "ViewportWindows.h"
 #include "Engine.h"
 #include "FontFace.h"
@@ -2812,15 +2813,16 @@ namespace libe
                         {
                             auto metadata = LoadAssetMetadata(path);
                             SelectAsset(metadata, path);
-                            if (metadata.Type == kStaticMeshAssetType || metadata.Type == kMaterialAssetType)
+                            if (metadata.Type == kStaticMeshAssetType || metadata.Type == kSkeletalMeshAssetType ||
+                                metadata.Type == kMaterialAssetType)
                             {
                                 m_projectAssetDrag.emplace(ProjectAssetDrag
                                 {
                                     .Guid = std::move(metadata.Guid),
+                                    .Type = std::move(metadata.Type),
                                     .Name = String(path.stem().u16string()),
                                     .Start = Vector2f(x, y),
                                     .Source = m_inputApplication,
-                                    .IsMaterial = metadata.Type == kMaterialAssetType,
                                 });
                             }
                         }
@@ -2930,7 +2932,7 @@ namespace libe
                         {
                             const auto x = static_cast<int32_t>(drop.Point.X);
                             const auto y = static_cast<int32_t>(drop.Point.Y);
-                            if (drag.IsMaterial)
+                            if (drag.Type == kMaterialAssetType)
                             {
                                 ApplyProjectMaterial(drag.Guid, x, y);
                             }
@@ -2980,11 +2982,19 @@ namespace libe
 
                 try
                 {
-                    const auto mesh = m_assets->LoadStaticMesh(drag.Guid);
                     const auto actor = MakeShared<Actor>();
                     actor->SetName(drag.Name);
                     actor->GetTransform().Position = *position;
-                    actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                    if (drag.Type == kSkeletalMeshAssetType)
+                    {
+                        const auto mesh = m_assets->LoadSkeletalMesh(drag.Guid);
+                        actor->AddComponent<SkeletalMeshComponent>()->SetMesh(mesh);
+                    }
+                    else
+                    {
+                        const auto mesh = m_assets->LoadStaticMesh(drag.Guid);
+                        actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                    }
                     scene->AddActor(actor);
                     RebuildOutliner(*scene);
                     SelectActor(actor);
@@ -3008,14 +3018,23 @@ namespace libe
                     return;
                 }
                 const auto mesh = (*picked)->GetComponent<StaticMeshComponent>();
-                if (!mesh)
+                const auto skeletalMesh = mesh ? nullptr : (*picked)->GetComponent<SkeletalMeshComponent>();
+                if (!mesh && !skeletalMesh)
                 {
                     return;
                 }
 
                 try
                 {
-                    mesh->SetMaterial(m_assets->LoadMaterial(guid));
+                    const auto material = m_assets->LoadMaterial(guid);
+                    if (mesh)
+                    {
+                        mesh->SetMaterial(material);
+                    }
+                    else
+                    {
+                        skeletalMesh->SetMaterial(material);
+                    }
                     SelectActor(picked->AsRef());
                 }
                 catch (const std::runtime_error& error)
@@ -4201,10 +4220,10 @@ namespace libe
             struct ProjectAssetDrag
             {
                 std::string Guid;
+                std::string Type;
                 String Name;
                 Vector2f Start;
                 const PlatformApplication* Source;
-                bool IsMaterial = false;
                 const PlatformApplication* Target = nullptr;
                 bool IsActive = false;
             };

@@ -1,6 +1,7 @@
 #include "Scene.h"
 
 #include "AssetRegistry.h"
+#include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include <cstdio>
 
@@ -176,15 +177,28 @@ namespace libe
             const auto model = actor.GetTransform().GetMatrix();
             actor.ForEachComponent([&](const Component& component)
             {
-                const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
-                const auto mesh = meshComponent ? meshComponent->GetMesh() : nullptr;
+                std::shared_ptr<const MeshGeometry> mesh;
+                if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
+                {
+                    if (const auto asset = staticMesh->GetMesh())
+                    {
+                        mesh = asset->GetData();
+                    }
+                }
+                else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
+                {
+                    if (const auto asset = skeletalMesh->GetMesh())
+                    {
+                        mesh = asset->GetBindPoseGeometry();
+                    }
+                }
                 if (!mesh)
                 {
                     return;
                 }
 
-                const auto positions = mesh->GetPositions();
-                const auto indices = mesh->GetIndices();
+                const auto& positions = mesh->Positions;
+                const auto& indices = mesh->Indices;
                 for (std::size_t index = 0; index < indices.size(); index += 3)
                 {
                     IntersectTriangle(origin, ray,
@@ -222,6 +236,15 @@ namespace libe
             throw std::logic_error("This scene has no asset registry.");
         }
         return m_state->Assets->LoadMaterial(guid.ToAscii());
+    }
+
+    SharedRef<SkeletalMesh> Scene::LoadSkeletalMesh(const ScriptText& guid) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadSkeletalMesh(guid.ToAscii());
     }
 
     void Scene::EnsureCanCreate() const

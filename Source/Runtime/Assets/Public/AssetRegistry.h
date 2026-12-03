@@ -3,6 +3,7 @@
 #include "SharedRef.h"
 #include "StaticMesh.h"
 #include "Material.h"
+#include "SkeletalMesh.h"
 #include "WeakPtr.h"
 #include <filesystem>
 #include <map>
@@ -26,6 +27,8 @@ namespace libe
         std::optional<std::filesystem::path> FindPath(std::string_view guid) const;
         std::vector<std::string> FindAssets(std::string_view type) const;
         SharedRef<StaticMesh> LoadStaticMesh(std::string_view guid) const;
+        SharedRef<Skeleton> LoadSkeleton(std::string_view guid) const;
+        SharedRef<SkeletalMesh> LoadSkeletalMesh(std::string_view guid) const;
         SharedRef<Shader> LoadShader(std::string_view guid) const;
         SharedRef<Material> LoadMaterial(std::string_view guid) const;
 
@@ -36,6 +39,8 @@ namespace libe
         std::filesystem::path m_compiledShaders;
         mutable std::map<std::string, WeakPtr<Shader>, std::less<>> m_shaders;
         mutable std::map<std::string, WeakPtr<Material>, std::less<>> m_materials;
+        mutable std::map<std::string, WeakPtr<Skeleton>, std::less<>> m_skeletons;
+        mutable std::map<std::string, WeakPtr<SkeletalMesh>, std::less<>> m_skeletalMeshes;
         // An empty path marks an ambiguous GUID.
         std::map<std::string, std::filesystem::path, std::less<>> m_paths;
     };
