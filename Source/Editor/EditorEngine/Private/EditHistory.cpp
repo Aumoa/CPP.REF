@@ -4,6 +4,27 @@
 
 namespace libe
 {
+    void EditHistory::Record(Scope scope, std::function<bool()> isValid, std::function<void(bool redo)> apply)
+    {
+        EditTransaction entry
+        {
+            .Owner = scope,
+            .IsValid = std::move(isValid),
+            .Apply = std::move(apply),
+        };
+
+        if (m_cursor == m_entries.size())
+        {
+            m_entries.push_back(std::move(entry));
+            ++m_cursor;
+        }
+        else
+        {
+            m_entries[m_cursor++] = std::move(entry);
+            m_entries.resize(m_cursor);
+        }
+    }
+
     void EditHistory::RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after)
     {
         const bool positionChanged = before.Position != after.Position;
@@ -14,13 +35,11 @@ namespace libe
             return;
         }
 
-        EditTransaction entry
-        {
-            .IsValid = [target]
+        Record(Scope::Scene, [target]
             {
                 return !target.IsExpired();
             },
-            .Apply = [target, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
+            [target, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
             {
                 if (const auto actor = target.Lock())
                 {
@@ -40,19 +59,7 @@ namespace libe
                     }
                     actor->SetTransform(transform);
                 }
-            },
-        };
-
-        if (m_cursor == m_entries.size())
-        {
-            m_entries.push_back(std::move(entry));
-            ++m_cursor;
-        }
-        else
-        {
-            m_entries[m_cursor++] = std::move(entry);
-            m_entries.resize(m_cursor);
-        }
+            });
     }
 
     bool EditHistory::CanUndo() const noexcept
@@ -75,12 +82,14 @@ namespace libe
     {
         while (m_cursor != 0)
         {
-            const auto& entry = m_entries[--m_cursor];
+            const auto& entry = m_entries[m_cursor - 1];
             if (entry.IsValid())
             {
                 entry.Apply(false);
+                --m_cursor;
                 return;
             }
+            --m_cursor;
         }
     }
 
@@ -88,18 +97,27 @@ namespace libe
     {
         while (m_cursor != m_entries.size())
         {
-            const auto& entry = m_entries[m_cursor++];
+            const auto& entry = m_entries[m_cursor];
             if (entry.IsValid())
             {
                 entry.Apply(true);
+                ++m_cursor;
                 return;
             }
+            ++m_cursor;
         }
     }
 
-    void EditHistory::Clear() noexcept
+    void EditHistory::DiscardSceneEdits() noexcept
     {
-        m_entries.clear();
-        m_cursor = 0;
+        const auto isSceneEdit = [](const EditTransaction& entry)
+        {
+            return entry.Owner == Scope::Scene;
+        };
+        m_entries.erase(std::remove_if(m_entries.begin() + m_cursor, m_entries.end(), isSceneEdit), m_entries.end());
+        const auto middle = m_entries.begin() + m_cursor;
+        const auto end = std::remove_if(m_entries.begin(), middle, isSceneEdit);
+        m_cursor = static_cast<std::size_t>(end - m_entries.begin());
+        m_entries.erase(end, middle);
     }
 }

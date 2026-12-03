@@ -158,10 +158,10 @@ Each completed field edit or gizmo drag records one before/after change. Escape
 restores the active edit and leaves the history intact. The Edit menu and the
 platform shortcut modifier with Z, Shift+Z, or Y replay committed changes.
 
-History follows the open editing scene across selection changes and saves.
-Opening another scene or creating a new scene clears it. A new committed change
-after Undo discards the redo branch. Deleted Actors are skipped when replaying
-history. Saving continues through the scene file workflow below.
+Transform entries share the workspace history with [Material edits](AssetEditing.md).
+They survive selection changes and scene saves. Opening or creating another scene
+discards Transform entries for the previous scene. A new committed change after
+Undo discards the redo branch. Deleted Actors are skipped when replaying history.
 
 ## Scene files
 

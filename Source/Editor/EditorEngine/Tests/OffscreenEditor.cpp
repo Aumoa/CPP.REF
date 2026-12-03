@@ -9,6 +9,7 @@
 #include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
+#include "EditHistory.h"
 #include "EditorWorkspace.h"
 #include "MaterialFile.h"
 #include "AssetMetadata.h"
@@ -2012,8 +2013,17 @@ namespace
         const auto selectMaterial = [&](std::u32string_view name)
         {
             filterAsset(name);
-            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            return TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
                 Click(MouseButton::Left, 175, kAssetRowY));
+        };
+        const auto historyShortcut = [&](Key key)
+        {
+            const std::array events
+            {
+                PlatformEvent(KeyEvent{.KeyCode = key, .IsDown = true, .HasShortcutModifier = true}),
+                PlatformEvent(KeyEvent{.KeyCode = key}),
+            };
+            return TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
         };
         const auto readFile = [](const std::filesystem::path& path)
         {
@@ -2025,7 +2035,8 @@ namespace
         const auto originalFile = readFile(materialPath);
         const auto originalMetadata = readFile(metadataPath);
         const auto originalValues = first->GetValues();
-        MaterialAssetEditor document(assets, first.AsRef(), std::filesystem::current_path() / "Assets");
+        EditHistory history;
+        MaterialAssetEditor document(assets, first.AsRef(), std::filesystem::current_path() / "Assets", history);
         PropertyDrawerRegistry drawers;
         drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
         PropertiesEditor schema;
@@ -2038,7 +2049,21 @@ namespace
         const auto tint = schema.GetFieldLayout(schema.GetRowLayout(propertiesBounds, 4), {4, 1}).Label;
         const int32_t tintX = static_cast<int32_t>(tint.X + 2);
         const int32_t tintY = static_cast<int32_t>(tint.Y + 10);
-        selectMaterial(U"Rose");
+        const auto stateRow = schema.GetRowLayout(propertiesBounds, 1).Content;
+        const auto equalState = [stateRow](const auto& firstFrame, const auto& secondFrame)
+        {
+            for (int32_t y = static_cast<int32_t>(stateRow.Y); y < stateRow.Y + stateRow.Height; ++y)
+            {
+                const auto offset = 4 * (static_cast<std::size_t>(y) * kWidth + static_cast<int32_t>(stateRow.X));
+                const auto length = static_cast<std::size_t>(stateRow.Width) * 4;
+                if (!std::equal(firstFrame.data() + offset, firstFrame.data() + offset + length, secondFrame.data() + offset))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto initial = selectMaterial(U"Rose");
         const std::array<PlatformEvent, 2> preview
         {
             Button(MouseButton::Left, true, tintX, tintY), MouseMoveEvent{tintX + 20, tintY},
@@ -2050,13 +2075,14 @@ namespace
         {
             KeyEvent{.KeyCode = Key::Escape, .IsDown = true}, Button(MouseButton::Left, false, tintX + 20, tintY),
         };
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
-        Require(first->GetValues() == originalValues && readFile(materialPath) == originalFile,
+        const auto cancelled = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
+        Require(first->GetValues() == originalValues && readFile(materialPath) == originalFile &&
+            equalState(cancelled, initial),
             "Cancelling a Material field changed its saved or live value.");
         const auto changed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Drag(MouseButton::Left, tintX, tintY, 20, 0));
         const auto editedValues = first->GetValues();
-        Require(editedValues != originalValues && readFile(materialPath) == originalFile,
+        Require(editedValues != originalValues && readFile(materialPath) == originalFile && !equalState(changed, initial),
             "A Material preview was lost or saved without an explicit request.");
         std::size_t changedSurfacePixels = 0;
         for (uint32_t y = 35; y < kHeight; ++y)
@@ -2068,29 +2094,28 @@ namespace
             }
         }
         Require(changedSurfacePixels > 100, "A Material edit did not update Scene View rendering.");
+        const auto undone = historyShortcut(Key::Z);
+        Require(first->GetValues() == originalValues && equalState(undone, initial),
+            "Material Undo did not restore the original value and saved state in a single step.");
+        (void)historyShortcut(Key::Y);
+        Require(first->GetValues() == editedValues, "Material Redo did not restore the live preview.");
         selectMaterial(U"Lime");
-        const auto limeValues = second->GetValues();
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Drag(MouseButton::Left, tintX, tintY, 5, 0));
-        Require(second->GetValues() != limeValues && first->GetValues() == editedValues,
-            "Asset selection did not redirect the Properties edit target.");
         const auto revert = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
-        Require(second->GetValues() == limeValues, "Reverting one Material affected a different document.");
         selectMaterial(U"Rose");
         Require(first->GetValues() == editedValues, "Changing selection discarded an unsaved Material edit.");
-        const std::array<PlatformEvent, 1> saveAsset
-        {
-            KeyEvent{.KeyCode = Key::S, .IsDown = true, .HasShortcutModifier = true},
-        };
         const auto hiddenMetadata = metadataPath.string() + ".backup";
         std::filesystem::rename(metadataPath, hiddenMetadata);
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        const auto failedSave = historyShortcut(Key::S);
         std::filesystem::rename(hiddenMetadata, metadataPath);
-        Require(first->GetValues() == editedValues && readFile(materialPath) == originalFile,
+        Require(first->GetValues() == editedValues && readFile(materialPath) == originalFile &&
+            !equalState(failedSave, changed),
             "A failed Material save lost the draft or changed the source document.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        // Revert uses the previous save point even after a save attempt failed.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
+        Require(first->GetValues() == originalValues, "A failed Material save changed the Revert baseline.");
+        (void)historyShortcut(Key::Z);
+        const auto saved = historyShortcut(Key::S);
         Require(readFile(materialPath) != originalFile && readFile(metadataPath) == originalMetadata,
             "Saving a Material failed to preserve its existing metadata.");
         const auto verifySaved = [&]
@@ -2100,6 +2125,13 @@ namespace
             return fresh.LoadMaterial(first->GetGuid());
         };
         Require(verifySaved()->GetValues() == editedValues, "Saved Material parameters did not round-trip.");
+        Require(equalState(saved, initial), "Saving an edited Material did not clear the modified indicator.");
+        const auto afterSaveUndo = historyShortcut(Key::Z);
+        Require(first->GetValues() == originalValues && equalState(afterSaveUndo, changed),
+            "Undo across a save point did not mark the Material modified.");
+        const auto afterSaveRedo = historyShortcut(Key::Y);
+        Require(first->GetValues() == editedValues && equalState(afterSaveRedo, saved) &&
+            verifySaved()->GetValues() == editedValues, "Redo across a save point did not restore the saved state.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Drag(MouseButton::Left, tintX, tintY, 10, 0));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
@@ -2117,6 +2149,12 @@ namespace
             Click(MouseButton::Left, kWidth - 70, shaderY + 4 + static_cast<int32_t>(unlitChoice - choices.begin()) * 22 + 10));
         Require(first->GetShader()->IsUnlit() && first->GetValues()[0] == editedValues[0],
             "Changing Shader did not preserve matching Material properties.");
+        (void)historyShortcut(Key::Z);
+        Require(first->GetShader().AsPtr() == second->GetShader().AsPtr() && first->GetValues() == editedValues,
+            "Shader Undo did not restore the previous Material schema and values.");
+        (void)historyShortcut(Key::Y);
+        Require(first->GetShader()->IsUnlit() && first->GetValues()[0] == editedValues[0],
+            "Shader Redo did not restore the replacement Shader and values.");
         schema.Clear();
         document.Build(schema, drawers);
         const auto revertShader = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
@@ -2124,6 +2162,16 @@ namespace
             Click(MouseButton::Left, static_cast<int32_t>(revertShader.X + 15), static_cast<int32_t>(revertShader.Y + 10)));
         Require(first->GetShader().AsPtr() == second->GetShader().AsPtr() && first->GetValues() == editedValues,
             "Revert did not restore the Material Shader and its parameter layout.");
+        selectMaterial(U"Lime");
+        const auto limeValues = second->GetValues();
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, tintX, tintY, 5, 0));
+        Require(second->GetValues() != limeValues && first->GetValues() == editedValues,
+            "Asset selection did not redirect the Properties edit target.");
+        selectMaterial(U"Rose");
+        (void)historyShortcut(Key::Z);
+        Require(second->GetValues() == limeValues && first->GetValues() == editedValues,
+            "Material Undo did not target the last edited document while another Material was selected.");
         filterAsset(U"");
 
         constexpr std::string_view kLit = "17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca";

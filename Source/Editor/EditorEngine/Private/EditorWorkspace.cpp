@@ -2271,6 +2271,7 @@ namespace libe
 
             void ApplyHistory(bool redo)
             {
+                m_properties->GetEditor().FinishEdit(false);
                 if (redo ? !m_editHistory.CanRedo() : !m_editHistory.CanUndo())
                 {
                     return;
@@ -2285,6 +2286,7 @@ namespace libe
                 {
                     m_editHistory.Undo();
                 }
+                RefreshAssetPropertiesSchema();
                 m_paintDirty = true;
             }
 
@@ -2376,6 +2378,7 @@ namespace libe
                 {
                     const auto select = m_propertyChoices[row].Select;
                     select();
+                    RefreshAssetPropertiesSchema();
                 }
                 else if (const auto actor = m_selection.GetActor())
                 {
@@ -2508,7 +2511,7 @@ namespace libe
             void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
             {
                 SelectActor(nullptr);
-                m_editHistory.Clear();
+                m_editHistory.DiscardSceneEdits();
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;
@@ -4002,7 +4005,7 @@ namespace libe
                 if (!editor)
                 {
                     editor = m_assetEditorRegistry.Create(metadata.Type, *m_assets,
-                        metadata.Guid, m_project->GetBrowser().GetRoot());
+                        metadata.Guid, m_project->GetBrowser().GetRoot(), m_editHistory);
                 }
                 if (editor)
                 {
@@ -4123,6 +4126,7 @@ namespace libe
                         }
                         if (m_properties->GetEditor().InvokeAction(*action))
                         {
+                            RefreshAssetPropertiesSchema();
                             return true;
                         }
                         const auto layout = m_properties->GetEditor().GetRowLayout(bounds, *action);
@@ -4147,6 +4151,18 @@ namespace libe
                 }
 
                 return false;
+            }
+
+            void RefreshAssetPropertiesSchema()
+            {
+                if (const auto editor = GetSelectedAssetEditor(); editor && editor->ConsumeSchemaChange())
+                {
+                    auto& view = m_properties->GetEditor();
+                    view.FinishEdit(false);
+                    view.Clear();
+                    m_properties->ClearRows();
+                    editor->Build(view, m_drawers);
+                }
             }
 
             void RefreshProperties()
@@ -4180,13 +4196,6 @@ namespace libe
                     SelectActor(nullptr);
                 }
 
-                if (const auto editor = GetSelectedAssetEditor(); editor && editor->ConsumeSchemaChange())
-                {
-                    m_properties->GetEditor().FinishEdit(false);
-                    m_properties->GetEditor().Clear();
-                    m_properties->ClearRows();
-                    editor->Build(m_properties->GetEditor(), m_drawers);
-                }
                 if (auto properties = m_properties)
                 {
                     if (m_properties->GetEditor().Refresh(*properties))
