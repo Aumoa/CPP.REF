@@ -152,7 +152,7 @@ integrals are recommended for persistent schemas; long/size_t are platform sized
 
 The editor writes YAML scene version 2 or 3. Actor state and Component Tick, Camera
 optics and Directional Light state use generated field payloads. Type/script
-construction, ordered component ownership and StaticMesh/Material GUID links
+construction, ordered component ownership and mesh/material/clip GUID links
 remain scene-envelope responsibilities. The version 1 reader remains available;
 opening an old scene does not rewrite it until Save. Native derived Actor and
 arbitrary component construction remain limited to the existing scene codecs;
@@ -173,7 +173,12 @@ metadata representation. Failure preserves the previous installed package.
 - `LSC3` appends an optional length-prefixed LRA2 Script Actor payload after
   each actor's components. Zero length retains the constructed Actor's defaults.
   The managed codec checks the CLR schema fingerprint before reading fields.
-  Native-only and legacy scenes still cook to LSC2.
+  Scenes without managed fields or skeletal components still cook to LSC2.
+- `LSC4` is used when a scene contains a SkeletalMesh component. Its explicit
+  tag 5 writes a clip reference after the mesh and material references. Each
+  Actor ends with the optional LRA2 Script Actor payload, as in LSC3. Skeleton,
+  skeletal mesh and animation clip payloads are already binary and are copied
+  with their metadata.
 - `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
   parameter-layout fingerprint. The cooker reads the actual compiled Shader
   metadata and applies defaults/overrides to fixed numeric slots. Loading reads

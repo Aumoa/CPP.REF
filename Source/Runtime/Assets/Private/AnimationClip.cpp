@@ -1,4 +1,5 @@
 #include "AnimationClip.h"
+#include "SharedRef.h"
 #include <algorithm>
 #include <utility>
 
@@ -61,10 +62,17 @@ namespace libe
         return m_loop;
     }
 
-    void AnimationClip::SampleModelPose(const Skeleton& skeleton, float time, std::span<Matrix4x4f> pose) const
+    std::span<const Matrix4x4f> AnimationClip::SampleModelPose(const Skeleton& skeleton, float time) const
     {
+        check(skeleton.GetGuid() == m_skeletonGuid);
+        if (time == m_sampledTime && m_sampledSkeleton.Lock().Get() == &skeleton)
+        {
+            return m_sampledPose;
+        }
+
+        m_sampledSkeleton = nullptr;
         const auto nodes = skeleton.GetNodes();
-        check(skeleton.GetGuid() == m_skeletonGuid && pose.size() == nodes.size());
+        m_sampledPose.resize(nodes.size());
         auto track = m_tracks.begin();
         for (std::size_t index = 0; index < nodes.size(); ++index)
         {
@@ -91,7 +99,10 @@ namespace libe
                 ++track;
             }
             const auto matrix = local.GetMatrix();
-            pose[index] = node.Parent < 0 ? matrix : matrix * pose[static_cast<std::size_t>(node.Parent)];
+            m_sampledPose[index] = node.Parent < 0 ? matrix : matrix * m_sampledPose[static_cast<std::size_t>(node.Parent)];
         }
+        m_sampledSkeleton = skeleton.AsRef();
+        m_sampledTime = time;
+        return m_sampledPose;
     }
 }

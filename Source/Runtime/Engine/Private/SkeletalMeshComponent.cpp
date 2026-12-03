@@ -74,15 +74,14 @@ namespace libe
             return;
         }
 
-        m_pose.resize(skeleton.GetNodes().size());
-        clip->SampleModelPose(skeleton, static_cast<float>(time), m_pose);
+        const auto pose = clip->SampleModelPose(skeleton, static_cast<float>(time));
 
         const auto& data = mesh->GetData();
         m_skinMatrices.resize(data.Joints.size());
         for (std::size_t index = 0; index < data.Joints.size(); ++index)
         {
             const auto& joint = data.Joints[index];
-            m_skinMatrices[index] = joint.InverseBind * m_pose[joint.Node];
+            m_skinMatrices[index] = joint.InverseBind * pose[joint.Node];
         }
 
         auto geometry = std::make_shared<MeshGeometry>(*mesh->GetBindPoseGeometry());

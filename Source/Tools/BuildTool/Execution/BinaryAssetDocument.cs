@@ -9,6 +9,7 @@ internal static class BinaryAssetDocument
 {
     internal const string SceneWire = "scene/2;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string]]";
     internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
+    internal const string SkeletalSceneWire = "scene/4;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
 
     public static ulong Hash(string text)
@@ -216,10 +217,12 @@ internal static class BinaryAssetDocument
             {
                 throw new InvalidDataException("Unsupported scene version.");
             }
-            var hasScriptPayloads = version == "3";
-            writer.Write(hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
-            writer.Write(Hash(hasScriptPayloads ? ScriptSceneWire : SceneWire));
             var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
+            var hasSkeletalMeshes = actors.SelectMany(actor => ((YamlSequenceNode)Required(actor, "components")).Children)
+                .Any(component => Text(Required(component, "type")) == "SkeletalMesh");
+            var hasScriptPayloads = version == "3";
+            writer.Write(hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
+            writer.Write(Hash(hasSkeletalMeshes ? SkeletalSceneWire : hasScriptPayloads ? ScriptSceneWire : SceneWire));
             writer.Write((uint)actors.Count);
             foreach (var actor in actors)
             {
@@ -238,6 +241,7 @@ internal static class BinaryAssetDocument
                         "Movement" => ((byte)2, "MovementComponent"),
                         "Rotator" => ((byte)3, "RotatorComponent"),
                         "StaticMesh" => ((byte)4, "StaticMeshComponent"),
+                        "SkeletalMesh" => ((byte)5, "SkeletalMeshComponent"),
                         _ => throw new InvalidDataException($"Unknown component {componentType}"),
                     };
                     writer.Write(tag);
@@ -246,6 +250,10 @@ internal static class BinaryAssetDocument
                     string Reference(string key) => Find(settings, key) is { } node && Text(node) != "null" ? Text(node) : "";
                     WriteString(writer, Reference("mesh"));
                     WriteString(writer, Reference("material"));
+                    if (tag == 5)
+                    {
+                        WriteString(writer, Reference("clip"));
+                    }
                 }
 
                 if (Find(actor, "scriptProperties") is { } scriptProperties)
@@ -256,7 +264,7 @@ internal static class BinaryAssetDocument
                     }
                     WriteObject(writer, schema, scriptProperties);
                 }
-                else if (hasScriptPayloads)
+                else if (hasScriptPayloads || hasSkeletalMeshes)
                 {
                     writer.Write(0U);
                 }

@@ -2,6 +2,7 @@
 
 #include "Asset.h"
 #include "Skeleton.h"
+#include "WeakPtr.h"
 #include <vector>
 #include "AnimationClip.generated.h"
 
@@ -38,8 +39,8 @@ namespace libe
         float GetDuration() const noexcept;
         bool IsLooping() const noexcept;
 
-        // Time is in seconds. Use the matching skeleton and provide one matrix per node.
-        void SampleModelPose(const Skeleton& skeleton, float time, std::span<Matrix4x4f> pose) const;
+        // Time is in seconds. Consume the borrowed owner-thread pose before requesting another sample.
+        std::span<const Matrix4x4f> SampleModelPose(const Skeleton& skeleton, float time) const;
 
     private:
         std::u8string m_name;
@@ -47,5 +48,8 @@ namespace libe
         float m_duration;
         bool m_loop;
         std::vector<AnimationTrack> m_tracks;
+        mutable WeakPtr<const Skeleton> m_sampledSkeleton;
+        mutable float m_sampledTime = 0.0f;
+        mutable std::vector<Matrix4x4f> m_sampledPose;
     };
 }

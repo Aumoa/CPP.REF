@@ -1,4 +1,5 @@
 using BuildTool.ProjectModel;
+using System.Text;
 using YamlDotNet.RepresentationModel;
 
 namespace BuildTool.Execution;
@@ -146,6 +147,10 @@ internal sealed class GameContent(string directory)
                 var material = ReadMapping(asset.Source, 64 * 1024);
                 Include(ReadScalar(material, "shader") ?? "", "Shader", asset.Source);
             }
+            else if (type is "SkeletalMesh" or "AnimationClip")
+            {
+                Include(ReadSkeletonReference(asset), "Skeleton", asset.Source);
+            }
             else if (type == "Scene")
             {
                 var scene = ReadMapping(asset.Source, 32 * 1024 * 1024);
@@ -153,21 +158,27 @@ internal sealed class GameContent(string directory)
                 {
                     foreach (var component in ReadSequence(actor, "components", asset.Source))
                     {
-                        if (ReadScalar(component, "type") != "StaticMesh")
+                        var componentType = ReadScalar(component, "type");
+                        if (componentType is not ("StaticMesh" or "SkeletalMesh"))
                         {
                             continue;
                         }
                         if (ReadField(component, "settings") is not YamlMappingNode settings)
                         {
-                            throw new InvalidDataException($"Expected StaticMesh settings in '{asset.Source}'.");
+                            throw new InvalidDataException($"Expected {componentType} settings in '{asset.Source}'.");
                         }
                         if (ReadScalar(settings, "mesh") is not "null")
                         {
-                            Include(ReadScalar(settings, "mesh") ?? "", "StaticMesh", asset.Source);
+                            Include(ReadScalar(settings, "mesh") ?? "", componentType, asset.Source);
                         }
                         if (ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
                         {
                             Include(ReadScalar(settings, "material") ?? "", "Material", asset.Source);
+                        }
+                        if (componentType == "SkeletalMesh" && ReadField(settings, "clip") is not null &&
+                            ReadScalar(settings, "clip") is not "null")
+                        {
+                            Include(ReadScalar(settings, "clip") ?? "", "AnimationClip", asset.Source);
                         }
                     }
                 }
@@ -184,6 +195,29 @@ internal sealed class GameContent(string directory)
             Include(guid, asset.Type, asset.Source);
         }
         return files;
+    }
+
+    private static string ReadSkeletonReference(Asset asset)
+    {
+        using var reader = new BinaryReader(File.OpenRead(asset.Source));
+        var magic = asset.Type == "SkeletalMesh" ? "LIBESKIN"u8 : "LIBEANIM"u8;
+        if (!reader.ReadBytes(magic.Length).AsSpan().SequenceEqual(magic) || reader.ReadUInt32() != 1)
+        {
+            throw new InvalidDataException($"Invalid {asset.Type} header in '{asset.Source}'.");
+        }
+        var nameSize = reader.ReadUInt32();
+        if (nameSize > 64 * 1024 || nameSize > reader.BaseStream.Length - reader.BaseStream.Position)
+        {
+            throw new InvalidDataException($"Invalid {asset.Type} name size in '{asset.Source}'.");
+        }
+        reader.BaseStream.Seek(nameSize, SeekOrigin.Current);
+        var size = reader.ReadUInt32();
+        var guid = size == 36 ? Encoding.ASCII.GetString(reader.ReadBytes(36)) : "";
+        if (!IsGuid(guid))
+        {
+            throw new InvalidDataException($"Invalid skeleton GUID in '{asset.Source}'.");
+        }
+        return guid;
     }
 
     private static IEnumerable<YamlMappingNode> ReadSequence(YamlMappingNode mapping, string key, string path)

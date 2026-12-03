@@ -54,7 +54,6 @@ namespace libe
         SharedPtr<Material> m_material;
         SharedPtr<AnimationClip> m_clip;
         std::shared_ptr<const MeshGeometry> m_poseGeometry;
-        std::vector<Matrix4x4f> m_pose;
         std::vector<Matrix4x4f> m_skinMatrices;
         double m_time = 0.0;
     };

@@ -3059,16 +3059,30 @@ namespace libe
                 {
                     return;
                 }
-                const auto mesh = (*picked)->GetComponent<SkeletalMeshComponent>();
-                if (!mesh)
-                {
-                    return;
-                }
-
                 try
                 {
-                    mesh->SetClip(m_assets->LoadAnimationClip(guid));
-                    mesh->SetTickEnabled(true);
+                    const auto clip = m_assets->LoadAnimationClip(guid);
+                    const auto skeleton = clip->GetSkeletonGuid();
+                    bool applied = false;
+                    (*picked)->ForEachComponent([&](Component& component)
+                    {
+                        auto* meshComponent = dynamic_cast<SkeletalMeshComponent*>(&component);
+                        if (meshComponent == nullptr)
+                        {
+                            return;
+                        }
+                        const auto mesh = meshComponent->GetMesh();
+                        if (mesh && mesh->GetSkeleton().GetGuid() == skeleton)
+                        {
+                            meshComponent->SetClip(clip);
+                            meshComponent->SetTickEnabled(true);
+                            applied = true;
+                        }
+                    });
+                    if (!applied)
+                    {
+                        throw std::invalid_argument("The Actor has no mesh using the animation's skeleton.");
+                    }
                     SelectActor(picked->AsRef());
                 }
                 catch (const std::exception& error)

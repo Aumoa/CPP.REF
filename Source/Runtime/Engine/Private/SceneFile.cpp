@@ -538,9 +538,10 @@ namespace libe
         SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
             ScriptActorFactory* factory)
         {
-            const bool hasScriptPayloads = contents.starts_with("LSC3");
-            CookedAssetReader input(contents, hasScriptPayloads ? "LSC3" : "LSC2",
-                CookedWireIdentity(hasScriptPayloads ? kScriptSceneWire : kSceneWire));
+            const bool hasSkeletalMeshes = contents.starts_with("LSC4");
+            const bool hasScriptPayloads = hasSkeletalMeshes || contents.starts_with("LSC3");
+            CookedAssetReader input(contents, hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
+                CookedWireIdentity(hasSkeletalMeshes ? kSkeletalSceneWire : hasScriptPayloads ? kScriptSceneWire : kSceneWire));
             const auto result = MakeShared<Scene>();
             SceneScriptProperties scriptProperties(factory);
             const auto actors = input.Count(16);
@@ -576,6 +577,13 @@ namespace libe
                     case 4:
                         component = actor->AddComponent<StaticMeshComponent>();
                         break;
+                    case 5:
+                        if (!hasSkeletalMeshes)
+                        {
+                            throw std::runtime_error("Invalid skeletal mesh tag for this cooked scene version.");
+                        }
+                        component = actor->AddComponent<SkeletalMeshComponent>();
+                        break;
                     default:
                         throw std::runtime_error("Unknown cooked component tag.");
                     }
@@ -591,6 +599,22 @@ namespace libe
                         if (!material.empty())
                         {
                             target->SetMaterial(assets.LoadMaterial(material));
+                        }
+                    }
+                    else if (auto* target = dynamic_cast<SkeletalMeshComponent*>(component.Get()))
+                    {
+                        const auto clip = input.Reference();
+                        if (!mesh.empty())
+                        {
+                            target->SetMesh(assets.LoadSkeletalMesh(mesh));
+                        }
+                        if (!material.empty())
+                        {
+                            target->SetMaterial(assets.LoadMaterial(material));
+                        }
+                        if (!clip.empty())
+                        {
+                            target->SetClip(assets.LoadAnimationClip(clip));
                         }
                     }
                     else if (!mesh.empty() || !material.empty())
@@ -812,7 +836,7 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
-        if (contents.starts_with("LSC2") || contents.starts_with("LSC3"))
+        if (contents.starts_with("LSC2") || contents.starts_with("LSC3") || contents.starts_with("LSC4"))
         {
             return ReadCookedScene(contents, assets, factory);
         }
