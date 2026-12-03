@@ -17,22 +17,22 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
 
     public bool HasPlayToolbar(bool? isPlaying = null)
     {
-        if (Height < MenuBarHeight + ToolbarHeight || Width < 132)
+        if (Height < MenuBarHeight + ToolbarHeight || Width < 36)
         {
             return false;
         }
 
         var center = Width / 2;
-        var toolbarSampleY = MenuBarHeight + 9;
-        var background = GetBrightnessAt(0, toolbarSampleY);
-        var play = GetBrightnessAt(center - 60, toolbarSampleY);
-        var stop = GetBrightnessAt(center + 60, toolbarSampleY);
-        if (background < 50 || play <= background + 35 || stop <= background + 35)
+        var y = MenuBarHeight + ToolbarHeight / 2;
+        var button = GetBrightnessAt(center - 12, y);
+        var icon = GetBrightnessAt(center, y);
+        var corner = GetBrightnessAt(center + 3, y - 4);
+        if (icon <= button + 90)
         {
             return false;
         }
 
-        return isPlaying is null || (play > stop + 100) == isPlaying;
+        return isPlaying is null || (corner > button + 90) == isPlaying;
     }
 
     public bool TryGetSplitters(out (int Left, int Right) splitters)

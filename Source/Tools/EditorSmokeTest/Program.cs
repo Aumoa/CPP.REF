@@ -157,9 +157,9 @@ internal static class Program
 
             if (project is not null)
             {
-                probe.Click(initialFrame.Width / 2 - 34, menuBarHeight + WindowCapture.ToolbarHeight / 2);
+                probe.Click(initialFrame.Width / 2, menuBarHeight + WindowCapture.ToolbarHeight / 2);
                 await CaptureFrame("toolbar-playing", isPlaying: true);
-                probe.Click(initialFrame.Width / 2 + 34, menuBarHeight + WindowCapture.ToolbarHeight / 2);
+                probe.Click(initialFrame.Width / 2, menuBarHeight + WindowCapture.ToolbarHeight / 2);
                 await CaptureFrame("toolbar-stopped", isPlaying: false);
 
                 // Exercise delivery of native text input and Enter once.
