@@ -286,10 +286,6 @@ internal static class ManagedClassModel
                     }).ToImmutableArray(),
                 });
             }
-            foreach (var managedClass in classes)
-            {
-                PropertyModel.Create(managedClass);
-            }
             var structs = valueModel.For(pair).ToImmutableArray();
             foreach (var structure in structs)
             {
@@ -338,6 +334,16 @@ internal static class ManagedClassModel
                     };
                     if (NativeVirtualGenerator.CanOverride(inherited))
                     {
+                        var inheritedName = inherited.GetManagedName();
+                        if (function.ManagedNameOverride is not null && function.ManagedNameOverride != inheritedName)
+                        {
+                            throw new InvalidOperationException(
+                                $"{type.Source}:{function.Line}: LIBEFUNCTION override {function.Name} must retain the inherited C# name {inheritedName}.");
+                        }
+                        function = function with
+                        {
+                            ManagedNameOverride = inherited.ManagedNameOverride,
+                        };
                         overrides.Add(function.Name);
                     }
                     slots[index] = new(type.NativeName, function)
@@ -358,6 +364,7 @@ internal static class ManagedClassModel
                 VirtualSlots = slots.ToImmutableArray(),
                 ManagedOverrides = overrides.ToImmutable(),
             };
+            PropertyModel.Create(resolved);
             completed.Add(type.ManagedName, resolved);
             return resolved;
         }

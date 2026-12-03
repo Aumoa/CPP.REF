@@ -121,7 +121,7 @@ public static class NativeVirtualGenerator
             }).ToArray();
             result.Append(indent).Append("        if (method == \"").Append(function.GetBindingName(type.NativeName)).Append("\")\n")
                 .Append(indent).Append("        {\n").Append(indent).Append("            ")
-                .Append(function.ReturnType == "void" ? "" : "var value = ").Append('@').Append(function.Name).Append('(')
+                .Append(function.ReturnType == "void" ? "" : "var value = ").Append('@').Append(function.GetManagedName()).Append('(')
                 .Append(string.Join(", ", arguments)).Append(");\n");
             if (function.ReturnConversion is { } returns)
             {

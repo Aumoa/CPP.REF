@@ -33,21 +33,8 @@ public static partial class MetadataGenerator
             var line = tokens[index].Line;
             var end = FindCallEnd(tokens, index, sourcePath, "LIBEFUNCTION");
             var start = end + 1;
-            string? property = null;
-            if (end == index + 3 && tokens[index + 2].Text == "Property")
-            {
-                property = tokens[index + 2].Text;
-            }
-            else if (end == index + 5 && tokens[index + 2].Text == "Property" &&
-                tokens[index + 3].Text == "," && IsIdentifier(tokens[index + 4].Text))
-            {
-                property = tokens[index + 4].Text;
-            }
-            else if (end != index + 2)
-            {
-                throw Error(sourcePath, line, "Expected LIBEFUNCTION(), LIBEFUNCTION(Property) or LIBEFUNCTION(Property, Name).");
-            }
-            if (property is null && access != "public")
+            var (isProperty, managedName) = ParseFunctionAttributes(tokens, index + 2, end, sourcePath, line);
+            if (!isProperty && access != "public")
             {
                 throw Error(sourcePath, line, "LIBEFUNCTION() currently requires a public instance function; use LIBEFUNCTION(Property) for non-public accessors.");
             }
@@ -65,7 +52,8 @@ public static partial class MetadataGenerator
             }
             var nameIndex = cursor;
             var name = tokens[nameIndex].Text;
-            if (property is not null)
+            string? property = null;
+            if (isProperty)
             {
                 var prefix = name.StartsWith("Is", StringComparison.Ordinal) ? 2 :
                     name.StartsWith("Get", StringComparison.Ordinal) || name.StartsWith("Set", StringComparison.Ordinal) ? 3 : 0;
@@ -73,10 +61,7 @@ public static partial class MetadataGenerator
                 {
                     throw Error(sourcePath, line, "LIBEFUNCTION(Property) requires an Is/Get/Set prefix and a nonempty property name.");
                 }
-                if (end == index + 3)
-                {
-                    property = name[prefix..];
-                }
+                property = managedName ?? name[prefix..];
             }
             if (!names.Add(name))
             {
@@ -100,9 +85,10 @@ public static partial class MetadataGenerator
             {
                 throw Error(sourcePath, line, $"Unsupported LIBEFUNCTION declaration for {name}; only const/noexcept/override/final qualifiers are supported.");
             }
-            if (name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject" or "TryInvokeNativeVirtual")
+            var exposedName = managedName ?? name;
+            if (!isProperty && IsReservedManagedFunctionName(exposedName))
             {
-                throw Error(sourcePath, line, $"LIBEFUNCTION {name} conflicts with the managed Object API.");
+                throw Error(sourcePath, line, $"LIBEFUNCTION name {exposedName} conflicts with the managed Object API.");
             }
             result.Add(new(name, line, tokens.Skip(suffixStart).Take(suffix - suffixStart).Any(token => token.Text == "const"),
                 returnType)
@@ -110,6 +96,7 @@ public static partial class MetadataGenerator
                 Parameters = parameters,
                 Access = access,
                 PropertyName = property,
+                ManagedNameOverride = isProperty ? null : managedName,
                 IsVirtual = hasVirtualKeyword || qualifiers.Contains("override") || qualifiers.Contains("final") || isPureVirtual,
                 IsOverride = qualifiers.Contains("override"),
                 IsFinal = qualifiers.Contains("final"),
@@ -120,6 +107,55 @@ public static partial class MetadataGenerator
         }
         return result.ToImmutable();
     }
+
+    private static (bool IsProperty, string? Name) ParseFunctionAttributes(ImmutableArray<CppToken> tokens,
+        int start, int end, string sourcePath, int line)
+    {
+        var isProperty = false;
+        string? name = null;
+        for (var index = start; index < end;)
+        {
+            var attribute = tokens[index++].Text;
+            switch (attribute)
+            {
+                case "Property":
+                    if (isProperty)
+                    {
+                        throw Error(sourcePath, line, "Duplicate LIBEFUNCTION attribute Property.");
+                    }
+                    if (index < end && tokens[index].Text == "=")
+                    {
+                        throw Error(sourcePath, line, "LIBEFUNCTION Property is a flag and takes no value.");
+                    }
+                    isProperty = true;
+                    break;
+                case "Name":
+                    if (name is not null)
+                    {
+                        throw Error(sourcePath, line, "Duplicate LIBEFUNCTION attribute Name.");
+                    }
+                    if (index + 1 >= end || tokens[index].Text != "=" || !IsIdentifier(tokens[index + 1].Text))
+                    {
+                        throw Error(sourcePath, line, "Expected LIBEFUNCTION Name=<identifier>.");
+                    }
+                    name = tokens[index + 1].Text;
+                    index += 2;
+                    break;
+                default:
+                    throw Error(sourcePath, line, $"Unknown LIBEFUNCTION attribute '{attribute}'. Use Property or Name=<identifier>.");
+            }
+
+            if (index < end && (tokens[index++].Text != "," || index == end))
+            {
+                throw Error(sourcePath, line, "Expected a comma followed by a LIBEFUNCTION attribute.");
+            }
+        }
+        return (isProperty, name);
+    }
+
+    internal static bool IsReservedManagedFunctionName(string name) =>
+        name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or
+            "ReceiveNativeObject" or "TryInvokeNativeVirtual";
 
     private static ImmutableArray<ReflectedParameter> ParseParameters(ImmutableArray<CppToken> tokens,
         int start, int end, string sourcePath, int line)

@@ -57,9 +57,9 @@ namespace libe
 
         LIBEFUNCTION(Property)
         SharedPtr<Scene> GetOwningScene() noexcept;
-        LIBEFUNCTION(Property, Name)
+        LIBEFUNCTION(Property, Name=Name)
         String GetScriptName() const;
-        LIBEFUNCTION(Property, Name)
+        LIBEFUNCTION(Property, Name=Name)
         void SetScriptName(const ScriptText& name);
 
         // Tick is disabled by default and receives elapsed seconds.
@@ -77,7 +77,7 @@ namespace libe
 
         Transformf& GetTransform() noexcept;
         const Transformf& GetTransform() const noexcept;
-        LIBEFUNCTION(Property, Transform)
+        LIBEFUNCTION(Property, Name=Transform)
         Transformf GetScriptTransform() const noexcept
         {
             return GetTransform();

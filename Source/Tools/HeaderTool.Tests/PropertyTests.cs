@@ -46,12 +46,14 @@ public sealed class PropertyTests
             public:
                 LIBEFUNCTION(Property)
                 void SetActiveSelf(bool enabled);
-                LIBEFUNCTION(Property, DisplayName)
+                LIBEFUNCTION(Property, Name=DisplayName)
                 int GetScriptDisplayName() const;
-                LIBEFUNCTION(Property, DisplayName)
+                LIBEFUNCTION(Name = DisplayName, Property)
                 void SetScriptDisplayName(int value);
                 LIBEFUNCTION()
                 int GetOrdinaryFunction() const;
+                LIBEFUNCTION(Name=ReadValue)
+                int ReadNativeValue() const;
             """);
         var properties = PropertyModel.Create(type);
         var active = Assert.Single(properties, property => property.Name == "ActiveSelf");
@@ -65,6 +67,8 @@ public sealed class PropertyTests
         Assert.Contains("public bool ActiveSelf", source);
         Assert.Contains("protected get", source);
         Assert.Contains("public int GetOrdinaryFunction()", source);
+        Assert.Contains("public int ReadValue()", source);
+        Assert.DoesNotContain("public int ReadNativeValue()", source);
         Assert.DoesNotContain("public bool IsActiveSelf()", source);
     }
 
@@ -77,6 +81,7 @@ public sealed class PropertyTests
     [InlineData("public: LIBEFUNCTION(Property) void SetValue(int a, int b);", "Expected Is")]
     [InlineData("public: LIBEFUNCTION(Property) bool Enable();", "Is/Get/Set")]
     [InlineData("public: LIBEFUNCTION(Property) int GetValue(); LIBEFUNCTION() void Value();", "conflicts")]
+    [InlineData("public: LIBEFUNCTION(Property) int GetValue(); LIBEFUNCTION(Name=Value) void Read();", "conflicts")]
     [InlineData("public: LIBEFUNCTION(Property) int GetExample();", "conflicts")]
     [InlineData("public: LIBEFUNCTION(Property) bool GetIsAlive();", "conflicts")]
     [InlineData("public: LIBEFUNCTION(Property) void SetValue(int a); LIBEFUNCTION(Property) void SetValue(float b);", "Overloaded")]
@@ -94,6 +99,7 @@ public sealed class PropertyTests
         var ordinary = getter with
         {
             PropertyName = null,
+            ManagedNameOverride = "ReadValue",
             Access = "private",
         };
         var name = getter.GetBindingName("game::Example");
@@ -131,10 +137,28 @@ public sealed class PropertyTests
         Assert.Contains("file static class LibeGeneratedNativeCalls", source);
     }
 
-    [Fact]
-    public void RejectsInvalidFunctionAnnotationArguments()
+    [Theory]
+    [InlineData("Property, DisplayName", "Unknown LIBEFUNCTION attribute")]
+    [InlineData("Property=true", "takes no value")]
+    [InlineData("Name", "Name=<identifier>")]
+    [InlineData("Name=42", "Name=<identifier>")]
+    [InlineData("Name=First, Name=Second", "Duplicate LIBEFUNCTION attribute Name")]
+    [InlineData("Property, Property", "Duplicate LIBEFUNCTION attribute Property")]
+    [InlineData("Property,", "Expected a comma followed")]
+    [InlineData("Name=GetType", "conflicts with the managed Object API")]
+    public void RejectsInvalidFunctionAnnotationArguments(string attributes, string message)
     {
-        var error = Assert.Throws<InvalidOperationException>(() => Parse("public: LIBEFUNCTION(A, B) int GetValue();"));
-        Assert.Contains("LIBEFUNCTION(Property)", error.Message);
+        var error = Assert.Throws<InvalidOperationException>(() => Parse($"public: LIBEFUNCTION({attributes}) int GetValue();"));
+        Assert.Contains("Public/Example.h:", error.Message);
+        Assert.Contains(message, error.Message);
+    }
+
+    [Fact]
+    public void RejectsOrdinaryMethodsWithTheSameExposedName()
+    {
+        var type = Parse("public: LIBEFUNCTION(Name=Read) int NativeRead(); LIBEFUNCTION() int Read();");
+        var error = Assert.Throws<InvalidOperationException>(() => CSharpGenerator.Generate([type]));
+        Assert.Contains("Public/Example.h:", error.Message);
+        Assert.Contains("name Read conflicts", error.Message);
     }
 }

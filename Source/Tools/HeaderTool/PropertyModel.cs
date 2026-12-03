@@ -16,6 +16,18 @@ public static class PropertyModel
 
     public static ManagedProperty[] Create(ManagedClassDefinition type)
     {
+        var className = type.ManagedName.Split('.')[^1];
+        var methodNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var function in type.Functions.Where(function => function.PropertyName is null))
+        {
+            var name = function.GetManagedName();
+            if (name == className || !methodNames.Add(name))
+            {
+                throw new InvalidOperationException(
+                    $"{type.Source}:{function.Line}: LIBEFUNCTION name {name} conflicts with a generated member of {type.ManagedName}.");
+            }
+        }
+
         var result = new List<ManagedProperty>();
         foreach (var group in type.Functions.Where(function => function.PropertyName is not null)
             .GroupBy(function => function.PropertyName!, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal))
@@ -51,10 +63,14 @@ public static class PropertyModel
                 }
             }
             var first = getter ?? setter!;
-            if (group.Key == type.ManagedName.Split('.')[^1] || group.Key is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or "ReceiveNativeObject" ||
-                type.Functions.Any(function => function.PropertyName is null && function.Name == group.Key))
+            if (group.Key == className || MetadataGenerator.IsReservedManagedFunctionName(group.Key) ||
+                methodNames.Contains(group.Key))
             {
                 Error(first, "The property name conflicts with a generated member or Object API.");
+            }
+            if (group.Any(function => methodNames.Contains(HelperName(function))))
+            {
+                Error(first, "A method name conflicts with a generated property helper.");
             }
             static string Normalize(string name) => name.Replace("global::", "") switch
             {

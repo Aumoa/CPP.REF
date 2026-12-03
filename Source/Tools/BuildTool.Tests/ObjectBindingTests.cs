@@ -422,13 +422,13 @@ public sealed class ObjectBindingTests
                         return value.Value.View() == std::u16string_view(u"한글\0끝", 4);
                     }
 
-                    LIBEFUNCTION(Property, Name)
+                    LIBEFUNCTION(Property, Name=Name)
                     libe::String GetScriptName() const
                     {
                         return m_name;
                     }
 
-                    LIBEFUNCTION(Property, Name)
+                    LIBEFUNCTION(Property, Name=Name)
                     void SetScriptName(const libe::ScriptText& value)
                     {
                         m_name = value.Value;
@@ -721,8 +721,8 @@ public sealed class ObjectBindingTests
                     LIBEFUNCTION()
                     bool DestroyArgument(libe::SharedRef<Base> value) const;
 
-                    LIBEFUNCTION()
-                    int EchoInt(int value) const noexcept
+                    LIBEFUNCTION(Name=EchoInt)
+                    int EchoNativeInt(int value) const noexcept
                     {
                         return value;
                     }
@@ -751,7 +751,7 @@ public sealed class ObjectBindingTests
                         return m_value;
                     }
 
-                    LIBEFUNCTION()
+                    LIBEFUNCTION(Name=Evaluate)
                     virtual int Calculate(int value, float scale, bool negate) const
                     {
                         return static_cast<int>(value * scale) * (negate ? -1 : 1);
@@ -896,7 +896,7 @@ public sealed class ObjectBindingTests
                 public void CallStaleSignature()
                 {
                     InvokeNativeFunction(this,
-                        new global::libe.NativeFunction("LibeFn_stale", "bindings::test::Base::EchoInt() const->int", 0, 1), default);
+                        new global::libe.NativeFunction("LibeFn_stale", "bindings::test::Base::EchoNativeInt() const->int", 0, 1), default);
                 }
 
                 [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method)]
@@ -1075,6 +1075,7 @@ public sealed class ObjectBindingTests
                         Mark();
                     }
 
+                    LIBEFUNCTION()
                     virtual int Calculate(int value, float scale, bool negate) const override
                     {
                         return value + static_cast<int>(scale) + (negate ? -100 : 100);
@@ -1318,7 +1319,7 @@ public sealed class ObjectBindingTests
                 base.ObserveVector(value + new Vector3f(1, 0, 0));
             }
 
-            public override int Calculate(int value, float scale, bool negate)
+            public override int Evaluate(int value, float scale, bool negate)
             {
                 if (value == -123)
                 {
@@ -1335,9 +1336,9 @@ public sealed class ObjectBindingTests
                 }
                 if (value == -12)
                 {
-                    return InvokeCalculate(3) + base.Calculate(2, scale, negate);
+                    return InvokeCalculate(3) + base.Evaluate(2, scale, negate);
                 }
-                return base.Calculate(value, scale, negate) + 17;
+                return base.Evaluate(value, scale, negate) + 17;
             }
         }
 
@@ -1360,9 +1361,9 @@ public sealed class ObjectBindingTests
 
             private sealed class ScriptDerived : ScriptBase
             {
-                public override int Calculate(int value, float scale, bool negate)
+                public override int Evaluate(int value, float scale, bool negate)
                 {
-                    return base.Calculate(value, scale, negate) + 1;
+                    return base.Evaluate(value, scale, negate) + 1;
                 }
             }
 
@@ -1643,7 +1644,7 @@ public sealed class ObjectBindingTests
                 Require(first.GetValue() == -9, "Mixed arguments and void calls must update the native receiver.");
                 first.SetValue(12, 9.5f, false);
                 Require(first.GetValue() == 0, "False arguments must reach the native function.");
-                Require(alias.Calculate(-7, 2.5f, true) == -105 && alias.Calculate(7, -2.5f, false) == 105,
+                Require(alias.Evaluate(-7, 2.5f, true) == -105 && alias.Evaluate(7, -2.5f, false) == 105,
                     "Scalar arguments and results must preserve native virtual dispatch.");
                 Require(first.Overloaded(1.25f) == 1.25f, "An unmarked overload must not change the selected native signature.");
                 Require(first.Sum(1, 2, 3, 4, 5, 6) == 21, "Generated locals and keywords must not collide with parameter names.");
@@ -1666,7 +1667,7 @@ public sealed class ObjectBindingTests
                 catch (NativeException error)
                 {
                     Require(error.Message.Contains("No generated native function binding"), "Stale signatures must fail before reading their argument buffer.");
-                    Require((string?)error.Data["NativeFunction"] == "bindings::test::Base::EchoInt() const->int",
+                    Require((string?)error.Data["NativeFunction"] == "bindings::test::Base::EchoNativeInt() const->int",
                         "Resolution errors must retain a readable signature alongside the mangled identifier.");
                 }
                 first.Mark();

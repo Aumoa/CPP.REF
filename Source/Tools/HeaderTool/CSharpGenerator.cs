@@ -116,7 +116,7 @@ public static class CSharpGenerator
             var properties = PropertyModel.Create(type);
             foreach (var function in type.Functions)
             {
-                var methodName = function.PropertyName is null ? function.Name : PropertyModel.HelperName(function);
+                var methodName = function.PropertyName is null ? function.GetManagedName() : PropertyModel.HelperName(function);
                 var methodAccess = function.PropertyName is null ? "public" : "private";
                 if (function.ReturnConversion is not null || function.ReturnObject is not null ||
                     function.Parameters.Any(parameter => parameter.Conversion is not null || parameter.ObjectConversion is not null))

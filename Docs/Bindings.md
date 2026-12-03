@@ -364,16 +364,28 @@ The Object helper retains the session gate, owner/session checks, SafeHandle ret
 
 Engine exposes MoveWorld(const Vector3f&) and Actor.SetTransform(const Transformf&) as real mapped-input APIs, alongside the scalar TickEnabled properties. Editor startup exercises SetTransform. Windows/Linux Debug/Release CPU checks cover all authored numeric aliases, mixed primitive/mapped parameters, const-reference inputs, component bits, default/zero transforms, exceptions and self-destroying return values. An independent user Rules fixture maps a 64-byte-aligned native payload to a differently ordered 8-byte wire, verifies provider reference inference and all four converters, and tests managed/native input/output conversion failures. Generation tests diagnose absent/incomplete/type-only mappings, missing size/forms and resource cleanup declarations. Size equality checks supplement, rather than replace, round-trip field tests.
 
+## Function attributes
+
+`LIBEFUNCTION()` exposes an ordinary C# method under its native name. Each
+optional attribute is either a bare flag, such as `Property`, or a
+`Key=Value` pair. Separate attributes with commas. HeaderTool rejects unknown
+or duplicate attributes and validates the expected value form.
+
+`LIBEFUNCTION(Name=GetTransform)` exposes a native adapter such as
+`GetScriptTransform()` as the C# method `GetTransform()`. `Name` takes one
+unquoted identifier and affects only the generated C# API. Native calls
+retain their native names and binding keys. A reflected C++ override inherits
+the exposed name of its overridable C# base method.
+
 ## Accessor properties
 
-Use the literal flag `LIBEFUNCTION(Property)` on an accessor function. `LIBEFUNCTION()` still emits an ordinary public method even when its name starts with Is/Get/Set; `LIBEPROPERTY` is unchanged and remains reserved.
-
-`LIBEFUNCTION(Property, Name)` supplies an identifier for the public property
-when a native binding adapter has a different suffix. For example,
+Use the `Property` flag to group accessor functions into a C# property.
+`LIBEFUNCTION(Property, Name=Name)` explicitly sets the property name when a
+native binding adapter has a different suffix. For example,
 `GetScriptName()` returning String and `SetScriptName(const ScriptText&)` both
-use `LIBEFUNCTION(Property, Name)` to produce `string Name { get; set; }`.
-This changes only the exposed name; accessor shape, type matching, visibility
-and conflict checks remain the same. Prefer properties for ordinary state
+use this annotation to produce `string Name { get; set; }`. Accessor shape,
+type matching, visibility and conflict checks still apply. `LIBEPROPERTY()`
+marks serializable fields independently. Prefer properties for ordinary state
 access; keep actions, searches with arguments and lifecycle callbacks as methods.
 Actor exposes Name, Transform, OwningScene and GameViewport; Scene and Component
 also expose GameViewport, and TextBlock exposes Text. Transform is a value

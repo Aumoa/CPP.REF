@@ -120,6 +120,14 @@ public sealed record ReflectedFunction(string Name, int Line, bool IsConst = fal
         init;
     }
 
+    public string? ManagedNameOverride
+    {
+        get;
+        init;
+    }
+
+    public string GetManagedName() => ManagedNameOverride ?? Name;
+
     public string GetBindingName(string nativeType) =>
         "LibeFn_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(GetBindingSignature(nativeType)))).ToLowerInvariant();
