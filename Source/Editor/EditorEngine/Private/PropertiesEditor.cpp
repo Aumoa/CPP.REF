@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -217,6 +218,20 @@ namespace libe
         }, field->Binding);
     }
 
+    void PropertiesEditor::TrackNumberEdits(std::size_t firstRow, const std::function<Restore()>& captureCommit)
+    {
+        for (auto& row : std::span(m_rows).subspan(firstRow))
+        {
+            for (auto& field : row.Fields)
+            {
+                if (auto* number = std::get_if<NumberField>(&field))
+                {
+                    number->CaptureCommit = captureCommit;
+                }
+            }
+        }
+    }
+
     void PropertiesEditor::BeginEdit(FieldIndex index, std::optional<int32_t> dragX)
     {
         const auto& value = m_rows[index.Row].Fields[index.Column];
@@ -254,6 +269,7 @@ namespace libe
                 return binding.Read();
             }, field.Binding),
             .RestoreValue = field.CaptureRestore ? field.CaptureRestore() : Restore(),
+            .CommitChange = field.CaptureCommit ? field.CaptureCommit() : Restore(),
             .DragX = dragX,
             .LastX = dragX.value_or(0),
         };
@@ -337,6 +353,11 @@ namespace libe
             {
                 WriteNumber(m_edit->Original);
             }
+        }
+
+        if (!cancel && m_edit->HasAppliedValue && m_edit->CommitChange)
+        {
+            m_edit->CommitChange();
         }
 
         m_edit.reset();

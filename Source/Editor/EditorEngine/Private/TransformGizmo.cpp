@@ -1,4 +1,5 @@
 #include "TransformGizmo.h"
+#include "EditHistory.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -607,6 +608,16 @@ namespace libe
                 break;
             }
         }
+    }
+
+    void TransformGizmo::CommitDrag(EditHistory& history)
+    {
+        check(m_drag.has_value());
+        if (const auto actor = m_drag->Target.Lock())
+        {
+            history.RecordTransform(m_drag->Target, m_drag->Start, actor->GetTransform());
+        }
+        FinishDrag(false);
     }
 
     void TransformGizmo::FinishDrag(bool cancel) noexcept

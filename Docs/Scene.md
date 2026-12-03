@@ -151,6 +151,18 @@ editing-project regeneration passed on both hosts. The focused Linux Scene probe
 AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, instrumenting Object,
 ObjectReferencer, Type, Actor, Scene and Component. These are CPU/hosting/build checks.
 
+## Transform edit history
+
+Properties Transform fields and Scene View gizmos update the editing Actor live.
+Each completed field edit or gizmo drag records one before/after change. Escape
+restores the active edit and leaves the history intact. The Edit menu and the
+platform shortcut modifier with Z, Shift+Z, or Y replay committed changes.
+
+History follows the open editing scene across selection changes and saves.
+Opening another scene or creating a new scene clears it. A new committed change
+after Undo discards the redo branch. Deleted Actors are skipped when replaying
+history. Saving continues through the scene file workflow below.
+
 ## Scene files
 
 The Outliner shows the scene name above its Actors. A new scene appears as **Untitled** until

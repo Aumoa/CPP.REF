@@ -10,6 +10,7 @@
 #include "DockLayout.h"
 #include "EditorText.h"
 #include "EditorSelection.h"
+#include "EditHistory.h"
 #include "AssetEditor.h"
 #include "ColorBlock.h"
 #include "ScenePicking.h"
@@ -134,6 +135,8 @@ namespace libe
             DeleteActor,
             CreateActor,
             ShowWindow,
+            Undo,
+            Redo,
         };
 
         const String kOutlinerId(u"libe.outliner");
@@ -180,6 +183,12 @@ namespace libe
             },
             {
                 "Delete Actor", MenuCommand::DeleteActor,
+            },
+            {
+                "Undo", MenuCommand::Undo,
+            },
+            {
+                "Redo", MenuCommand::Redo,
             },
         };
         constexpr auto kActorItems = []
@@ -950,7 +959,7 @@ namespace libe
                         continue;
                     }
 
-                    if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture))
+                    if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture, m_editHistory))
                     {
                         if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                         {
@@ -1205,6 +1214,13 @@ namespace libe
                         {
                             const bool shift = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
                             m_properties->GetEditor().HandleKey(key->KeyCode, shift, key->HasShortcutModifier);
+                            capture.Keyboard = true;
+                        }
+                        else if (!m_playScene && key->HasShortcutModifier && !key->IsRepeat &&
+                            (key->KeyCode == Key::Z || key->KeyCode == Key::Y))
+                        {
+                            const bool shift = m_editKeys.IsDown(Key::LeftShift) || m_editKeys.IsDown(Key::RightShift);
+                            ApplyHistory(key->KeyCode == Key::Y || shift);
                             capture.Keyboard = true;
                         }
                         else if (!m_playScene && !key->IsRepeat && !key->HasShortcutModifier &&
@@ -2244,9 +2260,32 @@ namespace libe
                     return static_cast<bool>(m_selection.GetActor());
                 case MenuCommand::OpenScene:
                     return m_project->GetBrowser().GetSelectedFile().extension() == ".libeasset";
+                case MenuCommand::Undo:
+                    return m_editHistory.CanUndo();
+                case MenuCommand::Redo:
+                    return m_editHistory.CanRedo();
                 default:
                     return true;
                 }
+            }
+
+            void ApplyHistory(bool redo)
+            {
+                if (redo ? !m_editHistory.CanRedo() : !m_editHistory.CanUndo())
+                {
+                    return;
+                }
+
+                m_sceneView->ResetGizmo();
+                if (redo)
+                {
+                    m_editHistory.Redo();
+                }
+                else
+                {
+                    m_editHistory.Undo();
+                }
+                m_paintDirty = true;
             }
 
             bool ShowEditorWindow(const String& id)
@@ -2283,6 +2322,12 @@ namespace libe
                 using SceneCommand = ProjectBrowser::ClickResult;
                 switch (item.Command)
                 {
+                case MenuCommand::Undo:
+                    ApplyHistory(false);
+                    break;
+                case MenuCommand::Redo:
+                    ApplyHistory(true);
+                    break;
                 case MenuCommand::NewScene:
                     HandleSceneCommand(SceneCommand::NewScene);
                     break;
@@ -2463,6 +2508,7 @@ namespace libe
             void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
             {
                 SelectActor(nullptr);
+                m_editHistory.Clear();
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;
@@ -3998,7 +4044,7 @@ namespace libe
 
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
-                m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera);
+                m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_editHistory);
                 m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge);
                 m_properties->GetEditor().AddButton(String(u"Add Component"));
             }
@@ -4268,6 +4314,7 @@ namespace libe
             std::vector<SharedPtr<TextBlock>> m_propertyChoiceLabels;
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
+            EditHistory m_editHistory;
             SharedPtr<ScriptComponentInspectorBridge> m_componentInspectorBridge;
             ComponentInspector m_componentInspector;
             uint64_t m_componentRevision = 0;
@@ -4659,7 +4706,7 @@ namespace libe
         return true;
     }
 
-    bool SceneViewWindow::HandleGizmoInput(const PlatformEvent& event, InputCapture& capture) noexcept
+    bool SceneViewWindow::HandleGizmoInput(const PlatformEvent& event, InputCapture& capture, EditHistory& history)
     {
         if (!m_gizmo.IsDragging())
         {
@@ -4680,8 +4727,12 @@ namespace libe
                 if (!button->IsCanceled)
                 {
                     m_gizmo.DragTo(Vector2f(button->X, button->Y));
+                    m_gizmo.CommitDrag(history);
                 }
-                m_gizmo.FinishDrag(button->IsCanceled);
+                else
+                {
+                    m_gizmo.FinishDrag(true);
+                }
                 InvalidatePaint();
             }
             return true;

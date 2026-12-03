@@ -42,6 +42,7 @@ namespace libe
             // Used by floating-point fields. Integer fields move one unit per pixel.
             double DragStep = 0.01;
             std::function<Restore()> CaptureRestore = {};
+            std::function<Restore()> CaptureCommit = {};
         };
 
         struct FieldIndex
@@ -96,6 +97,7 @@ namespace libe
         bool InvokeAction(std::size_t row);
         std::vector<Choice> GetChoices(std::size_t row) const;
         void AddRow(String label, std::vector<NumberField> fields);
+        void TrackNumberEdits(std::size_t firstRow, const std::function<Restore()>& captureCommit);
         void AddCheckboxAndText(ValueBinding<bool> checkbox, ValueBinding<String> text);
         void AddCheckbox(String label, ValueBinding<bool> checkbox);
         void AddText(String label, ValueBinding<String> text);
@@ -153,6 +155,7 @@ namespace libe
             FieldIndex Index;
             Number Original;
             Restore RestoreValue;
+            Restore CommitChange;
             std::optional<int32_t> DragX;
             int32_t LastX = 0;
             bool HasAppliedValue = false;

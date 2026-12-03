@@ -695,7 +695,61 @@ namespace
 
         Capture(engine, "gizmo-committed", drag);
         Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
-        box.GetTransform().Position = start;
+
+        const auto shortcut = [&](Key key)
+        {
+            const std::array<PlatformEvent, 2> events
+            {
+                KeyEvent
+                {
+                    .KeyCode = key,
+                    .IsDown = true,
+                    .HasShortcutModifier = true,
+                },
+                KeyEvent
+                {
+                    .KeyCode = key,
+                },
+            };
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == start, "One Undo did not restore the start of the gizmo drag.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(1, 3));
+        Require(box.GetTransform().Position == preview, "Edit > Redo did not restore the gizmo result.");
+
+        std::vector<PlatformEvent> editPosition;
+        AppendClick(editPosition, MouseButton::Left, kWidth - 30, 114);
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+            .IsDown = true,
+            .HasShortcutModifier = true,
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+        });
+        editPosition.emplace_back(TextInputEvent
+        {
+            U'2',
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Enter,
+            .IsDown = true,
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Enter,
+        });
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, editPosition);
+        Require(box.GetTransform().Position == Vector3f(preview[0], preview[1], 2.0f),
+            "Properties did not commit the Position Z edit.");
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == preview, "Undo did not restore the previous Properties value.");
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == start, "Properties and the gizmo did not share Undo order.");
 
         const auto pivot = FindViewportPixel(selected, [](int red, int green, int blue)
         {

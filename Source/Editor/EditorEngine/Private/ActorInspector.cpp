@@ -1,5 +1,6 @@
 #include "ActorInspector.h"
 #include "Actor.h"
+#include "EditHistory.h"
 #include "PropertiesEditor.h"
 #include "TransformDrawer.h"
 #include "WeakPtr.h"
@@ -47,9 +48,10 @@ namespace libe
         }
 
         void BuildTransform(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-            const WeakPtr<Actor>& target, std::span<const int> fields)
+            const WeakPtr<Actor>& target, std::span<const int> fields, EditHistory& history)
         {
             view.AddSection(String(u"Transform"));
+            const auto firstRow = view.GetRowCount();
             const TypedPropertyHandle<Transformf> property(
                 [target]() -> std::optional<Transformf>
                 {
@@ -75,11 +77,28 @@ namespace libe
             {
                 TransformDrawer::BuildFields(view, property, fields);
             }
+
+            view.TrackNumberEdits(firstRow, [property, target, &history]() -> PropertiesEditor::Restore
+            {
+                const auto before = property.Read();
+                if (!before)
+                {
+                    return {};
+                }
+                return [property, target, &history, before = *before]
+                {
+                    if (const auto after = property.Read())
+                    {
+                        history.RecordTransform(target, before, *after);
+                    }
+                };
+            });
         }
 
         struct PropertyDefinition
         {
-            void (*Build)(PropertiesEditor&, const PropertyDrawerRegistry&, const WeakPtr<Actor>&, std::span<const int>);
+            void (*Build)(PropertiesEditor&, const PropertyDrawerRegistry&, const WeakPtr<Actor>&,
+                std::span<const int>, EditHistory&);
             bool (*SupportsField)(int) noexcept;
         };
 
@@ -139,7 +158,7 @@ namespace libe
     }
 
     void ActorInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-        const WeakPtr<Actor>& target, bool isCamera) const
+        const WeakPtr<Actor>& target, bool isCamera, EditHistory& history) const
     {
         auto active = BindObjectValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);
         auto name = BindObjectValue<String>(view, target, &Actor::GetName, &Actor::SetName);
@@ -148,7 +167,7 @@ namespace libe
         for (const auto& property : m_properties)
         {
             const auto& fields = property.Drawers[isCamera ? 1 : 0];
-            kProperties[property.Id].Build(view, drawers, target, fields);
+            kProperties[property.Id].Build(view, drawers, target, fields, history);
         }
     }
 }
