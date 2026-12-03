@@ -9,7 +9,7 @@
 
 namespace libe
 {
-    class EditHistory;
+    class SceneEdits;
 
     class TransformGizmo final
     {
@@ -28,7 +28,7 @@ namespace libe
         bool BeginDrag(const SharedPtr<Actor>& actor, const Vector2f& pointer) noexcept;
         bool IsDragging() const noexcept;
         void DragTo(const Vector2f& pointer) noexcept;
-        void CommitDrag(EditHistory& history);
+        void CommitDrag(SceneEdits& history);
         void FinishDrag(bool cancel) noexcept;
         void Paint(SlatePaintContext& context) const;
 

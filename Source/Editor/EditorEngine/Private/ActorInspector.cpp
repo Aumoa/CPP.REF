@@ -1,6 +1,6 @@
 #include "ActorInspector.h"
 #include "Actor.h"
-#include "EditHistory.h"
+#include "SceneEdits.h"
 #include "PropertiesEditor.h"
 #include "TransformDrawer.h"
 #include "WeakPtr.h"
@@ -48,7 +48,7 @@ namespace libe
         }
 
         void BuildTransform(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-            const WeakPtr<Actor>& target, std::span<const int> fields, EditHistory& history)
+            const WeakPtr<Actor>& target, std::span<const int> fields, SceneEdits& history)
         {
             view.AddSection(String(u"Transform"));
             const auto firstRow = view.GetRowCount();
@@ -98,7 +98,7 @@ namespace libe
         struct PropertyDefinition
         {
             void (*Build)(PropertiesEditor&, const PropertyDrawerRegistry&, const WeakPtr<Actor>&,
-                std::span<const int>, EditHistory&);
+                std::span<const int>, SceneEdits&);
             bool (*SupportsField)(int) noexcept;
         };
 
@@ -158,7 +158,7 @@ namespace libe
     }
 
     void ActorInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-        const WeakPtr<Actor>& target, bool isCamera, EditHistory& history) const
+        const WeakPtr<Actor>& target, bool isCamera, SceneEdits& history) const
     {
         const auto firstRow = view.GetRowCount();
         auto active = BindObjectValue<bool>(view, target, &Actor::IsActive, &Actor::SetActive);

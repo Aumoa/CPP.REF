@@ -529,7 +529,7 @@ namespace
         return pixels;
     }
 
-    void ReplayEdit(Engine& engine, Key key)
+    std::vector<uint8_t> ReplayEdit(Engine& engine, Key key)
     {
         const std::array<PlatformEvent, 2> events
         {
@@ -544,7 +544,86 @@ namespace
                 .KeyCode = key,
             },
         };
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        return TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+    }
+
+    void VerifyEditTransaction()
+    {
+        EditHistory history;
+        int value = 3;
+        bool failUndo = false;
+        bool failRedo = false;
+        const auto valid = []
+        {
+            return true;
+        };
+        const std::vector<EditHistory::Change> changes
+        {
+            EditHistory::Change
+            {
+                .IsValid = valid,
+                .Apply = [&](bool redo)
+                {
+                    if (!redo && failUndo)
+                    {
+                        throw std::runtime_error("Undo step failed.");
+                    }
+                    value += redo ? 2 : -2;
+                },
+            },
+            EditHistory::Change
+            {
+                .IsValid = valid,
+                .Apply = [&](bool redo)
+                {
+                    if (redo && failRedo)
+                    {
+                        throw std::runtime_error("Redo step failed.");
+                    }
+                    value = redo ? value * 2 : value / 2;
+                },
+            },
+        };
+        const auto fails = [](auto&& action)
+        {
+            try
+            {
+                action();
+            }
+            catch (const std::runtime_error&)
+            {
+                return true;
+            }
+            return false;
+        };
+        const auto execute = [&]
+        {
+            return history.Execute(EditHistory::Scope::Scene, changes);
+        };
+
+        Require(execute() && value == 10, "A transaction did not apply its changes in order.");
+        failUndo = true;
+        Require(fails([&]
+        {
+            history.Undo();
+        }) && value == 10 && history.CanUndo() && !history.CanRedo(),
+            "A failed compound Undo did not restore the value and cursor.");
+        failUndo = false;
+        history.Undo();
+        Require(value == 3 && !history.CanUndo() && history.CanRedo(),
+            "The transaction was not reversed by one Undo.");
+
+        failRedo = true;
+        Require(fails(execute) && value == 3 && history.CanRedo(), "A failed new edit lost the redo branch.");
+        Require(fails([&]
+        {
+            history.Redo();
+        }) && value == 3 && !history.CanUndo() && history.CanRedo(),
+            "A failed compound Redo did not restore the value and cursor.");
+        failRedo = false;
+        history.Redo();
+        Require(value == 10 && history.CanUndo() && !history.CanRedo(),
+            "A transaction could not be replayed after a failed attempt.");
     }
 
     void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
@@ -2256,9 +2335,30 @@ namespace
         constexpr int32_t kAssetX = 170;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kAssetX, kFirstAssetY));
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
+        const auto previousAssignment = meshes[1]->GetMaterial();
+        const auto assigned = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
             rightBox.X - kAssetX - 8, rightBox.Y - kUnlitAssetY + 18));
         Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Dragging the built-in Unlit Material did not apply it.");
+        const auto undoneAssignment = ReplayEdit(engine, Key::Z);
+        Require(meshes[1]->GetMaterial() == previousAssignment, "Undo did not restore the previous Material assignment.");
+        const auto redoneAssignment = ReplayEdit(engine, Key::Y);
+        Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Redo did not restore the dropped Material assignment.");
+        const auto sameProperties = [](const std::vector<uint8_t>& left, const std::vector<uint8_t>& right)
+        {
+            constexpr auto kPropertiesX = kRightHandle + kHandleWidth;
+            for (std::size_t y = 30; y < kHeight; ++y)
+            {
+                const auto start = 4 * (y * kWidth + kPropertiesX);
+                const auto end = 4 * ((y + 1) * kWidth);
+                if (!std::equal(left.data() + start, left.data() + end, right.data() + start))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        Require(!sameProperties(assigned, undoneAssignment) && sameProperties(assigned, redoneAssignment),
+            "Properties did not refresh the displayed Material assignment during Undo and Redo.");
 
         const auto light = scene.CreateActor();
         light->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.4f);
@@ -2394,6 +2494,7 @@ namespace
             }
             if (probe.Mode == "materials")
             {
+                VerifyEditTransaction();
                 VerifySurfaceMaterials(engine, *scene);
                 return 0;
             }

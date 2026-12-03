@@ -6,7 +6,7 @@
 namespace libe
 {
     class Actor;
-    class EditHistory;
+    class SceneEdits;
     class ScriptComponentInspectorBridge;
 
     LIBECLASS()
@@ -47,7 +47,7 @@ namespace libe
     public:
         void RegisterAssembly(const Assembly& assembly);
         void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor,
-            const SharedPtr<ScriptComponentInspectorBridge>& scripts, EditHistory& history);
+            const SharedPtr<ScriptComponentInspectorBridge>& scripts, SceneEdits& history);
         SharedPtr<Component> GetComponentAt(std::size_t row) const noexcept;
 
     private:

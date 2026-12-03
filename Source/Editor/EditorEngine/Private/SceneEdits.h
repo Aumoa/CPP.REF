@@ -1,0 +1,57 @@
+#pragma once
+
+#include "Actor.h"
+#include "PropertiesEditor.h"
+#include "WeakPtr.h"
+#include <span>
+
+namespace libe
+{
+    class EditHistory;
+    class ScriptActorFactory;
+    class ScriptComponentInspectorBridge;
+    class StaticMeshComponent;
+    class Material;
+
+    class SceneEdits final
+    {
+    public:
+        SceneEdits(EditHistory& history, ScriptActorFactory* factory, ScriptComponentInspectorBridge* inspector)
+            : m_history(history), m_factory(factory), m_inspector(inspector)
+        {
+        }
+        SceneEdits(const SceneEdits&) = delete;
+        SceneEdits& operator=(const SceneEdits&) = delete;
+
+        void RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after);
+        void TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target);
+        void AddActor(Scene& scene, const SharedRef<Actor>& actor);
+        bool RemoveActor(Scene& scene, const SharedPtr<Actor>& actor);
+        void AddComponent(Actor& actor, const Type& type);
+        void RemoveComponent(Actor& actor, const SharedPtr<Component>& component);
+        bool AssignMaterial(std::span<const SharedRef<StaticMeshComponent>> targets, const SharedPtr<Material>& material);
+        void Discard();
+
+    private:
+        using ObjectId = std::size_t;
+        struct ObjectState;
+        struct ComponentState;
+        struct ActorState;
+
+        ObjectId GetId(const SharedRef<Object>& object);
+        SharedPtr<Object> Resolve(ObjectId id) const noexcept;
+        ObjectState Capture(Object& object);
+        void Restore(Object& object, const ObjectState& state);
+        ComponentState CaptureComponent(Component& component);
+        ActorState CaptureActor(Actor& actor);
+        SharedRef<Component> ConstructComponent(const ComponentState& state);
+        void RestoreComponent(Component& component, const ComponentState& state);
+        void RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition);
+        void RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition);
+
+        EditHistory& m_history;
+        std::vector<WeakPtr<Object>> m_targets;
+        ScriptActorFactory* m_factory;
+        ScriptComponentInspectorBridge* m_inspector;
+    };
+}

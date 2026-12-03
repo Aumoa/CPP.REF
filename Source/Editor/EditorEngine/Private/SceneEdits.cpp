@@ -1,3 +1,4 @@
+#include "SceneEdits.h"
 #include "EditHistory.h"
 #include "BinarySerializer.h"
 #include "PlatformProcess.h"
@@ -12,13 +13,49 @@
 
 namespace libe
 {
-    struct EditHistory::ObjectState
+    void SceneEdits::Discard()
+    {
+        m_history.Discard(EditHistory::Scope::Scene);
+        m_targets.clear();
+    }
+
+    bool SceneEdits::AssignMaterial(std::span<const SharedRef<StaticMeshComponent>> targets,
+        const SharedPtr<Material>& material)
+    {
+        std::vector<EditHistory::Change> changes;
+        changes.reserve(targets.size());
+        for (const auto& target : targets)
+        {
+            const auto previous = target->GetMaterial();
+            if (previous == material)
+            {
+                continue;
+            }
+
+            const auto id = GetId(target);
+            changes.push_back(EditHistory::Change
+            {
+                .IsValid = [this, id]
+                {
+                    return static_cast<bool>(Resolve(id));
+                },
+                .Apply = [this, id, previous, material](bool redo)
+                {
+                    const auto mesh = static_pointer_cast<StaticMeshComponent>(Resolve(id));
+                    mesh->SetMaterial(redo ? material : previous);
+                },
+            });
+        }
+        return m_history.Execute(EditHistory::Scope::Scene, std::move(changes));
+    }
+
+    struct SceneEdits::ObjectState
     {
         std::vector<std::byte> Native;
         SharedPtr<InspectorScriptState> Managed;
     };
 
-    struct EditHistory::ComponentState
+    struct SceneEdits::ComponentState
     {
         ObjectId Id;
         const Type* NativeType;
@@ -29,7 +66,7 @@ namespace libe
         SharedPtr<Material> MaterialValue;
     };
 
-    struct EditHistory::ActorState
+    struct SceneEdits::ActorState
     {
         ObjectId Id;
         const Type* NativeType;
@@ -69,7 +106,7 @@ namespace libe
         }
     }
 
-    EditHistory::ObjectId EditHistory::GetId(const SharedRef<Object>& object)
+    SceneEdits::ObjectId SceneEdits::GetId(const SharedRef<Object>& object)
     {
         const auto entry = std::ranges::find_if(m_targets, [object = object.Get()](const WeakPtr<Object>& target)
         {
@@ -83,12 +120,12 @@ namespace libe
         return m_targets.size() - 1;
     }
 
-    SharedPtr<Object> EditHistory::Resolve(ObjectId id) const noexcept
+    SharedPtr<Object> SceneEdits::Resolve(ObjectId id) const noexcept
     {
         return m_targets[id].Lock();
     }
 
-    EditHistory::ObjectState EditHistory::Capture(Object& object)
+    SceneEdits::ObjectState SceneEdits::Capture(Object& object)
     {
         BinaryWriter archive;
         object.Serialize(archive);
@@ -100,7 +137,7 @@ namespace libe
         };
     }
 
-    void EditHistory::Restore(Object& object, const ObjectState& state)
+    void SceneEdits::Restore(Object& object, const ObjectState& state)
     {
         if (state.Managed)
         {
@@ -110,7 +147,7 @@ namespace libe
         object.Serialize(archive);
     }
 
-    void EditHistory::TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target)
+    void SceneEdits::TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target)
     {
         view.TrackEdits(firstRow, [this, target = WeakPtr<Object>(target)] -> PropertiesEditor::EditCallbacks
         {
@@ -141,7 +178,7 @@ namespace libe
                         {
                             return;
                         }
-                        Record(Scope::Scene, [this, id]
+                        m_history.Record(EditHistory::Scope::Scene, [this, id]
                         {
                             return static_cast<bool>(Resolve(id));
                         }, [this, id, before, after = std::move(after)](bool redo)
@@ -169,7 +206,7 @@ namespace libe
         });
     }
 
-    EditHistory::ComponentState EditHistory::CaptureComponent(Component& component)
+    SceneEdits::ComponentState SceneEdits::CaptureComponent(Component& component)
     {
         RequireRestorable(component, m_factory, m_inspector);
         const auto* mesh = dynamic_cast<StaticMeshComponent*>(&component);
@@ -185,7 +222,7 @@ namespace libe
         };
     }
 
-    EditHistory::ActorState EditHistory::CaptureActor(Actor& actor)
+    SceneEdits::ActorState SceneEdits::CaptureActor(Actor& actor)
     {
         RequireRestorable(actor, m_factory, m_inspector);
         ActorState state
@@ -203,7 +240,7 @@ namespace libe
         return state;
     }
 
-    SharedRef<Component> EditHistory::ConstructComponent(const ComponentState& state)
+    SharedRef<Component> SceneEdits::ConstructComponent(const ComponentState& state)
     {
         const auto component = state.ManagedType.IsEmpty() ?
             dynamic_pointer_cast<Component>(state.NativeType->CreateInstance()).AsRef() :
@@ -216,7 +253,7 @@ namespace libe
         return component;
     }
 
-    void EditHistory::RestoreComponent(Component& component, const ComponentState& state)
+    void SceneEdits::RestoreComponent(Component& component, const ComponentState& state)
     {
         Restore(component, state.Value);
         if (auto* mesh = dynamic_cast<StaticMeshComponent*>(&component))
@@ -226,10 +263,10 @@ namespace libe
         }
     }
 
-    void EditHistory::RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition)
+    void SceneEdits::RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition)
     {
         const WeakPtr<Scene> owner(scene.AsRef());
-        Record(Scope::Scene, [owner]
+        m_history.Record(EditHistory::Scope::Scene, [owner]
         {
             return !owner.IsExpired();
         }, [this, owner, state = std::move(state), position, isAddition](bool redo)
@@ -281,10 +318,10 @@ namespace libe
         });
     }
 
-    void EditHistory::RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition)
+    void SceneEdits::RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition)
     {
         const auto owner = GetId(actor.AsRef());
-        Record(Scope::Scene, [this, owner]
+        m_history.Record(EditHistory::Scope::Scene, [this, owner]
         {
             return static_cast<bool>(Resolve(owner));
         }, [this, owner, state = std::move(state), position, isAddition](bool redo)
@@ -311,14 +348,14 @@ namespace libe
         });
     }
 
-    void EditHistory::AddActor(Scene& scene, const SharedRef<Actor>& actor)
+    void SceneEdits::AddActor(Scene& scene, const SharedRef<Actor>& actor)
     {
         auto state = CaptureActor(*actor);
         scene.AddActor(actor);
         RecordActorPresence(scene, std::move(state), GetActorPosition(scene, *actor), true);
     }
 
-    bool EditHistory::RemoveActor(Scene& scene, const SharedPtr<Actor>& actor)
+    bool SceneEdits::RemoveActor(Scene& scene, const SharedPtr<Actor>& actor)
     {
         if (!scene.ContainsActor(actor))
         {
@@ -334,7 +371,7 @@ namespace libe
         return true;
     }
 
-    void EditHistory::AddComponent(Actor& actor, const Type& type)
+    void SceneEdits::AddComponent(Actor& actor, const Type& type)
     {
         const auto component = dynamic_pointer_cast<Component>(type.CreateInstance()).AsRef();
         auto state = CaptureComponent(*component);
@@ -343,7 +380,7 @@ namespace libe
         RecordComponentPresence(actor, std::move(state), position, true);
     }
 
-    void EditHistory::RemoveComponent(Actor& actor, const SharedPtr<Component>& component)
+    void SceneEdits::RemoveComponent(Actor& actor, const SharedPtr<Component>& component)
     {
         if (!actor.ContainsComponent(component))
         {
@@ -362,4 +399,48 @@ namespace libe
             RecordComponentPresence(actor, std::move(state), position, false);
         }
     }
+
+    void SceneEdits::RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after)
+    {
+        const bool positionChanged = before.Position != after.Position;
+        const bool rotationChanged = before.Rotation != after.Rotation;
+        const bool scaleChanged = before.Scale != after.Scale;
+        if (!positionChanged && !rotationChanged && !scaleChanged)
+        {
+            return;
+        }
+
+        const auto original = target.Lock();
+        if (!original)
+        {
+            return;
+        }
+        const auto id = GetId(original.AsRef());
+        m_history.Record(EditHistory::Scope::Scene, [this, id]
+            {
+                return static_cast<bool>(Resolve(id));
+            },
+            [this, id, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
+            {
+                if (const auto actor = static_pointer_cast<Actor>(Resolve(id)))
+                {
+                    const auto& value = redo ? after : before;
+                    auto transform = actor->GetTransform();
+                    if (positionChanged)
+                    {
+                        transform.Position = value.Position;
+                    }
+                    if (rotationChanged)
+                    {
+                        transform.Rotation = value.Rotation;
+                    }
+                    if (scaleChanged)
+                    {
+                        transform.Scale = value.Scale;
+                    }
+                    actor->SetTransform(transform);
+                }
+            });
+    }
+
 }

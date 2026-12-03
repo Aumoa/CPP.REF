@@ -1,23 +1,14 @@
 #pragma once
 
-#include "Actor.h"
-#include "PropertiesEditor.h"
-#include "WeakPtr.h"
 #include <functional>
 #include <vector>
 
 namespace libe
 {
-    class ScriptActorFactory;
-    class ScriptComponentInspectorBridge;
-
     class EditHistory final
     {
     public:
-        explicit EditHistory(ScriptActorFactory* factory = nullptr, ScriptComponentInspectorBridge* inspector = nullptr)
-            : m_factory(factory), m_inspector(inspector)
-        {
-        }
+        EditHistory() = default;
         EditHistory(const EditHistory&) = delete;
         EditHistory& operator=(const EditHistory&) = delete;
 
@@ -27,47 +18,39 @@ namespace libe
             Asset,
         };
 
+        struct Change
+        {
+            // Validity is side-effect free. All targets must be available before replay.
+            std::function<bool()> IsValid;
+            // True applies the change. False reverses it. A failed step owns its own cleanup.
+            std::function<void(bool redo)> Apply;
+        };
+
+        // Record an edit that was already applied, such as a live drag.
         void Record(Scope scope, std::function<bool()> isValid, std::function<void(bool redo)> apply);
-        void RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after);
-        void TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target);
-        void AddActor(Scene& scene, const SharedRef<Actor>& actor);
-        bool RemoveActor(Scene& scene, const SharedPtr<Actor>& actor);
-        void AddComponent(Actor& actor, const Type& type);
-        void RemoveComponent(Actor& actor, const SharedPtr<Component>& component);
+        // Apply all changes as one history entry. An empty or unavailable transaction returns false.
+        bool Execute(Scope scope, std::vector<Change> changes);
         bool CanUndo() const noexcept;
         bool CanRedo() const noexcept;
         void Undo();
         void Redo();
-        void DiscardSceneEdits() noexcept;
+        void Discard(Scope scope);
 
     private:
-        using ObjectId = std::size_t;
-        struct ObjectState;
-        struct ComponentState;
-        struct ActorState;
-
-        ObjectId GetId(const SharedRef<Object>& object);
-        SharedPtr<Object> Resolve(ObjectId id) const noexcept;
-        ObjectState Capture(Object& object);
-        void Restore(Object& object, const ObjectState& state);
-        ComponentState CaptureComponent(Component& component);
-        ActorState CaptureActor(Actor& actor);
-        SharedRef<Component> ConstructComponent(const ComponentState& state);
-        void RestoreComponent(Component& component, const ComponentState& state);
-        void RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition);
-        void RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition);
-
         struct EditTransaction
         {
             Scope Owner;
-            std::function<bool()> IsValid;
-            std::function<void(bool redo)> Apply;
+            std::vector<Change> Changes;
+
+            bool IsValid() const noexcept;
         };
+
+        void Store(EditTransaction entry);
+        void Apply(const EditTransaction& entry, bool redo);
+        void EnsureIdle() const;
 
         std::vector<EditTransaction> m_entries;
         std::size_t m_cursor = 0;
-        std::vector<WeakPtr<Object>> m_targets;
-        ScriptActorFactory* m_factory;
-        ScriptComponentInspectorBridge* m_inspector;
+        bool m_isApplying = false;
     };
 }

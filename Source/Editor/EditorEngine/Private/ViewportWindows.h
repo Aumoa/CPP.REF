@@ -25,7 +25,7 @@ namespace libe
         void RotateCamera(float dx, float dy);
         const Transformf& GetCameraPose() const noexcept;
 
-        bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture, EditHistory& history);
+        bool HandleGizmoInput(const PlatformEvent& event, InputCapture& capture, SceneEdits& history);
         bool HandleGizmoShortcut(Key key) noexcept;
         std::optional<SharedPtr<Actor>> Pick(Scene& scene, const SharedPtr<Actor>& selected, int32_t x, int32_t y);
         std::optional<Vector3f> FindPlacement(Scene& scene, int32_t x, int32_t y) const;

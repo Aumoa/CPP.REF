@@ -3,7 +3,7 @@
 #include "Actor.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
-#include "EditHistory.h"
+#include "SceneEdits.h"
 #include "PropertyVisitor.h"
 #include "ScriptComponentInspectorBridge.h"
 #include "StaticMeshComponent.h"
@@ -284,19 +284,30 @@ namespace libe
                 },
                 .Write = {},
             });
+            const auto readMaterial = [target]
+            {
+                if (const auto mesh = target.Lock())
+                {
+                    if (const auto material = mesh->GetMaterial())
+                    {
+                        return material->GetName();
+                    }
+                }
+                return String(u"Default");
+            };
+            view.Observe([readMaterial, previous = readMaterial()]() mutable
+            {
+                auto current = readMaterial();
+                if (current == previous)
+                {
+                    return false;
+                }
+                previous = std::move(current);
+                return true;
+            });
             view.AddText(String(u"Material"),
             {
-                .Read = [target]
-                {
-                    if (const auto mesh = target.Lock())
-                    {
-                        if (const auto material = mesh->GetMaterial())
-                        {
-                            return material->GetName();
-                        }
-                    }
-                    return String(u"Default");
-                },
+                .Read = readMaterial,
                 .Write = {},
             });
         }
@@ -381,7 +392,7 @@ namespace libe
     }
 
     void ComponentInspector::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor,
-        const SharedPtr<ScriptComponentInspectorBridge>& scripts, EditHistory& history)
+        const SharedPtr<ScriptComponentInspectorBridge>& scripts, SceneEdits& history)
     {
         m_sections.clear();
         actor.ForEachComponent([&](Component& component)

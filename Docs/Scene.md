@@ -177,6 +177,15 @@ They survive selection changes and saves. Opening or creating another scene
 discards entries for the previous scene. A new committed change after Undo
 discards the redo branch. Scene asset serialization uses the same disk format.
 
+Use `EditHistory::Execute` to apply an immediate editor action as one transaction.
+Supply the reversible changes for a single scope. All of their targets must be
+available before execution or replay. The history applies changes in order and
+undoes them in reverse. If a step throws, that step is responsible for its own
+cleanup. The history reverses the completed steps and preserves the cursor and
+redo branch when rollback succeeds. A failed rollback clears the history and
+reports the error. Live previews can use `Record` after committing a gesture.
+SceneEdits owns scene editing IDs, scene object snapshots and Material assignments.
+
 ## Scene files
 
 The Outliner shows the scene name above its Actors. A new scene appears as **Untitled** until

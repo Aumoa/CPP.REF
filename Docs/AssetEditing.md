@@ -40,6 +40,10 @@ Edit → Undo / Redo history. Escape cancels an active edit without recording it
 Selection changes and opening another scene retain Material history. Opening another
 scene discards that scene's editing history.
 
+Dragging a Material from Project onto a mesh in Scene View records one scene
+transaction. Undo and Redo restore the previous or new assignment on the mesh
+component. The Material asset's own saved state is independent of the assignment.
+
 The State row compares the current Shader, parameters and reflectance with the last
 successful load or save. After a save, Undo can make the Material modified again.
 Redo to the saved values clears the indicator. Undo, Redo and Revert update the live

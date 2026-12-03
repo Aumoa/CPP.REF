@@ -1,5 +1,5 @@
 #include "TransformGizmo.h"
-#include "EditHistory.h"
+#include "SceneEdits.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -610,7 +610,7 @@ namespace libe
         }
     }
 
-    void TransformGizmo::CommitDrag(EditHistory& history)
+    void TransformGizmo::CommitDrag(SceneEdits& history)
     {
         check(m_drag.has_value());
         if (const auto actor = m_drag->Target.Lock())

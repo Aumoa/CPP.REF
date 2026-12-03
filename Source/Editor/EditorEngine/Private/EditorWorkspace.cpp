@@ -11,6 +11,7 @@
 #include "EditorText.h"
 #include "EditorSelection.h"
 #include "EditHistory.h"
+#include "SceneEdits.h"
 #include "AssetEditor.h"
 #include "ColorBlock.h"
 #include "ScenePicking.h"
@@ -646,7 +647,7 @@ namespace libe
                 }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders"))
                 , m_scriptActorFactory(std::move(factory))
                 , m_inspector(inspector)
-                , m_editHistory(m_scriptActorFactory.Get(), componentInspectorBridge.Get())
+                , m_sceneEdits(m_editHistory, m_scriptActorFactory.Get(), componentInspectorBridge.Get())
                 , m_componentInspectorBridge(std::move(componentInspectorBridge))
                 , m_layoutPath(std::move(layoutPath))
                 , m_openNewScene(openNewScene)
@@ -960,7 +961,7 @@ namespace libe
                         continue;
                     }
 
-                    if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture, m_editHistory))
+                    if (!m_playScene && IsSceneView() && m_sceneView->HandleGizmoInput(event, capture, m_sceneEdits))
                     {
                         if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                         {
@@ -2132,7 +2133,7 @@ namespace libe
                 {
                     try
                     {
-                        if (m_editHistory.RemoveActor(*scene, m_selection.GetActor()))
+                        if (m_sceneEdits.RemoveActor(*scene, m_selection.GetActor()))
                         {
                             SelectActor(nullptr);
                             RebuildOutliner(*scene);
@@ -2162,7 +2163,7 @@ namespace libe
                 {
                     item.Configure(*actor, m_sceneView->GetCameraPose());
                 }
-                m_editHistory.AddActor(*scene, actor);
+                m_sceneEdits.AddActor(*scene, actor);
                 RebuildOutliner(*scene);
                 SelectActor(actor);
             }
@@ -2411,11 +2412,11 @@ namespace libe
                     {
                         if (kind == MenuKind::AddComponent)
                         {
-                            m_editHistory.AddComponent(*actor, *m_addComponentTypes[row]);
+                            m_sceneEdits.AddComponent(*actor, *m_addComponentTypes[row]);
                         }
                         else
                         {
-                            m_editHistory.RemoveComponent(*actor, component.Lock());
+                            m_sceneEdits.RemoveComponent(*actor, component.Lock());
                         }
                     }
                     catch (const std::exception& error)
@@ -2543,7 +2544,7 @@ namespace libe
             void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
             {
                 SelectActor(nullptr);
-                m_editHistory.DiscardSceneEdits();
+                m_sceneEdits.Discard();
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;
@@ -3066,7 +3067,7 @@ namespace libe
                     actor->SetName(drag.Name);
                     actor->GetTransform().Position = *position;
                     actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
-                    m_editHistory.AddActor(*scene, actor);
+                    m_sceneEdits.AddActor(*scene, actor);
                     RebuildOutliner(*scene);
                     SelectActor(actor);
                 }
@@ -3096,10 +3097,14 @@ namespace libe
 
                 try
                 {
-                    mesh->SetMaterial(m_assets->LoadMaterial(guid));
+                    const std::array targets
+                    {
+                        mesh.AsRef(),
+                    };
+                    m_sceneEdits.AssignMaterial(targets, m_assets->LoadMaterial(guid));
                     SelectActor(picked->AsRef());
                 }
-                catch (const std::runtime_error& error)
+                catch (const std::exception& error)
                 {
                     ReportSceneError(u"Material could not be applied. See the editor log.", error);
                 }
@@ -4079,9 +4084,9 @@ namespace libe
 
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
-                m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_editHistory);
+                m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_sceneEdits);
                 m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge,
-                    m_editHistory);
+                    m_sceneEdits);
                 m_properties->GetEditor().AddButton(String(u"Add Component"));
             }
 
@@ -4357,6 +4362,7 @@ namespace libe
             std::optional<String> m_selectedName;
             ActorInspector m_inspector;
             EditHistory m_editHistory;
+            SceneEdits m_sceneEdits;
             SharedPtr<ScriptComponentInspectorBridge> m_componentInspectorBridge;
             ComponentInspector m_componentInspector;
             uint64_t m_componentRevision = 0;
@@ -4748,7 +4754,7 @@ namespace libe
         return true;
     }
 
-    bool SceneViewWindow::HandleGizmoInput(const PlatformEvent& event, InputCapture& capture, EditHistory& history)
+    bool SceneViewWindow::HandleGizmoInput(const PlatformEvent& event, InputCapture& capture, SceneEdits& history)
     {
         if (!m_gizmo.IsDragging())
         {
