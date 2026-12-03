@@ -109,15 +109,16 @@ namespace libe
         SharedPtr<Object> Target;
         SharedPtr<InspectorScriptState> First;
         SharedPtr<InspectorScriptState> Second;
+        SharedPtr<InspectorScriptState> Result;
+        bool IsRedo = false;
     };
 
-    void InspectorScriptState::Restore()
+    void InspectorScriptState::Restore(bool)
     {
     }
 
-    bool InspectorScriptState::Matches()
+    void InspectorScriptState::CreateDelta()
     {
-        return false;
     }
 
     SharedPtr<InspectorScriptState> ScriptComponentInspectorBridge::CaptureState(Object& target)
@@ -127,10 +128,10 @@ namespace libe
             .Target = target.AsRef(),
         };
         Transfer(context, StateOperation::Capture);
-        return context.First;
+        return context.Result;
     }
 
-    void ScriptComponentInspectorBridge::RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state)
+    void ScriptComponentInspectorBridge::RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state, bool redo)
     {
         if (state)
         {
@@ -138,27 +139,33 @@ namespace libe
             {
                 .Target = target.AsRef(),
                 .First = state,
+                .IsRedo = redo,
             };
             Transfer(context, StateOperation::Restore);
         }
     }
 
-    bool ScriptComponentInspectorBridge::StatesEqual(const SharedPtr<InspectorScriptState>& first,
-        const SharedPtr<InspectorScriptState>& second)
+    SharedPtr<InspectorScriptState> ScriptComponentInspectorBridge::CreateDelta(
+        const SharedPtr<InspectorScriptState>& before, const SharedPtr<InspectorScriptState>& after)
     {
-        if (!first || !second)
+        if (!before && !after)
         {
-            return first == second;
+            return nullptr;
+        }
+        if (!before || !after)
+        {
+            throw std::logic_error("The managed edit schema changed during the gesture.");
         }
         StateContext context
         {
-            .First = first,
-            .Second = second,
+            .First = before,
+            .Second = after,
         };
-        return Transfer(context, StateOperation::Compare);
+        Transfer(context, StateOperation::Diff);
+        return context.Result;
     }
 
-    bool ScriptComponentInspectorBridge::Transfer(StateContext& context, StateOperation operation)
+    void ScriptComponentInspectorBridge::Transfer(StateContext& context, StateOperation operation)
     {
         if (m_stateContext)
         {
@@ -181,14 +188,14 @@ namespace libe
         {
         case StateOperation::Capture:
             CaptureEditState();
-            return true;
+            break;
         case StateOperation::Restore:
-            context.First->Restore();
-            return true;
-        case StateOperation::Compare:
-            return context.First->Matches();
+            context.First->Restore(context.IsRedo);
+            break;
+        case StateOperation::Diff:
+            context.First->CreateDelta();
+            break;
         }
-        return false;
     }
 
     ScriptComponentInspectorBridge::StateContext& ScriptComponentInspectorBridge::RequireStateContext() const
@@ -216,7 +223,7 @@ namespace libe
 
     void ScriptComponentInspectorBridge::SubmitEditState(const SharedRef<InspectorScriptState>& state)
     {
-        RequireStateContext().First = state;
+        RequireStateContext().Result = state;
     }
 
     bool ScriptComponentInspectorBridge::Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,

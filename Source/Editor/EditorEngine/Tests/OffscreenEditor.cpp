@@ -811,10 +811,15 @@ namespace
             };
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
         };
+        box.GetTransform().Position[1] += 0.5f;
+        const auto independentY = box.GetTransform().Position[1];
         shortcut(Key::Z);
-        Require(box.GetTransform().Position == start, "One Undo did not restore the start of the gizmo drag.");
+        Require(box.GetTransform().Position == Vector3f(start[0], independentY, start[2]),
+            "One Undo did not restore the gizmo change while preserving the independent Y position.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(1, 3));
-        Require(box.GetTransform().Position == preview, "Edit > Redo did not restore the gizmo result.");
+        Require(box.GetTransform().Position == Vector3f(preview[0], independentY, preview[2]),
+            "Edit > Redo did not restore the gizmo change while preserving the independent Y position.");
+        box.GetTransform().Position[1] = start[1];
 
         std::vector<PlatformEvent> editPosition;
         AppendClick(editPosition, MouseButton::Left, kWidth - 30, 114);
@@ -1508,6 +1513,16 @@ namespace
         Require(std::abs(optics->GetCamera().VerticalFovRadians - preview) < 0.00001f,
             "Releasing a numeric drag reverted its value.");
 
+        const auto originalNear = optics->GetCamera().NearPlane;
+        optics->GetCamera().NearPlane = originalNear * 2.0f;
+        ReplayEdit(engine, Key::Z);
+        Require(optics->GetCamera().VerticalFovRadians == originalFov &&
+            optics->GetCamera().NearPlane == originalNear * 2.0f, "Undo overwrote an unrelated nested camera field.");
+        ReplayEdit(engine, Key::Y);
+        Require(optics->GetCamera().VerticalFovRadians == preview &&
+            optics->GetCamera().NearPlane == originalNear * 2.0f, "Redo overwrote an unrelated nested camera field.");
+        optics->GetCamera().NearPlane = originalNear;
+
         std::vector<PlatformEvent> editFov;
         AppendClick(editFov, MouseButton::Left, kWidth - 30, kFovRowY);
         editFov.emplace_back(KeyEvent
@@ -1685,10 +1700,13 @@ namespace
         }, Actor::ComponentOrder::Attachment);
         Require(restoredManaged && restoredManaged->IsTickEnabled() && restored->GetComponent<MovementComponent>()->IsTickEnabled(),
             "Undo Delete did not restore managed and native component state.");
+        restored->OnPointerPressed(Vector3f(-1.0f, 0.0f, 0.0f), Vector3f{});
         ReplayEdit(engine, Key::Z);
         Require(!restoredManaged->IsTickEnabled(), "Undo could not resolve the managed Component after Actor restoration.");
+        restored->OnPointerPressed(Vector3f(0.0f, 0.0f, 0.0f), Vector3f{});
         ReplayEdit(engine, Key::Y);
         Require(restoredManaged->IsTickEnabled(), "Redo did not apply the original edit to the restored Component.");
+        restored->OnPointerPressed(Vector3f(20.0f, 0.0f, 0.0f), Vector3f{});
         ReplayEdit(engine, Key::Y);
         Require(!restored && !restoredManaged, "Redo Delete did not invalidate the restored Actor and Component.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);

@@ -159,11 +159,15 @@ restores the active edit and leaves the history intact. The Edit menu and the
 platform shortcut modifier with Z, Shift+Z, or Y replay committed changes.
 
 Actor name and active state, and editable Component fields drawn by native and
-C# Inspectors, use the same history. The editor captures the affected object's
-state at the start and end of the gesture. Native fields use the in-memory Object
-archive, and C# fields use the values of mutable `[Property]` members. These can
-hold scalars, strings and structs composed of those values. A custom Drawer gets
-the same behavior when it edits that captured state.
+C# Inspectors, use the same history. The editor compares the affected object's
+state at the start and end of the gesture. It retains only changed fields,
+including changes a setter makes to other serialized fields of the same object.
+The native Object archive supplies nested field paths. C# uses mutable
+`[Property]` members containing scalars, strings and structs composed of those
+values. Replay merges changed leaves into the current values and repairs
+collateral writes by setters. Setters must allow the requested combination of
+values to be restored. A custom Drawer gets the same behavior when it edits
+state captured by these contracts.
 
 Actor and Component creation and deletion record type, owning object, order and
 saved property values. Static Mesh and Material references are retained as shared

@@ -1,7 +1,6 @@
 #include "SceneEdits.h"
 #include "EditHistory.h"
 #include "BinarySerializer.h"
-#include "PlatformProcess.h"
 #include "Scene.h"
 #include "ScriptActorFactory.h"
 #include "ScriptComponentInspectorBridge.h"
@@ -145,65 +144,6 @@ namespace libe
         }
         BinaryReader archive(std::span<const std::byte>(state.Native));
         object.Serialize(archive);
-    }
-
-    void SceneEdits::TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target)
-    {
-        view.TrackEdits(firstRow, [this, target = WeakPtr<Object>(target)] -> PropertiesEditor::EditCallbacks
-        {
-            try
-            {
-                const auto object = target.Lock();
-                if (!object)
-                {
-                    return PropertiesEditor::EditCallbacks
-                    {
-                        .CanEdit = false,
-                    };
-                }
-                const auto id = GetId(object.AsRef());
-                const auto before = std::make_shared<const ObjectState>(Capture(*object));
-                return PropertiesEditor::EditCallbacks
-                {
-                    .Commit = [this, id, before]
-                    {
-                        const auto edited = Resolve(id);
-                        if (!edited)
-                        {
-                            return;
-                        }
-                        auto after = Capture(*edited);
-                        if (before->Native == after.Native &&
-                            ((!before->Managed && !after.Managed) || m_inspector->StatesEqual(before->Managed, after.Managed)))
-                        {
-                            return;
-                        }
-                        m_history.Record(EditHistory::Scope::Scene, [this, id]
-                        {
-                            return static_cast<bool>(Resolve(id));
-                        }, [this, id, before, after = std::move(after)](bool redo)
-                        {
-                            Restore(*Resolve(id), redo ? after : *before);
-                        });
-                    },
-                    .Cancel = [this, id, before]
-                    {
-                        if (const auto edited = Resolve(id))
-                        {
-                            Restore(*edited, *before);
-                        }
-                    },
-                };
-            }
-            catch (const std::exception& error)
-            {
-                PlatformProcess::WriteError(error.what());
-                return PropertiesEditor::EditCallbacks
-                {
-                    .CanEdit = false,
-                };
-            }
-        });
     }
 
     SceneEdits::ComponentState SceneEdits::CaptureComponent(Component& component)
@@ -399,48 +339,4 @@ namespace libe
             RecordComponentPresence(actor, std::move(state), position, false);
         }
     }
-
-    void SceneEdits::RecordTransform(const WeakPtr<Actor>& target, const Transformf& before, const Transformf& after)
-    {
-        const bool positionChanged = before.Position != after.Position;
-        const bool rotationChanged = before.Rotation != after.Rotation;
-        const bool scaleChanged = before.Scale != after.Scale;
-        if (!positionChanged && !rotationChanged && !scaleChanged)
-        {
-            return;
-        }
-
-        const auto original = target.Lock();
-        if (!original)
-        {
-            return;
-        }
-        const auto id = GetId(original.AsRef());
-        m_history.Record(EditHistory::Scope::Scene, [this, id]
-            {
-                return static_cast<bool>(Resolve(id));
-            },
-            [this, id, before, after, positionChanged, rotationChanged, scaleChanged](bool redo)
-            {
-                if (const auto actor = static_pointer_cast<Actor>(Resolve(id)))
-                {
-                    const auto& value = redo ? after : before;
-                    auto transform = actor->GetTransform();
-                    if (positionChanged)
-                    {
-                        transform.Position = value.Position;
-                    }
-                    if (rotationChanged)
-                    {
-                        transform.Rotation = value.Rotation;
-                    }
-                    if (scaleChanged)
-                    {
-                        transform.Scale = value.Scale;
-                    }
-                    actor->SetTransform(transform);
-                }
-            });
-    }
-
 }

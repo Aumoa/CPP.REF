@@ -13,9 +13,9 @@ namespace libe
 
     public:
         LIBEFUNCTION()
-        virtual void Restore();
+        virtual void Restore(bool redo);
         LIBEFUNCTION()
-        virtual bool Matches();
+        virtual void CreateDelta();
     };
 
     LIBECLASS()
@@ -48,8 +48,9 @@ namespace libe
 
     public:
         SharedPtr<InspectorScriptState> CaptureState(Object& target);
-        void RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state);
-        bool StatesEqual(const SharedPtr<InspectorScriptState>& first, const SharedPtr<InspectorScriptState>& second);
+        void RestoreState(Object& target, const SharedPtr<InspectorScriptState>& state, bool redo = false);
+        SharedPtr<InspectorScriptState> CreateDelta(
+            const SharedPtr<InspectorScriptState>& before, const SharedPtr<InspectorScriptState>& after);
 
         LIBEFUNCTION()
         virtual void CaptureEditState();
@@ -81,9 +82,9 @@ namespace libe
         {
             Capture,
             Restore,
-            Compare,
+            Diff,
         };
-        bool Transfer(StateContext& context, StateOperation operation);
+        void Transfer(StateContext& context, StateOperation operation);
         StateContext& RequireStateContext() const;
         BuildContext& RequireContext() const;
         BuildContext* m_context = nullptr;

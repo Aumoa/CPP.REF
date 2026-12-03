@@ -51,6 +51,19 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     AddComponent<MovementComponent>();
                     AddComponent<InspectorComponent>();
                 }
+
+                public override void OnPointerPressed(Vector3f nearPoint, Vector3f farPoint)
+                {
+                    var component = GetComponent<InspectorComponent>()!;
+                    if (nearPoint.X < 0)
+                    {
+                        component.ChangeFieldsOutsideHistory();
+                    }
+                    else
+                    {
+                        component.VerifyReplay((int)nearPoint.X);
+                    }
+                }
             }
 
             public sealed class InspectorComponent : Component
@@ -68,11 +81,31 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     {
                         m_amount = value;
                         TickEnabled = value.Value != 0;
+                        RelatedAmount = value.Value * (value.Unit == "meters" ? 2 : 3);
+                        m_note = "original";
                         Console.WriteLine($"Inspector amount: {value.Value} {value.Unit}");
                     }
                 }
 
                 private AmountWithUnit m_amount = new(0, "meters");
+
+                [Property]
+                private int RelatedAmount { get; set; }
+
+                internal void ChangeFieldsOutsideHistory()
+                {
+                    m_note = "an independent edit";
+                    m_amount = m_amount with { Unit = "tiles" };
+                }
+
+                internal void VerifyReplay(int expected)
+                {
+                    if (m_note != "an independent edit" || m_amount != new AmountWithUnit(expected, "tiles") ||
+                        RelatedAmount != 2 * expected)
+                    {
+                        throw new InvalidOperationException("Managed Undo did not preserve independent fields and restore setter changes.");
+                    }
+                }
             }
 
             public readonly record struct AmountWithUnit(int Value, string Unit);

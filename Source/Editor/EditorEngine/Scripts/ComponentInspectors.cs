@@ -87,7 +87,7 @@ public sealed class ComponentInspectorLayout
     }
 }
 
-internal static class ComponentInspectorStartup
+internal static partial class ComponentInspectorStartup
 {
     internal static void Install(EditorWorkspace workspace)
     {
@@ -135,57 +135,10 @@ internal static class ComponentInspectorStartup
         workspace.SetComponentInspectorBridge(new SelectionBridge(inspectors, drawers));
     }
 
-    internal sealed class SelectionBridge(Dictionary<Type, ComponentInspector> inspectors, ManagedPropertyDrawers drawers)
+    internal sealed partial class SelectionBridge(Dictionary<Type, ComponentInspector> inspectors, ManagedPropertyDrawers drawers)
         : ScriptComponentInspectorBridge
     {
         private readonly Dictionary<Type, Member[]> m_members = new();
-
-        public override void CaptureEditState()
-        {
-            var target = GetEditTarget()!;
-            var members = GetMembers(target.GetType());
-            if (members.Length == 0)
-            {
-                return;
-            }
-            foreach (var member in members)
-            {
-                if (!IsSnapshotValue(member.ValueType))
-                {
-                    throw new InvalidOperationException($"Cannot capture '{member.Label}' of type {member.ValueType} for Undo.");
-                }
-            }
-            SubmitEditState(new PropertySnapshot(this, members, members.Select(member => member.Read(target)).ToArray()));
-        }
-
-        private static bool IsSnapshotValue(Type type)
-        {
-            return type == typeof(string) || type.IsPrimitive || type.IsEnum ||
-                (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                    .All(field => IsSnapshotValue(field.FieldType)));
-        }
-
-        private sealed class PropertySnapshot(SelectionBridge bridge, Member[] members, object?[] values)
-            : InspectorScriptState
-        {
-            private readonly object?[] m_values = values;
-
-            public override bool Matches() =>
-                m_values.SequenceEqual(((PropertySnapshot)bridge.GetComparisonState()!).m_values);
-
-            public override void Restore()
-            {
-                var target = bridge.GetEditTarget()!;
-                for (var index = 0; index < members.Length; ++index)
-                {
-                    var member = members[index];
-                    if (!Equals(member.Read(target), m_values[index]))
-                    {
-                        member.Write(target, m_values[index]);
-                    }
-                }
-            }
-        }
 
         public override bool BuildInspector()
         {
