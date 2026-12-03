@@ -21,16 +21,15 @@ public sealed class SceneActorFactory : ScriptActorFactory
 
         var engine = typeof(Actor).Assembly;
         var loadContext = AssemblyLoadContext.GetLoadContext(engine)!;
-        var assemblyName = new AssemblyName(simpleAssemblyName);
-        Assembly assembly;
-        try
+        var assembly = loadContext.Assemblies.FirstOrDefault(candidate =>
+            string.Equals(candidate.GetName().Name, simpleAssemblyName, StringComparison.OrdinalIgnoreCase));
+        if (assembly is null)
         {
-            assembly = loadContext.LoadFromAssemblyName(assemblyName);
-        }
-        catch (FileNotFoundException)
-        {
+            // A game's Script assembly can sit beside libe.Engine without a CLR reference from the editor.
             var path = Path.Combine(Path.GetDirectoryName(engine.Location)!, simpleAssemblyName + ".dll");
-            assembly = loadContext.LoadFromAssemblyPath(path);
+            assembly = File.Exists(path)
+                ? loadContext.LoadFromAssemblyPath(path)
+                : loadContext.LoadFromAssemblyName(new AssemblyName(simpleAssemblyName));
         }
 
         var actorType = assembly.GetType(fullName, throwOnError: true)!;

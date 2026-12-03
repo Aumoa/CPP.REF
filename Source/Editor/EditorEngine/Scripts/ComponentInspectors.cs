@@ -104,15 +104,10 @@ internal static class ComponentInspectorStartup
                 continue;
             }
 
-            Assembly assembly;
-            try
-            {
-                assembly = context.LoadFromAssemblyName(new AssemblyName(name));
-            }
-            catch (FileNotFoundException)
-            {
-                assembly = context.LoadFromAssemblyPath(Path.Combine(directory, name + ".dll"));
-            }
+            var path = Path.Combine(directory, name + ".dll");
+            var assembly = File.Exists(path)
+                ? context.LoadFromAssemblyPath(path)
+                : context.LoadFromAssemblyName(new AssemblyName(name));
             foreach (var type in assembly.GetTypes())
             {
                 drawers.Discover(type);
