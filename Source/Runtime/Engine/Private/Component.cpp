@@ -7,7 +7,7 @@ namespace libe
 
     SharedPtr<GameViewport> Component::GetGameViewport() noexcept
     {
-        return GetOwner() ? GetOwner()->GetGameViewport() : SharedPtr<GameViewport>();
+        return GetOwner() ? GetOwner()->GetGameViewport() : nullptr;
     }
 
     Component::Component() noexcept = default;

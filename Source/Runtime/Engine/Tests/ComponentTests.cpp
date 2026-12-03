@@ -296,7 +296,7 @@ namespace
         caller.Reset();
         Require(actor.ContainsComponent(observed.Lock()), "Releasing the creation result leaves Actor ownership intact.");
         Require(actor.RemoveComponent(observed.Lock()) && observed.IsExpired(), "Removing a weak selection invalidates it.");
-        Require(actor.GetComponentCount() == 0 && !actor.RemoveComponent(SharedPtr<Component>()), "Empty actor storage.");
+        Require(actor.GetComponentCount() == 0 && !actor.RemoveComponent(nullptr), "Empty actor storage.");
         const auto reference = actor.AddComponent<MultiComponent>(counts);
         auto* component = reference.Get();
         Require(component != nullptr && component->GetOwner() == &actor && component == reference.Get(),

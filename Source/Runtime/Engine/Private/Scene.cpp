@@ -177,7 +177,7 @@ namespace libe
             actor.ForEachComponent([&](const Component& component)
             {
                 const auto* meshComponent = dynamic_cast<const StaticMeshComponent*>(&component);
-                const auto mesh = meshComponent ? meshComponent->GetMesh() : SharedPtr<StaticMesh>();
+                const auto mesh = meshComponent ? meshComponent->GetMesh() : nullptr;
                 if (!mesh)
                 {
                     return;

@@ -162,7 +162,7 @@ namespace
         Require(scene.ContainsActor(observed.Lock()), "Releasing the creation result leaves Scene ownership intact.");
         Require(scene.DestroyActor(observed.Lock()) && observed.IsExpired(), "Weak selection expires on registry removal.");
         Require(detached.GetScene() == nullptr, "Detached actor compatibility.");
-        Require(!scene.ContainsActor(SharedPtr<Actor>()) && !scene.DestroyActor(SharedPtr<Actor>()), "Null reference rejection.");
+        Require(!scene.ContainsActor(nullptr) && !scene.DestroyActor(nullptr), "Null reference rejection.");
         const auto first = scene.CreateActor<TrackedActor>(counters);
         auto* firstPointer = first.Get();
         Require(scene.GetActorCount() == 1 && counters.Alive == 1, "Scene owns the new actor.");

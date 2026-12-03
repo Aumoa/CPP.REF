@@ -118,7 +118,7 @@ namespace libe
     SharedPtr<Widget> Panel::DetachChild(const SharedRef<Widget>& child) noexcept
     {
         auto* value = child.Get();
-        return value ? RemoveChild(*value) : SharedPtr<Widget>();
+        return value ? RemoveChild(*value) : nullptr;
     }
 
     void Panel::ClearChildren() noexcept

@@ -44,7 +44,7 @@ namespace libe
                 copy->SetMaterial(mesh.GetMaterial());
                 return copy;
             }
-            return {};
+            return nullptr;
         }
 
         String DescribeType(const Object& object, const Type& baseType)
@@ -108,6 +108,6 @@ namespace libe
                 }
             }
         });
-        return copied ? target.AsPtr() : SharedPtr<Scene>();
+        return copied ? target.AsPtr() : nullptr;
     }
 }

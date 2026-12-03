@@ -248,7 +248,7 @@ namespace libe
         auto* const pointer = dynamic_cast<To*>(source.Get());
         if (pointer == nullptr)
         {
-            return SharedPtr<To>();
+            return nullptr;
         }
 
         SharedPtr<To> result(source.m_referencer, pointer);

@@ -11,7 +11,7 @@ namespace libe
 
     SharedPtr<GameViewport> Actor::GetGameViewport() noexcept
     {
-        return GetScene() ? GetScene()->GetGameViewport() : SharedPtr<GameViewport>();
+        return GetScene() ? GetScene()->GetGameViewport() : nullptr;
     }
 
     void Actor::BeginPlay()
@@ -29,7 +29,7 @@ namespace libe
     SharedPtr<Scene> Actor::GetOwningScene() noexcept
     {
         auto* scene = GetScene();
-        return scene ? scene->AsRef().AsPtr() : SharedPtr<Scene>();
+        return scene ? scene->AsRef().AsPtr() : nullptr;
     }
 
     String Actor::GetScriptName() const
@@ -75,7 +75,7 @@ namespace libe
                     return SharedPtr<View>(slot.Value);
                 }
             }
-            return SharedPtr<View>();
+            return SharedPtr<View>(nullptr);
         }
 
         void MarkForRemove(uint32_t index) noexcept
@@ -370,12 +370,12 @@ namespace libe
 
     SharedPtr<Component> Actor::FindComponentMatching(bool (*match)(Component&) noexcept) noexcept
     {
-        return CanAccessComponents() && m_components ? m_components->Find(match) : SharedPtr<Component>();
+        return CanAccessComponents() && m_components ? m_components->Find(match) : nullptr;
     }
 
     SharedPtr<const Component> Actor::FindComponentMatching(bool (*match)(const Component&) noexcept) const noexcept
     {
-        return CanAccessComponents() && m_components ? std::as_const(*m_components).Find(match) : SharedPtr<const Component>();
+        return CanAccessComponents() && m_components ? std::as_const(*m_components).Find(match) : nullptr;
     }
 
     bool Actor::RemoveComponent(const SharedPtr<Component>& component) noexcept

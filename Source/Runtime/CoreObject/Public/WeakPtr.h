@@ -98,7 +98,7 @@ namespace libe
         {
             if (m_referencer == nullptr || !m_referencer->TryAddStrong())
             {
-                return SharedPtr<T>();
+                return nullptr;
             }
 
             return SharedPtr<T>(m_referencer, m_pointer);

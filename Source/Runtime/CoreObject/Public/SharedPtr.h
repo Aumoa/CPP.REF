@@ -229,14 +229,14 @@ namespace libe
     SharedPtr<To> dynamic_pointer_cast(const SharedPtr<From>& source) noexcept
     {
         auto* const pointer = dynamic_cast<To*>(source.Get());
-        return pointer != nullptr ? SharedPtr<To>(source, pointer) : SharedPtr<To>();
+        return pointer != nullptr ? SharedPtr<To>(source, pointer) : nullptr;
     }
 
     template<class To, class From>
     SharedPtr<To> dynamic_pointer_cast(SharedPtr<From>&& source) noexcept
     {
         auto* const pointer = dynamic_cast<To*>(source.Get());
-        return pointer != nullptr ? SharedPtr<To>(std::move(source), pointer) : SharedPtr<To>();
+        return pointer != nullptr ? SharedPtr<To>(std::move(source), pointer) : nullptr;
     }
 
     template<class T>

@@ -1251,7 +1251,7 @@ namespace libe
                 {
                     const auto pointer = m_pointerApplication == &application && m_pointer && !m_menu && !m_tabDrag
                         ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
-                    const auto selected = m_playScene ? SharedPtr<Actor>() : m_selection.GetActor();
+                    const auto selected = m_playScene ? nullptr : m_selection.GetActor();
                     bool changed = false;
                     if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, changed))
                     {
@@ -4243,7 +4243,7 @@ namespace libe
     std::optional<OverlayView> GameViewWindow::UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty)
     {
         ClearInputView();
-        const auto ui = scene ? scene->GetGameViewport() : SharedPtr<GameViewport>();
+        const auto ui = scene ? scene->GetGameViewport() : nullptr;
         paintDirty |= m_gameUi.Lock() != ui;
         m_gameUi = ui;
         if (ui)
@@ -4433,7 +4433,7 @@ namespace libe
             m_camera = camera;
             return camera;
         }
-        return {};
+        return nullptr;
     }
 
     void SceneViewWindow::RotateCamera(const MouseMoveEvent& pointer)
@@ -5108,7 +5108,7 @@ namespace libe
         {
             return IsOpen(candidate);
         });
-        m_active = next == m_tabs.end() ? SharedPtr<EditorWindow>() : next->Window;
+        m_active = next == m_tabs.end() ? nullptr : next->Window;
     }
 
     void EditorTabGroup::MoveTab(EditorWindow& window, EditorTabGroup& destination, std::size_t index)

@@ -368,8 +368,9 @@ namespace
             "RTTI casts preserve multiple/virtual-base adjustment and shared identity.");
         Require(!libe::dynamic_pointer_cast<SelfWeak>(base) && derived.GetStrongCount() == 4,
             "Failed casts do not retain the control block.");
-        libe::SharedPtr<Value> empty;
-        Require(!libe::dynamic_pointer_cast<Derived>(empty) && empty == libe::SharedPtr<Value>(), "Empty conversion and identity.");
+        libe::SharedPtr<Value> empty = nullptr;
+        const libe::SharedPtr<Value> otherEmpty = nullptr;
+        Require(!libe::dynamic_pointer_cast<Derived>(empty) && empty == otherEmpty, "Empty conversion and identity.");
 
         libe::WeakPtr<Value> weak = base;
         derived.Destroy();
