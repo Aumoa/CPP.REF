@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using libe;
 using YamlDotNet.RepresentationModel;
 
 namespace BuildTool.Execution;
@@ -7,6 +8,7 @@ namespace BuildTool.Execution;
 internal static class BinaryAssetDocument
 {
     internal const string SceneWire = "scene/2;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string]]";
+    internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
 
     public static ulong Hash(string text)
@@ -47,11 +49,7 @@ internal static class BinaryAssetDocument
 
     private static void WriteString(BinaryWriter writer, string text)
     {
-        writer.Write((ulong)text.Length);
-        foreach (var unit in text)
-        {
-            writer.Write((ushort)unit);
-        }
+        ArchiveLayout.WriteString(writer, text);
     }
 
     private static void WriteValues(BinaryWriter writer, ArchiveLayout schema, YamlNode value)
@@ -167,7 +165,7 @@ internal static class BinaryAssetDocument
     }
 
     public static byte[] Compile(string source, string type, ArchiveSchemaCatalog schemas,
-        Func<string, byte[]>? shaderData = null)
+        Func<string, byte[]>? shaderData = null, IReadOnlyDictionary<string, ArchiveLayout>? managedSchemas = null)
     {
         if (new FileInfo(source).Length > 32 * 1024 * 1024)
         {
@@ -213,17 +211,20 @@ internal static class BinaryAssetDocument
         using var writer = new BinaryWriter(output, Encoding.UTF8, leaveOpen: true);
         if (type == "Scene")
         {
-            if (Text(Required(root, "version")) is not ("1" or "2"))
+            var version = Text(Required(root, "version"));
+            if (version is not ("1" or "2" or "3"))
             {
                 throw new InvalidDataException("Unsupported scene version.");
             }
-            writer.Write("LSC2"u8);
-            writer.Write(Hash(SceneWire));
+            var hasScriptPayloads = version == "3";
+            writer.Write(hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
+            writer.Write(Hash(hasScriptPayloads ? ScriptSceneWire : SceneWire));
             var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
             writer.Write((uint)actors.Count);
             foreach (var actor in actors)
             {
-                WriteString(writer, Find(actor, "script") is { } script ? StringValue(script) : "");
+                var script = Find(actor, "script") is { } scriptName ? StringValue(scriptName) : "";
+                WriteString(writer, script);
                 WriteObject(writer, schemas.Resolve("libe::Actor"), Find(actor, "properties") ?? LegacyActor(actor));
                 var components = ((YamlSequenceNode)Required(actor, "components")).Children;
                 writer.Write((uint)components.Count);
@@ -245,6 +246,19 @@ internal static class BinaryAssetDocument
                     string Reference(string key) => Find(settings, key) is { } node && Text(node) != "null" ? Text(node) : "";
                     WriteString(writer, Reference("mesh"));
                     WriteString(writer, Reference("material"));
+                }
+
+                if (Find(actor, "scriptProperties") is { } scriptProperties)
+                {
+                    if (!hasScriptPayloads || managedSchemas?.GetValueOrDefault(script) is not { } schema)
+                    {
+                        throw new InvalidDataException($"No player scene schema for Script Actor '{script}'.");
+                    }
+                    WriteObject(writer, schema, scriptProperties);
+                }
+                else if (hasScriptPayloads)
+                {
+                    writer.Write(0U);
                 }
             }
         }

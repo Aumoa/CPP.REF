@@ -1,5 +1,6 @@
 using BuildTool.Execution;
 using BuildTool.ProjectModel;
+using libe;
 using Xunit;
 
 namespace BuildTool.Tests;

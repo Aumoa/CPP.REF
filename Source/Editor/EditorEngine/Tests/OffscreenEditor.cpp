@@ -82,16 +82,13 @@ namespace
         Require(managedType && managedType->GetFullName() == TEXT("libe.GameViewportProbe") &&
             managedType->GetAssemblyName() == TEXT("libe.EditorEngine"),
             "An independently constructed managed Actor lost its Object type identity.");
-        const auto snapshot = SerializeScene(*scene);
+        const auto snapshot = SerializeScene(*scene, &factory);
         Require(snapshot.find("libe.GameViewportProbe, libe.EditorEngine") != std::string::npos,
             "Scene serialization did not discover the Object's managed type automatically.");
         {
             String unsupported;
-            const auto clone = CreatePlayScene(*scene, unsupported, [&](const String& type)
-            {
-                return factory.Construct(type);
-            });
-            Require(clone && SerializeScene(*clone) == snapshot,
+            const auto clone = CreatePlayScene(*scene, unsupported, &factory);
+            Require(clone && SerializeScene(*clone, &factory) == snapshot,
                 "PIE cloning did not preserve automatic managed type identity.");
         }
         scene->BeginPlay();
@@ -187,6 +184,28 @@ namespace
         scene->EndPlay();
         player.SetSimulationScene(nullptr);
         Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
+    }
+
+    void VerifyScriptSceneProperties(ScriptActorFactory& factory, bool writeSource)
+    {
+        const auto directory = std::filesystem::path("Persistence");
+        const auto path = directory / "State.libeasset";
+        if (writeSource)
+        {
+            std::filesystem::create_directories(directory);
+            const auto scene = MakeShared<Scene>();
+            const auto actor = factory.Construct(TEXT("ScenePropertyProbe.PersistenceActor, test.Persistence"));
+            actor->SetName(TEXT("Authoring"));
+            scene->AddActor(actor);
+            scene->BeginPlay();
+            scene->EndPlay();
+            SaveScene(path, *scene, &factory);
+        }
+
+        const AssetRegistry assets({directory});
+        const auto restored = LoadScene(path, assets, &factory);
+        restored->BeginPlay();
+        restored->EndPlay();
     }
 
     void VerifySlateImage()
@@ -2091,6 +2110,13 @@ namespace
         auto& probe = *static_cast<Probe*>(context);
         try
         {
+            if (probe.Mode == "restore-script")
+            {
+                const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
+                Require(static_cast<bool>(factory), "Managed probe factory missing.");
+                VerifyScriptSceneProperties(*factory, false);
+                return 0;
+            }
             auto& engine = probe.Instance;
             engine.InitializeOffscreen();
             GetApplicationDesc().Configure(engine);
@@ -2189,6 +2215,7 @@ namespace
             const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
             Require(static_cast<bool>(factory), "Managed probe factory missing.");
             VerifyGameViewport(*factory);
+            VerifyScriptSceneProperties(*factory, true);
             VerifyComponentInspector(engine, *scene, *factory);
 
 

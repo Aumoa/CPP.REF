@@ -89,7 +89,7 @@ internal sealed class LensInspector : ComponentInspector
 }
 ```
 
-Use the layout during `Build()`. Values supplied to `AddProperty()` use the same native editing controls and cancel handling. Their read/write delegates run on the editor thread while the section is displayed. `[Property]` controls Inspector exposure. C# field persistence requires a separate serialization contract.
+Use the layout during `Build()`. Values supplied to `AddProperty()` use the same native editing controls and cancel handling. Their read/write delegates run on the editor thread while the section is displayed. `[Property]` controls Component Inspector exposure. On a C# Actor it also marks state for [scene persistence](Serialization.md#script-actor-properties).
 
 ## Geometry and paint context
 

@@ -41,6 +41,58 @@ namespace libe
         m_result = actor;
     }
 
+    std::vector<std::byte> ScriptActorFactory::ExchangeProperties(Actor& actor, ScenePropertyOperation operation,
+        std::span<const std::byte> bytes)
+    {
+        if (m_propertyActor)
+        {
+            throw std::logic_error("Cannot enter a second Script Actor property transfer.");
+        }
+
+        m_propertyActor = &actor;
+        try
+        {
+            TransferProperties(operation, ScenePropertyBytes
+            {
+                .Value = bytes,
+            });
+            m_propertyActor = nullptr;
+            return std::exchange(m_propertyBytes, {});
+        }
+        catch (...)
+        {
+            m_propertyActor = nullptr;
+            m_propertyBytes.clear();
+            throw;
+        }
+    }
+
+    void ScriptActorFactory::TransferProperties(ScenePropertyOperation operation, const ScenePropertyBytes&)
+    {
+        if (operation == ScenePropertyOperation::RestoreYaml || operation == ScenePropertyOperation::RestoreCooked)
+        {
+            throw std::runtime_error("The Script actor factory cannot restore scene properties.");
+        }
+    }
+
+    SharedRef<Actor> ScriptActorFactory::GetPropertyActor()
+    {
+        if (!m_propertyActor)
+        {
+            throw std::logic_error("No active Script Actor property transfer.");
+        }
+        return m_propertyActor->AsRef();
+    }
+
+    void ScriptActorFactory::SubmitPropertyBytes(const ScenePropertyBytes& bytes)
+    {
+        if (!m_propertyActor)
+        {
+            throw std::logic_error("No active Script Actor property transfer.");
+        }
+        m_propertyBytes.assign(bytes.Value.begin(), bytes.Value.end());
+    }
+
     void ScriptActorFactory::RegisterForPlayerStartup()
     {
         s_playerStartupFactory = AsRef();

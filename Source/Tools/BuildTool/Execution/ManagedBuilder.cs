@@ -14,7 +14,8 @@ internal sealed record ManagedBuildAction(string Output, string[] Inputs, string
 internal static class ManagedBuilder
 {
     public static async Task<ManagedBuildAction[]> PlanAsync(EvaluatedProject project, EvaluatedConfiguration configuration,
-        IEnumerable<EvaluatedModule> selected, CancellationToken cancellationToken, List<string>? packageFiles = null)
+        IEnumerable<EvaluatedModule> selected, CancellationToken cancellationToken, List<string>? packageFiles = null,
+        List<string>? packageAssemblies = null)
     {
         var pairs = ManagedProjectModel.Create(project, configuration).ToDictionary(pair => pair.Module.Id, StringComparer.OrdinalIgnoreCase);
         var selectedIds = selected.Select(module => module.Id).Where(pairs.ContainsKey).ToArray();
@@ -87,8 +88,9 @@ internal static class ManagedBuilder
             var dependencies = DependencyManifest(closure, pairs);
             if (runtimeConfiguration is not null && packageFiles is not null)
             {
-                packageFiles.AddRange(closure.Values.Select(dependency =>
-                    ManagedPaths.Binary(project, configuration.Name, dependency)));
+                var assemblies = closure.Values.Select(dependency => ManagedPaths.Binary(project, configuration.Name, dependency)).ToArray();
+                packageFiles.AddRange(assemblies);
+                packageAssemblies?.AddRange(assemblies);
                 packageFiles.Add(Path.ChangeExtension(binary, ".deps.json"));
                 packageFiles.Add(Path.ChangeExtension(binary, ".runtimeconfig.json"));
             }

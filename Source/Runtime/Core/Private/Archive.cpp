@@ -115,6 +115,37 @@ namespace libe
         TransferScalar(kind, bytes);
     }
 
+    void Archive::CopyScalarTo(Archive& destination, const ArchiveSchema& schema)
+    {
+        const auto kind = schema.GetKind();
+        if (kind == ArchiveScalar::String)
+        {
+            String value;
+            *this << value;
+            destination << value;
+        }
+        else if (kind == ArchiveScalar::Boolean)
+        {
+            bool value = false;
+            *this << value;
+            destination << value;
+        }
+        else
+        {
+            std::array<std::byte, 8> buffer;
+            const auto width = schema.GetWidth();
+            if ((kind != ArchiveScalar::Unsigned && kind != ArchiveScalar::Signed && kind != ArchiveScalar::Floating) ||
+                (width != 1 && width != 2 && width != 4 && width != 8) ||
+                (kind == ArchiveScalar::Floating && width < 4))
+            {
+                throw std::invalid_argument("Invalid archive scalar descriptor.");
+            }
+            const auto bytes = std::span(buffer).first(width);
+            SerializeScalar(kind, bytes);
+            destination.SerializeScalar(kind, bytes);
+        }
+    }
+
     bool Archive::BeginField(std::string_view)
     {
         return true;

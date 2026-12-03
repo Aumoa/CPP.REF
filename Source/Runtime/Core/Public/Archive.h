@@ -58,6 +58,8 @@ namespace libe
         // Consume/fill the complete range synchronously; unsupported directions throw.
         virtual void ReadBytes(std::span<std::byte> bytes);
         virtual void WriteBytes(std::span<const std::byte> bytes);
+        // Transfer the current scalar slot between formats when the type is known by schema only.
+        void CopyScalarTo(Archive& destination, const ArchiveSchema& schema);
 
         template<std::integral T>
             requires (!std::same_as<T, bool> && !std::is_const_v<T> &&

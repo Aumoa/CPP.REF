@@ -150,14 +150,14 @@ integrals are recommended for persistent schemas; long/size_t are platform sized
 
 ## Scene assets and packages
 
-The editor writes YAML scene version 2. Actor state and Component Tick, Camera
+The editor writes YAML scene version 2 or 3. Actor state and Component Tick, Camera
 optics and Directional Light state use generated field payloads. Type/script
 construction, ordered component ownership and StaticMesh/Material GUID links
 remain scene-envelope responsibilities. The version 1 reader remains available;
 opening an old scene does not rewrite it until Save. Native derived Actor and
 arbitrary component construction remain limited to the existing scene codecs;
-a generated payload alone does not register a graph factory. C# subclass
-identity is preserved, but C# authored fields are not captured.
+a generated payload alone does not register a graph factory. Version 3 is used
+when a scene has [Script Actor properties](#script-actor-properties).
 
 BuildTool package cooks Scene and Material into typed positional formats in
 its package staging directory. Sources and ordinary build staging remain YAML;
@@ -170,6 +170,10 @@ metadata representation. Failure preserves the previous installed package.
   it through Object.Serialize/BinaryReader directly. Component type tags are
   explicit protocol values, independent of discovery/registration order. Asset
   GUID resolution and script construction remain envelope responsibilities.
+- `LSC3` appends an optional length-prefixed LRA2 Script Actor payload after
+  each actor's components. Zero length retains the constructed Actor's defaults.
+  The managed codec checks the CLR schema fingerprint before reading fields.
+  Native-only and legacy scenes still cook to LSC2.
 - `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
   parameter-layout fingerprint. The cooker reads the actual compiled Shader
   metadata and applies defaults/overrides to fixed numeric slots. Loading reads
@@ -184,6 +188,56 @@ bytes. Missing source fields cannot be initialized by running C++ constructors
 inside the C# cooker: packaging asks for an editor Save to materialize missing
 values instead of silently choosing defaults. Platform-sized primitive aliases
 are rejected by the cooker; use fixed-width types for persistent fields.
+
+### Script Actor properties
+
+```csharp
+using libe;
+
+public struct DriveSettings
+{
+    [Property]
+    public float Gain;
+}
+
+public sealed class Vehicle : Actor
+{
+    [Property]
+    private bool Enabled { get; set; } = true;
+
+    [Property]
+    private DriveSettings Settings { get; set; } = new()
+    {
+        Gain = 1.25f,
+    };
+}
+```
+
+Mark mutable instance fields and read/write properties on authored C# Actors
+and on the structs they contain. This includes private and inherited members.
+The scene factory constructs public Actor subclasses through a parameterless
+constructor.
+Supported values are booleans, fixed-width integers, floats, doubles, non-null
+strings, integer-backed enums, and nested non-generic structs with marked
+members. Values are serialized field by field. Unmarked members retain their
+current values. Defaults for a missing YAML field come from the newly
+constructed instance, including for absent members of a nested struct.
+Collections, reference objects, nullable values and C# Component persistence
+require separate contracts.
+
+Roslyn embeds one schema per concrete Script Actor in its assembly metadata.
+Members are ordered base first, then by ordinal member name within each type.
+Private accessors run on the owner thread. Keep getters free of side effects.
+Restore runs after that Actor's native state and components have been restored
+and before BeginPlay. Avoid using setters to look up Actors elsewhere in the
+scene while it is being restored. PIE copies the same Script Actor state to its
+new instance.
+
+YAML stores named values under `scriptProperties`. The cooker reads schemas
+from the player assemblies without loading or running them and uses the
+native archive's positional LRA2 rules. Save after schema changes to
+materialize new defaults before cooking, then recook old packages. Use the
+same property layout in editor and player targets when sharing a scene.
 
 ## Lifetime and errors
 

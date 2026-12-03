@@ -8,6 +8,8 @@
 #include "MovementComponent.h"
 #include "RotatorComponent.h"
 #include "Scene.h"
+#include "SceneScriptProperties.h"
+#include "ScriptActorFactory.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include "YamlSerializer.h"
@@ -439,11 +441,12 @@ namespace libe
         }
 
         void ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
-            const ScriptActorConstructor& constructor)
+            ScriptActorFactory* factory, SceneScriptProperties& scriptProperties, bool permitsScriptProperties)
         {
             const bool scripted = OptionalField(node, "script") != nullptr;
             const bool generated = OptionalField(node, "properties") != nullptr;
-            const Record entry(node, (generated ? 2 : 7) + (scripted ? 1 : 0));
+            const auto* scriptValues = OptionalField(node, "scriptProperties");
+            const Record entry(node, (generated ? 2 : 7) + (scripted ? 1 : 0) + (scriptValues ? 1 : 0));
             const auto name = generated ? std::string_view("serialized actor") : Scalar(entry.Get("name"));
             try
             {
@@ -452,7 +455,7 @@ namespace libe
                 {
                     throw std::runtime_error("Script actor type is empty.");
                 }
-                const auto actor = ConstructSceneActor(scene, scriptType, constructor);
+                const auto actor = ConstructSceneActor(scene, scriptType, factory);
                 if (!generated)
                 {
                     const auto [x, y, z, w] = ReadNumbers<4>(entry.Get("rotation"));
@@ -478,6 +481,14 @@ namespace libe
                 {
                     ReadComponent(*actor, context, component);
                 }
+                if (scriptValues)
+                {
+                    if (!scripted || !permitsScriptProperties)
+                    {
+                        throw std::runtime_error("Unexpected Script Actor properties in the scene.");
+                    }
+                    scriptProperties.ReadYaml(*actor, *scriptValues);
+                }
             }
             catch (const std::exception& error)
             {
@@ -486,15 +497,18 @@ namespace libe
         }
 
         SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
-            const ScriptActorConstructor& constructor)
+            ScriptActorFactory* factory)
         {
-            CookedAssetReader input(contents, "LSC2", CookedWireIdentity(kSceneWire));
+            const bool hasScriptPayloads = contents.starts_with("LSC3");
+            CookedAssetReader input(contents, hasScriptPayloads ? "LSC3" : "LSC2",
+                CookedWireIdentity(hasScriptPayloads ? kScriptSceneWire : kSceneWire));
             const auto result = MakeShared<Scene>();
+            SceneScriptProperties scriptProperties(factory);
             const auto actors = input.Count(16);
             for (uint32_t index = 0; index < actors; ++index)
             {
                 const auto script = input.Text();
-                const auto actor = ConstructSceneActor(*result, script, constructor);
+                const auto actor = ConstructSceneActor(*result, script, factory);
                 input.ObjectValues(*actor);
                 const auto& transform = actor->GetTransform();
                 (void)transform.Rotation.Normalized();
@@ -554,6 +568,14 @@ namespace libe
                         light->SetIntensity(light->GetIntensity());
                     }
                 }
+                if (hasScriptPayloads)
+                {
+                    const auto bytes = input.Payload();
+                    if (!bytes.empty())
+                    {
+                        scriptProperties.ReadCooked(*actor, bytes);
+                    }
+                }
             }
             input.Finish();
             return result;
@@ -583,9 +605,11 @@ namespace libe
         }
     }
 
-    std::string SerializeScene(const Scene& scene)
+    std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory)
     {
-        std::string result = "version: 2\nactors:";
+        std::string result = "\nactors:";
+        SceneScriptProperties scriptProperties(factory);
+        bool hasScriptPayloads = false;
         bool hasActors = false;
         scene.ForEachActor([&](const Actor& actor)
         {
@@ -605,7 +629,17 @@ namespace libe
 
                 if (managedType != nullptr)
                 {
+                    if (!factory)
+                    {
+                        throw std::runtime_error("Saving a Script Actor requires a Script actor factory.");
+                    }
                     result += fmt::format("\n    script: {}", QuoteName(managedType->GetQualifiedName()));
+                    const auto scriptValues = scriptProperties.WriteYaml(const_cast<Actor&>(actor));
+                    if (!scriptValues.empty())
+                    {
+                        result += "\n    scriptProperties: " + scriptValues;
+                        hasScriptPayloads = true;
+                    }
                 }
                 result += "\n    components:";
 
@@ -640,6 +674,7 @@ namespace libe
         {
             result += " []";
         }
+        result.insert(0, hasScriptPayloads ? "version: 3" : "version: 2");
         result += '\n';
         if (result.size() > kMaxSceneBytes)
         {
@@ -648,13 +683,13 @@ namespace libe
         return result;
     }
 
-    std::string SaveScene(const fs::path& path, const Scene& scene)
+    std::string SaveScene(const fs::path& path, const Scene& scene, ScriptActorFactory* factory)
     {
         if (path.extension() != ".libeasset")
         {
             throw std::runtime_error("Scene path must end in .libeasset.");
         }
-        auto contents = SerializeScene(scene);
+        auto contents = SerializeScene(scene, factory);
         const auto metadata = GetAssetMetadataPath(path);
         const auto sceneStatus = fs::symlink_status(path);
         const auto metadataStatus = fs::symlink_status(metadata);
@@ -703,23 +738,23 @@ namespace libe
         return contents;
     }
 
-    SharedRef<Actor> ConstructSceneActor(Scene& scene, const String& scriptType, const ScriptActorConstructor& constructor)
+    SharedRef<Actor> ConstructSceneActor(Scene& scene, const String& scriptType, ScriptActorFactory* factory)
     {
         if (scriptType.IsEmpty())
         {
             return scene.CreateActor();
         }
-        if (!constructor)
+        if (!factory)
         {
             throw std::runtime_error("This scene requires a Script actor constructor.");
         }
 
-        const auto actor = constructor(scriptType);
+        const auto actor = factory->Construct(scriptType);
         scene.AddActor(actor);
         return actor;
     }
 
-    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets, const ScriptActorConstructor& constructor)
+    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets, ScriptActorFactory* factory)
     {
         if (LoadAssetMetadata(path).Type != kSceneAssetType)
         {
@@ -738,18 +773,20 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
-        if (contents.starts_with("LSC2"))
+        if (contents.starts_with("LSC2") || contents.starts_with("LSC3"))
         {
-            return ReadCookedScene(contents, assets, constructor);
+            return ReadCookedScene(contents, assets, factory);
         }
         const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
-        if (Scalar(root.Get("version")) != "1" && Scalar(root.Get("version")) != "2")
+        const auto version = Scalar(root.Get("version"));
+        if (version != "1" && version != "2" && version != "3")
         {
             throw std::runtime_error("Unsupported scene version.");
         }
 
         const auto scene = MakeShared<Scene>();
+        SceneScriptProperties scriptProperties(factory);
         ComponentLoadContext context
         {
             .Assets = assets,
@@ -758,7 +795,7 @@ namespace libe
         };
         for (const auto& actor : Sequence(root.Get("actors")))
         {
-            ReadActor(*scene, context, actor, constructor);
+            ReadActor(*scene, context, actor, factory, scriptProperties, version == "3");
         }
         return scene;
     }

@@ -3,6 +3,7 @@
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
 #include "RotatorComponent.h"
+#include "ScriptActorFactory.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <typeinfo>
@@ -58,7 +59,7 @@ namespace libe
     }
 
     SharedPtr<Scene> CreatePlayScene(const Scene& source, String& unsupportedType,
-        const ScriptActorConstructor& constructor)
+        ScriptActorFactory* factory)
     {
         const auto target = MakeShared<Scene>();
         bool copied = true;
@@ -77,7 +78,7 @@ namespace libe
             }
 
             const auto copy = ConstructSceneActor(*target,
-                managedType == nullptr ? String() : managedType->GetQualifiedName(), constructor);
+                managedType == nullptr ? String() : managedType->GetQualifiedName(), factory);
             copy->SetName(actor.GetName());
             copy->SetTransform(actor.GetTransform());
             copy->SetActive(actor.IsActive());
@@ -98,6 +99,14 @@ namespace libe
                     copied = false;
                 }
             }, Actor::ComponentOrder::Attachment);
+            if (copied && managedType)
+            {
+                const auto values = factory->ExchangeProperties(const_cast<Actor&>(actor), ScenePropertyOperation::Capture);
+                if (!values.empty())
+                {
+                    factory->ExchangeProperties(*copy, ScenePropertyOperation::RestoreCooked, values);
+                }
+            }
         });
         return copied ? target.AsPtr() : SharedPtr<Scene>();
     }

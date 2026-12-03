@@ -43,7 +43,8 @@ internal static class ManagedCompiler
                 (MetadataReference)MetadataReference.CreateFromFile(path)));
             var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
                 optimizationLevel: action.Configuration == BuildConfiguration.Debug ? OptimizationLevel.Debug : OptimizationLevel.Release,
-                nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, deterministic: true, concurrentBuild: true);
+                nullableContextOptions: NullableContextOptions.Enable, allowUnsafe: true, deterministic: true, concurrentBuild: true,
+                metadataImportOptions: MetadataImportOptions.All);
             var compilation = CSharpCompilation.Create(action.AssemblyName, trees, references, options);
 
             foreach (var name in action.ManualTypes)
@@ -57,6 +58,7 @@ internal static class ManagedCompiler
                 }
             }
 
+            compilation = ManagedSceneSchemas.Generate(compilation, parse);
             using var assembly = new MemoryStream();
             using var pdb = new MemoryStream();
             var result = compilation.Emit(assembly, pdb,

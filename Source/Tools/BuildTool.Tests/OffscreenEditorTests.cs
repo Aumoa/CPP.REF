@@ -29,7 +29,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["outputKind"] = "Executable";
         target["entryModule"] = "libe.EditorEngine";
         target["scriptEntryPoint"] = "libe.EditorStartup";
-        target["additionalModules"] = new JsonArray("test.PlayProbe");
+        target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence");
         var probeRule = game.Module("PlayProbe", """
             PrivateDependencies = ["libe.EditorEngine"],
             ManagedReferences = ["libe.EditorEngine", "libe.Engine"],
@@ -95,6 +95,83 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     layout.AddHeading("External Inspector");
                     layout.DrawDefault();
                     Console.WriteLine($"External component Inspector built. Note: {((InspectorComponent)layout.Target).Note}");
+                }
+            }
+            """);
+        var persistenceRule = game.Module("Persistence", """
+            PrivateDependencies = ["libe.Engine"],
+            ManagedReferences = ["libe.Engine"],
+            """);
+        var persistenceScripts = Path.Combine(Path.GetDirectoryName(persistenceRule)!, "Scripts");
+        Directory.CreateDirectory(persistenceScripts);
+        await File.WriteAllTextAsync(Path.Combine(persistenceScripts, "PersistenceProbe.cs"), """
+            using libe;
+
+            namespace ScenePropertyProbe;
+
+            public enum DriveMode : ushort
+            {
+                Idle = 0,
+                Active = 32769,
+            }
+
+            public struct DriveSettings
+            {
+                [Property]
+                public float Gain;
+
+                [Property]
+                public DriveMode Mode;
+
+                public int RuntimeOnly;
+            }
+
+            public abstract class PersistenceActorBase : Actor
+            {
+                [Property]
+                private int m_priority = 1;
+
+                protected void AuthorPriority() => m_priority = -123;
+                protected bool HasAuthoredPriority() => m_priority == -123;
+            }
+
+            public sealed class PersistenceActor : PersistenceActorBase
+            {
+                [Property]
+                private bool Enabled { get; set; }
+
+                [Property]
+                private string Label { get; set; } = "default";
+
+                [Property]
+                private DriveSettings Settings { get; set; } = new()
+                {
+                    RuntimeOnly = 7,
+                };
+
+                public override void BeginPlay()
+                {
+                    if (Name == "Authoring")
+                    {
+                        Name = "Managed State";
+                        AuthorPriority();
+                        Enabled = true;
+                        Label = "한글\0\ud800";
+                        Settings = new()
+                        {
+                            Gain = 1.375f,
+                            Mode = DriveMode.Active,
+                            RuntimeOnly = 90,
+                        };
+                        return;
+                    }
+
+                    if (!HasAuthoredPriority() || !Enabled || Label != "한글\0\ud800" ||
+                        Settings.Gain != 1.375f || Settings.Mode != DriveMode.Active || Settings.RuntimeOnly != 7)
+                    {
+                        throw new InvalidOperationException("Managed scene properties did not restore correctly.");
+                    }
+                    Console.WriteLine("Managed scene properties restored.");
                 }
             }
             """);
@@ -185,6 +262,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.Contains("External property drawer built.", workspaceResult);
         Assert.Contains("Inspector amount: 20 meters", workspaceResult);
         Assert.Contains("Inspector amount: 0 meters", workspaceResult);
+        Assert.Contains("Managed scene properties restored.", workspaceResult);
         var probeEvents = workspaceResult.Split('\n').Select(line => line.Trim())
             .Where(line => line.StartsWith("PIE session ", StringComparison.Ordinal));
         Assert.Equal(
@@ -201,6 +279,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(renamed + ".expected", await File.ReadAllTextAsync(renamed), timeout.Token);
         var archiveSchemas = new ArchiveSchemaCatalog(project.Configurations.Single(configuration => configuration.Name == BuildConfiguration.Debug)
             .Modules.Values.SelectMany(module => module.ReflectedTypes));
+        var managedSchemas = ManagedSceneSchemas.Read(
+            [Path.Combine(ManagedPaths.OutputDirectory(project, "Debug"), "test.Persistence.dll")]);
+        var managedScene = Path.Combine(runDirectory, "Persistence", "State.libeasset");
+        Assert.Contains("scriptProperties:", await File.ReadAllTextAsync(managedScene, timeout.Token));
+        var cookedManagedScene = BinaryAssetDocument.Compile(managedScene, "Scene", archiveSchemas, managedSchemas: managedSchemas);
+        Assert.Equal("LSC3"u8.ToArray(), cookedManagedScene[..4]);
+        await File.WriteAllBytesAsync(managedScene, cookedManagedScene, timeout.Token);
+        var scriptSceneResult = await Run(runDirectory, "Game.libeproj", "restore-script");
+        Assert.Contains("Managed scene properties restored.", scriptSceneResult);
         await File.WriteAllBytesAsync(renamed, BinaryAssetDocument.Compile(renamed, "Scene", archiveSchemas), timeout.Token);
         await new NativeCommand(binary, ["Game.libeproj", "restore"], runDirectory, environment).RunAsync(timeout.Token);
 

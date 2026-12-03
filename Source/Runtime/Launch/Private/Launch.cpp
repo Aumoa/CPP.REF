@@ -60,15 +60,7 @@ namespace libe
             {
                 throw std::runtime_error("Packaged startup scene GUID '" + std::string(first) + "' was not found.");
             }
-            ScriptActorConstructor constructor;
-            if (factory)
-            {
-                constructor = [&factory](const String& type)
-                {
-                    return factory->Construct(type);
-                };
-            }
-            const auto scene = LoadScene(*path, *assets, constructor);
+            const auto scene = LoadScene(*path, *assets, factory.Get());
             scene->SetAssets(std::move(assets));
             engine.ReplaceScene(scene);
         }

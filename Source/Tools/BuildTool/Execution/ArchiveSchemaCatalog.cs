@@ -1,51 +1,9 @@
 using System.Globalization;
-using System.Text;
+using libe;
 using System.Text.RegularExpressions;
 using HeaderTool;
 
 namespace BuildTool.Execution;
-
-internal sealed record ArchiveLayout(byte Kind, byte Width, string Name, ArchiveSlot[] Fields)
-{
-    public ulong Identity
-    {
-        get
-        {
-            var hash = 14695981039346656037UL;
-            void Byte(byte value) => hash = unchecked((hash ^ value) * 1099511628211UL);
-            void Text(string text)
-            {
-                foreach (var value in Encoding.UTF8.GetBytes(text))
-                {
-                    Byte(value);
-                }
-                Byte(0);
-            }
-            Byte(Kind);
-            Byte(Width);
-            Text(Name);
-            for (var shift = 0; shift < 32; shift += 8)
-            {
-                Byte((byte)((uint)Fields.Length >> shift));
-            }
-            foreach (var slot in Fields)
-            {
-                Text(slot.Key);
-                var identity = slot.Value.Identity;
-                for (var shift = 0; shift < 64; shift += 8)
-                {
-                    Byte((byte)(identity >> shift));
-                }
-            }
-            return hash;
-        }
-    }
-
-    public static ArchiveLayout Record(string name, params ArchiveSlot[] fields) => new(5, 0, name, fields);
-    public static ArchiveLayout Scalar(byte kind, byte width) => new(kind, width, "", []);
-}
-
-internal sealed record ArchiveSlot(string Key, ArchiveLayout Value);
 
 // Input order is authored field declaration order, never dictionary/file enumeration order.
 internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types)

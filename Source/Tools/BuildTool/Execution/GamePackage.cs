@@ -5,10 +5,13 @@ namespace BuildTool.Execution;
 internal static class GamePackage
 {
     public static async Task<int> WriteAsync(string binaryRoot, string destination, IEnumerable<string> files,
-        CancellationToken cancellationToken, bool replaceExisting = true, ArchiveSchemaCatalog? schemas = null)
+        CancellationToken cancellationToken, bool replaceExisting = true, ArchiveSchemaCatalog? schemas = null,
+        IEnumerable<string>? managedAssemblies = null)
     {
         var relativeFiles = files.Select(source => Path.GetRelativePath(binaryRoot, source))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var managedSchemas = new Lazy<Dictionary<string, libe.ArchiveLayout>>(() =>
+            ManagedSceneSchemas.Read(managedAssemblies ?? []));
         var temporary = destination + ".staging-" + Guid.NewGuid().ToString("N");
         var previous = destination + ".previous-" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(temporary);
@@ -43,7 +46,7 @@ internal static class GamePackage
                         {
                             var shader = relativeFiles.Single(path => Path.GetFileName(path) == guid + ".bin");
                             return File.ReadAllBytes(Manifest.InputPath(binaryRoot, shader));
-                        }), cancellationToken);
+                        }, documentType == "Scene" ? managedSchemas.Value : null), cancellationToken);
                 }
                 else
                 {

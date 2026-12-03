@@ -1,6 +1,6 @@
 namespace libe;
 
-/// <summary>Exposes an authored C# instance field or property in the component Inspector.</summary>
+/// <summary>Marks authored C# state for Component inspection or Script Actor scene persistence.</summary>
 [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
 public sealed class PropertyAttribute : Attribute
 {

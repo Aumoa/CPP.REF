@@ -6,6 +6,8 @@ namespace libe;
 /// <summary>Constructs the managed Actor types named by authored scenes.</summary>
 public sealed class SceneActorFactory : ScriptActorFactory
 {
+    private readonly Dictionary<global::System.Type, ScenePropertyCodec?> m_properties = new();
+
     public override void Create(string type)
     {
         var separator = type.LastIndexOf(',');
@@ -48,5 +50,41 @@ public sealed class SceneActorFactory : ScriptActorFactory
             actor.Dispose();
             throw;
         }
+    }
+
+    public override void TransferProperties(ScenePropertyOperation operation, ScenePropertyPayload data)
+    {
+        var actor = GetPropertyActor();
+        var type = actor.GetType();
+        if (!m_properties.TryGetValue(type, out var codec))
+        {
+            codec = ScenePropertyCodec.Find(type);
+            m_properties.Add(type, codec);
+        }
+
+        switch (operation)
+        {
+        case ScenePropertyOperation.Describe:
+            if (codec is not null)
+            {
+                SubmitPropertyBytes(new(codec.Descriptor));
+            }
+            break;
+        case ScenePropertyOperation.Capture:
+            if (codec is not null)
+            {
+                SubmitPropertyBytes(new(codec.Capture(actor)));
+            }
+            break;
+        case ScenePropertyOperation.RestoreYaml:
+        case ScenePropertyOperation.RestoreCooked:
+            RequireSchema().Restore(actor, data.Bytes, sparse: operation == ScenePropertyOperation.RestoreYaml);
+            break;
+        default:
+            throw new ArgumentOutOfRangeException(nameof(operation));
+        }
+
+        ScenePropertyCodec RequireSchema() => codec ??
+            throw new InvalidDataException($"No scene property schema for Script Actor '{type}'.");
     }
 }

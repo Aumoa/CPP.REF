@@ -18,6 +18,7 @@ namespace libe
     }
 
     inline constexpr auto kSceneWire = "scene/2;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string]]";
+    inline constexpr auto kScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     inline constexpr auto kMaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
 
     class CookedAssetReader final
@@ -81,6 +82,17 @@ namespace libe
 
         void ObjectValues(Object& object)
         {
+            const auto data = Payload();
+            BinaryReader reader(std::span<const std::byte>(data.data(), data.size()));
+            reader << object;
+            if (reader.GetRemainingBytes() != 0)
+            {
+                throw std::runtime_error("Trailing cooked object data.");
+            }
+        }
+
+        std::vector<std::byte> Payload()
+        {
             const auto size = Value<uint32_t>();
             if (size > m_input.GetRemainingBytes().value())
             {
@@ -88,12 +100,7 @@ namespace libe
             }
             std::vector<std::byte> data(size);
             m_input.ReadBytes(data);
-            BinaryReader reader(std::span<const std::byte>(data.data(), data.size()));
-            reader << object;
-            if (reader.GetRemainingBytes() != 0)
-            {
-                throw std::runtime_error("Trailing cooked object data.");
-            }
+            return data;
         }
 
         void Finish() const

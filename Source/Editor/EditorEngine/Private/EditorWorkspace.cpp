@@ -655,7 +655,7 @@ namespace libe
                     m_gameScene = scene;
                     UpdateOutlinerSceneName();
                     PopulateDefaultScene(*scene);
-                    m_savedScene = SerializeScene(*scene);
+                    m_savedScene = SerializeScene(*scene, m_scriptActorFactory.Get());
                     RebuildOutliner(*scene);
                 }
 
@@ -1635,18 +1635,6 @@ namespace libe
                 }
             }
 
-            ScriptActorConstructor GetScriptConstructor() const
-            {
-                if (!m_scriptActorFactory)
-                {
-                    return {};
-                }
-                return [factory = m_scriptActorFactory](const String& type)
-                {
-                    return factory->Construct(type);
-                };
-            }
-
             void TogglePlay()
             {
                 CloseMenu();
@@ -1680,7 +1668,7 @@ namespace libe
                 try
                 {
                     String unsupportedType;
-                    scene = CreatePlayScene(*source, unsupportedType, GetScriptConstructor());
+                    scene = CreatePlayScene(*source, unsupportedType, m_scriptActorFactory.Get());
                     if (!scene)
                     {
                         m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
@@ -2322,7 +2310,7 @@ namespace libe
                 const auto current = m_gameScene.Lock();
                 try
                 {
-                    if (current && SerializeScene(*current) == m_savedScene)
+                    if (current && SerializeScene(*current, m_scriptActorFactory.Get()) == m_savedScene)
                     {
                         return true;
                     }
@@ -2389,8 +2377,8 @@ namespace libe
                     {
                         throw std::runtime_error("The last scene could not be found in the project.");
                     }
-                    const auto scene = LoadScene(*path, *m_assets, GetScriptConstructor());
-                    auto snapshot = SerializeScene(*scene);
+                    const auto scene = LoadScene(*path, *m_assets, m_scriptActorFactory.Get());
+                    auto snapshot = SerializeScene(*scene, m_scriptActorFactory.Get());
                     m_project->GetBrowser().RevealFile(*path);
                     InstallEditorScene(scene, *path, std::move(snapshot));
                     return true;
@@ -2444,7 +2432,7 @@ namespace libe
                 }
                 const auto scene = MakeShared<Scene>();
                 PopulateDefaultScene(*scene);
-                InstallEditorScene(scene, {}, SerializeScene(*scene));
+                InstallEditorScene(scene, {}, SerializeScene(*scene, m_scriptActorFactory.Get()));
             }
 
             void OpenEditorScene()
@@ -2455,10 +2443,10 @@ namespace libe
                     throw std::runtime_error("Select a scene asset to open.");
                 }
                 RefreshAssets();
-                const auto scene = LoadScene(path, *m_assets, GetScriptConstructor());
+                const auto scene = LoadScene(path, *m_assets, m_scriptActorFactory.Get());
                 if (CanReplaceScene(path))
                 {
-                    InstallEditorScene(scene, path, SerializeScene(*scene));
+                    InstallEditorScene(scene, path, SerializeScene(*scene, m_scriptActorFactory.Get()));
                     RememberScene();
                 }
             }
@@ -2482,7 +2470,7 @@ namespace libe
                     return;
                 }
 
-                m_savedScene = SaveScene(path, *scene);
+                m_savedScene = SaveScene(path, *scene, m_scriptActorFactory.Get());
                 m_scenePath = std::move(path);
                 RememberScene();
                 UpdateOutlinerSceneName();

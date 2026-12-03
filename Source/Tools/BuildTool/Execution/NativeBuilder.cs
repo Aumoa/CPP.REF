@@ -191,7 +191,8 @@ internal static class NativeBuilder
         }
 
         List<string>? packageFiles = package ? [] : null;
-        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles);
+        List<string>? packageAssemblies = package ? [] : null;
+        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles, packageAssemblies);
         var deployments = new List<FileDeployment>();
         GameContent? gameContent = null;
         if (entry is not null)
@@ -374,7 +375,9 @@ internal static class NativeBuilder
                 ValidateExplicitPackagePath(packageDestination);
             }
             var count = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
-                replaceExisting: packageOutput is null, schemas: new ArchiveSchemaCatalog(configuration.Modules.Values.SelectMany(module => module.ReflectedTypes)));
+                replaceExisting: packageOutput is null,
+                schemas: new ArchiveSchemaCatalog(configuration.Modules.Values.SelectMany(module => module.ReflectedTypes)),
+                managedAssemblies: packageAssemblies);
             output.WriteLine($"Packaged {count} files in {packageDestination}.");
             output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
         }
