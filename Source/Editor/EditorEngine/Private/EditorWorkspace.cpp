@@ -695,6 +695,10 @@ namespace libe
 
             virtual void OnMainWindowClose() noexcept override
             {
+                if (IsPackageModalOpen())
+                {
+                    m_buildSettings->CancelBuild();
+                }
                 StopPlay();
                 if (m_layoutPath.empty())
                 {
@@ -829,6 +833,20 @@ namespace libe
                 std::optional<bool> playRequested;
                 for (const auto& event : events)
                 {
+                    if (IsPackageModalOpen())
+                    {
+                        m_editorClick = false;
+                        const auto* key = std::get_if<KeyEvent>(&event);
+                        const auto* button = std::get_if<MouseButtonEvent>(&event);
+                        if ((key && key->KeyCode == Key::Escape && key->IsDown && !key->IsRepeat) ||
+                            (button && button->Button == MouseButton::Left && button->IsDown && IsPackageModalHost(*layout) &&
+                                HitsWindowControl(*layout, BuildSettingsWindow::GetCancelBounds(layout->GetBounds()),
+                                    static_cast<float>(button->X), static_cast<float>(button->Y))))
+                        {
+                            m_buildSettings->CancelBuild();
+                        }
+                        continue;
+                    }
                     if (m_playScene && m_gameViewApplication == &application)
                     {
                         const auto* focus = std::get_if<FocusEvent>(&event);
@@ -1182,7 +1200,7 @@ namespace libe
                     }
                 }
 
-                if (playRequested && *playRequested != static_cast<bool>(m_playScene))
+                if (!IsPackageModalOpen() && playRequested && *playRequested != static_cast<bool>(m_playScene))
                 {
                     TogglePlay();
                 }
@@ -1192,8 +1210,13 @@ namespace libe
                 }
                 if (m_cursorDirty || !events.empty())
                 {
-                    m_cursor = ResolveMouseCursor();
+                    m_cursor = IsPackageModalOpen() ? MouseCursor::Arrow : ResolveMouseCursor();
                     m_cursorDirty = false;
+                }
+                if (IsPackageModalOpen())
+                {
+                    capture.Keyboard = true;
+                    capture.Mouse = true;
                 }
                 return capture;
             }
@@ -1205,6 +1228,10 @@ namespace libe
 
             std::optional<TextInputArea> GetTextInputArea(const Widget& root) const noexcept
             {
+                if (IsPackageModalOpen())
+                {
+                    return std::nullopt;
+                }
                 if (BrowserHasFocus(root))
                 {
                     const auto search = m_project->GetBrowser().GetLayout().Search;
@@ -1253,7 +1280,9 @@ namespace libe
                         ? std::optional(Vector2f(m_pointer->X, m_pointer->Y)) : std::nullopt;
                     const auto selected = m_playScene ? nullptr : m_selection.GetActor();
                     bool changed = false;
-                    if (auto view = m_sceneView->UpdateView(input, deltaTime, selected, pointer, changed))
+                    const InputState noInput;
+                    if (auto view = m_sceneView->UpdateView(IsPackageModalOpen() ? noInput : input,
+                        deltaTime, selected, pointer, changed))
                     {
                         m_views.push_back(std::move(*view));
                     }
@@ -1356,11 +1385,29 @@ namespace libe
                         PaintLabel(draws, m_project->GetBrowser().GetSceneStatusLabel(), banner, banner.Y + 5);
                     }
                 }
+                if (IsPackageModalOpen())
+                {
+                    constexpr std::array<float, 4> kModalShade
+                    {
+                        0.0f, 0.0f, 0.0f, 0.64f,
+                    };
+                    const SlateRect windowBounds
+                    {
+                        .Y = &application == m_mainApplication ? m_toolbarBounds.Y : 0.0f,
+                        .Width = windowGeometry.LocalSize.Width,
+                        .Height = windowGeometry.LocalSize.Height - (&application == m_mainApplication ? m_toolbarBounds.Y : 0.0f),
+                    };
+                    Fill(draws, ToPixels(windowBounds), kModalShade);
+                    if (IsPackageModalHost(root))
+                    {
+                        m_buildSettings->PaintBuildModal(draws, root.GetBounds());
+                    }
+                }
             }
 
             virtual bool HasAdditionalWindows() const noexcept override
             {
-                return !m_floatingWindows.empty();
+                return !m_floatingWindows.empty() || IsPackageModalOpen();
             }
 
             virtual bool TickAdditionalWindows(float deltaTime) override
@@ -1381,7 +1428,18 @@ namespace libe
                 }
                 if (m_buildSettings)
                 {
-                    m_buildSettings->PollBuild();
+                    if (m_buildSettings->PollBuild())
+                    {
+                        m_paintDirty = true;
+                        if (m_mainApplication->HasWindow())
+                        {
+                            UpdateNativeMenu();
+                        }
+                    }
+                    if (!m_buildSettingsHasWindow && !IsPackageModalOpen())
+                    {
+                        m_buildSettings.Reset();
+                    }
                 }
                 const auto windowCount = m_floatingWindows.size();
                 for (std::size_t index = 0; index < windowCount; ++index)
@@ -1499,7 +1557,13 @@ namespace libe
                     }
                     if (window->IsUtility)
                     {
-                        m_buildSettings.Reset();
+                        m_buildSettingsHasWindow = false;
+                        if (IsPackageModalOpen())
+                        {
+                            m_buildSettings->CancelBuild();
+                            m_mainApplication->ActivateWindow();
+                            m_paintDirty = true;
+                        }
                     }
                     return true;
                 });
@@ -2087,6 +2151,10 @@ namespace libe
 
             bool IsMenuCommandEnabled(MenuCommand command) const
             {
+                if (IsPackageModalOpen())
+                {
+                    return false;
+                }
                 switch (command)
                 {
                 case MenuCommand::ShowWindow:
@@ -2591,6 +2659,16 @@ namespace libe
                 return mesh;
             }
 
+            bool IsPackageModalOpen() const noexcept
+            {
+                return m_buildSettings && m_buildSettings->IsBuilding();
+            }
+
+            bool IsPackageModalHost(const Widget& root) const noexcept
+            {
+                return m_buildSettingsHasWindow ? &root == m_buildSettings.Get() : &root == m_root.Get();
+            }
+
             bool HitsBuildSettings(float x, float y) const noexcept
             {
                 return m_buildSettings && m_buildSettings.Get() == m_inputLayout->Get() &&
@@ -2617,6 +2695,25 @@ namespace libe
                 }
 
                 m_buildSettings->Click(x, y, m_scenePath, m_project->GetBrowser().GetSelectedFile(), m_inputApplication);
+                if (IsPackageModalOpen())
+                {
+                    CloseMenu();
+                    FinishDrag(true);
+                    CancelTabDrag();
+                    m_sceneView->ResetGizmo();
+                    m_sceneView->EndLook();
+                    m_editKeys.Clear();
+                    m_pointer.reset();
+                    m_project->GetBrowser().Blur();
+                    m_properties->GetEditor().FinishEdit(false);
+                    if (m_playScene)
+                    {
+                        if (const auto viewport = m_playScene->GetGameViewport())
+                        {
+                            viewport->CancelInput();
+                        }
+                    }
+                }
                 m_paintDirty = true;
                 return true;
             }
@@ -3151,6 +3248,7 @@ namespace libe
                 auto window = CreateFloatingWindow(settings, bounds, "Build Settings", placement);
                 window->IsUtility = true;
                 m_buildSettings = settings;
+                m_buildSettingsHasWindow = true;
                 return window;
             }
 
@@ -4088,6 +4186,7 @@ namespace libe
             SharedRef<ProjectBrowserWindow> m_project;
             SharedPtr<EditorBuildService> m_buildService;
             SharedPtr<BuildSettingsWindow> m_buildSettings;
+            bool m_buildSettingsHasWindow = false;
             SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
             SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
@@ -4572,6 +4671,15 @@ namespace libe
         })
         , m_list(MakeShared<ListView>(GetEditorFont(), GetEditorFallbackFonts()))
         , m_status(CreateLabel(EditorText()))
+        , m_buildTitle(CreateLabel(EditorText
+        {
+            .Value = String(u"Packaging Game"),
+        }))
+        , m_buildStageLabel(CreateLabel(EditorText()))
+        , m_cancelLabel(CreateLabel(EditorText
+        {
+            .Value = String(u"Cancel"),
+        }))
         , m_buildService(buildService)
     {
         constexpr std::array names
@@ -4674,6 +4782,54 @@ namespace libe
         }
         Fill(draws, ToPixels(m_list->GetBounds()), kFieldColor);
         m_list->PaintTree(draws);
+    }
+
+    namespace
+    {
+        SlateRect GetBuildModalBounds(const SlateRect& bounds) noexcept
+        {
+            const auto width = std::min(390.0f, bounds.Width);
+            const auto height = std::min(118.0f, bounds.Height);
+            return SlateRect
+            {
+                bounds.X + (bounds.Width - width) * 0.5f,
+                bounds.Y + (bounds.Height - height) * 0.5f,
+                width,
+                height,
+            };
+        }
+    }
+
+    SlateRect BuildSettingsWindow::GetCancelBounds(const SlateRect& bounds) noexcept
+    {
+        const auto panel = GetBuildModalBounds(bounds);
+        const auto width = std::min(84.0f, panel.Width);
+        const auto inset = std::min(14.0f, panel.Width - width);
+        const auto height = std::min(26.0f, panel.Height);
+        return SlateRect
+        {
+            panel.X + panel.Width - width - inset,
+            panel.Y + std::max(0.0f, panel.Height - height - 12.0f),
+            width,
+            height,
+        };
+    }
+
+    void BuildSettingsWindow::PaintBuildModal(SlatePaintContext& draws, const SlateRect& bounds) const
+    {
+        const auto panel = ToPixels(GetBuildModalBounds(bounds));
+        constexpr std::array<float, 4> kModalBackground
+        {
+            0.058f, 0.067f, 0.085f, 1.0f,
+        };
+        Fill(draws, panel, kModalBackground);
+        PaintLabel(draws, *m_buildTitle, panel, panel.Y + 10, 14);
+        PaintLabel(draws, *m_buildStageLabel, panel, panel.Y + 39, 14);
+        const auto cancel = ToPixels(GetCancelBounds(bounds));
+        const bool enabled = m_buildState == PackageBuildState::Running;
+        Fill(draws, cancel, enabled ? kTabColor : kFieldColor);
+        auto label = draws.WithOpacity(enabled ? 1.0f : 0.45f);
+        PaintLabel(label, *m_cancelLabel, cancel, cancel.Y + 3, 10);
     }
 
     void ProjectBrowserWindow::PaintContent(SlatePaintContext& draws) const

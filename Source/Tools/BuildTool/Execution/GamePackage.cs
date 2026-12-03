@@ -61,29 +61,30 @@ internal static class GamePackage
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            // Once publication starts, finish the rename or restore the previous package.
             if (!replaceExisting)
             {
                 if (Directory.Exists(destination))
                 {
                     Directory.Delete(destination, recursive: false);
                 }
-                await MoveAsync(temporary, destination, cancellationToken);
+                await MoveAsync(temporary, destination);
                 return relativeFiles.Length;
             }
             var replacesPackage = Directory.Exists(destination);
             if (replacesPackage)
             {
-                await MoveAsync(destination, previous, cancellationToken);
+                await MoveAsync(destination, previous);
             }
             try
             {
-                await MoveAsync(temporary, destination, cancellationToken);
+                await MoveAsync(temporary, destination);
             }
             catch
             {
                 if (replacesPackage)
                 {
-                    await MoveAsync(previous, destination, CancellationToken.None);
+                    await MoveAsync(previous, destination);
                 }
                 throw;
             }
@@ -102,11 +103,10 @@ internal static class GamePackage
         }
     }
 
-    private static async Task MoveAsync(string source, string destination, CancellationToken cancellationToken)
+    private static async Task MoveAsync(string source, string destination)
     {
         for (var attempt = 0; ; ++attempt)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 Directory.Move(source, destination);
@@ -116,7 +116,7 @@ internal static class GamePackage
             catch (IOException error) when (OperatingSystem.IsWindows() && attempt < 10 &&
                 (error.HResult & 0xffff) is 5 or 32 or 33 && !Directory.Exists(destination))
             {
-                await Task.Delay(100, cancellationToken);
+                await Task.Delay(100);
             }
         }
     }

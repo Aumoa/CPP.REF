@@ -13,6 +13,31 @@ namespace libe
 {
     class PlatformApplication;
 
+    LIBEENUM()
+    enum class PackageBuildState : int32_t
+    {
+        Idle,
+        Running,
+        Cancelling,
+        Succeeded,
+        Launched,
+        Failed,
+        LaunchFailed,
+        Cancelled,
+    };
+
+    LIBEENUM()
+    enum class PackageBuildStage : int32_t
+    {
+        StartBuildTool,
+        EvaluateProject,
+        WaitForBuildSlot,
+        PrepareBuild,
+        BuildPlayer,
+        PackageAssets,
+        LaunchPlayer,
+    };
+
     LIBECLASS()
     class EditorBuildService : public Object
     {
@@ -22,7 +47,11 @@ namespace libe
         LIBEFUNCTION()
         virtual bool StartPackage(const EditorText& output, bool run);
         LIBEFUNCTION()
-        virtual int GetBuildState();
+        virtual PackageBuildState GetBuildState();
+        LIBEFUNCTION()
+        virtual PackageBuildStage GetBuildStage();
+        LIBEFUNCTION()
+        virtual void CancelPackage();
     };
 
     LIBECLASS()
@@ -36,7 +65,11 @@ namespace libe
 
         void Click(float x, float y, const std::filesystem::path& openScene, const std::filesystem::path& selectedAsset,
             const PlatformApplication* owner = nullptr);
-        void PollBuild();
+        bool PollBuild();
+        bool IsBuilding() const noexcept;
+        void CancelBuild();
+        void PaintBuildModal(SlatePaintContext& draws, const SlateRect& bounds) const;
+        static SlateRect GetCancelBounds(const SlateRect& bounds) noexcept;
         bool Scroll(float vertical) noexcept;
         void RefreshScenePaths();
         virtual void OnOpen() override;
@@ -58,16 +91,6 @@ namespace libe
             Count,
         };
 
-        enum class BuildState
-        {
-            Idle,
-            Running,
-            Succeeded,
-            Launched,
-            Failed,
-            LaunchFailed,
-        };
-
         static constexpr auto kActionCount = static_cast<std::size_t>(Action::Count);
 
         void RebuildRows();
@@ -85,11 +108,15 @@ namespace libe
         std::vector<std::string> m_scenes;
         SharedRef<ListView> m_list;
         SharedRef<TextBlock> m_status;
+        SharedRef<TextBlock> m_buildTitle;
+        SharedRef<TextBlock> m_buildStageLabel;
+        SharedRef<TextBlock> m_cancelLabel;
         std::array<SharedPtr<TextBlock>, kActionCount> m_labels;
         std::array<SlateRect, kActionCount> m_buttons;
         SlateRect m_statusBounds;
         SharedPtr<EditorBuildService> m_buildService;
-        BuildState m_buildState = BuildState::Idle;
+        PackageBuildState m_buildState = PackageBuildState::Idle;
+        PackageBuildStage m_buildStage = PackageBuildStage::StartBuildTool;
         std::chrono::steady_clock::time_point m_nextBuildPoll;
         bool m_canEdit = false;
     };

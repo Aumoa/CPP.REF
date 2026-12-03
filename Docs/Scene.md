@@ -189,8 +189,11 @@ unknown fields, unsupported types and YAML aliases, anchors and explicit tags.
 Choose **File → Build Settings** in a game project to open a separate window.
 **Build** packages a Release player into an empty folder selected in the
 native directory picker. **Build and Run** starts the executable reported by
-BuildTool after packaging succeeds. The editor stays responsive during the
-build and writes its output to `Artifacts/Editor/PlayerBuild.log`.
+BuildTool after packaging succeeds. A modal in Build Settings shows the current
+stage and blocks editing and gameplay input across the editor, including detached
+panels. **Cancel** or **Escape** requests cancellation. Editing resumes after
+BuildTool exits and cleans up any unfinished package. If the package was already
+published, it is kept. The live build log is written to `Artifacts/Editor/PlayerBuild.log`.
 Selecting the command again activates that window. Use **Add Open Scene** for
 the current saved scene or **Add Selected Scene** for the scene selected in the
 Project panel. Select a row to move it up or down, or remove it from the build

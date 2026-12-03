@@ -7,17 +7,9 @@ namespace libe;
 
 internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : EditorBuildService
 {
-    private enum State
-    {
-        Idle,
-        Running,
-        Succeeded,
-        Launched,
-        Failed,
-        LaunchFailed,
-    }
-
-    private Task<State>? m_build;
+    private Task<PackageBuildState>? m_build;
+    private CancellationTokenSource? m_cancellation;
+    private volatile PackageBuildStage m_stage;
 
     public override bool StartPackage(EditorText output, bool run)
     {
@@ -28,25 +20,45 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
 
         // The callback argument points into native storage and is valid only during this call.
         var destination = output.CopyText();
-        m_build = Task.Run(() => PackageAsync(destination, run));
+        m_cancellation?.Dispose();
+        m_cancellation = new CancellationTokenSource();
+        var token = m_cancellation.Token;
+        m_stage = PackageBuildStage.StartBuildTool;
+        m_build = Task.Run(() => PackageAsync(destination, run, token));
         return true;
     }
 
-    public override int GetBuildState() => (int)(m_build switch
+    public override PackageBuildState GetBuildState() => m_build switch
     {
-        null => State.Idle,
+        null => PackageBuildState.Idle,
         { IsCompletedSuccessfully: true } build => build.Result,
-        { IsCompleted: true } => State.Failed,
-        _ => State.Running,
-    });
+        { IsCompleted: true } => PackageBuildState.Failed,
+        _ when m_cancellation!.IsCancellationRequested => PackageBuildState.Cancelling,
+        _ => PackageBuildState.Running,
+    };
 
-    private async Task<State> PackageAsync(string destination, bool run)
+    public override PackageBuildStage GetBuildStage() => m_stage;
+
+    public override void CancelPackage()
+    {
+        if (m_build is { IsCompleted: false })
+        {
+            m_cancellation!.Cancel();
+        }
+    }
+
+    private async Task<PackageBuildState> PackageAsync(string destination, bool run, CancellationToken cancellationToken)
     {
         var log = Path.Combine(project.Root, "Artifacts", "Editor", "PlayerBuild.log");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(log)!);
-            await File.WriteAllTextAsync(log, $"Packaging {project.Name} into {destination}.{Environment.NewLine}");
+            using var writer = new StreamWriter(log)
+            {
+                AutoFlush = true,
+            };
+            var logWriter = TextWriter.Synchronized(writer);
+            logWriter.WriteLine($"Packaging {project.Name} into {destination}.");
             var engine = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
                 .SingleOrDefault(attribute => attribute.Key == "libe.EngineRoot")?.Value;
             if (engine is null)
@@ -66,6 +78,7 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 WorkingDirectory = project.Root,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                RedirectStandardInput = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8,
@@ -74,41 +87,63 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
             string[] arguments =
             [
                 "run", "--project", tool, "--no-launch-profile", "--", "package",
-                "--project", project.ManifestPath, "--engine", engine, "--output", destination,
+                "--project", project.ManifestPath, "--engine", engine, "--output", destination, "--editor-progress", "true",
             ];
             foreach (var argument in arguments)
             {
                 build.ArgumentList.Add(argument);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             using var process = Process.Start(build) ?? throw new InvalidOperationException("Could not start BuildTool.");
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            var output = await stdout;
-            await File.AppendAllTextAsync(log, output + await stderr);
+            const string stagePrefix = "Package stage: ";
+            const string executablePrefix = "Package executable: ";
+            string? executable = null;
+            var stdout = DrainAsync(process.StandardOutput, logWriter, line =>
+            {
+                if (line.StartsWith(stagePrefix, StringComparison.Ordinal) &&
+                    Enum.TryParse<PackageBuildStage>(line.AsSpan(stagePrefix.Length), out var stage))
+                {
+                    m_stage = stage;
+                }
+                if (line.StartsWith(executablePrefix, StringComparison.Ordinal))
+                {
+                    executable = line[executablePrefix.Length..];
+                }
+            });
+            var stderr = DrainAsync(process.StandardError, logWriter);
+            using (cancellationToken.Register(() =>
+            {
+                try
+                {
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // BuildTool may already have exited.
+                }
+            }))
+            {
+                await process.WaitForExitAsync();
+                await Task.WhenAll(stdout, stderr);
+            }
+            if (process.ExitCode == 130 && cancellationToken.IsCancellationRequested)
+            {
+                return PackageBuildState.Cancelled;
+            }
             if (process.ExitCode != 0)
             {
                 Console.Error.WriteLine($"BuildTool exited with code {process.ExitCode}. See {log}");
-                return State.Failed;
+                return PackageBuildState.Failed;
             }
-            if (!run)
+            if (!run || cancellationToken.IsCancellationRequested)
             {
-                return State.Succeeded;
+                return PackageBuildState.Succeeded;
             }
 
             try
             {
-                const string executablePrefix = "Package executable: ";
-                using var lines = new StringReader(output);
-                string? executable = null;
-                while (lines.ReadLine() is { } line)
-                {
-                    if (line.StartsWith(executablePrefix, StringComparison.Ordinal))
-                    {
-                        executable = line[executablePrefix.Length..];
-                    }
-                }
+                m_stage = PackageBuildStage.LaunchPlayer;
                 if (executable is null)
                 {
                     throw new InvalidDataException("BuildTool did not report the packaged executable.");
@@ -119,19 +154,27 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 {
                     throw new InvalidDataException("BuildTool reported an executable outside the selected output folder.");
                 }
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    return PackageBuildState.Succeeded;
+                }
                 using var game = Process.Start(new ProcessStartInfo(executable)
                 {
                     WorkingDirectory = Path.GetDirectoryName(executable)!,
                     UseShellExecute = false,
                 }) ?? throw new InvalidOperationException("Could not start the packaged game.");
-                return State.Launched;
+                return PackageBuildState.Launched;
             }
             catch (Exception error)
             {
-                await File.AppendAllTextAsync(log, error + Environment.NewLine);
+                logWriter.WriteLine(error);
                 Console.Error.WriteLine(error);
-                return State.LaunchFailed;
+                return PackageBuildState.LaunchFailed;
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return PackageBuildState.Cancelled;
         }
         catch (Exception error)
         {
@@ -140,7 +183,32 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
             {
                 await File.AppendAllTextAsync(log, error + Environment.NewLine);
             }
-            return State.Failed;
+            return PackageBuildState.Failed;
+        }
+    }
+
+    private static async Task DrainAsync(StreamReader reader, TextWriter log, Action<string>? onLine = null)
+    {
+        IOException? logFailure = null;
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            onLine?.Invoke(line);
+            if (logFailure is null)
+            {
+                try
+                {
+                    log.WriteLine(line);
+                }
+                catch (IOException error)
+                {
+                    // Keep consuming the pipe so BuildTool can finish even if the log stops accepting writes.
+                    logFailure = error;
+                }
+            }
+        }
+        if (logFailure is not null)
+        {
+            throw logFailure;
         }
     }
 }

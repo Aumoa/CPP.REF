@@ -19,9 +19,18 @@ namespace libe
         return false;
     }
 
-    int EditorBuildService::GetBuildState()
+    PackageBuildState EditorBuildService::GetBuildState()
     {
-        return 0;
+        return PackageBuildState::Idle;
+    }
+
+    PackageBuildStage EditorBuildService::GetBuildStage()
+    {
+        return PackageBuildStage::StartBuildTool;
+    }
+
+    void EditorBuildService::CancelPackage()
+    {
     }
 
     namespace
@@ -196,7 +205,7 @@ namespace libe
                 return;
             }
         }
-        if (const auto row = m_list->HitTest(x, y); row && m_buildState != BuildState::Running)
+        if (const auto row = m_list->HitTest(x, y); row && !IsBuilding())
         {
             m_list->SetSelectedRow(row);
             m_status->SetText(String(u"Scenes in Build"));
@@ -215,7 +224,7 @@ namespace libe
 
     bool BuildSettingsWindow::CanEdit(Action action) const noexcept
     {
-        if (!m_canEdit || m_buildState == BuildState::Running)
+        if (!m_canEdit || IsBuilding())
         {
             return false;
         }
@@ -252,43 +261,95 @@ namespace libe
         }
     }
 
-    void BuildSettingsWindow::PollBuild()
+    bool BuildSettingsWindow::IsBuilding() const noexcept
     {
-        const auto now = std::chrono::steady_clock::now();
-        if (m_buildState == BuildState::Running && now >= m_nextBuildPoll)
+        return m_buildState == PackageBuildState::Running || m_buildState == PackageBuildState::Cancelling;
+    }
+
+    void BuildSettingsWindow::CancelBuild()
+    {
+        if (m_buildState == PackageBuildState::Running)
         {
-            m_nextBuildPoll = now + std::chrono::milliseconds(100);
+            m_buildService->CancelPackage();
             UpdateBuildState();
         }
     }
 
+    bool BuildSettingsWindow::PollBuild()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (IsBuilding() && now >= m_nextBuildPoll)
+        {
+            const auto previousState = m_buildState;
+            const auto previousStage = m_buildStage;
+            m_nextBuildPoll = now + std::chrono::milliseconds(100);
+            UpdateBuildState();
+            return previousState != m_buildState || previousStage != m_buildStage;
+        }
+        return false;
+    }
+
     void BuildSettingsWindow::UpdateBuildState()
     {
-        const auto state = static_cast<BuildState>(m_buildService->GetBuildState());
-        if (state == m_buildState)
+        const auto state = m_buildService->GetBuildState();
+        const auto stage = state == PackageBuildState::Running ? m_buildService->GetBuildStage() : m_buildStage;
+        if (state == m_buildState && stage == m_buildStage)
         {
             return;
         }
         m_buildState = state;
+        m_buildStage = stage;
         InvalidatePaint();
         switch (state)
         {
-        case BuildState::Idle:
+        case PackageBuildState::Idle:
             break;
-        case BuildState::Running:
-            m_status->SetText(String(u"Building game..."));
+        case PackageBuildState::Running:
+        {
+            const char16_t* label = u"Starting BuildTool...";
+            switch (stage)
+            {
+            case PackageBuildStage::StartBuildTool:
+                break;
+            case PackageBuildStage::EvaluateProject:
+                label = u"Reading project and build rules...";
+                break;
+            case PackageBuildStage::WaitForBuildSlot:
+                label = u"Waiting for another build to finish...";
+                break;
+            case PackageBuildStage::PrepareBuild:
+                label = u"Preparing code, shaders and build tasks...";
+                break;
+            case PackageBuildStage::BuildPlayer:
+                label = u"Building the game executable...";
+                break;
+            case PackageBuildStage::PackageAssets:
+                label = u"Cooking assets and writing the package...";
+                break;
+            case PackageBuildStage::LaunchPlayer:
+                label = u"Launching the game...";
+                break;
+            }
+            m_buildStageLabel->SetText(String(label));
             break;
-        case BuildState::Succeeded:
+        }
+        case PackageBuildState::Cancelling:
+            m_buildStageLabel->SetText(String(u"Cancelling and cleaning up..."));
+            break;
+        case PackageBuildState::Succeeded:
             m_status->SetText(String(u"Build completed."));
             break;
-        case BuildState::Launched:
+        case PackageBuildState::Launched:
             m_status->SetText(String(u"Build completed. Game launched."));
             break;
-        case BuildState::Failed:
+        case PackageBuildState::Failed:
             m_status->SetText(String(u"Build failed. See Artifacts/Editor/PlayerBuild.log."));
             break;
-        case BuildState::LaunchFailed:
+        case PackageBuildState::LaunchFailed:
             m_status->SetText(String(u"Build completed, but launch failed. See PlayerBuild.log."));
+            break;
+        case PackageBuildState::Cancelled:
+            m_status->SetText(String(u"Build cancelled."));
             break;
         }
     }

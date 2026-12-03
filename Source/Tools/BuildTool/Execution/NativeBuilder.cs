@@ -13,7 +13,7 @@ internal static class NativeBuilder
 {
     public static async Task<BuildResult> ExecuteAsync(EvaluatedProject project, BuildConfiguration configurationName,
         string operation, string compiler, string? moduleId, int jobs, CancellationToken cancellationToken,
-        TextWriter? output = null, string? packageOutput = null)
+        TextWriter? output = null, string? packageOutput = null, Action<string>? reportPackageStage = null)
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
@@ -56,7 +56,9 @@ internal static class NativeBuilder
         }
         var lockPath = Path.Combine(project.Root, "Artifacts", "Obj", ".Locks", partition.Replace(Path.DirectorySeparatorChar, '_') + ".lock");
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+        reportPackageStage?.Invoke("WaitForBuildSlot");
         await using var buildLock = await AcquireLockAsync(lockPath, cancellationToken);
+        reportPackageStage?.Invoke("PrepareBuild");
 
         // Clean always scopes to the requested target/configuration, even when invoked from a module project.
         if (operation is "clean" or "rebuild")
@@ -262,6 +264,7 @@ internal static class NativeBuilder
         var total = shaders.Length + pendingCompilation.Length + archives.Count +
             (link is null ? 0 : 1) + managed.Length + deployments.Count;
         var progress = new BuildProgress(total, output);
+        reportPackageStage?.Invoke("BuildPlayer");
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
         var shadersCompiled = 0;
         var compiled = 0;
@@ -366,6 +369,7 @@ internal static class NativeBuilder
         output.WriteLine(FormattableString.Invariant($"Build complete: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
         if (packageFiles is not null)
         {
+            reportPackageStage?.Invoke("PackageAssets");
             if (packageOutput is null)
             {
                 ValidateOutputTree(project.Root, packageDestination);

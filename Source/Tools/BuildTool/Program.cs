@@ -21,6 +21,23 @@ internal static class Program
             cancellation.Cancel();
         };
         Console.CancelKeyPress += cancelHandler;
+        if (args.FirstOrDefault() == "package" &&
+            args.Skip(1).Chunk(2).Any(pair => pair is ["--editor-progress", "true"]))
+        {
+            // EOF from the editor requests cooperative cancellation, including on editor exit.
+            _ = Task.Run(async () =>
+            {
+                await Console.In.ReadLineAsync();
+                try
+                {
+                    cancellation.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Packaging finished before the input arrived.
+                }
+            });
+        }
 
         try
         {
@@ -57,7 +74,7 @@ internal static class Program
             var options = new Dictionary<string, string>(StringComparer.Ordinal);
             for (var i = 1; i < args.Length; i += 2)
             {
-                if (args[i] is not ("--project" or "--engine" or "--name" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module" or "--ide" or "--output") ||
+                if (args[i] is not ("--project" or "--engine" or "--name" or "--target" or "--platform" or "--architecture" or "--configuration" or "--compiler" or "--jobs" or "--module" or "--ide" or "--output" or "--editor-progress") ||
                     i + 1 == args.Length || args[i + 1].StartsWith("--") || !options.TryAdd(args[i], args[i + 1]))
                 {
                     throw new InvalidOperationException($"Unknown, duplicate, or incomplete option: {args[i]}");
@@ -105,6 +122,22 @@ internal static class Program
                 throw new InvalidOperationException("--output is only accepted by package.");
             }
 
+            Action<string>? reportStage = null;
+            if (options.TryGetValue("--editor-progress", out var editorProgress))
+            {
+                if (args[0] != "package" || editorProgress != "true")
+                {
+                    throw new InvalidOperationException("--editor-progress true is only accepted by package.");
+                }
+                reportStage = stage =>
+                {
+                    output.WriteLine("Package stage: " + stage);
+                    output.Flush();
+                };
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            reportStage?.Invoke("EvaluateProject");
             var path = Manifest.ResolvePath(Required("--project"));
             var target = args[0] == "package" && !options.ContainsKey("--target")
                 ? ResolvePlayerTarget(path) : Required("--target");
@@ -127,7 +160,8 @@ internal static class Program
                 }
 
                 await NativeBuilder.ExecuteAsync(project, configuration, args[0], options.GetValueOrDefault("--compiler", "default"),
-                    options.GetValueOrDefault("--module"), jobs, cancellationToken, output, options.GetValueOrDefault("--output"));
+                    options.GetValueOrDefault("--module"), jobs, cancellationToken, output, options.GetValueOrDefault("--output"),
+                    reportStage);
                 return 0;
             }
 
