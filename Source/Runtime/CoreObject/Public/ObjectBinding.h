@@ -150,6 +150,11 @@ namespace libe
         int32_t (*CreateManaged)(const char16_t*, uint32_t, const char16_t*, uint32_t,
             const char16_t*, uint32_t, const NativeManagedCallbacks*, void**, void**) noexcept;
         void* (*ManagedError)(void*) noexcept;
+        int32_t (*ReadTask)(void*, uint32_t*, void**) noexcept;
+        int32_t (*TakeTaskSignals)() noexcept;
+        int32_t (*CreateCancellation)(void**, void**) noexcept;
+        void (*Cancel)(void*) noexcept;
+        void (*ReleaseCancellation)(void*) noexcept;
     };
 
     template<class T>

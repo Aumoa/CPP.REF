@@ -105,6 +105,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
     internal static readonly (string Module, string Name)[] Probes =
     [
         ("Core", "StringTests"),
+        ("Core", "TaskTests"),
         ("CoreObject", "ObjectLifetimeTests"),
         ("Assets", "PrimitiveMeshTests"),
         ("Engine", "ActorTests"),
@@ -121,7 +122,8 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         ("SlateRhiRenderer", "GlyphCurveDataTests"),
     ];
 
-    private readonly GenerationFixture m_fixture = new();
+    // Deep linked worktrees leave little room for MSVC's generated dependency paths.
+    private readonly GenerationFixture m_fixture = new(shortPath: true);
     private EvaluatedProject m_project = null!;
     private Installation m_installation = null!;
 

@@ -38,6 +38,11 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<char*, uint, nint*, nint*, int> ResolveType;
         public delegate* unmanaged[Cdecl]<char*, uint, char*, uint, char*, uint, ManagedCallbacks*, nint*, nint*, int> CreateManaged;
         public delegate* unmanaged[Cdecl]<nint, nint> ManagedError;
+        public delegate* unmanaged[Cdecl]<nint, uint*, nint*, int> ReadTask;
+        public delegate* unmanaged[Cdecl]<int> TakeTaskSignals;
+        public delegate* unmanaged[Cdecl]<nint*, nint*, int> CreateCancellation;
+        public delegate* unmanaged[Cdecl]<nint, void> Cancel;
+        public delegate* unmanaged[Cdecl]<nint, void> ReleaseCancellation;
     }
 
     private static readonly object s_gate = new();
@@ -91,13 +96,15 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 10)
+            if (header[0] != sizeof(Api) || header[1] != 11)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
             var api = *(Api*)apiAddress;
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
-                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null || api.CreateManaged == null || api.ManagedError == null)
+                api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null || api.CreateManaged == null || api.ManagedError == null ||
+                api.ReadTask == null || api.TakeTaskSignals == null || api.CreateCancellation == null || api.Cancel == null ||
+                api.ReleaseCancellation == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -116,6 +123,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         lock (s_gate)
         {
             RequireOwner();
+            CollectTasks();
             if (m_api.Collect() != 0)
             {
                 throw new InvalidOperationException("Native object release collection failed.");
@@ -134,8 +142,9 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             RequireOwner();
             if (m_callbackDepth != 0)
             {
-                throw new InvalidOperationException("The binding session cannot close inside a managed virtual callback.");
+                throw new InvalidOperationException("The binding session cannot close inside a binding callback.");
             }
+            CancelPendingTasks();
             if (m_api.Stop() != 0)
             {
                 throw new InvalidOperationException("The native object binding session could not stop.");
@@ -477,29 +486,35 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         lock (s_gate)
         {
             RequireOwner();
-            var retained = false;
-            try
-            {
-                handle.DangerousAddRef(ref retained);
-                nint error = 0;
-                var method = function.Resolve(this);
+            InvokeMethodLocked(handle, function, arguments, result);
+        }
+    }
+
+    private void InvokeMethodLocked(NativeBindingHandle handle, NativeFunction function,
+        ReadOnlySpan<uint> arguments, Span<uint> result)
+    {
+        var retained = false;
+        try
+        {
+            handle.DangerousAddRef(ref retained);
+            nint error = 0;
+            var method = function.Resolve(this);
 #if DEBUG
-                function.ValidateBufferLengths(arguments.Length, result.Length);
+            function.ValidateBufferLengths(arguments.Length, result.Length);
 #endif
-                fixed (uint* values = arguments)
+            fixed (uint* values = arguments)
+            {
+                fixed (uint* output = result)
                 {
-                    fixed (uint* output = result)
-                    {
-                        Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, values, output, &error), error);
-                    }
+                    Check(m_api.InvokeMethod(handle.DangerousGetHandle(), method, values, output, &error), error);
                 }
             }
-            finally
+        }
+        finally
+        {
+            if (retained)
             {
-                if (retained)
-                {
-                    handle.DangerousRelease();
-                }
+                handle.DangerousRelease();
             }
         }
     }

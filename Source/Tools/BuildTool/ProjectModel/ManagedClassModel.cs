@@ -266,14 +266,37 @@ internal static class ManagedClassModel
                     ManagedAssembly = pair.AssemblyName,
                     Functions = type.Functions.Select(function =>
                     {
-                        var returns = BindValue(function.ReturnType, type, function.Line, true);
+                        var spelling = function.ReturnType;
+                        var prefix = spelling.StartsWith("::libe::Task<", StringComparison.Ordinal) ? "::libe::Task<" :
+                            spelling.StartsWith("libe::Task<", StringComparison.Ordinal) ? "libe::Task<" :
+                            spelling.StartsWith("Task<", StringComparison.Ordinal) ? "Task<" : null;
+                        var taskResult = prefix is not null ? spelling[prefix.Length..^1] : null;
+                        var tokens = function.Parameters.Count(parameter =>
+                            parameter.Type is "CancellationToken" or "libe::CancellationToken" or "::libe::CancellationToken");
+                        if (tokens > 1 || (tokens != 0 && taskResult is null) ||
+                            (taskResult is not null && (function.IsVirtual || function.PropertyName is not null)))
+                        {
+                            throw new InvalidOperationException($"{type.Source}:{function.Line}: Task bindings are nonvirtual methods and accept at most one CancellationToken.");
+                        }
+
+                        var returns = BindValue(taskResult ?? spelling, type, function.Line, true);
                         return function with
                         {
-                            ReturnType = returns.Type,
+                            ReturnType = taskResult is not null ? $"::libe::Task<{returns.Type}>" : returns.Type,
+                            TaskResultType = taskResult is not null ? returns.Type : null,
                             ReturnConversion = returns.Conversion,
                             ReturnObject = returns.Object,
                             Parameters = function.Parameters.Select(parameter =>
                             {
+                                if (parameter.Type is "CancellationToken" or "libe::CancellationToken" or "::libe::CancellationToken")
+                                {
+                                    return parameter with
+                                    {
+                                        Type = "::libe::CancellationToken",
+                                        IsCancellationToken = true,
+                                    };
+                                }
+
                                 var value = BindValue(parameter.Type, type, function.Line, false);
                                 return parameter with
                                 {
