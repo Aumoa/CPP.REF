@@ -54,7 +54,26 @@ Each attached Component gets a Properties section. The default Inspector visits 
 
 A C++ editor module can declare a reflected, default-constructible `NativeComponentInspector` subclass. Return the target's `StaticType()` from `GetComponentType()` and add rows in `Build()`. `DrawDefault()` adds the reflected fields. The editor discovers and constructs these Inspectors through the target's assembly catalog. `CameraInspector` uses this path to keep the degree-based FOV control and validate near and far distances.
 
-C# components can mark mutable fields and read/write instance properties with `[Property]`. The default managed drawers support `bool`, `int`, `float`, and `string`. Add custom Inspectors in an editor Script module included in the target. The registration attribute names the Component type and the nearest matching type wins. Duplicate declarations for the same target within one language are errors. A managed custom Inspector can use `DrawDefault()` to include the selected native Inspector together with the annotated C# members.
+C# components can mark mutable fields and read/write instance properties with `[Property]`. The editor looks up a managed drawer using each member's declared type. The default drawers support `bool`, `int`, `float`, and `string`. A concrete, parameterless `ManagedPropertyDrawer<T>` in any Script assembly included in the editor target is discovered automatically for `T`. A custom drawer takes precedence over a built-in drawer. Two custom drawers for the same type are an error. A type without a drawer shows an explanatory label.
+
+```csharp
+using libe;
+
+public readonly record struct Distance(float Meters);
+
+internal sealed class DistanceDrawer : ManagedPropertyDrawer<Distance>
+{
+    public override void Build(ComponentInspectorLayout layout, string label, Func<Distance> read,
+        Action<Distance> write)
+    {
+        layout.AddProperty($"{label} (m)", () => read().Meters, meters => write(new Distance(meters)));
+    }
+}
+```
+
+An annotated `Distance` member uses this drawer automatically. Store per-row state in the delegates created by `Build()` because a drawer instance is shared. Use `read()` inside a write delegate when updating one part of a composite value so other parts retain their current values. The controls supplied by `AddProperty()` handle editing and cancellation.
+
+Add custom Inspectors in an editor Script module included in the target. The registration attribute names the Component type and the nearest matching type wins. Duplicate declarations for the same target within one language are errors. A managed custom Inspector can use `DrawDefault()` to include the selected native Inspector together with the annotated C# members.
 
 ```csharp
 using libe;

@@ -95,6 +95,7 @@ internal static class ComponentInspectorStartup
         var context = AssemblyLoadContext.GetLoadContext(entry)!;
         var directory = Path.GetDirectoryName(entry.Location)!;
         var inspectors = new Dictionary<Type, ComponentInspector>();
+        var drawers = new ManagedPropertyDrawers();
 
         foreach (var metadata in entry.GetCustomAttributes<AssemblyMetadataAttribute>())
         {
@@ -114,6 +115,7 @@ internal static class ComponentInspectorStartup
             }
             foreach (var type in assembly.GetTypes())
             {
+                drawers.Discover(type);
                 var declaration = type.GetCustomAttribute<CustomComponentInspectorAttribute>();
                 if (declaration is null)
                 {
@@ -135,10 +137,11 @@ internal static class ComponentInspectorStartup
         }
 
         // Native owns this proxy through the workspace; disposing it would destroy the CLR peer.
-        workspace.SetComponentInspectorBridge(new SelectionBridge(inspectors));
+        workspace.SetComponentInspectorBridge(new SelectionBridge(inspectors, drawers));
     }
 
-    internal sealed class SelectionBridge(Dictionary<Type, ComponentInspector> inspectors) : ScriptComponentInspectorBridge
+    internal sealed class SelectionBridge(Dictionary<Type, ComponentInspector> inspectors, ManagedPropertyDrawers drawers)
+        : ScriptComponentInspectorBridge
     {
         private readonly Dictionary<Type, Member[]> m_members = new();
 
@@ -208,11 +211,12 @@ internal static class ComponentInspectorStartup
                     switch (member)
                     {
                     case FieldInfo field when !field.IsInitOnly:
-                        members.Add(new Member(Label(field.Name), field.FieldType, field.GetValue, field.SetValue));
+                        members.Add(new Member(Label(field.Name), drawers.Find(field.FieldType), field.GetValue, field.SetValue));
                         break;
                     case PropertyInfo property when property.GetMethod is not null && property.SetMethod is not null &&
                         property.GetIndexParameters().Length == 0:
-                        members.Add(new Member(Label(property.Name), property.PropertyType, property.GetValue, property.SetValue));
+                        members.Add(new Member(Label(property.Name), drawers.Find(property.PropertyType),
+                            property.GetValue, property.SetValue));
                         break;
                     }
                 }
@@ -243,30 +247,18 @@ internal static class ComponentInspectorStartup
             return result.ToString();
         }
 
-        private sealed record Member(string Label, Type Type, Func<object, object?> Read, Action<object, object?> Write)
+        private sealed record Member(string Label, ManagedPropertyDrawer? Drawer, Func<object, object?> Read,
+            Action<object, object?> Write)
         {
             public void Draw(ComponentInspectorLayout layout, Component target)
             {
-                if (Type == typeof(bool))
-                {
-                    layout.AddProperty(Label, () => (bool)Read(target)!, value => Write(target, value));
-                }
-                else if (Type == typeof(int))
-                {
-                    layout.AddProperty(Label, () => (int)Read(target)!, value => Write(target, value));
-                }
-                else if (Type == typeof(float))
-                {
-                    layout.AddProperty(Label, () => (float)Read(target)!, value => Write(target, value));
-                }
-                else if (Type == typeof(string))
-                {
-                    layout.AddProperty(Label, () => (string?)Read(target) ?? string.Empty, value => Write(target, value));
-                }
-                else
+                if (Drawer is null)
                 {
                     layout.AddHeading($"{Label} (no drawer)");
+                    return;
                 }
+
+                Drawer.Draw(layout, Label, () => Read(target), value => Write(target, value));
             }
         }
     }

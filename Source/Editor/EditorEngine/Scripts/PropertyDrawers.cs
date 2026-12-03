@@ -2,6 +2,69 @@ using System.Reflection;
 
 namespace libe;
 
+/// <summary>Base of automatically discovered drawers for C# Inspector properties.</summary>
+public abstract class ManagedPropertyDrawer
+{
+    internal ManagedPropertyDrawer()
+    {
+    }
+
+    internal abstract Type ValueType { get; }
+
+    internal abstract void Draw(ComponentInspectorLayout layout, string label, Func<object?> read,
+        Action<object?> write);
+}
+
+/// <summary>Draws properties declared as T. A drawer instance is shared by all matching rows.</summary>
+public abstract class ManagedPropertyDrawer<T> : ManagedPropertyDrawer
+{
+    /// <summary>Adds rows during Inspector construction. Read the current value before editing part of it.</summary>
+    public abstract void Build(ComponentInspectorLayout layout, string label, Func<T> read, Action<T> write);
+
+    internal sealed override Type ValueType => typeof(T);
+
+    internal sealed override void Draw(ComponentInspectorLayout layout, string label, Func<object?> read,
+        Action<object?> write) => Build(layout, label, () => (T)read()!, value => write(value));
+}
+
+internal sealed class ManagedPropertyDrawers
+{
+    private static readonly Dictionary<Type, ManagedPropertyDrawer> kDefaults = new()
+    {
+        [typeof(bool)] = new BuiltInDrawer<bool>((layout, label, read, write) => layout.AddProperty(label, read, write)),
+        [typeof(int)] = new BuiltInDrawer<int>((layout, label, read, write) => layout.AddProperty(label, read, write)),
+        [typeof(float)] = new BuiltInDrawer<float>((layout, label, read, write) => layout.AddProperty(label, read, write)),
+        [typeof(string)] = new BuiltInDrawer<string>((layout, label, read, write) => layout.AddProperty(label, read, write)),
+    };
+
+    private readonly Dictionary<Type, ManagedPropertyDrawer> m_custom = new();
+
+    internal void Discover(Type type)
+    {
+        if (type.IsAbstract || type.ContainsGenericParameters || !typeof(ManagedPropertyDrawer).IsAssignableFrom(type))
+        {
+            return;
+        }
+
+        var drawer = (ManagedPropertyDrawer)Activator.CreateInstance(type, nonPublic: true)!;
+        if (!m_custom.TryAdd(drawer.ValueType, drawer))
+        {
+            var existing = m_custom[drawer.ValueType];
+            throw new InvalidOperationException(
+                $"Managed drawers {existing.GetType()} and {type} both target {drawer.ValueType}.");
+        }
+    }
+
+    internal ManagedPropertyDrawer? Find(Type type) => m_custom.GetValueOrDefault(type) ?? kDefaults.GetValueOrDefault(type);
+
+    private sealed class BuiltInDrawer<T>(Action<ComponentInspectorLayout, string, Func<T>, Action<T>> build)
+        : ManagedPropertyDrawer<T>
+    {
+        public override void Build(ComponentInspectorLayout layout, string label, Func<T> read, Action<T> write) =>
+            build(layout, label, read, write);
+    }
+}
+
 internal readonly record struct ActorProperty<T>(int Id);
 
 internal static class ActorProperties

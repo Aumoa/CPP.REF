@@ -61,18 +61,30 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 internal string Note => m_note;
 
                 [Property]
-                private int Amount
+                private AmountWithUnit Amount
                 {
                     get => m_amount;
                     set
                     {
                         m_amount = value;
-                        TickEnabled = value != 0;
-                        Console.WriteLine($"Inspector amount: {value}");
+                        TickEnabled = value.Value != 0;
+                        Console.WriteLine($"Inspector amount: {value.Value} {value.Unit}");
                     }
                 }
 
-                private int m_amount;
+                private AmountWithUnit m_amount = new(0, "meters");
+            }
+
+            public readonly record struct AmountWithUnit(int Value, string Unit);
+
+            internal sealed class AmountDrawer : ManagedPropertyDrawer<AmountWithUnit>
+            {
+                public override void Build(ComponentInspectorLayout layout, string label, Func<AmountWithUnit> read,
+                    Action<AmountWithUnit> write)
+                {
+                    Console.WriteLine("External property drawer built.");
+                    layout.AddProperty(label, () => read().Value, value => write(read() with { Value = value }));
+                }
             }
 
             [CustomComponentInspector(typeof(InspectorComponent))]
@@ -170,8 +182,9 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
         var workspaceResult = await Run(runDirectory);
         Assert.Contains("External component Inspector built.", workspaceResult);
-        Assert.Contains("Inspector amount: 20", workspaceResult);
-        Assert.Contains("Inspector amount: 0", workspaceResult);
+        Assert.Contains("External property drawer built.", workspaceResult);
+        Assert.Contains("Inspector amount: 20 meters", workspaceResult);
+        Assert.Contains("Inspector amount: 0 meters", workspaceResult);
         var probeEvents = workspaceResult.Split('\n').Select(line => line.Trim())
             .Where(line => line.StartsWith("PIE session ", StringComparison.Ordinal));
         Assert.Equal(
