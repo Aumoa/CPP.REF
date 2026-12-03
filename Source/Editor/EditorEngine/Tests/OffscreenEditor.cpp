@@ -9,6 +9,7 @@
 #include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
+#include "EditHistory.h"
 #include "EditorWorkspace.h"
 #include "MaterialFile.h"
 #include "AssetMetadata.h"
@@ -24,10 +25,12 @@
 #include "RhiTexture.h"
 #include "RotatorComponent.h"
 #include "SceneFile.h"
+#include "SceneEdits.h"
 #include "AssetYaml.h"
 #include "PlayScene.h"
 #include "SlateRhiRenderer.h"
 #include "Splitter.h"
+#include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <array>
@@ -528,6 +531,103 @@ namespace
         return pixels;
     }
 
+    std::vector<uint8_t> ReplayEdit(Engine& engine, Key key)
+    {
+        const std::array<PlatformEvent, 2> events
+        {
+            KeyEvent
+            {
+                .KeyCode = key,
+                .IsDown = true,
+                .HasShortcutModifier = true,
+            },
+            KeyEvent
+            {
+                .KeyCode = key,
+            },
+        };
+        return TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+    }
+
+    void VerifyEditTransaction()
+    {
+        EditHistory history;
+        int value = 3;
+        bool failUndo = false;
+        bool failRedo = false;
+        const auto valid = []
+        {
+            return true;
+        };
+        const std::vector<EditHistory::Change> changes
+        {
+            EditHistory::Change
+            {
+                .IsValid = valid,
+                .Apply = [&](bool redo)
+                {
+                    if (!redo && failUndo)
+                    {
+                        throw std::runtime_error("Undo step failed.");
+                    }
+                    value += redo ? 2 : -2;
+                },
+            },
+            EditHistory::Change
+            {
+                .IsValid = valid,
+                .Apply = [&](bool redo)
+                {
+                    if (redo && failRedo)
+                    {
+                        throw std::runtime_error("Redo step failed.");
+                    }
+                    value = redo ? value * 2 : value / 2;
+                },
+            },
+        };
+        const auto fails = [](auto&& action)
+        {
+            try
+            {
+                action();
+            }
+            catch (const std::runtime_error&)
+            {
+                return true;
+            }
+            return false;
+        };
+        const auto execute = [&]
+        {
+            return history.Execute(EditHistory::Scope::Scene, changes);
+        };
+
+        Require(execute() && value == 10, "A transaction did not apply its changes in order.");
+        failUndo = true;
+        Require(fails([&]
+        {
+            history.Undo();
+        }) && value == 10 && history.CanUndo() && !history.CanRedo(),
+            "A failed compound Undo did not restore the value and cursor.");
+        failUndo = false;
+        history.Undo();
+        Require(value == 3 && !history.CanUndo() && history.CanRedo(),
+            "The transaction was not reversed by one Undo.");
+
+        failRedo = true;
+        Require(fails(execute) && value == 3 && history.CanRedo(), "A failed new edit lost the redo branch.");
+        Require(fails([&]
+        {
+            history.Redo();
+        }) && value == 3 && !history.CanUndo() && history.CanRedo(),
+            "A failed compound Redo did not restore the value and cursor.");
+        failRedo = false;
+        history.Redo();
+        Require(value == 10 && history.CanUndo() && !history.CanRedo(),
+            "A transaction could not be replayed after a failed attempt.");
+    }
+
     void Capture(Engine& engine, const char* fileName, std::span<const PlatformEvent> events = std::span<const PlatformEvent>(),
         uint32_t width = kWidth, uint32_t height = kHeight, float deltaTime = kDeltaTime)
     {
@@ -695,7 +795,66 @@ namespace
 
         Capture(engine, "gizmo-committed", drag);
         Require(box.GetTransform().Position == preview, "Releasing the gizmo did not commit the drag.");
-        box.GetTransform().Position = start;
+
+        const auto shortcut = [&](Key key)
+        {
+            const std::array<PlatformEvent, 2> events
+            {
+                KeyEvent
+                {
+                    .KeyCode = key,
+                    .IsDown = true,
+                    .HasShortcutModifier = true,
+                },
+                KeyEvent
+                {
+                    .KeyCode = key,
+                },
+            };
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
+        };
+        box.GetTransform().Position[1] += 0.5f;
+        const auto independentY = box.GetTransform().Position[1];
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == Vector3f(start[0], independentY, start[2]),
+            "One Undo did not restore the gizmo change while preserving the independent Y position.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(1, 3));
+        Require(box.GetTransform().Position == Vector3f(preview[0], independentY, preview[2]),
+            "Edit > Redo did not restore the gizmo change while preserving the independent Y position.");
+        box.GetTransform().Position[1] = start[1];
+
+        std::vector<PlatformEvent> editPosition;
+        AppendClick(editPosition, MouseButton::Left, kWidth - 30, 114);
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+            .IsDown = true,
+            .HasShortcutModifier = true,
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::A,
+        });
+        editPosition.emplace_back(TextInputEvent
+        {
+            U'2',
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Enter,
+            .IsDown = true,
+        });
+        editPosition.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Enter,
+        });
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, editPosition);
+        Require(box.GetTransform().Position == Vector3f(preview[0], preview[1], 2.0f),
+            "Properties did not commit the Position Z edit.");
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == preview, "Undo did not restore the previous Properties value.");
+        shortcut(Key::Z);
+        Require(box.GetTransform().Position == start, "Properties and the gizmo did not share Undo order.");
 
         const auto pivot = FindViewportPixel(selected, [](int red, int green, int blue)
         {
@@ -1356,6 +1515,16 @@ namespace
         Require(std::abs(optics->GetCamera().VerticalFovRadians - preview) < 0.00001f,
             "Releasing a numeric drag reverted its value.");
 
+        const auto originalNear = optics->GetCamera().NearPlane;
+        optics->GetCamera().NearPlane = originalNear * 2.0f;
+        ReplayEdit(engine, Key::Z);
+        Require(optics->GetCamera().VerticalFovRadians == originalFov &&
+            optics->GetCamera().NearPlane == originalNear * 2.0f, "Undo overwrote an unrelated nested camera field.");
+        ReplayEdit(engine, Key::Y);
+        Require(optics->GetCamera().VerticalFovRadians == preview &&
+            optics->GetCamera().NearPlane == originalNear * 2.0f, "Redo overwrote an unrelated nested camera field.");
+        optics->GetCamera().NearPlane = originalNear;
+
         std::vector<PlatformEvent> editFov;
         AppendClick(editFov, MouseButton::Left, kWidth - 30, kFovRowY);
         editFov.emplace_back(KeyEvent
@@ -1415,6 +1584,17 @@ namespace
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, removeCamera);
         Require(!added && camera.GetComponentCount() == 1 && camera.ContainsComponent(optics),
             "Remove Component did not invalidate only the selected duplicate.");
+        ReplayEdit(engine, Key::Z);
+        SharedPtr<Component> restoredCamera;
+        camera.ForEachComponent([&](Component& component)
+        {
+            restoredCamera = component.AsRef();
+        }, Actor::ComponentOrder::Attachment);
+        Require(camera.GetComponentCount() == 2 && restoredCamera && restoredCamera != optics,
+            "Undo Remove Component did not restore the duplicate after the original camera.");
+        ReplayEdit(engine, Key::Z);
+        Require(!restoredCamera && camera.ContainsComponent(optics) && camera.GetComponentCount() == 1,
+            "Undo Add Component did not remove the restored duplicate.");
 
         auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
@@ -1456,6 +1636,9 @@ namespace
         const auto toggle = Click(MouseButton::Left, kCheckboxX, 226);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, toggle);
         Require(movement->IsTickEnabled(), "The inherited native LIBEPROPERTY checkbox did not edit its component.");
+        ReplayEdit(engine, Key::Z);
+        Require(!movement->IsTickEnabled(), "Undo did not restore the native reflected checkbox.");
+        ReplayEdit(engine, Key::Y);
 
         constexpr auto kAmountX = kRightHandle + kHandleWidth + 20;
         constexpr int32_t kAmountY = 360;
@@ -1481,6 +1664,9 @@ namespace
         };
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
         Require(!managed->IsTickEnabled(), "Cancelling the managed numeric edit did not restore its original value.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, kAmountX, kAmountY, 20, 0));
+        Require(managed->IsTickEnabled(), "Could not commit a managed Inspector drag before deletion.");
 
         std::vector<PlatformEvent> remove(select.begin(), select.end());
         remove.emplace_back(KeyEvent
@@ -1494,6 +1680,37 @@ namespace
             .IsDown = false,
         });
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
+        Require(!actor && !managed && !movement, "Delete did not invalidate the script Actor and its components.");
+        ReplayEdit(engine, Key::Z);
+        SharedPtr<Actor> restored;
+        scene.ForEachActor([&](Actor& candidate)
+        {
+            if (candidate.GetName() == TEXT("Inspector Probe"))
+            {
+                restored = candidate.AsRef();
+            }
+        });
+        Require(restored && restored->GetManagedType() && restored->GetComponentCount() == 2,
+            "Undo Delete did not restore the script Actor and its constructor-owned component list.");
+        SharedPtr<Component> restoredManaged;
+        restored->ForEachComponent([&](Component& component)
+        {
+            if (component.GetManagedType())
+            {
+                restoredManaged = component.AsRef();
+            }
+        }, Actor::ComponentOrder::Attachment);
+        Require(restoredManaged && restoredManaged->IsTickEnabled() && restored->GetComponent<MovementComponent>()->IsTickEnabled(),
+            "Undo Delete did not restore managed and native component state.");
+        restored->OnPointerPressed(Vector3f(-1.0f, 0.0f, 0.0f), Vector3f{});
+        ReplayEdit(engine, Key::Z);
+        Require(!restoredManaged->IsTickEnabled(), "Undo could not resolve the managed Component after Actor restoration.");
+        restored->OnPointerPressed(Vector3f(0.0f, 0.0f, 0.0f), Vector3f{});
+        ReplayEdit(engine, Key::Y);
+        Require(restoredManaged->IsTickEnabled(), "Redo did not apply the original edit to the restored Component.");
+        restored->OnPointerPressed(Vector3f(20.0f, 0.0f, 0.0f), Vector3f{});
+        ReplayEdit(engine, Key::Y);
+        Require(!restored && !restoredManaged, "Redo Delete did not invalidate the restored Actor and Component.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, remove);
         Require(!actor && scene.GetActorCount() == 2, "Could not remove the temporary Inspector fixture.");
     }
@@ -1958,8 +2175,17 @@ namespace
         const auto selectMaterial = [&](std::u32string_view name)
         {
             filterAsset(name);
-            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            return TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
                 Click(MouseButton::Left, 175, kAssetRowY));
+        };
+        const auto historyShortcut = [&](Key key)
+        {
+            const std::array events
+            {
+                PlatformEvent(KeyEvent{.KeyCode = key, .IsDown = true, .HasShortcutModifier = true}),
+                PlatformEvent(KeyEvent{.KeyCode = key}),
+            };
+            return TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
         };
         const auto readFile = [](const std::filesystem::path& path)
         {
@@ -1971,7 +2197,8 @@ namespace
         const auto originalFile = readFile(materialPath);
         const auto originalMetadata = readFile(metadataPath);
         const auto originalValues = first->GetValues();
-        MaterialAssetEditor document(assets, first.AsRef(), std::filesystem::current_path() / "Assets");
+        EditHistory history;
+        MaterialAssetEditor document(assets, first.AsRef(), std::filesystem::current_path() / "Assets", history);
         PropertyDrawerRegistry drawers;
         drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
         PropertiesEditor schema;
@@ -1984,7 +2211,21 @@ namespace
         const auto tint = schema.GetFieldLayout(schema.GetRowLayout(propertiesBounds, 4), {4, 1}).Label;
         const int32_t tintX = static_cast<int32_t>(tint.X + 2);
         const int32_t tintY = static_cast<int32_t>(tint.Y + 10);
-        selectMaterial(U"Rose");
+        const auto stateRow = schema.GetRowLayout(propertiesBounds, 1).Content;
+        const auto equalState = [stateRow](const auto& firstFrame, const auto& secondFrame)
+        {
+            for (int32_t y = static_cast<int32_t>(stateRow.Y); y < stateRow.Y + stateRow.Height; ++y)
+            {
+                const auto offset = 4 * (static_cast<std::size_t>(y) * kWidth + static_cast<int32_t>(stateRow.X));
+                const auto length = static_cast<std::size_t>(stateRow.Width) * 4;
+                if (!std::equal(firstFrame.data() + offset, firstFrame.data() + offset + length, secondFrame.data() + offset))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        const auto initial = selectMaterial(U"Rose");
         const std::array<PlatformEvent, 2> preview
         {
             Button(MouseButton::Left, true, tintX, tintY), MouseMoveEvent{tintX + 20, tintY},
@@ -1996,13 +2237,14 @@ namespace
         {
             KeyEvent{.KeyCode = Key::Escape, .IsDown = true}, Button(MouseButton::Left, false, tintX + 20, tintY),
         };
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
-        Require(first->GetValues() == originalValues && readFile(materialPath) == originalFile,
+        const auto cancelled = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, cancel);
+        Require(first->GetValues() == originalValues && readFile(materialPath) == originalFile &&
+            equalState(cancelled, initial),
             "Cancelling a Material field changed its saved or live value.");
         const auto changed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Drag(MouseButton::Left, tintX, tintY, 20, 0));
         const auto editedValues = first->GetValues();
-        Require(editedValues != originalValues && readFile(materialPath) == originalFile,
+        Require(editedValues != originalValues && readFile(materialPath) == originalFile && !equalState(changed, initial),
             "A Material preview was lost or saved without an explicit request.");
         std::size_t changedSurfacePixels = 0;
         for (uint32_t y = 35; y < kHeight; ++y)
@@ -2014,29 +2256,28 @@ namespace
             }
         }
         Require(changedSurfacePixels > 100, "A Material edit did not update Scene View rendering.");
+        const auto undone = historyShortcut(Key::Z);
+        Require(first->GetValues() == originalValues && equalState(undone, initial),
+            "Material Undo did not restore the original value and saved state in a single step.");
+        (void)historyShortcut(Key::Y);
+        Require(first->GetValues() == editedValues, "Material Redo did not restore the live preview.");
         selectMaterial(U"Lime");
-        const auto limeValues = second->GetValues();
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Drag(MouseButton::Left, tintX, tintY, 5, 0));
-        Require(second->GetValues() != limeValues && first->GetValues() == editedValues,
-            "Asset selection did not redirect the Properties edit target.");
         const auto revert = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
-        Require(second->GetValues() == limeValues, "Reverting one Material affected a different document.");
         selectMaterial(U"Rose");
         Require(first->GetValues() == editedValues, "Changing selection discarded an unsaved Material edit.");
-        const std::array<PlatformEvent, 1> saveAsset
-        {
-            KeyEvent{.KeyCode = Key::S, .IsDown = true, .HasShortcutModifier = true},
-        };
         const auto hiddenMetadata = metadataPath.string() + ".backup";
         std::filesystem::rename(metadataPath, hiddenMetadata);
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        const auto failedSave = historyShortcut(Key::S);
         std::filesystem::rename(hiddenMetadata, metadataPath);
-        Require(first->GetValues() == editedValues && readFile(materialPath) == originalFile,
+        Require(first->GetValues() == editedValues && readFile(materialPath) == originalFile &&
+            !equalState(failedSave, changed),
             "A failed Material save lost the draft or changed the source document.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, saveAsset);
+        // Revert uses the previous save point even after a save attempt failed.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, static_cast<int32_t>(revert.X + 15), static_cast<int32_t>(revert.Y + 10)));
+        Require(first->GetValues() == originalValues, "A failed Material save changed the Revert baseline.");
+        (void)historyShortcut(Key::Z);
+        const auto saved = historyShortcut(Key::S);
         Require(readFile(materialPath) != originalFile && readFile(metadataPath) == originalMetadata,
             "Saving a Material failed to preserve its existing metadata.");
         const auto verifySaved = [&]
@@ -2046,6 +2287,13 @@ namespace
             return fresh.LoadMaterial(first->GetGuid());
         };
         Require(verifySaved()->GetValues() == editedValues, "Saved Material parameters did not round-trip.");
+        Require(equalState(saved, initial), "Saving an edited Material did not clear the modified indicator.");
+        const auto afterSaveUndo = historyShortcut(Key::Z);
+        Require(first->GetValues() == originalValues && equalState(afterSaveUndo, changed),
+            "Undo across a save point did not mark the Material modified.");
+        const auto afterSaveRedo = historyShortcut(Key::Y);
+        Require(first->GetValues() == editedValues && equalState(afterSaveRedo, saved) &&
+            verifySaved()->GetValues() == editedValues, "Redo across a save point did not restore the saved state.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Drag(MouseButton::Left, tintX, tintY, 10, 0));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
@@ -2063,6 +2311,12 @@ namespace
             Click(MouseButton::Left, kWidth - 70, shaderY + 4 + static_cast<int32_t>(unlitChoice - choices.begin()) * 22 + 10));
         Require(first->GetShader()->IsUnlit() && first->GetValues()[0] == editedValues[0],
             "Changing Shader did not preserve matching Material properties.");
+        (void)historyShortcut(Key::Z);
+        Require(first->GetShader().AsPtr() == second->GetShader().AsPtr() && first->GetValues() == editedValues,
+            "Shader Undo did not restore the previous Material schema and values.");
+        (void)historyShortcut(Key::Y);
+        Require(first->GetShader()->IsUnlit() && first->GetValues()[0] == editedValues[0],
+            "Shader Redo did not restore the replacement Shader and values.");
         schema.Clear();
         document.Build(schema, drawers);
         const auto revertShader = schema.GetRowLayout(propertiesBounds, schema.GetRowCount() - 1).Label;
@@ -2070,12 +2324,61 @@ namespace
             Click(MouseButton::Left, static_cast<int32_t>(revertShader.X + 15), static_cast<int32_t>(revertShader.Y + 10)));
         Require(first->GetShader().AsPtr() == second->GetShader().AsPtr() && first->GetValues() == editedValues,
             "Revert did not restore the Material Shader and its parameter layout.");
+        selectMaterial(U"Lime");
+        const auto limeValues = second->GetValues();
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, tintX, tintY, 5, 0));
+        Require(second->GetValues() != limeValues && first->GetValues() == editedValues,
+            "Asset selection did not redirect the Properties edit target.");
+        selectMaterial(U"Rose");
+        (void)historyShortcut(Key::Z);
+        Require(second->GetValues() == limeValues && first->GetValues() == editedValues,
+            "Material Undo did not target the last edited document while another Material was selected.");
         filterAsset(U"");
 
         constexpr std::string_view kLit = "17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca";
         constexpr std::string_view kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";
         const auto lit = assets.LoadMaterial(kLit);
         const auto unlit = assets.LoadMaterial(kUnlit);
+
+        // A restored component must retain its asset references and remain a target for later history entries.
+        const auto skeleton = MakeShared<Skeleton>("187b1dd0-b02d-4971-9c40-5ec4c3ed8ba7", u8"Skeleton",
+            std::vector<SkeletonNode>
+            {
+                SkeletonNode
+                {
+                    .Parent = -1,
+                    .Name = u8"Root",
+                    .LocalPose = {},
+                },
+            });
+        const auto skeletalAsset = MakeShared<SkeletalMesh>("6159aa04-30fb-4428-9cd9-e342b1907d69", u8"Mesh", skeleton,
+            SkeletalMeshData());
+        const auto clip = MakeShared<AnimationClip>("f8c449ff-23cc-450a-b01d-3a368ce89081", u8"Clip",
+            std::string(skeleton->GetGuid()), 1.0f, true, std::vector<AnimationTrack>());
+        const auto historyScene = MakeShared<Scene>();
+        EditHistory skeletalHistory;
+        SceneEdits sceneEdits(skeletalHistory, nullptr, nullptr);
+        const auto actor = MakeShared<Actor>();
+        const auto skeletal = actor->AddComponent<SkeletalMeshComponent>();
+        skeletal->SetMesh(skeletalAsset);
+        skeletal->SetClip(clip);
+        skeletal->SetMaterial(lit);
+        sceneEdits.AddActor(*historyScene, actor);
+        sceneEdits.AssignMaterial(skeletal, unlit);
+        skeletalHistory.Undo();
+        skeletalHistory.Undo();
+        Require(historyScene->GetActorCount() == 0, "Undo did not remove the added skeletal Actor.");
+        skeletalHistory.Redo();
+        Require(historyScene->GetActorCount() == 1, "Redo did not restore the added skeletal Actor.");
+        historyScene->ForEachActor([&](Actor& restored)
+        {
+            const auto component = restored.GetComponent<SkeletalMeshComponent>();
+            Require(component && component->GetMesh() == skeletalAsset.AsPtr() && component->GetClip() == clip.AsPtr() &&
+                component->GetMaterial() == lit, "Redo did not restore the skeletal component's asset references.");
+            skeletalHistory.Redo();
+            Require(component->GetMaterial() == unlit, "Redo did not assign the Material to the restored skeletal component.");
+        });
         Require(lit->GetShader()->GetName() == "libe/Lit" && unlit->GetShader()->GetName() == "libe/Unlit",
             "The external project did not resolve both engine shaders.");
         meshes[0]->SetMaterial(lit);
@@ -2091,9 +2394,30 @@ namespace
         constexpr int32_t kAssetX = 170;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kAssetX, kFirstAssetY));
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
+        const auto previousAssignment = meshes[1]->GetMaterial();
+        const auto assigned = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
             rightBox.X - kAssetX - 8, rightBox.Y - kUnlitAssetY + 18));
         Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Dragging the built-in Unlit Material did not apply it.");
+        const auto undoneAssignment = ReplayEdit(engine, Key::Z);
+        Require(meshes[1]->GetMaterial() == previousAssignment, "Undo did not restore the previous Material assignment.");
+        const auto redoneAssignment = ReplayEdit(engine, Key::Y);
+        Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Redo did not restore the dropped Material assignment.");
+        const auto sameProperties = [](const std::vector<uint8_t>& left, const std::vector<uint8_t>& right)
+        {
+            constexpr auto kPropertiesX = kRightHandle + kHandleWidth;
+            for (std::size_t y = 30; y < kHeight; ++y)
+            {
+                const auto start = 4 * (y * kWidth + kPropertiesX);
+                const auto end = 4 * ((y + 1) * kWidth);
+                if (!std::equal(left.data() + start, left.data() + end, right.data() + start))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        Require(!sameProperties(assigned, undoneAssignment) && sameProperties(assigned, redoneAssignment),
+            "Properties did not refresh the displayed Material assignment during Undo and Redo.");
 
         const auto light = scene.CreateActor();
         light->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.4f);
@@ -2229,6 +2553,7 @@ namespace
             }
             if (probe.Mode == "materials")
             {
+                VerifyEditTransaction();
                 VerifySurfaceMaterials(engine, *scene);
                 return 0;
             }

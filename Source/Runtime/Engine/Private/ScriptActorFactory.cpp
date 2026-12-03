@@ -12,16 +12,34 @@ namespace libe
 
     SharedRef<Actor> ScriptActorFactory::Construct(const String& type)
     {
+        return static_pointer_cast<Actor>(ConstructObject(type, false));
+    }
+
+    SharedRef<Component> ScriptActorFactory::ConstructComponent(const String& type)
+    {
+        return static_pointer_cast<Component>(ConstructObject(type, true));
+    }
+
+    SharedRef<Object> ScriptActorFactory::ConstructObject(const String& type, bool isComponent)
+    {
         try
         {
-            Create(ScriptText
+            const ScriptText request
             {
                 .Value = type,
-            });
-            auto result = std::exchange(m_result, nullptr);
-            if (!result)
+            };
+            if (isComponent)
             {
-                throw std::runtime_error("The Script actor constructor did not return an Actor.");
+                CreateComponent(request);
+            }
+            else
+            {
+                Create(request);
+            }
+            auto result = std::exchange(m_result, nullptr);
+            if (!result || (isComponent ? !dynamic_pointer_cast<Component>(result) : !dynamic_pointer_cast<Actor>(result)))
+            {
+                throw std::runtime_error("The script constructor did not return an object.");
             }
             return result.AsRef();
         }
@@ -36,9 +54,18 @@ namespace libe
     {
     }
 
+    void ScriptActorFactory::CreateComponent(const ScriptText&)
+    {
+    }
+
     void ScriptActorFactory::Submit(const SharedRef<Actor>& actor)
     {
         m_result = actor;
+    }
+
+    void ScriptActorFactory::SubmitComponent(const SharedRef<Component>& component)
+    {
+        m_result = component;
     }
 
     std::vector<std::byte> ScriptActorFactory::ExchangeProperties(Actor& actor, ScenePropertyOperation operation,

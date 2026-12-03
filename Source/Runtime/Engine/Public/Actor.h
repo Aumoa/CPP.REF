@@ -97,6 +97,7 @@ namespace libe
         // Attach an already constructed, detached component without replacing its identity.
         LIBEFUNCTION()
         void AttachComponent(const SharedRef<Component>& component);
+        void AttachComponentAt(const SharedRef<Component>& component, std::size_t attachmentIndex);
 
         // Continue a native-type query in slot order; empty previous starts the query.
         LIBEFUNCTION()

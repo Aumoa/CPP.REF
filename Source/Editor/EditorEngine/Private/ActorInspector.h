@@ -9,6 +9,7 @@
 namespace libe
 {
     class Actor;
+    class SceneEdits;
     template<class T> class WeakPtr;
 
     LIBECLASS()
@@ -31,7 +32,7 @@ namespace libe
         void AddProperty(int property);
         void SetDrawer(int property, int selectionKind, std::span<const int> fields);
         void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, const WeakPtr<Actor>& target,
-            bool isCamera) const;
+            bool isCamera, SceneEdits& history) const;
 
     private:
         struct Property

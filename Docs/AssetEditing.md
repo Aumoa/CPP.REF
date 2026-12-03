@@ -35,8 +35,20 @@ references and are not modified by editing a Material.
 Save Asset or Ctrl+S (Command+S on macOS) with a Material selected writes its
 document. Shift+Ctrl/Command+S remains Save Scene As. Revert Asset restores the last
 loaded/saved Shader, parameters and reflectance, including the live preview.
-The State row distinguishes unsaved values and save failures. The workspace does
-not automatically save Materials when selection changes or the editor exits.
+Numeric edits, Shader changes and Revert Asset each form one entry in the shared
+Edit → Undo / Redo history. Escape cancels an active edit without recording it.
+Selection changes and opening another scene retain Material history. Opening another
+scene discards that scene's editing history.
+
+Dragging a Material from Project onto a mesh in Scene View records one scene
+transaction. Undo and Redo restore the previous or new assignment on the mesh
+component. The Material asset's own saved state is independent of the assignment.
+
+The State row compares the current Shader, parameters and reflectance with the last
+successful load or save. After a save, Undo can make the Material modified again.
+Redo to the saved values clears the indicator. Undo, Redo and Revert update the live
+preview without writing to disk. The workspace does not automatically save Materials
+when selection changes or the editor exits.
 
 `SaveMaterial` writes a temporary payload in the destination directory and renames
 it over the existing asset only after the complete write succeeds. It verifies the
@@ -47,10 +59,11 @@ is preserved for compatibility.
 
 Refresh reindexes GUID paths, allowing moved Materials to be saved at their new
 locations. It preserves loaded Material objects and open drafts; automatic
-external-file reimport, conflict merging, Undo history and an exit-time unsaved
+external-file reimport, conflict merging and an exit-time unsaved
 document prompt are not implemented. Reopen the editor to reload externally
 changed Material documents or rebuilt Shader binaries.
 
 The existing offscreen editor integration case covers live Material edits,
-Escape, selection changes, Save/Revert, failed-save recovery and Shader switching.
+Escape, selection changes, Undo/Redo across a save point, failed-save recovery,
+Revert and Shader switching.
 It uses isolated game assets and does not edit the user's project files.

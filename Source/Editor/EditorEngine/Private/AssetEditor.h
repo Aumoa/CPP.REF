@@ -7,6 +7,7 @@
 
 namespace libe
 {
+    class EditHistory;
     class PropertyDrawerRegistry;
 
     // One document per opened asset. It outlives selection changes and owns the unsaved edit state.
@@ -25,12 +26,12 @@ namespace libe
     {
     public:
         using Factory = std::function<std::unique_ptr<AssetEditor>(AssetRegistry&, std::string_view,
-            const std::filesystem::path&)>;
+            const std::filesystem::path&, EditHistory&)>;
 
         AssetEditorRegistry();
         void Register(std::string assetType, Factory factory);
         std::unique_ptr<AssetEditor> Create(std::string_view assetType, AssetRegistry& assets,
-            std::string_view guid, const std::filesystem::path& writableRoot) const;
+            std::string_view guid, const std::filesystem::path& writableRoot, EditHistory& history) const;
 
     private:
         std::map<std::string, Factory, std::less<>> m_factories;
@@ -39,7 +40,8 @@ namespace libe
     class MaterialAssetEditor final : public AssetEditor
     {
     public:
-        MaterialAssetEditor(AssetRegistry& assets, SharedRef<Material> material, std::filesystem::path writableRoot);
+        MaterialAssetEditor(AssetRegistry& assets, SharedRef<Material> material, std::filesystem::path writableRoot,
+            EditHistory& history);
 
         virtual void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers) override;
         virtual bool IsDirty() const override;
@@ -59,6 +61,8 @@ namespace libe
 
         Snapshot Capture() const;
         void Apply(const Snapshot& snapshot);
+        void ApplyEdit(const Snapshot& snapshot);
+        void RecordEdit(const Snapshot& before);
         bool IsWritable() const;
         std::filesystem::path GetPath() const;
         std::vector<PropertiesEditor::Choice> GetShaders();
@@ -66,6 +70,7 @@ namespace libe
         AssetRegistry& m_assets;
         SharedRef<Material> m_material;
         std::filesystem::path m_writableRoot;
+        EditHistory& m_history;
         Snapshot m_saved;
         String m_status;
         bool m_schemaChanged = false;

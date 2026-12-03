@@ -151,6 +151,45 @@ editing-project regeneration passed on both hosts. The focused Linux Scene probe
 AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, instrumenting Object,
 ObjectReferencer, Type, Actor, Scene and Component. These are CPU/hosting/build checks.
 
+## Edit history
+
+Properties Transform fields and Scene View gizmos update the editing Actor live.
+Each completed field edit or gizmo drag records one before/after change. Escape
+restores the active edit and leaves the history intact. The Edit menu and the
+platform shortcut modifier with Z, Shift+Z, or Y replay committed changes.
+
+Actor name and active state, and editable Component fields drawn by native and
+C# Inspectors, use the same history. The editor compares the affected object's
+state at the start and end of the gesture. It retains only changed fields,
+including changes a setter makes to other serialized fields of the same object.
+The native Object archive supplies nested field paths. C# uses mutable
+`[Property]` members containing scalars, strings and structs composed of those
+values. Replay merges changed leaves into the current values and repairs
+collateral writes by setters. Setters must allow the requested combination of
+values to be restored. A custom Drawer gets the same behavior when it edits
+state captured by these contracts.
+
+Actor and Component creation and deletion record type, owning object, order and
+saved property values. Static Mesh and Material references are retained as shared
+assets. Restoring an object creates a new instance and reconnects its editor ID
+to earlier entries. Existing C++ and C# references to the deleted object remain
+invalid. The editor keeps these IDs and snapshots in memory for the scene session.
+Construction requires a reflected native factory or a supported C# constructor.
+
+Scene entries share the workspace history with [Material edits](AssetEditing.md).
+They survive selection changes and saves. Opening or creating another scene
+discards entries for the previous scene. A new committed change after Undo
+discards the redo branch. Scene asset serialization uses the same disk format.
+
+Use `EditHistory::Execute` to apply an immediate editor action as one transaction.
+Supply the reversible changes for a single scope. All of their targets must be
+available before execution or replay. The history applies changes in order and
+undoes them in reverse. If a step throws, that step is responsible for its own
+cleanup. The history reverses the completed steps and preserves the cursor and
+redo branch when rollback succeeds. A failed rollback clears the history and
+reports the error. Live previews can use `Record` after committing a gesture.
+SceneEdits owns scene editing IDs, scene object snapshots and Material assignments.
+
 ## Scene files
 
 The Outliner shows the scene name above its Actors. A new scene appears as **Untitled** until

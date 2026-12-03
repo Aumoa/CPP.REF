@@ -8,7 +8,11 @@ public sealed class SceneActorFactory : ScriptActorFactory
 {
     private readonly Dictionary<global::System.Type, ScenePropertyCodec?> m_properties = new();
 
-    public override void Create(string type)
+    public override void Create(string type) => CreateObject(type, typeof(Actor));
+
+    public override void CreateComponent(string type) => CreateObject(type, typeof(Component));
+
+    private void CreateObject(string type, global::System.Type expectedBase)
     {
         var separator = type.LastIndexOf(',');
         var fullName = separator < 0 ? string.Empty : type[..separator].Trim();
@@ -16,7 +20,7 @@ public sealed class SceneActorFactory : ScriptActorFactory
         if (fullName.Length == 0 || simpleAssemblyName.Length == 0 ||
             simpleAssemblyName.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('.' or '_' or '-')))
         {
-            throw new ArgumentException("A Script actor requires 'TypeName, AssemblyName'.", nameof(type));
+            throw new ArgumentException("A script object requires 'TypeName, AssemblyName'.", nameof(type));
         }
 
         var engine = typeof(Actor).Assembly;
@@ -32,21 +36,28 @@ public sealed class SceneActorFactory : ScriptActorFactory
                 : loadContext.LoadFromAssemblyName(new AssemblyName(simpleAssemblyName));
         }
 
-        var actorType = assembly.GetType(fullName, throwOnError: true)!;
-        if (!actorType.IsSubclassOf(typeof(Actor)) || actorType.IsAbstract || !actorType.IsVisible ||
-            NativeObjectRuntime.GetMappedType(actorType) == actorType)
+        var objectType = assembly.GetType(fullName, throwOnError: true)!;
+        if (!objectType.IsSubclassOf(expectedBase) || objectType.IsAbstract ||
+            (expectedBase == typeof(Actor) && !objectType.IsVisible) || NativeObjectRuntime.GetMappedType(objectType) == objectType)
         {
-            throw new InvalidOperationException($"{type} must name a public C# Actor subclass.");
+            throw new InvalidOperationException($"{type} must name a constructible C# {expectedBase.Name} subclass.");
         }
 
-        var actor = (Actor)NativeObjectRuntime.CreateInstance(actorType);
+        var value = NativeObjectRuntime.CreateInstance(objectType);
         try
         {
-            Submit(actor);
+            if (value is Actor actor)
+            {
+                Submit(actor);
+            }
+            else
+            {
+                SubmitComponent((Component)value);
+            }
         }
         catch
         {
-            actor.Dispose();
+            value.Dispose();
             throw;
         }
     }

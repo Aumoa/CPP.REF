@@ -1,5 +1,6 @@
 #include "AssetEditor.h"
 #include "AssetMetadata.h"
+#include "EditHistory.h"
 #include "MaterialFile.h"
 #include "PlatformProcess.h"
 #include "PropertyDrawer.h"
@@ -13,9 +14,9 @@ namespace libe
     AssetEditorRegistry::AssetEditorRegistry()
     {
         Register(std::string(kMaterialAssetType), [](AssetRegistry& assets, std::string_view guid,
-            const std::filesystem::path& root)
+            const std::filesystem::path& root, EditHistory& history)
         {
-            return std::make_unique<MaterialAssetEditor>(assets, assets.LoadMaterial(guid), root);
+            return std::make_unique<MaterialAssetEditor>(assets, assets.LoadMaterial(guid), root, history);
         });
     }
 
@@ -26,15 +27,16 @@ namespace libe
     }
 
     std::unique_ptr<AssetEditor> AssetEditorRegistry::Create(std::string_view assetType, AssetRegistry& assets,
-        std::string_view guid, const std::filesystem::path& writableRoot) const
+        std::string_view guid, const std::filesystem::path& writableRoot, EditHistory& history) const
     {
         const auto entry = m_factories.find(assetType);
-        return entry == m_factories.end() ? nullptr : entry->second(assets, guid, writableRoot);
+        return entry == m_factories.end() ? nullptr : entry->second(assets, guid, writableRoot, history);
     }
 
     MaterialAssetEditor::MaterialAssetEditor(AssetRegistry& assets, SharedRef<Material> material,
-        std::filesystem::path writableRoot)
-        : m_assets(assets), m_material(std::move(material)), m_writableRoot(std::move(writableRoot)), m_saved(Capture())
+        std::filesystem::path writableRoot, EditHistory& history)
+        : m_assets(assets), m_material(std::move(material)), m_writableRoot(std::move(writableRoot)),
+        m_history(history), m_saved(Capture())
     {
     }
 
@@ -57,6 +59,37 @@ namespace libe
         m_schemaChanged |= m_material->GetShader().AsPtr() != snapshot.ShaderValue.AsPtr();
         m_material->SetSurface(snapshot.ShaderValue, snapshot.Values, snapshot.Reflectance);
         m_status = String();
+    }
+
+    void MaterialAssetEditor::ApplyEdit(const Snapshot& snapshot)
+    {
+        const auto before = Capture();
+        if (before == snapshot)
+        {
+            return;
+        }
+
+        Apply(snapshot);
+        RecordEdit(before);
+    }
+
+    void MaterialAssetEditor::RecordEdit(const Snapshot& before)
+    {
+        const auto after = Capture();
+        if (before == after)
+        {
+            return;
+        }
+
+        // The workspace keeps asset documents alive for the entire lifetime of its history.
+        m_history.Record(EditHistory::Scope::Asset, []
+            {
+                return true;
+            },
+            [this, before, after](bool redo)
+            {
+                Apply(redo ? after : before);
+            });
     }
 
     std::filesystem::path MaterialAssetEditor::GetPath() const
@@ -104,7 +137,7 @@ namespace libe
             const auto saved = Capture();
             SaveMaterial(GetPath(), *m_material);
             m_saved = saved;
-            m_status = String(u"Saved");
+            m_status = String();
         }
         catch (const std::exception& error)
         {
@@ -115,9 +148,7 @@ namespace libe
 
     void MaterialAssetEditor::Revert()
     {
-        Apply(m_saved);
-        m_schemaChanged = true;
-        m_status = String(u"Reverted to last saved values");
+        ApplyEdit(m_saved);
     }
 
     bool MaterialAssetEditor::ConsumeSchemaChange() noexcept
@@ -151,7 +182,7 @@ namespace libe
                                 values[index] = match != previous.end() && match->ComponentCount == property.ComponentCount ?
                                     m_material->GetValues()[static_cast<std::size_t>(match - previous.begin())] : property.Default;
                             }
-                            Apply(Snapshot{shader, values, m_material->GetReflectance()});
+                            ApplyEdit(Snapshot{shader, values, m_material->GetReflectance()});
                         }
                         catch (const std::exception& error)
                         {
@@ -182,11 +213,8 @@ namespace libe
                 {
                     return String(u"Read only (outside project Assets)");
                 }
-                if (!m_status.IsEmpty())
-                {
-                    return m_status;
-                }
-                return String(IsDirty() ? u"Modified (not saved)" : u"Saved");
+                const String state(IsDirty() ? u"Modified (not saved)" : u"Saved");
+                return m_status.IsEmpty() ? state : m_status + String(u" | ") + state;
             },
             .Write = {},
         });
@@ -208,19 +236,18 @@ namespace libe
             });
         }
 
-        auto readState = [this]
-        {
-            return Capture();
-        };
-        view.Observe([this, previous = Capture(), status = m_status]() mutable
+        view.Observe([this, previous = Capture(), status = m_status, wasDirty = IsDirty()]() mutable
         {
             auto current = Capture();
-            const bool changed = !(current == previous) || status != m_status;
+            const bool isDirty = !(current == m_saved);
+            const bool changed = !(current == previous) || status != m_status || isDirty != wasDirty;
             previous = std::move(current);
             status = m_status;
+            wasDirty = isDirty;
             return changed;
         });
 
+        const auto firstNumberRow = view.GetRowCount();
         const auto properties = m_material->GetShader()->GetProperties();
         constexpr const char16_t* kChannels[]
         {
@@ -266,13 +293,6 @@ namespace libe
                         },
                     },
                     .DragStep = 0.01,
-                    .CaptureRestore = [this, readState]() -> PropertiesEditor::Restore
-                    {
-                        return [this, state = readState()]
-                        {
-                            Apply(state);
-                        };
-                    },
                 });
             }
             if (writable)
@@ -319,6 +339,13 @@ namespace libe
         }
         if (writable)
         {
+            view.TrackNumberEdits(firstNumberRow, [this]() -> PropertiesEditor::Restore
+            {
+                return [this, before = Capture()]
+                {
+                    RecordEdit(before);
+                };
+            });
             view.AddButton(String(u"Save Asset"), [this]
             {
                 Save();
@@ -328,5 +355,6 @@ namespace libe
                 Revert();
             });
         }
+        m_schemaChanged = false;
     }
 }
