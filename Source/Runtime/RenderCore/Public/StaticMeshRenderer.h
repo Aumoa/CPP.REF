@@ -31,6 +31,7 @@ namespace libe
         RhiViewport Viewport;
         Matrix4x4f WorldToClip;
         Vector3f CameraPosition;
+        bool ShowsSelectionOutline = false;
     };
 
     struct StaticMeshSurface
@@ -46,6 +47,7 @@ namespace libe
         std::shared_ptr<const StaticMeshData> Mesh;
         Transformf Transform;
         std::optional<StaticMeshSurface> Surface;
+        bool IsSelected = false;
     };
 
     class StaticMeshRenderer final : public Renderer
@@ -84,6 +86,7 @@ namespace libe
 
         std::unordered_map<const StaticMeshData*, MeshEntry> m_meshes;
         std::shared_ptr<RhiPipeline> m_lighting;
+        std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;
         std::optional<RenderSettings> m_settings;
     };

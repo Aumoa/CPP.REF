@@ -639,11 +639,31 @@ namespace
     void VerifyPickingAndGizmo(Engine& engine, Actor& box)
     {
         const auto viewport = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto countOutline = [](std::span<const uint8_t> pixels)
+        {
+            uint32_t count = 0;
+            for (uint32_t y = 30; y < kHeight * 3 / 5; ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    if (pixels[offset] >= 250 && pixels[offset + 1] >= 173 && pixels[offset + 1] <= 185 &&
+                        pixels[offset + 2] >= 38 && pixels[offset + 2] <= 50)
+                    {
+                        ++count;
+                    }
+                }
+            }
+            return count;
+        };
+        Require(countOutline(viewport) == 0, "An unselected Box showed a selection outline.");
+
         const auto mesh = FindViewportPixel(viewport, [](int red, int green, int blue)
         {
             return red >= 160 && red <= 225 && red - green > 65 && green - blue > 40 && blue >= 40 && blue <= 85;
         });
         const auto selected = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, mesh.X, mesh.Y));
+        Require(countOutline(selected) > 20, "Picking a mesh in Scene View did not draw its outline.");
         const auto handle = FindViewportPixel(selected, [](int red, int green, int blue)
         {
             return red >= 252 && std::abs(green - 66) <= 3 && std::abs(blue - 77) <= 3;
@@ -734,7 +754,15 @@ namespace
         Require(planar[0] > start[0] && planar[1] > start[1] && planar[2] == start[2],
             "The Scene View XY handle did not move along both selected axes.");
         box.GetTransform().Position = start;
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, 65));
+        const auto cleared = edit(Click(MouseButton::Left, kViewX, 65));
+        Require(countOutline(cleared) == 0, "Clicking empty space did not remove the selection outline.");
+
+        const auto outlinerSelection = edit(Click(MouseButton::Left, 36, 114));
+        Require(countOutline(outlinerSelection) > 20, "Selecting the Box in Outliner did not draw its outline.");
+        const auto gameView = edit(Click(MouseButton::Left, kViewLeft + 4, 14));
+        Require(countOutline(gameView) == 0, "The selection outline leaked into Game View.");
+        (void)edit(Click(MouseButton::Left, kViewLeft + 115, 14));
+        (void)edit(Click(MouseButton::Left, kViewX, 65));
     }
 
     void VerifyViews(Engine& engine, Actor& box)

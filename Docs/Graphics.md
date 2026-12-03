@@ -56,6 +56,12 @@ Window and offscreen targets execute the same ordered phases:
 6. **Anti-aliasing**, when enabled, processes the composed scene with SMAA.
 7. **Slate** draws UI over the final scene color.
 
+Scene View can outline the editor selection during scene composition. Its G-buffer
+marks visible pixels of the selected Actor's meshes in the packed albedo value.
+The outline reads neighboring pixels and their depth within the view to avoid
+drawing through foreground geometry. It is evaluated inside the projected mesh
+bounds, before SMAA and Slate, and skipped when the view has no selected meshes.
+
 Scene composition draws the background and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
 geometry-aware weights and combines their results with Reflection. Composition
 performs no ray tracing. Disabled effects skip their queues and composition reads;

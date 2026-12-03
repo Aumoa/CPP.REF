@@ -28,7 +28,7 @@ namespace libe
     // Sampled GPU textures are retained and their contents are owned by the rendering path.
     RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
         std::span<const OverlayView> views, std::span<const SlateColorRect> draws,
-        const RenderSettings& settings = RenderSettings());
+        const Actor* outlinedActor = nullptr, const RenderSettings& settings = RenderSettings());
 
     // Render resources for one native surface.
     class WindowRenderer final

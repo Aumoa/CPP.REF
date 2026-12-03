@@ -34,8 +34,9 @@ VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3
 
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
+    const uint drawFlags = uint(Pass.InverseScaleOrRadiance.w);
     return PackSurface(input.Normal, input.Color, input.Position.z,
-        DecodeReflectance(uint(Pass.InverseScaleOrRadiance.w)));
+        DecodeReflectance(drawFlags), IsSelectedMesh(drawFlags));
 }
 
 struct LightingVertexOutput
@@ -420,6 +421,45 @@ void ReflectionCompute(uint3 threadId : SV_DispatchThreadID)
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
 LIBE_BINDING(0, 2) Texture2D<float4> RayReflections : register(t4);
+
+bool IsSelectionEdge(int2 pixel, float4 surface)
+{
+    if (surface.z < 0.0)
+    {
+        return false;
+    }
+
+    const int2 first = int2(Pass.Viewport.xy);
+    const int2 last = first + int2(Pass.Viewport.zw) - 1;
+    const float depth = surface.w < 0.0 ? 1.0 : surface.w;
+    const int2 offsets[] =
+    {
+        int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+        int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1),
+        int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2),
+    };
+    for (uint index = 0; index < 12; ++index)
+    {
+        const int2 tap = clamp(pixel + offsets[index], first, last);
+        const float2 neighbor = Geometry.Load(int3(tap, 0)).zw;
+        if (neighbor.x < 0.0 && neighbor.y >= 0.0 && neighbor.y <= depth)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+float4 SelectionOutlinePixel(LightingVertexOutput input) : SV_Target0
+{
+    const int2 pixel = int2(input.Position.xy);
+    const float4 surface = ReadGeometry(Geometry, pixel);
+    if (!IsSelectionEdge(pixel, surface))
+    {
+        discard;
+    }
+    return float4(1.0, 0.45, 0.025, 1.0);
+}
 
 float4 CompositePixel(LightingVertexOutput input) : SV_Target0
 {

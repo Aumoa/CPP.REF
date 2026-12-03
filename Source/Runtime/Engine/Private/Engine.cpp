@@ -38,7 +38,8 @@ namespace libe
     }
 
     RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
-        std::span<const OverlayView> views, std::span<const SlateColorRect> draws, const RenderSettings& settings)
+        std::span<const OverlayView> views, std::span<const SlateColorRect> draws,
+        const Actor* outlinedActor, const RenderSettings& settings)
     {
         RenderFrameData frame
         {
@@ -96,6 +97,7 @@ namespace libe
                     .Mesh = mesh->GetData(),
                     .Transform = actor.GetTransform(),
                     .Surface = std::move(surface),
+                    .IsSelected = &actor == outlinedActor,
                 });
             });
         });
@@ -188,7 +190,9 @@ namespace libe
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
-        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws, m_renderSettings));
+        const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
+        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws,
+            outlinedActor.Get(), m_renderSettings));
     }
 
     bool Engine::Tick()
@@ -270,7 +274,9 @@ namespace libe
             m_gameViewport->AppendViewportDraws(m_frameDraws);
         }
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
-        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws, m_renderSettings));
+        const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
+        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws,
+            outlinedActor.Get(), m_renderSettings));
         return true;
     }
 
@@ -489,6 +495,7 @@ namespace libe
                     .Viewport = view.GetViewport(),
                     .WorldToClip = view.GetViewProjectionMatrix(),
                     .CameraPosition = view.GetPosition(),
+                    .ShowsSelectionOutline = overlayView.ShowsSelectionOutline,
                 });
             }
 

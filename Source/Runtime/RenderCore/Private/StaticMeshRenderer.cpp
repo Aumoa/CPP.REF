@@ -4,6 +4,7 @@
 #include "LightingEffectPass.h"
 #include "DeferredLightingVertex.generated.h"
 #include "DeferredCompositePixel.generated.h"
+#include "SelectionOutlinePixel.generated.h"
 #include "StaticMeshVertex.generated.h"
 #include "StaticMeshPixel.generated.h"
 
@@ -17,6 +18,7 @@ namespace libe
     namespace
     {
         constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
+        constexpr uint32_t kGeometrySelectedBit = 1u << 16;
 
         constexpr std::array kDefaultMeshColor
         {
@@ -30,6 +32,7 @@ namespace libe
             const std::shared_ptr<RhiPipeline>& Pipeline;
             uint32_t VertexCount;
             const StaticMeshSurface* Surface;
+            bool IsSelected;
         };
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -46,6 +49,54 @@ namespace libe
             {
                 return scale != 0.0f;
             });
+        }
+
+        RhiViewport GetOutlineBounds(const StaticMeshView& view, std::span<const MeshDraw> draws,
+            std::span<const EffectGeometry> geometry)
+        {
+            const auto viewport = view.Viewport;
+            const auto width = static_cast<float>(viewport.Width);
+            const auto height = static_cast<float>(viewport.Height);
+            Vector2f minimum(width, height);
+            Vector2f maximum(0.0f, 0.0f);
+            for (std::size_t index = 0; index < draws.size(); ++index)
+            {
+                if (!draws[index].IsSelected)
+                {
+                    continue;
+                }
+
+                const auto& mesh = geometry[index];
+                const auto localToClip = mesh.LocalToWorld * view.WorldToClip;
+                for (uint32_t corner = 0; corner < 8; ++corner)
+                {
+                    const auto clip = localToClip.TransformVector(Vector4f(
+                        (corner & 1) ? mesh.Maximum[0] : mesh.Minimum[0],
+                        (corner & 2) ? mesh.Maximum[1] : mesh.Minimum[1],
+                        (corner & 4) ? mesh.Maximum[2] : mesh.Minimum[2], 1.0f));
+                    if (clip[3] <= 0.0f)
+                    {
+                        // Perspective bounds may extend past the viewport when the box crosses the eye plane.
+                        return viewport;
+                    }
+                    const auto x = std::clamp((clip[0] / clip[3] * 0.5f + 0.5f) * width, 0.0f, width);
+                    const auto y = std::clamp((0.5f - clip[1] / clip[3] * 0.5f) * height, 0.0f, height);
+                    minimum[0] = std::min(minimum[0], x);
+                    minimum[1] = std::min(minimum[1], y);
+                    maximum[0] = std::max(maximum[0], x);
+                    maximum[1] = std::max(maximum[1], y);
+                }
+            }
+
+            constexpr float kOutlineRadiusPixels = 2.0f;
+            const auto left = static_cast<uint32_t>(std::max(0.0f, std::floor(minimum[0] - kOutlineRadiusPixels)));
+            const auto top = static_cast<uint32_t>(std::max(0.0f, std::floor(minimum[1] - kOutlineRadiusPixels)));
+            const auto right = static_cast<uint32_t>(std::min(width, std::ceil(maximum[0] + kOutlineRadiusPixels)));
+            const auto bottom = static_cast<uint32_t>(std::min(height, std::ceil(maximum[1] + kOutlineRadiusPixels)));
+            return RhiViewport
+            {
+                viewport.X + left, viewport.Y + top, right - left, bottom - top,
+            };
         }
 
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw)
@@ -76,7 +127,8 @@ namespace libe
             const auto reflectance = draw.Surface ? draw.Surface->Reflectance : SurfaceReflectance();
             const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
             const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
-            constants[23] = static_cast<float>(roughness | (metallic << 8));
+            const uint32_t selection = view.ShowsSelectionOutline && draw.IsSelected ? kGeometrySelectedBit : 0u;
+            constants[23] = static_cast<float>(roughness | (metallic << 8) | selection);
             if (draw.Surface)
             {
                 const auto& properties = draw.Surface->Values;
@@ -351,6 +403,7 @@ namespace libe
                 .Pipeline = surface ? GetSurfacePipeline(device, mesh, surface->PixelShader) : mesh.Pipeline,
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
+                .IsSelected = instance.IsSelected,
             });
         }
 
@@ -426,6 +479,7 @@ namespace libe
                 effect->Record(context);
             }
         }
+        const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
         for (std::size_t index = 0; index < views.size(); ++index)
         {
             target.Draw(RhiDrawCommand
@@ -436,6 +490,35 @@ namespace libe
                 .VertexCount = 3,
                 .Viewport = views[index].Viewport,
             });
+            if (hasSelection && views[index].ShowsSelectionOutline)
+            {
+                const auto bounds = GetOutlineBounds(views[index], draws, geometry);
+                if (bounds.IsEmpty())
+                {
+                    continue;
+                }
+                if (!m_selectionOutline)
+                {
+                    auto pipeline = std::make_shared<RhiPipeline>();
+                    pipeline->Initialize(device, RhiPipelineDesc
+                    {
+                        .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                        .PixelShader = std::as_bytes(std::span(shaders::kSelectionOutlinePixel)),
+                        .SamplesGBuffer = true,
+                        .VertexEntryPoint = "LightingVertex",
+                        .PixelEntryPoint = "SelectionOutlinePixel",
+                    });
+                    m_selectionOutline = std::move(pipeline);
+                }
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_selectionOutline,
+                    .Constants = viewConstants[index],
+                    .ConstantCount = 28,
+                    .VertexCount = 3,
+                    .Viewport = bounds,
+                });
+            }
         }
     }
 
@@ -497,6 +580,7 @@ namespace libe
     {
         m_meshes.clear();
         m_lighting.reset();
+        m_selectionOutline.reset();
         m_settings.reset();
         for (auto& effect : m_effects)
         {

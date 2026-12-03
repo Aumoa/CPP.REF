@@ -7,10 +7,17 @@ float2 OctSign(float2 value)
     return float2(value.x < 0.0 ? -1.0 : 1.0, value.y < 0.0 ? -1.0 : 1.0);
 }
 
-float PackAlbedo(float3 color)
+bool IsSelectedMesh(uint drawFlags)
+{
+    return (drawFlags & (1u << 16)) != 0;
+}
+
+float PackAlbedo(float3 color, bool selected)
 {
     const uint3 rgb = uint3(round(saturate(color) * 255.0));
-    return float(rgb.x | (rgb.y << 8) | (rgb.z << 16));
+    const uint packed = rgb.x | (rgb.y << 8) | (rgb.z << 16);
+    // The bias preserves the selection bit for black. All 24 RGB bits remain exact.
+    return selected ? -float(packed + 1u) : float(packed);
 }
 
 float2 DecodeReflectance(uint packed)
@@ -23,7 +30,7 @@ float2 UnpackReflectance(float2 encoded)
     return float2(uint2(max(encoded, 0.0)) >> 16) / 255.0;
 }
 
-float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance)
+float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -31,12 +38,12 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance)
     const uint2 encodedNormal = uint2(round(saturate(oct * 0.5 + 0.5) * 65535.0));
     const uint2 encodedReflectance = uint2(round(saturate(reflectance) * 255.0));
     const float2 encoded = float2(encodedNormal | (encodedReflectance << 16));
-    return float4(sum > 0.0 ? encoded : float2(kDegenerateSurface, 0.0), PackAlbedo(color), depth);
+    return float4(sum > 0.0 ? encoded : float2(kDegenerateSurface, 0.0), PackAlbedo(color, selected), depth);
 }
 
-float4 PackUnlitSurface(float3 color, float depth)
+float4 PackUnlitSurface(float3 color, float depth, bool selected)
 {
-    return float4(kUnlitSurface, 0.0, PackAlbedo(color), depth);
+    return float4(kUnlitSurface, 0.0, PackAlbedo(color, selected), depth);
 }
 
 bool IsUnlitSurface(float4 surface)
@@ -58,6 +65,6 @@ float3 UnpackNormal(float2 encoded)
 
 float3 UnpackAlbedo(float packed)
 {
-    const uint rgb = uint(packed);
+    const uint rgb = uint(packed < 0.0 ? -packed - 1.0 : packed);
     return float3(rgb & 255u, (rgb >> 8) & 255u, (rgb >> 16) & 255u) / 255.0;
 }

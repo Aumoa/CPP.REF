@@ -1320,6 +1320,11 @@ namespace libe
                 return UpdateWindowViews(*m_root, *m_mainApplication, input, deltaTime);
             }
 
+            virtual SharedPtr<const Actor> GetOutlinedActor() const noexcept override
+            {
+                return m_playScene ? nullptr : m_selection.GetActor();
+            }
+
             std::span<const OverlayView> UpdateWindowViews(const Widget& root, const PlatformApplication& application,
                 const InputState& input, float deltaTime)
             {
@@ -1575,8 +1580,9 @@ namespace libe
                         PaintWindow(*window.Root, window.Application, window.Draws);
                         if (const auto scene = m_playScene ? m_playScene : m_scene.Lock())
                         {
+                            const auto outlinedActor = GetOutlinedActor();
                             m_engine->SubmitWindowFrame(window.Renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene,
-                                views, window.Draws));
+                                views, window.Draws, outlinedActor.Get()));
                             presented = true;
                         }
                     }
@@ -4519,6 +4525,7 @@ namespace libe
         {
             .View = view,
             .ShowsGroundGrid = true,
+            .ShowsSelectionOutline = true,
         };
     }
 

@@ -3,15 +3,19 @@
 #include "InputRouter.h"
 #include "PlatformApplication.h"
 #include "RenderView.h"
+#include "SharedPtr.h"
 #include "SlateDrawData.h"
 #include <span>
 
 namespace libe
 {
+    class Actor;
+
     struct OverlayView
     {
         RenderView View;
         bool ShowsGroundGrid = false;
+        bool ShowsSelectionOutline = false;
     };
 
     // Optional application UI composed by Engine over the frame clear.
@@ -27,6 +31,10 @@ namespace libe
         virtual std::span<const OverlayView> UpdateViews(const InputState&, float)
         {
             return {};
+        }
+        virtual SharedPtr<const Actor> GetOutlinedActor() const noexcept
+        {
+            return nullptr;
         }
         virtual bool HasAdditionalWindows() const noexcept
         {
