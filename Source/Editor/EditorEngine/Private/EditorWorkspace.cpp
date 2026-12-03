@@ -23,6 +23,7 @@
 #include "ViewportWindows.h"
 #include "Engine.h"
 #include "FontFace.h"
+#include "GlyphOutline.h"
 #include "PlatformDefines.h"
 #include "RhiViewport.h"
 #include "PropertiesEditor.h"
@@ -292,6 +293,48 @@ namespace libe
         {
             0.15f, 0.42f, 0.72f, 1,
         };
+
+        const std::shared_ptr<const GlyphOutline>& GetPlayIcon()
+        {
+            static const std::shared_ptr<const GlyphOutline> outline = []
+            {
+                const auto edge = [](std::array<float, 2> start, std::array<float, 2> end)
+                {
+                    return GlyphCurve
+                    {
+                        .Start = start,
+                        .Control =
+                        {
+                            (start[0] + end[0]) * 0.5f, (start[1] + end[1]) * 0.5f,
+                        },
+                        .End = end,
+                    };
+                };
+                auto triangle = std::make_shared<GlyphOutline>(GlyphOutline
+                {
+                    .Bounds =
+                    {
+                        0, 0, 1, 1,
+                    },
+                    .Curves =
+                    {
+                        edge({0, 1}, {0, 0}),
+                        edge({0, 0}, {1, 0.5f}),
+                        edge({1, 0.5f}, {0, 1}),
+                    },
+                });
+                for (std::size_t band = 0; band < triangle->Bands.size(); ++band)
+                {
+                    // The vertical edge spans both halves; only one diagonal is active per band.
+                    triangle->Bands[band] =
+                    {
+                        0, band < triangle->Bands.size() / 2 ? 1u : 2u,
+                    };
+                }
+                return triangle;
+            }();
+            return outline;
+        }
 
         String GetOutlinerName(const Actor& actor, std::size_t row)
         {
@@ -626,8 +669,6 @@ namespace libe
                 }
                 m_root->Measure();
                 const auto& font = GetEditorFont();
-                m_playLabel = MakeShared<TextBlock>(String(u"Play"), font, 16.0f, kTextColor);
-                m_stopLabel = MakeShared<TextBlock>(String(u"Stop"), font, 16.0f, kTextColor);
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
                 m_properties->Prepare();
@@ -916,16 +957,10 @@ namespace libe
                         {
                             CloseMenu();
                             capture.Mouse = true;
-                            if (button->Button == MouseButton::Left && !m_gameScene.IsExpired())
+                            if (button->Button == MouseButton::Left && !m_gameScene.IsExpired() &&
+                                HitsWindowControl(*m_root, GetPlayControl(), x, y))
                             {
-                                if (!m_playScene && HitsWindowControl(*m_root, GetPlayControl(false), x, y))
-                                {
-                                    playRequested = true;
-                                }
-                                else if (m_playScene && HitsWindowControl(*m_root, GetPlayControl(true), x, y))
-                                {
-                                    playRequested = false;
-                                }
+                                playRequested = !m_playScene;
                             }
                             continue;
                         }
@@ -1583,20 +1618,18 @@ namespace libe
                 ConfigureDirectionalLight(*light, m_sceneView->GetCameraPose());
             }
 
-            SlateRect GetPlayControl(bool stop) const noexcept
+            SlateRect GetPlayControl() const noexcept
             {
-                constexpr float kButtonWidth = 64.0f;
-                constexpr float kButtonGap = 4.0f;
+                constexpr float kButtonWidth = 36.0f;
                 constexpr float kButtonHeight = 26.0f;
-                if (m_toolbarBounds.Width < 2 * kButtonWidth + kButtonGap || m_toolbarBounds.Height < kButtonHeight)
+                if (m_toolbarBounds.Width < kButtonWidth || m_toolbarBounds.Height < kButtonHeight)
                 {
                     return {};
                 }
 
-                const auto center = std::floor(m_toolbarBounds.Width * 0.5f);
                 return SlateRect
                 {
-                    .X = stop ? center + kButtonGap * 0.5f : center - kButtonGap * 0.5f - kButtonWidth,
+                    .X = std::floor((m_toolbarBounds.Width - kButtonWidth) * 0.5f),
                     .Y = m_toolbarBounds.Y + (m_toolbarBounds.Height - kButtonHeight) * 0.5f,
                     .Width = kButtonWidth,
                     .Height = kButtonHeight,
@@ -1606,34 +1639,40 @@ namespace libe
             void PaintToolbar(SlatePaintContext& draws) const
             {
                 Fill(draws, ToPixels(m_toolbarBounds), kTabBarColor);
-                const auto play = ToPixels(GetPlayControl(false));
-                const auto stop = ToPixels(GetPlayControl(true));
-                if (play.IsEmpty())
+                const auto button = ToPixels(GetPlayControl());
+                if (button.IsEmpty())
                 {
                     return;
                 }
 
-                const auto paintButton = [&](const TextBlock& label, const RhiViewport& bounds, bool enabled, bool active)
-                {
-                    Fill(draws, bounds, active ? kActiveHandleColor : kFieldColor);
-                    const auto inset = static_cast<int32_t>((static_cast<float>(bounds.Width) - label.GetSize()[0]) * 0.5f);
-                    auto labelContext = draws.WithOpacity(enabled ? 1.0f : 0.45f);
-                    PaintLabel(labelContext, label, bounds, bounds.Y + 4, inset);
-                };
                 const bool isPlaying = static_cast<bool>(m_playScene);
-                paintButton(*m_playLabel, play, !isPlaying && !m_gameScene.IsExpired(), isPlaying);
-                paintButton(*m_stopLabel, stop, isPlaying, false);
+                Fill(draws, button, isPlaying ? kActiveHandleColor : kFieldColor);
+                auto color = kTextColor;
+                if (m_gameScene.IsExpired())
+                {
+                    color[3] = 0.45f;
+                }
+                constexpr uint32_t kIconSize = 12;
+                draws.AddLayoutRect(SlateColorRect
+                {
+                    .X = button.X + (button.Width - kIconSize) / 2,
+                    .Y = button.Y + (button.Height - kIconSize) / 2,
+                    .Width = kIconSize,
+                    .Height = kIconSize,
+                    .Color = color,
+                    .Outline = isPlaying ? nullptr : GetPlayIcon(),
+                });
 
-                const auto errorX = stop.X + stop.Width + kInset;
+                const auto errorX = button.X + button.Width + kInset;
                 const auto width = ToPixels(m_toolbarBounds).Width;
                 if (!m_playErrorLabel->GetText().IsEmpty() && errorX < width)
                 {
                     const RhiViewport error
                     {
                         .X = errorX,
-                        .Y = play.Y,
+                        .Y = button.Y,
                         .Width = width - errorX,
-                        .Height = play.Height,
+                        .Height = button.Height,
                     };
                     PaintLabel(draws, *m_playErrorLabel, error, error.Y + 4, 0);
                 }
@@ -4215,8 +4254,6 @@ namespace libe
             bool m_sceneStatusIsError = false;
             SharedPtr<Scene> m_playScene;
             std::unique_ptr<PlaySession> m_playSession;
-            SharedPtr<TextBlock> m_playLabel;
-            SharedPtr<TextBlock> m_stopLabel;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
             std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;

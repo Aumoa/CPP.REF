@@ -1522,20 +1522,29 @@ namespace
 
     void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
     {
-        // TickWorkspace adds the toolbar height to pointer coordinates.
-        constexpr auto toolbarY = -kToolbarHeight / 2;
-        const auto play = Click(MouseButton::Left, kWidth / 2 - 34, toolbarY);
-        const auto stop = Click(MouseButton::Left, kWidth / 2 + 34, toolbarY);
+        constexpr auto kFrameHeight = kHeight + kToolbarHeight;
+        constexpr auto kToolbarY = kToolbarHeight / 2;
+        constexpr auto kSceneOffset = kWidth * kToolbarHeight * 4;
+        const auto toggle = Click(MouseButton::Left, kWidth / 2, kToolbarY);
+        const auto iconPixel = [](const std::vector<uint8_t>& frame, int32_t x, int32_t y)
+        {
+            return frame[(y * kWidth + x) * 4];
+        };
         // Use the same reflected factory as the editor's Add Component menu.
         const auto rotator = editorBox->AddComponent(*RotatorComponent::StaticType());
         const auto authoredRotation = editorBox->GetTransform().Rotation;
         const auto unsupported = editorScene.CreateActor<UnsupportedPlayActor>();
-        const auto editing = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        const auto editing = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         Require(engine.GetScene().Get() == &editorScene && editorBox->GetTransform().Rotation == authoredRotation,
             "An unsupported actor started Play, or the editor scene ticked.");
+        Require(iconPixel(editing, kWidth / 2, kToolbarY) > 200 &&
+            iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4) < 180,
+            "The editing toolbar does not show a play triangle.");
         Require(editorScene.DestroyActor(unsupported), "Cannot remove the unsupported probe actor.");
 
-        const auto started = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, play);
+        const auto started = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        Require(iconPixel(started, kWidth / 2 + 3, kToolbarY - 4) > 200,
+            "The play toolbar did not switch to a stop square.");
         const auto playScene = engine.GetScene();
         Require(playScene && playScene.Get() != &editorScene &&
             playScene->GetActorCount() == editorScene.GetActorCount() + 1,
@@ -1579,13 +1588,18 @@ namespace
         const Vector3f forward(0.0f, 0.0f, -1.0f);
         const auto actualForward = playBox->GetTransform().Rotation.RotateVector(forward);
         Require((actualForward - expectedRotation.RotateVector(forward)).Length() < 0.0001f &&
-            editorBox->GetTransform().Rotation == authoredRotation && started != running,
+            editorBox->GetTransform().Rotation == authoredRotation &&
+            !std::ranges::equal(std::span(started).subspan(kSceneOffset), running),
             "The Rotator did not advance and render only in the play scene.");
 
-        const auto stopped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, stop);
+        const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator && !sessionActor &&
-            editorBox->GetTransform().Rotation == authoredRotation && stopped == editing,
+            editorBox->GetTransform().Rotation == authoredRotation &&
+            std::ranges::equal(std::span(stopped).subspan(kSceneOffset), std::span(editing).subspan(kSceneOffset)),
             "Stop did not discard the play scene and restore the editor preview.");
+        Require(iconPixel(stopped, kWidth / 2, kToolbarY) == iconPixel(editing, kWidth / 2, kToolbarY) &&
+            iconPixel(stopped, kWidth / 2 + 3, kToolbarY - 4) == iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4),
+            "The toolbar did not restore the play triangle after Stop.");
         Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
     }
 
