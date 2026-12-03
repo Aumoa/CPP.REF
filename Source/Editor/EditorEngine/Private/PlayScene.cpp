@@ -51,6 +51,7 @@ namespace libe
                 const auto& mesh = static_cast<const SkeletalMeshComponent&>(source);
                 copy->SetMesh(mesh.GetMesh());
                 copy->SetMaterial(mesh.GetMaterial());
+                copy->SetClip(mesh.GetClip());
                 return copy;
             }
             return nullptr;

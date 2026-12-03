@@ -108,6 +108,7 @@ namespace libe
         m_paths = std::move(paths);
         m_shaders.clear();
         m_skeletalMeshes.clear();
+        m_animationClips.clear();
         m_skeletons.clear();
         return issues;
     }
@@ -177,6 +178,20 @@ namespace libe
         auto mesh = ReadSkeletalMesh(Resolve(guid, kSkeletalMeshAssetType), guid, *this);
         m_skeletalMeshes.insert_or_assign(std::string(guid), WeakPtr<SkeletalMesh>(mesh));
         return mesh;
+    }
+
+    SharedRef<AnimationClip> AssetRegistry::LoadAnimationClip(std::string_view guid) const
+    {
+        if (const auto cached = m_animationClips.find(guid); cached != m_animationClips.end())
+        {
+            if (const auto clip = cached->second.Lock())
+            {
+                return clip.AsRef();
+            }
+        }
+        auto clip = ReadAnimationClip(Resolve(guid, kAnimationClipAssetType), guid, *this);
+        m_animationClips.insert_or_assign(std::string(guid), WeakPtr<AnimationClip>(clip));
+        return clip;
     }
 
     std::filesystem::path AssetRegistry::Resolve(std::string_view guid, std::string_view type) const

@@ -79,9 +79,9 @@ namespace libe
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
                 {
-                    if (const auto mesh = skeletalMesh->GetMesh())
+                    geometry = skeletalMesh->GetRenderGeometry();
+                    if (geometry)
                     {
-                        geometry = mesh->GetBindPoseGeometry();
                         material = skeletalMesh->GetMaterial();
                     }
                 }

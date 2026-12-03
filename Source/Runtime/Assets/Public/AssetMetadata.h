@@ -10,6 +10,7 @@ namespace libe
 {
     inline constexpr std::string_view kStaticMeshAssetType = "StaticMesh";
     inline constexpr std::string_view kSkeletonAssetType = "Skeleton";
+    inline constexpr std::string_view kAnimationClipAssetType = "AnimationClip";
     inline constexpr std::string_view kSkeletalMeshAssetType = "SkeletalMesh";
     inline constexpr std::string_view kShaderAssetType = "Shader";
     inline constexpr std::string_view kMaterialAssetType = "Material";

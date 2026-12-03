@@ -187,10 +187,7 @@ namespace libe
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
                 {
-                    if (const auto asset = skeletalMesh->GetMesh())
-                    {
-                        mesh = asset->GetBindPoseGeometry();
-                    }
+                    mesh = skeletalMesh->GetRenderGeometry();
                 }
                 if (!mesh)
                 {
@@ -245,6 +242,15 @@ namespace libe
             throw std::logic_error("This scene has no asset registry.");
         }
         return m_state->Assets->LoadSkeletalMesh(guid.ToAscii());
+    }
+
+    SharedRef<AnimationClip> Scene::LoadAnimationClip(const ScriptText& guid) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadAnimationClip(guid.ToAscii());
     }
 
     void Scene::EnsureCanCreate() const

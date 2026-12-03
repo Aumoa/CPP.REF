@@ -21,6 +21,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <random>
 #include <span>
@@ -275,16 +276,25 @@ namespace libe
                 const auto guid = asset.GetGuid();
                 if (!IsAssetGuid(guid))
                 {
-                    throw std::runtime_error("The mesh or material has no valid asset GUID.");
+                    throw std::runtime_error("A mesh component references an asset without a valid GUID.");
                 }
                 return fmt::format("\"{}\"", guid);
             };
             const auto meshGuid = mesh ? assetGuid(*mesh) : "null";
+            auto settings = fmt::format("{{mesh: {}", meshGuid);
             if (material)
             {
-                return fmt::format("{{mesh: {}, material: {}}}", meshGuid, assetGuid(*material));
+                fmt::format_to(std::back_inserter(settings), ", material: {}", assetGuid(*material));
             }
-            return fmt::format("{{mesh: {}}}", meshGuid);
+            if constexpr (std::is_same_v<MeshComponent, SkeletalMeshComponent>)
+            {
+                if (const auto clip = component.GetClip())
+                {
+                    fmt::format_to(std::back_inserter(settings), ", clip: {}", assetGuid(*clip));
+                }
+            }
+            settings += '}';
+            return settings;
         }
 
         template<typename T>
@@ -323,8 +333,10 @@ namespace libe
         template<class MeshComponent>
         void ReadMeshSettings(MeshComponent& component, ComponentLoadContext& context, const YamlNode& node)
         {
-            const bool hasMaterial = node.Children.size() == 4;
-            const Record settings(node, hasMaterial ? 2 : 1);
+            const bool hasMaterial = OptionalField(node, "material") != nullptr;
+            constexpr bool kSkeletal = std::is_same_v<MeshComponent, SkeletalMeshComponent>;
+            const bool hasClip = kSkeletal && OptionalField(node, "clip") != nullptr;
+            const Record settings(node, 1 + static_cast<std::size_t>(hasMaterial) + hasClip);
             const auto guid = Scalar(settings.Get("mesh"));
             if (guid != "null")
             {
@@ -354,6 +366,17 @@ namespace libe
                             context.Assets.LoadMaterial(materialGuid)).first;
                     }
                     component.SetMaterial(material->second);
+                }
+            }
+            if constexpr (kSkeletal)
+            {
+                if (hasClip)
+                {
+                    const auto clipGuid = Scalar(settings.Get("clip"));
+                    if (clipGuid != "null")
+                    {
+                        component.SetClip(context.Assets.LoadAnimationClip(clipGuid));
+                    }
                 }
             }
         }

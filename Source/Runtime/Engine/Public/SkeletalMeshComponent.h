@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AnimationClip.h"
 #include "Component.h"
 #include "Material.h"
 #include "SkeletalMesh.h"
@@ -13,6 +14,8 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        SkeletalMeshComponent() noexcept;
+
         LIBEFUNCTION(Property)
         SharedPtr<SkeletalMesh> GetMesh() const noexcept
         {
@@ -20,10 +23,17 @@ namespace libe
         }
 
         LIBEFUNCTION(Property)
-        void SetMesh(const SharedPtr<SkeletalMesh>& mesh) noexcept
-        {
-            m_mesh = mesh;
-        }
+        void SetMesh(const SharedPtr<SkeletalMesh>& mesh);
+
+        LIBEFUNCTION(Property)
+        SharedPtr<AnimationClip> GetClip() const noexcept;
+        LIBEFUNCTION(Property)
+        void SetClip(const SharedPtr<AnimationClip>& clip);
+
+        LIBEFUNCTION()
+        virtual void Tick(float deltaTime) override;
+
+        std::shared_ptr<const MeshGeometry> GetRenderGeometry() const;
 
         LIBEFUNCTION(Property)
         SharedPtr<Material> GetMaterial() const noexcept
@@ -38,7 +48,14 @@ namespace libe
         }
 
     private:
+        void ResetPose() noexcept;
+
         SharedPtr<SkeletalMesh> m_mesh;
         SharedPtr<Material> m_material;
+        SharedPtr<AnimationClip> m_clip;
+        std::shared_ptr<const MeshGeometry> m_poseGeometry;
+        std::vector<Matrix4x4f> m_pose;
+        std::vector<Matrix4x4f> m_skinMatrices;
+        double m_time = 0.0;
     };
 }

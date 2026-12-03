@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AnimationClip.h"
 #include "SharedRef.h"
 #include "StaticMesh.h"
 #include "Material.h"
@@ -29,6 +30,7 @@ namespace libe
         SharedRef<StaticMesh> LoadStaticMesh(std::string_view guid) const;
         SharedRef<Skeleton> LoadSkeleton(std::string_view guid) const;
         SharedRef<SkeletalMesh> LoadSkeletalMesh(std::string_view guid) const;
+        SharedRef<AnimationClip> LoadAnimationClip(std::string_view guid) const;
         SharedRef<Shader> LoadShader(std::string_view guid) const;
         SharedRef<Material> LoadMaterial(std::string_view guid) const;
 
@@ -41,6 +43,7 @@ namespace libe
         mutable std::map<std::string, WeakPtr<Material>, std::less<>> m_materials;
         mutable std::map<std::string, WeakPtr<Skeleton>, std::less<>> m_skeletons;
         mutable std::map<std::string, WeakPtr<SkeletalMesh>, std::less<>> m_skeletalMeshes;
+        mutable std::map<std::string, WeakPtr<AnimationClip>, std::less<>> m_animationClips;
         // An empty path marks an ambiguous GUID.
         std::map<std::string, std::filesystem::path, std::less<>> m_paths;
     };

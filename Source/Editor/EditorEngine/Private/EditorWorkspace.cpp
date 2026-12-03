@@ -2814,7 +2814,7 @@ namespace libe
                             auto metadata = LoadAssetMetadata(path);
                             SelectAsset(metadata, path);
                             if (metadata.Type == kStaticMeshAssetType || metadata.Type == kSkeletalMeshAssetType ||
-                                metadata.Type == kMaterialAssetType)
+                                metadata.Type == kMaterialAssetType || metadata.Type == kAnimationClipAssetType)
                             {
                                 m_projectAssetDrag.emplace(ProjectAssetDrag
                                 {
@@ -2936,6 +2936,10 @@ namespace libe
                             {
                                 ApplyProjectMaterial(drag.Guid, x, y);
                             }
+                            else if (drag.Type == kAnimationClipAssetType)
+                            {
+                                ApplyProjectAnimation(drag.Guid, x, y);
+                            }
                             else
                             {
                                 PlaceProjectMesh(drag, x, y);
@@ -3040,6 +3044,36 @@ namespace libe
                 catch (const std::runtime_error& error)
                 {
                     ReportSceneError(u"Material could not be applied. See the editor log.", error);
+                }
+            }
+
+            void ApplyProjectAnimation(std::string_view guid, int32_t x, int32_t y)
+            {
+                const auto scene = m_gameScene.Lock();
+                if (!scene)
+                {
+                    return;
+                }
+                const auto picked = m_sceneView->Pick(*scene, nullptr, x, y);
+                if (!picked || !*picked)
+                {
+                    return;
+                }
+                const auto mesh = (*picked)->GetComponent<SkeletalMeshComponent>();
+                if (!mesh)
+                {
+                    return;
+                }
+
+                try
+                {
+                    mesh->SetClip(m_assets->LoadAnimationClip(guid));
+                    mesh->SetTickEnabled(true);
+                    SelectActor(picked->AsRef());
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Animation could not be applied. See the editor log.", error);
                 }
             }
 
