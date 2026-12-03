@@ -299,6 +299,8 @@ public sealed class ObjectBindingTests
             #include "BasicArchive.h"
             #include "BinarySerializer.h"
             #include "NumericsArchive.h"
+            #include "Threading/Tasks/CancellationToken.h"
+            #include "Threading/Tasks/TaskScheduler.h"
             #include "Base.generated.h"
 
             namespace bindings::test
@@ -396,6 +398,49 @@ public sealed class ObjectBindingTests
                     libe::SharedPtr<Base> EchoObject(libe::SharedPtr<Base> value) const
                     {
                         return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Task<libe::SharedPtr<Base>> EchoObjectAsync(libe::SharedPtr<Base> value,
+                        libe::CancellationToken token = {})
+                    {
+                        token.ThrowIfCancellationRequested();
+                        co_return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Task<game::Payload> EchoPayloadAsync(game::Payload value)
+                    {
+                        co_return value;
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Task<> WaitAsync(libe::CancellationToken token = {})
+                    {
+                        token.ThrowIfCancellationRequested();
+                        co_await m_asyncGate.GetTask();
+                        token.ThrowIfCancellationRequested();
+                    }
+
+                    LIBEFUNCTION()
+                    libe::Task<int> ReadAsync(bool fail)
+                    {
+                        const auto value = co_await m_asyncGate.GetTask();
+                        if (fail)
+                        {
+                            throw std::logic_error("asynchronous native failure");
+                        }
+                        co_return value;
+                    }
+
+                    LIBEFUNCTION()
+                    void ReleaseAsyncGate()
+                    {
+                        libe::TaskScheduler scheduler(1);
+                        (void)scheduler.Run([this]
+                        {
+                            m_asyncGate.TrySetResult(37);
+                        });
                     }
 
                     LIBEFUNCTION()
@@ -789,6 +834,7 @@ public sealed class ObjectBindingTests
                 private:
                     libe::String m_name;
                     libe::SharedPtr<Base> m_stored;
+                    libe::TaskCompletionSource<int> m_asyncGate;
                     int m_value = 0;
                 };
             }
@@ -1186,7 +1232,10 @@ public sealed class ObjectBindingTests
             Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
             var command = platform == "Windows" ? action.Command : action.Command with
             {
-                Arguments = [.. action.Command.Arguments, "-fPIC"],
+                // dyld can coalesce weak C++ template symbols across the two test libraries.
+                Arguments = platform == "MacOS"
+                    ? [.. action.Command.Arguments, "-fPIC", "-fvisibility=hidden", "-fvisibility-inlines-hidden"]
+                    : [.. action.Command.Arguments, "-fPIC"],
             };
             await command.RunAsync(token);
         });
@@ -1468,6 +1517,39 @@ public sealed class ObjectBindingTests
                 Volatile.Write(ref Derived.FinalizerCalls, 0);
                 var first = new Derived();
                 Base alias = first;
+                Require(ReferenceEquals(first.EchoObjectAsync(first).GetAwaiter().GetResult(), first) &&
+                    first.EchoObjectAsync(null).GetAwaiter().GetResult() is null,
+                    "Immediate task results must preserve native object identity and nullability.");
+                var asyncPayload = new Example.Payload(6, 7);
+                Require(first.EchoPayloadAsync(asyncPayload).GetAwaiter().GetResult() == asyncPayload,
+                    "Task results must reuse the manual value conversion.");
+                using (var source = new CancellationTokenSource())
+                {
+                    var cancelled = first.WaitAsync(source.Token);
+                    var succeeded = first.ReadAsync(false);
+                    var failed = first.ReadAsync(true);
+                    Task.Run(source.Cancel).GetAwaiter().GetResult();
+                    Require(!cancelled.IsCompleted && !succeeded.IsCompleted && !failed.IsCompleted,
+                        "Cancellation must remain cooperative while native work is pending.");
+                    first.ReleaseAsyncGate();
+                    Require(!succeeded.IsCompleted, "The native worker must defer publication to the owner thread.");
+                    runtime.Collect();
+                    Require(succeeded.GetAwaiter().GetResult() == 37 && failed.IsFaulted && cancelled.IsCanceled,
+                        "The binding session must deliver all native terminal states.");
+                    Require(failed.Exception!.InnerException is NativeException error &&
+                        error.Message.Contains("asynchronous native failure"), "The asynchronous native fault must be preserved.");
+                    try
+                    {
+                        cancelled.GetAwaiter().GetResult();
+                        throw new InvalidOperationException("Cooperative cancellation was lost.");
+                    }
+                    catch (OperationCanceledException canceled)
+                    {
+                        Require(canceled.CancellationToken == source.Token, "The caller's cancellation token must survive.");
+                    }
+                    Require(first.WaitAsync(source.Token).IsCanceled, "A pre-canceled token must reach the eager native coroutine.");
+                    first.WaitAsync().GetAwaiter().GetResult();
+                }
                 Require(first.AcceptText("한글\0끝"), "UTF-16 inputs preserve embedded nulls.");
                 Require((short)Game.SampleKind.Next == -17 && first.AdvanceKind(Game.SampleKind.Negative) == Game.SampleKind.Alias &&
                     first.AdvanceKind((Game.SampleKind)91) == (Game.SampleKind)91,
@@ -1494,7 +1576,8 @@ public sealed class ObjectBindingTests
                 Require(!first.AcceptText(string.Empty), "Empty strings cross the boundary.");
 
                 Require(first.IsAlive && ReferenceEquals(first, alias), "The wrapper must represent one native instance.");
-                Require(stats(0) == 1 && stats(1) == 0, "An inheritance chain must construct the most-derived native type once.");
+                Require(stats(0) == 1 && stats(1) == 0,
+                    $"Expected one live native instance from the inheritance chain, got {stats(0)} created and {stats(1)} destroyed.");
             #if DEBUG
                 foreach (var inResult in new[] { false, true })
                 {
@@ -1768,7 +1851,10 @@ public sealed class ObjectBindingTests
                 accessThread.Start();
                 accessThread.Join();
                 Require(foreignRejected, "Wrong-thread access must be rejected before native access.");
+                var abandoned = held.WaitAsync();
+                Require(!abandoned.IsCompleted, "The shutdown test requires a pending task.");
                 runtime.Dispose();
+                Require(abandoned.IsCanceled, "Closing a session must settle pending managed tasks.");
                 Require(!held.IsAlive && stats(1) == 6, "Shutdown must release outstanding wrapper references.");
                 try
                 {

@@ -175,6 +175,7 @@ namespace libe
         friend class TaskCompletionSource<T>;
         friend struct task_detail::TaskPromise<T>;
 
+        template<bool ReadResult>
         class Awaiter
         {
         public:
@@ -195,9 +196,12 @@ namespace libe
                 return state->Suspend(m_continuation);
             }
 
-            T await_resume() const
+            auto await_resume() const
             {
-                return m_state->GetResult();
+                if constexpr (ReadResult)
+                {
+                    return m_state->GetResult();
+                }
             }
 
         private:
@@ -235,7 +239,13 @@ namespace libe
 
         auto operator co_await() const noexcept
         {
-            return Awaiter(m_state);
+            return Awaiter<true>(m_state);
+        }
+
+        // Observe readiness without copying a result or rethrowing its error on the completing thread.
+        auto WhenCompleted() const noexcept
+        {
+            return Awaiter<false>(m_state);
         }
 
     private:

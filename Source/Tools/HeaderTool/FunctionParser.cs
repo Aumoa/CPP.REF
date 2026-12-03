@@ -155,7 +155,7 @@ public static partial class MetadataGenerator
 
     internal static bool IsReservedManagedFunctionName(string name) =>
         name is "Dispose" or "GetType" or "IsAlive" or "InvokeNativeFunction" or "RetainNativeObject" or
-            "ReceiveNativeObject" or "TryInvokeNativeVirtual";
+            "ReceiveNativeObject" or "TryInvokeNativeVirtual" or "InvokeNativeTask";
 
     private static ImmutableArray<ReflectedParameter> ParseParameters(ImmutableArray<CppToken> tokens,
         int start, int end, string sourcePath, int line)
@@ -165,7 +165,7 @@ public static partial class MetadataGenerator
             return [];
         }
 
-        var parameters = new List<(string Type, string? Name)>();
+        var parameters = new List<(string Type, string? Name, bool HasCancellationDefault)>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         for (var index = start; index < end;)
         {
@@ -183,14 +183,20 @@ public static partial class MetadataGenerator
                     throw Error(sourcePath, line, $"Duplicate LIBEFUNCTION parameter {name}.");
                 }
             }
-            parameters.Add((type, name));
+            var hasCancellationDefault = type is ("CancellationToken" or "libe::CancellationToken" or "::libe::CancellationToken") &&
+                index + 3 == end && tokens[index].Text == "=" && tokens[index + 1].Text == "{" && tokens[index + 2].Text == "}";
+            if (hasCancellationDefault)
+            {
+                index += 3;
+            }
+            parameters.Add((type, name, hasCancellationDefault));
             if (index == end)
             {
                 break;
             }
             if (tokens[index].Text != "," || ++index == end)
             {
-                throw Error(sourcePath, line, "Unsupported LIBEFUNCTION parameter; defaults, pointers, references, arrays and variadic parameters are not supported.");
+                throw Error(sourcePath, line, "Unsupported LIBEFUNCTION parameter. Only a trailing CancellationToken accepts an empty default.");
             }
         }
 
@@ -207,7 +213,10 @@ public static partial class MetadataGenerator
                     name += "Value";
                 }
             }
-            result.Add(new(parameter.Type, name));
+            result.Add(new(parameter.Type, name)
+            {
+                HasCancellationDefault = parameter.HasCancellationDefault,
+            });
         }
         return result.ToImmutable();
     }
@@ -238,10 +247,12 @@ public static partial class MetadataGenerator
         if (index < end && tokens[index].Text == "<")
         {
             index++;
-            var argument = ParseValueType(tokens, ref index, end, sourcePath, line, preserveConst: true);
+            var argument = name is ("Task" or "libe::Task" or "::libe::Task") && index < end && tokens[index].Text == ">"
+                ? "void"
+                : ParseValueType(tokens, ref index, end, sourcePath, line, preserveConst: true);
             if (index >= end || tokens[index++].Text != ">")
             {
-                throw Error(sourcePath, line, "LIBEFUNCTION expects one smart-pointer template argument.");
+                throw Error(sourcePath, line, "LIBEFUNCTION expects one supported template argument.");
             }
             name += "<" + argument + ">";
         }

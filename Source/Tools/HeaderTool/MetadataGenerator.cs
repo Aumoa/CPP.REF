@@ -56,6 +56,10 @@ public sealed record ObjectConversion(string NativeType, string ManagedType, boo
 
 public sealed record ReflectedParameter(string Type, string Name)
 {
+    public bool HasCancellationDefault { get; init; }
+    public bool IsCancellationToken { get; init; }
+    public int ArgumentWords => IsCancellationToken ? 2 : ReflectedFunction.GetWordCount(Conversion, ObjectConversion);
+
     public ObjectConversion? ObjectConversion
     {
         get;
@@ -71,9 +75,11 @@ public sealed record ReflectedParameter(string Type, string Name)
 
 public sealed record ReflectedFunction(string Name, int Line, bool IsConst = false, string ReturnType = "void")
 {
-    public int ArgumentWords => Parameters.Sum(parameter => GetWordCount(parameter.Conversion, parameter.ObjectConversion));
+    public int ArgumentWords => Parameters.Sum(parameter => parameter.ArgumentWords);
 
-    public int ResultWords => ReturnType == "void" ? 0 : GetWordCount(ReturnConversion, ReturnObject);
+    public string? TaskResultType { get; init; }
+    public int ResultWords => TaskResultType is not null ? 2 : ValueResultWords;
+    public int ValueResultWords => (TaskResultType ?? ReturnType) == "void" ? 0 : GetWordCount(ReturnConversion, ReturnObject);
 
     internal static int GetWordCount(ValueConversion? conversion, ObjectConversion? objectConversion) =>
         objectConversion is not null ? 2 : conversion is null ? 1 : (conversion.BoundarySize + 3) / 4;

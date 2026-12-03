@@ -129,6 +129,20 @@ public abstract partial class Object : IDisposable
         }
     }
 
+    private Task<T> InvokeNativeTask<T>(NativeFunction function, Span<uint> arguments, int cancellationOffset,
+        CancellationToken token, int resultWords, NativeTaskDecoder<T> decode)
+    {
+        try
+        {
+            var handle = m_native ?? throw new InvalidOperationException("This managed object has no native instance.");
+            return handle.Runtime.InvokeTask(handle, function, arguments, cancellationOffset, token, resultWords, decode);
+        }
+        finally
+        {
+            GC.KeepAlive(this);
+        }
+    }
+
     // Registered wrappers release a lease; authored C# subclasses also destroy their native peer.
     public void Dispose()
     {

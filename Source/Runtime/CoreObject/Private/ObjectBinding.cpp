@@ -1,5 +1,6 @@
 #include "ObjectBinding.h"
 #include "NativeTypeBinding.h"
+#include "TaskBinding.h"
 #include <atomic>
 #include <exception>
 #include <memory>
@@ -18,6 +19,7 @@ namespace libe
             std::exception_ptr Error;
             std::string Message;
             Lease* Next = nullptr;
+            std::unique_ptr<bindings::NativeTask> Task = nullptr;
         };
 
         struct BindingState
@@ -29,6 +31,7 @@ namespace libe
             std::thread::id Owner;
             std::unordered_set<Lease*> Leases;
             std::atomic<Lease*> Pending = nullptr;
+            std::shared_ptr<std::atomic<bool>> TaskSignals;
             bool IsActive = false;
             bool IsCollecting = false;
             bool IsClosing = false;
@@ -101,10 +104,66 @@ namespace libe
             {
                 return 2;
             }
+            try
+            {
+                state.TaskSignals = std::make_shared<std::atomic<bool>>(false);
+            }
+            catch (...)
+            {
+                return 1;
+            }
             state.Owner = std::this_thread::get_id();
             state.IsActive = true;
             state.IsClosing = false;
             return 0;
+        }
+
+        int32_t ReadTask(void* handle, uint32_t* output, void** error) noexcept
+        {
+            constexpr int32_t kPending = 3;
+            constexpr int32_t kCanceled = 4;
+            int32_t result = 0;
+            const auto status = Invoke(error, [&]
+            {
+                const auto& task = *static_cast<Lease*>(handle)->Task;
+                switch (task.GetStatus())
+                {
+                case TaskStatus::Pending:
+                    result = kPending;
+                    break;
+                case TaskStatus::Canceled:
+                    result = kCanceled;
+                    break;
+                default:
+                    task.Read(output);
+                    break;
+                }
+            });
+            return status == 0 ? result : status;
+        }
+
+        int32_t TakeTaskSignals() noexcept
+        {
+            return IsOwner() && State().TaskSignals->exchange(false, std::memory_order_acq_rel) ? 1 : 0;
+        }
+
+        int32_t CreateCancellation(void** source, void** error) noexcept
+        {
+            *source = nullptr;
+            return Invoke(error, [&]
+            {
+                *source = new CancellationTokenSource();
+            });
+        }
+
+        void Cancel(void* source) noexcept
+        {
+            static_cast<CancellationTokenSource*>(source)->Cancel();
+        }
+
+        void ReleaseCancellation(void* source) noexcept
+        {
+            delete static_cast<CancellationTokenSource*>(source);
         }
 
         int32_t Create(const char16_t* name, uint32_t length, void** result, void** error) noexcept
@@ -327,6 +386,7 @@ namespace libe
                 return 2;
             }
             state.IsClosing = true;
+            state.TaskSignals.reset();
             while (!state.Peers.empty())
             {
                 (*state.Peers.begin())->Detach();
@@ -354,6 +414,21 @@ namespace libe
             }
             *length = static_cast<uint32_t>(lease->Message.size());
             return lease->Message.data();
+        }
+    }
+
+    namespace bindings
+    {
+        std::weak_ptr<std::atomic<bool>> GetTaskSignals() noexcept
+        {
+            return State().TaskSignals;
+        }
+
+        void* StoreBindingTask(std::unique_ptr<NativeTask> task)
+        {
+            auto lease = std::make_unique<Lease>();
+            lease->Task = std::move(task);
+            return Store(std::move(lease));
         }
     }
 
@@ -472,7 +547,9 @@ namespace libe
             state.Methods = methods;
             static const NativeObjectApi api
             {
-                sizeof(NativeObjectApi), 10, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage, ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError,
+                sizeof(NativeObjectApi), 11, Start, Create, IsAlive, Destroy, Release, Collect, Stop, ErrorMessage,
+                ResolveMethod, InvokeMethod, GetInfo, ResolveType, CreateManaged, ManagedError, ReadTask, TakeTaskSignals,
+                CreateCancellation, Cancel, ReleaseCancellation,
             };
             return &api;
         }

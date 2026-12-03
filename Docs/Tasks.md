@@ -44,29 +44,52 @@ libe::Task<int> CountItems(libe::TaskScheduler& scheduler, int first, int second
   compete to complete a live producer. The first successful publication wins.
   Result constructors used by the producer must not reenter the same task.
   Destroying a pending producer cancels its task. Producers and scheduled
-  callables can signal cancellation explicitly. Cancellation does not abort
-  a running callable or remove it from the work queue.
+  callables can signal cancellation explicitly. A `CancellationTokenSource`
+  shares a cancellation request with copies of its token.
+  `ThrowIfCancellationRequested()` lets an operation acknowledge it at a
+  safe point. Cancellation does not abort a running callable or remove it
+  from the work queue.
 - Own the scheduler on a thread separate from its workers and keep it alive
   while callers submit work. Destruction drains already queued callables and
   joins their workers. A coroutine suspended on a separate event can outlive
   the scheduler, so manage that event and the coroutine's captures separately.
 
-## C# binding design
+## C# bindings
 
-Both task types can share an asynchronous operation across the ABI. A future
-binding would transfer an opaque operation handle and wire-format values.
-For a native return, a managed `TaskCompletionSource<T>` turns native
-completion into a CLR task. For a managed return, a managed async helper
-observes the CLR task and signals a native completion source. The bridge
-would reuse the existing converters for each supported result type. It must
-handle completion both before and after subscription without losing a
-notification or completing twice.
+HeaderTool exposes `Task<>` as `System.Threading.Tasks.Task` and wraps
+supported value and Object results in `Task<T>`. A single by-value
+`libe::CancellationToken` parameter maps to `System.Threading.CancellationToken`.
+The trailing native default `= {}` maps to `= default`. These signatures
+are supported on nonvirtual `LIBEFUNCTION()` instance methods.
 
-The current [binding session](Bindings.md) requires owner-thread access.
-Worker signals should enqueue completion for that thread. The session must
-detach pending callbacks and release both owners on shutdown. Faults should
-use the existing owned exception tokens where session lifetime allows,
-with cancellation as a separate outcome. Cancellation requests, if exposed,
-need an explicit cooperative contract. Managed completions should run CLR
-continuations asynchronously so user code cannot reenter the callback stack.
-Task signature generation and the ABI bridge are future work.
+```cpp
+LIBEFUNCTION()
+libe::Task<libe::SharedRef<SceneInstance>> LoadSceneAsync(
+    libe::SharedPtr<Scene> scene, libe::CancellationToken cancellationToken = {});
+```
+
+```csharp
+Task<SceneInstance> LoadSceneAsync(Scene? scene, CancellationToken cancellationToken = default);
+```
+
+An already completed task is read during the call. Delayed completion signals
+the [binding session](Bindings.md), which reads results during owner-thread
+`NativeObjectRuntime.Collect()`. Multiple signals coalesce. Hosts must keep
+pumping the session while operations are pending. A blocking wait on that
+thread can prevent the CLR task from completing. Work on a
+foreign thread may only produce thread-safe values and signal readiness.
+Native code that owns or returns engine Objects must honor their owner-thread
+lifetime rules, including when those objects live in coroutine captures.
+A native method must retain any values it needs after the synchronous call.
+
+The bridge reuses existing value converters, Object leases, and error tokens.
+The CLR token callback only requests native cancellation. The CLR task
+transitions to canceled when the native task acknowledges it, or when the
+binding session closes while the task is pending. Shutdown unregisters CLR
+callbacks and releases native binding leases. The native operation can
+continue until it observes cancellation or finishes. A host that unloads
+native code must keep it loaded until those operations drain.
+
+CLR task continuations run asynchronously. C# code must still arrange to
+resume on the binding owner thread before accessing engine Objects. Native
+calls to async C# implementations remain future work.
