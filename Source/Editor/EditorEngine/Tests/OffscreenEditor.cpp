@@ -2191,18 +2191,26 @@ namespace
         {
             0, 0, kExtent, kExtent,
         };
+        const RhiViewport secondViewport
+        {
+            kExtent, 0, kExtent, kExtent,
+        };
         const std::array views
         {
             OverlayView
             {
                 .View = camera.CreateRenderView(Transformf(), viewport),
             },
+            OverlayView
+            {
+                .View = camera.CreateRenderView(Transformf(), secondViewport),
+            },
         };
         WindowRenderer renderer;
         renderer.InitializeOffscreen();
         const auto capture = [&]
         {
-            return CaptureRenderFrame(kExtent, kExtent, *scene, views, {});
+            return CaptureRenderFrame(kExtent * 2, kExtent, *scene, views, {});
         };
         component->Tick(0.0f);
         const auto original = capture();
@@ -2214,9 +2222,12 @@ namespace
         component->Tick(1.0f);
         const auto moved = renderer.RenderOffscreen(capture());
         Require(!scene->PickMesh(origin, end), "Picking still used the previous skeletal pose.");
-        const auto center = (kExtent * (kExtent / 2) + kExtent / 2) * 4;
-        Require(!std::ranges::equal(std::span(initial).subspan(center, 3), std::span(moved).subspan(center, 3)),
-            "The reused vertex buffer did not draw the new skeletal pose.");
+        for (const auto& view : views)
+        {
+            const auto center = (kExtent * kExtent + view.View.GetViewport().X + kExtent / 2) * 4;
+            Require(!std::ranges::equal(std::span(initial).subspan(center, 3), std::span(moved).subspan(center, 3)),
+                "The new GPU-skinned pose was missing from one of the views.");
+        }
         Require(renderer.RenderOffscreen(original) == initial, "A retained skeletal snapshot was overwritten.");
     }
 

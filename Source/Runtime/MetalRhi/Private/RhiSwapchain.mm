@@ -8,6 +8,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -125,7 +126,7 @@ namespace libe
                         geometry.opaque = YES;
                         auto primitive = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
                         primitive.geometryDescriptors = @[geometry];
-                        const bool allowUpdate = source.Geometry->m_allowsVertexUpdates;
+                        const bool allowUpdate = source.Geometry->m_skinPaletteBytes != 0;
                         if (allowUpdate)
                         {
                             primitive.usage = MTLAccelerationStructureUsageRefit;
@@ -165,21 +166,77 @@ namespace libe
             top.instancedAccelerationStructures = meshes;
             top.instanceCount = nativeInstances.size();
             top.instanceDescriptorBuffer = upload;
-            encoder = [buffer accelerationStructureCommandEncoder];
             auto result = std::make_shared<MetalRayScene>();
             const auto surfaces = BuildRaySurfaceTable(instances);
-            result->Surfaces = [buffer.device newBufferWithBytes:surfaces.data()
-                length:surfaces.size() * sizeof(RhiRaySurfaceRow) options:MTLResourceStorageModeShared];
+            result->Surfaces = [buffer.device newBufferWithLength:surfaces.RowCount * sizeof(RhiRaySurfaceRow)
+                options:MTLResourceStorageModeShared];
             if (result->Surfaces == nil)
             {
-                [encoder endEncoding];
                 throw std::runtime_error("Cannot allocate Metal ray surface table.");
             }
+            std::memcpy([result->Surfaces contents], surfaces.Rows.data(), surfaces.Rows.size() * sizeof(RhiRaySurfaceRow));
+            if (!surfaces.SkinNormals.empty())
+            {
+                id<MTLBlitCommandEncoder> blit = [buffer blitCommandEncoder];
+                if (blit == nil)
+                {
+                    throw std::runtime_error("Cannot create Metal skin normal copy encoder.");
+                }
+                for (const auto& copy : surfaces.SkinNormals)
+                {
+                    [blit copyFromBuffer:copy.Geometry->m_state->VertexBuffer
+                        sourceOffset:copy.VertexCount * sizeof(RhiVertex)
+                        toBuffer:result->Surfaces destinationOffset:copy.DestinationRow * sizeof(RhiRaySurfaceRow)
+                        size:copy.VertexCount * sizeof(RhiRaySurfaceRow)];
+                }
+                [blit endEncoding];
+            }
+
+            encoder = [buffer accelerationStructureCommandEncoder];
             result->Acceleration = [BuildAcceleration(buffer, encoder, top) retain];
             [encoder endEncoding];
             result->Meshes = [meshes copy];
             result->Instances.assign(instances.begin(), instances.end());
             return result;
+        }
+
+        static void EncodeSkinning(id<MTLCommandBuffer> buffer, std::span<const RhiSkinningJob> jobs)
+        {
+            id<MTLComputeCommandEncoder> encoder = nil;
+            for (const auto& job : jobs)
+            {
+                auto& skin = *job.Geometry->m_state;
+                if (skin.SkinRevision == job.Revision)
+                {
+                    continue;
+                }
+                if (encoder == nil)
+                {
+                    encoder = [buffer computeCommandEncoder];
+                    if (encoder == nil)
+                    {
+                        throw std::runtime_error("Cannot create Metal skinning encoder.");
+                    }
+                }
+
+                std::memcpy([skin.SkinPalette contents], job.Palette.data(), job.Palette.size_bytes());
+                const RhiSkinningConstants constants
+                {
+                    .VertexCount = job.Geometry->m_vertexCount,
+                    .Color = job.Color,
+                };
+                [encoder setComputePipelineState:skin.SkinningPipeline];
+                [encoder setBuffer:skin.SkinVertices offset:0 atIndex:0];
+                [encoder setBytes:&constants length:sizeof(constants) atIndex:1];
+                [encoder setBuffer:skin.SkinPalette offset:0 atIndex:2];
+                [encoder setBuffer:skin.VertexBuffer offset:0 atIndex:3];
+                const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
+                [encoder dispatchThreadgroups:MTLSizeMake(std::min(groups, kSkinningMaxGroupsX),
+                    (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1)
+                    threadsPerThreadgroup:MTLSizeMake(kSkinningGroupSize, 1, 1)];
+                skin.RayGeometryDirty = true;
+            }
+            [encoder endEncoding];
         }
 
         static void EnsureSampledColor(id<MTLDevice> device, id<MTLTexture>& texture, MTLPixelFormat format,
@@ -250,6 +307,7 @@ namespace libe
             }
 
             timer.Begin(queue.device, scene.Profiler);
+            EncodeSkinning(buffer, scene.Skinning);
             rayCache = EncodeRayScene(buffer, scene.RayInstances, rayCache, pending);
 
             if (!scene.GBuffer.empty())
@@ -460,7 +518,8 @@ namespace libe
             [encoder endEncoding];
         }
 
-        static void Complete(id<MTLCommandBuffer> buffer, const PendingMeshes& pending)
+        static void Complete(id<MTLCommandBuffer> buffer, const PendingMeshes& pending,
+            std::span<const RhiSkinningJob> jobs)
         {
             [buffer commit];
             // Keep GPU completion for synchronous texture updates and resource lifetime, not display pacing.
@@ -478,6 +537,10 @@ namespace libe
                 [mesh->RayGeometry release];
                 mesh->RayGeometry = acceleration;
                 mesh->RayGeometryDirty = false;
+            }
+            for (const auto& job : jobs)
+            {
+                job.Geometry->m_state->SkinRevision = job.Revision;
             }
         }
     };
@@ -646,7 +709,7 @@ namespace libe
             auto buffer = MetalFrameEncoder::Encode(state.Device->GraphicsQueue, drawableTexture,
                 state.Depth, color, commands, scene, state.GBuffer, state.DepthMap, state.EffectOutputs, rayCache, pending, state.GpuTimer);
             [buffer presentDrawable:drawable];
-            MetalFrameEncoder::Complete(buffer, pending);
+            MetalFrameEncoder::Complete(buffer, pending, scene.Skinning);
             state.GpuTimer.Publish(buffer);
             state.RayCache = std::move(rayCache);
         }
@@ -728,7 +791,7 @@ namespace libe
                 sourceSize:MTLSizeMake(width, height, 1) toBuffer:Readback destinationOffset:0
                 destinationBytesPerRow:RowPitch destinationBytesPerImage:RowPitch * height];
             [blit endEncoding];
-            MetalFrameEncoder::Complete(buffer, pending);
+            MetalFrameEncoder::Complete(buffer, pending, scene.Skinning);
             GpuTimer.Publish(buffer);
             RayCache = std::move(rayCache);
 

@@ -37,8 +37,15 @@ namespace libe
         {
             throw std::invalid_argument("Texture passes require a color-only graphics pipeline.");
         }
-        const bool hasVertices = geometry || !desc.Vertices.empty();
-        check(!desc.AllowsVertexUpdates || (!geometry && hasVertices && desc.WritesGBuffer));
+        const auto& skin = desc.Skinning;
+        const bool hasSkinning = !skin.Vertices.empty();
+        const bool hasVertices = geometry || !desc.Vertices.empty() || hasSkinning;
+        if (hasSkinning && (geometry || !desc.Vertices.empty() || !desc.WritesGBuffer ||
+            skin.Shader.empty() || skin.PaletteBytes == 0 || skin.PaletteBytes % 64 != 0 ||
+            skin.Vertices.size() > (1u << 24) / 3u))
+        {
+            throw std::invalid_argument("Invalid skinned vertex input.");
+        }
         const bool dispatchesRays = !desc.RayTracingLibrary.empty();
         if (dispatchesRays)
         {
@@ -78,7 +85,7 @@ namespace libe
     {
         m_deviceIdentity = device.m_state.get();
         m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
-            static_cast<uint32_t>(desc.Vertices.size());
+            static_cast<uint32_t>(desc.Skinning.Vertices.empty() ? desc.Vertices.size() : desc.Skinning.Vertices.size());
         m_textures = desc.Textures;
         m_samplesTexture = desc.SamplesTexture;
         m_writesTexture = desc.WritesTexture;
@@ -91,6 +98,6 @@ namespace libe
         m_samplesVisibility = desc.SamplesVisibility;
         m_samplesReflections = desc.SamplesReflections;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();
-        m_allowsVertexUpdates = desc.AllowsVertexUpdates;
+        m_skinPaletteBytes = desc.Skinning.PaletteBytes;
     }
 }

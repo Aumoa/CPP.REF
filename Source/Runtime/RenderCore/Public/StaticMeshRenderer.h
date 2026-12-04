@@ -6,7 +6,7 @@
 #include "RenderSettings.h"
 #include "RhiViewport.h"
 #include "RhiPipeline.h"
-#include "MeshAsset.h"
+#include "SkeletalMesh.h"
 #include "Transform.h"
 #include <memory>
 #include <optional>
@@ -79,7 +79,6 @@ namespace libe
             uint32_t VertexCount;
             Vector3f Minimum;
             Vector3f Maximum;
-            uint64_t Revision = 0;
         };
 
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);

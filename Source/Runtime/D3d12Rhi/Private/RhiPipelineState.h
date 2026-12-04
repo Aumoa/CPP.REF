@@ -9,6 +9,8 @@ namespace libe
 
     namespace d3d12
     {
+        constexpr auto kSkinnedVertexReadState = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER |
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
         constexpr UINT kGeometrySrv = 0;
         constexpr UINT kVisibilitySrv = 1;
         constexpr UINT kGeometryWithVisibilitySrv = 2;
@@ -51,6 +53,7 @@ namespace libe
 
         void InitializeFence();
         void InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint);
+        void InitializeSkinning(const RhiSkinningDesc& desc);
 
         ComPtr<ID3D12RootSignature> RootSignature;
         ComPtr<ID3D12StateObject> RayPipeline;
@@ -58,6 +61,12 @@ namespace libe
         ComPtr<ID3D12PipelineState> Pipeline;
         ComPtr<ID3D12DescriptorHeap> TextureHeap;
         ComPtr<ID3D12Resource> VertexBuffer;
+        ComPtr<ID3D12RootSignature> SkinningRoot;
+        ComPtr<ID3D12PipelineState> SkinningPipeline;
+        ComPtr<ID3D12Resource> SkinVertices;
+        ComPtr<ID3D12Resource> SkinSourceUpload;
+        ComPtr<ID3D12Resource> SkinPalette;
+        uint64_t SkinRevision = 0;
         ComPtr<ID3D12Resource> RayGeometry;
         ComPtr<ID3D12Resource> RayUpdateScratch;
         bool RayGeometryDirty = false;

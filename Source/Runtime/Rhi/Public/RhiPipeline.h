@@ -31,6 +31,21 @@ namespace libe
         std::array<float, 3> Normal{};
     };
 
+    struct RhiSkinVertex
+    {
+        std::array<float, 4> Position;
+        std::array<float, 4> Normal;
+        std::array<uint32_t, 4> Joints;
+        std::array<float, 4> Weights;
+    };
+
+    struct RhiSkinningDesc
+    {
+        std::span<const RhiSkinVertex> Vertices;
+        std::span<const std::byte> Shader;
+        uint32_t PaletteBytes;
+    };
+
     // Graphics pipeline with optional float3 position/color/normal vertex input.
     struct RhiPipelineDesc
     {
@@ -60,7 +75,7 @@ namespace libe
         // A backend ray pipeline or compute kernel replaces the graphics stages.
         std::span<const std::byte> RayTracingLibrary = {};
         std::string_view RayEntryPoint = {}; // Required for a ray dispatch pipeline.
-        bool AllowsVertexUpdates = false;
+        RhiSkinningDesc Skinning = {};
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -81,10 +96,6 @@ namespace libe
         friend struct VulkanFrameTarget;
         friend struct MetalFrameEncoder;
         friend class RhiFrame;
-        friend class StaticMeshRenderer;
-        // Same-sized updates to owned geometry used by a single frame target.
-        // Shared geometry pipelines see the new data at the next submission.
-        void UpdateVertices(std::span<const RhiVertex> vertices);
         void ValidateDescription(const RhiDevice& device, const RhiPipelineDesc& desc) const;
         void SetDrawContract(const RhiDevice& device, const RhiPipelineDesc& desc) noexcept;
 
@@ -104,6 +115,6 @@ namespace libe
         bool m_samplesVisibility = false;
         bool m_samplesReflections = false;
         bool m_dispatchesRays = false;
-        bool m_allowsVertexUpdates = false;
+        uint32_t m_skinPaletteBytes = 0;
     };
 }

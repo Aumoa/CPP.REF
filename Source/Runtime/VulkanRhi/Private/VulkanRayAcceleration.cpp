@@ -75,7 +75,7 @@ namespace libe
     }
 
     std::unique_ptr<VulkanRayBuffer> CreateVulkanRayBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
-        VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties)
+        VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, bool requiresAddress)
     {
         auto result = std::make_unique<VulkanRayBuffer>(device);
         const VkBufferCreateInfo buffer
@@ -84,7 +84,7 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .size = size,
-            .usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+            .usage = usage | (requiresAddress ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0u),
             .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
             .queueFamilyIndexCount = 0,
             .pQueueFamilyIndices = nullptr,
@@ -115,13 +115,16 @@ namespace libe
         const VkMemoryAllocateInfo allocation
         {
             .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-            .pNext = &flags,
+            .pNext = requiresAddress ? &flags : nullptr,
             .allocationSize = requirements.size,
             .memoryTypeIndex = type,
         };
         Check(vkAllocateMemory(device, &allocation, nullptr, &result->Memory), "Allocate ray buffer memory");
         Check(vkBindBufferMemory(device, result->Buffer, result->Memory, 0), "Bind ray buffer memory");
-        result->Address = GetVulkanBufferAddress(device, result->Buffer);
+        if (requiresAddress)
+        {
+            result->Address = GetVulkanBufferAddress(device, result->Buffer);
+        }
         return result;
     }
 

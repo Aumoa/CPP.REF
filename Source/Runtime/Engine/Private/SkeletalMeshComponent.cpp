@@ -1,6 +1,7 @@
 #include "SkeletalMeshComponent.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -25,7 +26,7 @@ namespace libe
     void SkeletalMeshComponent::SetMesh(const SharedPtr<SkeletalMesh>& mesh)
     {
         CheckCompatibility(mesh, m_clip);
-        auto source = mesh ? std::make_shared<const MeshDeformationSource>(mesh->GetBindPoseGeometry()) : nullptr;
+        auto source = mesh ? std::make_shared<const MeshDeformationSource>(mesh->GetBindPoseGeometry(), mesh->GetSkinData()) : nullptr;
         m_mesh = mesh;
         m_deformationSource = std::move(source);
         ResetPose();
@@ -80,62 +81,88 @@ namespace libe
         const auto pose = clip->SampleModelPose(skeleton, static_cast<float>(time));
 
         const auto& data = mesh->GetData();
-        m_skinMatrices.resize(data.Joints.size());
-        for (std::size_t index = 0; index < data.Joints.size(); ++index)
-        {
-            const auto& joint = data.Joints[index];
-            m_skinMatrices[index] = joint.InverseBind * pose[joint.Node];
-        }
-
-        // Recycle only slots whose previous results are no longer visible to render frames.
+        const auto jointBounds = mesh->GetJointBounds();
         const auto poseSlot = std::ranges::find_if(m_poseBuffers, [](const auto& buffer)
         {
             return buffer.use_count() <= 1;
         });
-        auto geometry = poseSlot != m_poseBuffers.end() && *poseSlot ? *poseSlot : std::make_shared<MeshDeformation>();
+        auto deformation = poseSlot != m_poseBuffers.end() && *poseSlot ? *poseSlot : std::make_shared<MeshDeformation>();
         if (poseSlot != m_poseBuffers.end() && !*poseSlot)
         {
-            *poseSlot = geometry;
+            *poseSlot = deformation;
         }
-        geometry->Positions.resize(data.Geometry.Positions.size());
-        geometry->Normals.resize(data.Geometry.Normals.size());
-        for (std::size_t vertex = 0; vertex < geometry->Positions.size(); ++vertex)
+
+        // A blended vertex lies inside the union of its transformed joint bounds.
+        auto& palette = deformation->Palette;
+        palette.resize(data.Joints.size());
+        Vector3f minimum(std::numeric_limits<float>::infinity());
+        Vector3f maximum(-std::numeric_limits<float>::infinity());
+        for (std::size_t index = 0; index < data.Joints.size(); ++index)
         {
-            const auto& influence = data.Influences[vertex];
-            Matrix4x4f skin;
-            for (std::size_t slot = 0; slot < influence.Joints.size(); ++slot)
+            const auto& joint = data.Joints[index];
+            const auto& matrix = palette[index] = joint.InverseBind * pose[joint.Node];
+            const auto& bounds = jointBounds[index];
+            if (!bounds.HasVertices)
             {
-                const float weight = influence.Weights[slot];
-                if (weight == 0.0f)
-                {
-                    continue;
-                }
-                const auto& matrix = m_skinMatrices[influence.Joints[slot]];
-                for (std::size_t row = 0; row < 4; ++row)
-                {
-                    skin[row] += matrix[row] * weight;
-                }
+                continue;
             }
 
-            geometry->Positions[vertex] = skin.TransformPoint(data.Geometry.Positions[vertex]);
-
-            // Cofactors transform normals under non-uniform scale without dividing by the determinant.
-            const auto x = Vector3f(skin[0][0], skin[0][1], skin[0][2]);
-            const auto y = Vector3f(skin[1][0], skin[1][1], skin[1][2]);
-            const auto z = Vector3f(skin[2][0], skin[2][1], skin[2][2]);
-            const auto cofactorX = Vector3f::Cross(y, z);
-            const auto& source = data.Geometry.Normals[vertex];
-            const auto normal = cofactorX * source[0] + Vector3f::Cross(z, x) * source[1] +
-                Vector3f::Cross(x, y) * source[2];
-            const float length = normal.Length();
-            geometry->Normals[vertex] = length > 0.0f && std::isfinite(length)
-                ? normal * ((Vector3f::Dot(x, cofactorX) < 0.0f ? -1.0f : 1.0f) / length)
-                : Vector3f();
+            const auto half = (bounds.Maximum - bounds.Minimum) * 0.5f;
+            const auto center = matrix.TransformPoint(bounds.Minimum + half);
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                const float extent = std::abs(matrix[0][axis]) * half[0] + std::abs(matrix[1][axis]) * half[1] +
+                    std::abs(matrix[2][axis]) * half[2];
+                minimum[axis] = std::min(minimum[axis], center[axis] - extent);
+                maximum[axis] = std::max(maximum[axis], center[axis] + extent);
+            }
         }
-
-        // View capture retains this immutable result while the render thread is using it.
-        geometry->Revision = ++m_poseRevision;
-        m_deformation = std::move(geometry);
+        for (std::size_t axis = 0; axis < 3; ++axis)
+        {
+            // Account for the import format's tolerance on normalized weights.
+            const float margin = std::max(1.0f, std::max(std::abs(minimum[axis]), std::abs(maximum[axis]))) * 0.0002f;
+            minimum[axis] -= margin;
+            maximum[axis] += margin;
+        }
+        deformation->Minimum = minimum;
+        deformation->Maximum = maximum;
+        deformation->Revision = ++m_poseRevision;
+        m_deformation = std::move(deformation);
         m_time = time;
+    }
+
+    std::span<const Vector3f> SkeletalMeshComponent::GetPickingPositions() const
+    {
+        if (!m_deformation)
+        {
+            return m_deformationSource->BindGeometry->Positions;
+        }
+        if (m_deformation->Revision != m_pickingRevision)
+        {
+            const auto& skinData = *m_deformationSource->Skin;
+            m_pickingPositions.resize(skinData.Geometry.Positions.size());
+            for (std::size_t index = 0; index < m_pickingPositions.size(); ++index)
+            {
+                const auto& influence = skinData.Influences[index];
+                Matrix4x4f skin;
+                for (std::size_t slot = 0; slot < influence.Joints.size(); ++slot)
+                {
+                    const float weight = influence.Weights[slot];
+                    if (weight == 0.0f)
+                    {
+                        continue;
+                    }
+
+                    const auto& matrix = m_deformation->Palette[influence.Joints[slot]];
+                    for (std::size_t row = 0; row < 4; ++row)
+                    {
+                        skin[row] += matrix[row] * weight;
+                    }
+                }
+                m_pickingPositions[index] = skin.TransformPoint(skinData.Geometry.Positions[index]);
+            }
+            m_pickingRevision = m_deformation->Revision;
+        }
+        return m_pickingPositions;
     }
 }

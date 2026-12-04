@@ -411,7 +411,7 @@ namespace libe
         }
 
         const auto& geometry = desc.GeometrySource;
-        const bool hasVertices = geometry || !desc.Vertices.empty();
+        const bool hasVertices = geometry || !desc.Vertices.empty() || !desc.Skinning.Vertices.empty();
         auto result = std::make_unique<State>();
         result->Device = device.m_state;
         if (!desc.RayTracingLibrary.empty())
@@ -432,6 +432,10 @@ namespace libe
         {
             pipeline.GeometrySource = geometry;
             pipeline.VertexBuffer = geometry->m_state->VertexBuffer;
+        }
+        else if (!desc.Skinning.Vertices.empty())
+        {
+            pipeline.InitializeSkinning(desc.Skinning);
         }
         else if (hasVertices)
         {
@@ -677,26 +681,129 @@ namespace libe
         m_state = std::move(result);
     }
 
-    void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
+    void RhiPipeline::State::InitializeSkinning(const RhiSkinningDesc& desc)
     {
-        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
-        // Windowed frames may still be in flight. PrepareDraws uploads after the frame fence.
-        m_state->PendingVertices.assign(vertices.begin(), vertices.end());
-    }
-
-    void RhiPipeline::State::FlushVertexUpdate()
-    {
-        if (PendingVertices.empty())
+        static_assert(sizeof(RhiVertex) == 36 && sizeof(RhiSkinVertex) == 64);
+        const auto device = Device->Device;
+        const auto physical = Device->PhysicalDevice;
+        const auto outputBytes = desc.Vertices.size() * (sizeof(RhiVertex) + sizeof(RhiRaySurfaceRow));
+        VkPhysicalDeviceProperties properties;
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        if (desc.Vertices.size_bytes() > properties.limits.maxStorageBufferRange ||
+            outputBytes > properties.limits.maxStorageBufferRange || desc.PaletteBytes > properties.limits.maxStorageBufferRange)
         {
-            return;
+            throw std::length_error("Skinning buffer exceeds the Vulkan storage buffer range.");
         }
 
-        const auto sizeBytes = PendingVertices.size() * sizeof(RhiVertex);
+        constexpr auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        SkinVertices = CreateVulkanRayBuffer(device, physical, desc.Vertices.size_bytes(),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false);
+        SkinSourceUpload = CreateVulkanRayBuffer(device, physical, desc.Vertices.size_bytes(),
+            VK_BUFFER_USAGE_TRANSFER_SRC_BIT, host, false);
+        SkinPalette = CreateVulkanRayBuffer(device, physical, desc.PaletteBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, host, false);
+        const bool rays = Device->SupportsRayQuery || Device->SupportsRayDispatch;
+        SkinOutput = CreateVulkanRayBuffer(device, physical, outputBytes,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                (rays ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0u),
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, rays);
+        VertexBuffer = SkinOutput->Buffer;
         void* mapped = nullptr;
-        Check(vkMapMemory(Device->Device, VertexMemory, 0, sizeBytes, 0, &mapped), "Map deforming vertex buffer");
-        std::memcpy(mapped, PendingVertices.data(), sizeBytes);
-        vkUnmapMemory(Device->Device, VertexMemory);
-        PendingVertices.clear();
-        RayGeometryDirty = true;
+        Check(vkMapMemory(device, SkinSourceUpload->Memory, 0, desc.Vertices.size_bytes(), 0, &mapped), "Map skinning source");
+        std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
+        vkUnmapMemory(device, SkinSourceUpload->Memory);
+
+        const VkDescriptorSetLayoutBinding bindings[]
+        {
+            {
+                0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
+            },
+            {
+                2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
+            },
+            {
+                3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
+            },
+        };
+        const VkDescriptorSetLayoutCreateInfo setLayout
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .bindingCount = static_cast<uint32_t>(std::size(bindings)),
+            .pBindings = bindings,
+        };
+        Check(vkCreateDescriptorSetLayout(device, &setLayout, nullptr, &SkinningSetLayout), "Create skinning set layout");
+        const VkDescriptorPoolSize capacity
+        {
+            VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(std::size(bindings)),
+        };
+        const VkDescriptorPoolCreateInfo pool
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+            .maxSets = 1,
+            .poolSizeCount = 1,
+            .pPoolSizes = &capacity,
+        };
+        Check(vkCreateDescriptorPool(device, &pool, nullptr, &SkinningPool), "Create skinning descriptor pool");
+        const VkDescriptorSetAllocateInfo allocate
+        {
+            .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+            .descriptorPool = SkinningPool,
+            .descriptorSetCount = 1,
+            .pSetLayouts = &SkinningSetLayout,
+        };
+        Check(vkAllocateDescriptorSets(device, &allocate, &SkinningSet), "Allocate skinning descriptor set");
+        const VkDescriptorBufferInfo buffers[]
+        {
+            {
+                SkinVertices->Buffer, 0, desc.Vertices.size_bytes(),
+            },
+            {
+                SkinPalette->Buffer, 0, desc.PaletteBytes,
+            },
+            {
+                SkinOutput->Buffer, 0, outputBytes,
+            },
+        };
+        for (std::size_t index = 0; index < std::size(bindings); ++index)
+        {
+            const VkWriteDescriptorSet write
+            {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = SkinningSet,
+                .dstBinding = bindings[index].binding,
+                .descriptorCount = 1,
+                .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                .pBufferInfo = &buffers[index],
+            };
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        }
+
+        const VkPushConstantRange push
+        {
+            VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(RhiSkinningConstants),
+        };
+        const VkPipelineLayoutCreateInfo layout
+        {
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+            .setLayoutCount = 1,
+            .pSetLayouts = &SkinningSetLayout,
+            .pushConstantRangeCount = 1,
+            .pPushConstantRanges = &push,
+        };
+        Check(vkCreatePipelineLayout(device, &layout, nullptr, &SkinningLayout), "Create skinning pipeline layout");
+        CreateShader(device, desc.Shader, SkinningShader);
+        const VkComputePipelineCreateInfo pipeline
+        {
+            .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+            .stage =
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                .module = SkinningShader,
+                .pName = "SkinVertices",
+            },
+            .layout = SkinningLayout,
+        };
+        Check(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &SkinningPipeline),
+            "Create skinning pipeline");
     }
 }

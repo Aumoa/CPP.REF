@@ -184,7 +184,8 @@ namespace libe
             families.resize(count);
             for (uint32_t index = 0; index < count; ++index)
             {
-                if (families[index].queueCount == 0 || (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0)
+                constexpr auto queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+                if (families[index].queueCount == 0 || (families[index].queueFlags & queueFlags) != queueFlags)
                 {
                     continue;
                 }

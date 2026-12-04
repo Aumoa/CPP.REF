@@ -160,7 +160,7 @@ internal sealed record EvaluatedProject(
                         "cs_6_5" => platform != "MacOS" ||
                             !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
                             !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase),
-                        "vs_6_0" or "ps_6_0" or "ps_6_5" =>
+                        "vs_6_0" or "ps_6_0" or "ps_6_5" or "cs_6_0" =>
                             !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
                             (platform == "MacOS" &&
                                 !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase)),

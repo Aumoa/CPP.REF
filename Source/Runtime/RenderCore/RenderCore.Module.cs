@@ -28,6 +28,7 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/GroundGrid.hlsl", "VertexMain", "vs_6_0", "GroundGridVertex"),
             new("../../../Assets/Shaders/GroundGrid.hlsl", "PixelMain", "ps_6_0", "GroundGridPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
+            new("../../../Assets/Shaders/Skinning.hlsl", "SkinVertices", "cs_6_0", "Skinning"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "SelectionOutlinePixel", "ps_6_0", "SelectionOutlinePixel"),

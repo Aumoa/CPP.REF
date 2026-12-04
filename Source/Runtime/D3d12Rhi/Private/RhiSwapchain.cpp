@@ -137,6 +137,7 @@ namespace libe
         D3D12_CPU_DESCRIPTOR_HANDLE GetFrameDescriptor(UINT index) const;
         void PrepareEffectTarget(std::size_t effect, bool dispatch);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene);
+        void RecordSkinning(std::span<const RhiSkinningJob> jobs);
         void RecordSampledColor(ID3D12Resource* resource, D3D12_CPU_DESCRIPTOR_HANDLE target,
             std::span<const RhiDrawCommand> draws, const RayScene* rayScene = nullptr);
         void RecordLightingEffect(std::span<const RhiDrawCommand> draws,
@@ -827,7 +828,7 @@ namespace libe
                         .pGeometryDescs = &geometry,
                     };
                     pending = BuildAcceleration(list.Get(), input, temporary,
-                        source.Geometry->m_allowsVertexUpdates ? &mesh : nullptr);
+                        source.Geometry->m_skinPaletteBytes != 0 ? &mesh : nullptr);
                 }
                 acceleration = pending;
             }
@@ -860,16 +861,87 @@ namespace libe
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
         const auto surfaces = BuildRaySurfaceTable(instances);
-        const auto surfaceBytes = surfaces.size() * sizeof(RhiRaySurfaceRow);
-        result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaceBytes, D3D12_HEAP_TYPE_UPLOAD,
+        const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
+        auto surfaceUpload = CreateRayBuffer(Device->RayDevice.Get(), uploadBytes, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
-        Check(result->Surfaces->Map(0, &noReads, &mapped), "Map ray surface table");
-        std::memcpy(mapped, surfaces.data(), surfaceBytes);
-        result->Surfaces->Unmap(0, nullptr);
+        Check(surfaceUpload->Map(0, &noReads, &mapped), "Map ray surface table");
+        std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
+        surfaceUpload->Unmap(0, nullptr);
+        if (surfaces.SkinNormals.empty())
+        {
+            result->Surfaces = std::move(surfaceUpload);
+        }
+        else
+        {
+            result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaces.RowCount * sizeof(RhiRaySurfaceRow),
+                D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+            list->CopyBufferRegion(result->Surfaces.Get(), 0, surfaceUpload.Get(), 0, uploadBytes);
+            for (const auto& copy : surfaces.SkinNormals)
+            {
+                list->CopyBufferRegion(result->Surfaces.Get(), copy.DestinationRow * sizeof(RhiRaySurfaceRow),
+                    copy.Geometry->m_state->VertexBuffer.Get(), copy.VertexCount * sizeof(RhiVertex),
+                    copy.VertexCount * sizeof(RhiRaySurfaceRow));
+            }
+            const auto barrier = Transition(result->Surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            list->ResourceBarrier(1, &barrier);
+            temporary.push_back(std::move(surfaceUpload));
+        }
 
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
+    }
+
+    void D3d12FrameTarget::RecordSkinning(std::span<const RhiSkinningJob> jobs)
+    {
+        for (const auto& job : jobs)
+        {
+            auto& skin = *job.Geometry->m_state;
+            if (skin.SkinRevision == job.Revision)
+            {
+                continue;
+            }
+
+            if (skin.SkinSourceUpload)
+            {
+                Commands->CopyBufferRegion(skin.SkinVertices.Get(), 0, skin.SkinSourceUpload.Get(), 0,
+                    job.Geometry->m_vertexCount * sizeof(RhiSkinVertex));
+                const auto ready = Transition(skin.SkinVertices.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                Commands->ResourceBarrier(1, &ready);
+            }
+
+            const D3D12_RANGE noReads
+            {
+            };
+            void* mapped = nullptr;
+            Check(skin.SkinPalette->Map(0, &noReads, &mapped), "Map skinning palette");
+            std::memcpy(mapped, job.Palette.data(), job.Palette.size_bytes());
+            skin.SkinPalette->Unmap(0, nullptr);
+
+            const auto before = Transition(skin.VertexBuffer.Get(), d3d12::kSkinnedVertexReadState,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            Commands->ResourceBarrier(1, &before);
+            const RhiSkinningConstants constants
+            {
+                .VertexCount = job.Geometry->m_vertexCount,
+                .Color = job.Color,
+            };
+            Commands->SetPipelineState(skin.SkinningPipeline.Get());
+            Commands->SetComputeRootSignature(skin.SkinningRoot.Get());
+            Commands->SetComputeRoot32BitConstants(0, 4, &constants, 0);
+            Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
+            Commands->SetComputeRootShaderResourceView(2, skin.SkinPalette->GetGPUVirtualAddress());
+            Commands->SetComputeRootUnorderedAccessView(3, skin.VertexBuffer->GetGPUVirtualAddress());
+            const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
+            Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
+                (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
+            const auto after = Transition(skin.VertexBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                d3d12::kSkinnedVertexReadState);
+            Commands->ResourceBarrier(1, &after);
+            skin.RayGeometryDirty = true;
+        }
     }
 
     void D3d12FrameTarget::EncodeDraw(const RhiDrawCommand& draw,
@@ -968,6 +1040,7 @@ namespace libe
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
         GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
         GpuTimer.Start(Commands.Get(), RhiGpuPass::Total);
+        RecordSkinning(scene.Skinning);
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
 
         if (!scene.GBuffer.empty())
@@ -1153,6 +1226,12 @@ namespace libe
         // Serialize this bootstrap's single allocator/list before reuse or resize.
         WaitIdle();
         GpuTimer.Publish();
+        for (const auto& job : scene.Skinning)
+        {
+            auto& skin = *job.Geometry->m_state;
+            skin.SkinRevision = job.Revision;
+            skin.SkinSourceUpload.Reset();
+        }
         for (auto& [mesh, acceleration] : pendingMeshes)
         {
             mesh->RayGeometry = std::move(acceleration);

@@ -204,6 +204,11 @@ internal static class ShaderCompiler
                         "-fvk-bind-register", "u0", "0", "4", "1",
                         "-fvk-bind-register", "u1", "0", "5", "1"]);
                 }
+                else if (shader.Profile.StartsWith("cs_", StringComparison.Ordinal))
+                {
+                    // General compute writes to a buffer. Use a separate Metal buffer slot from b0, t0 and t2.
+                    arguments.AddRange(["-fvk-bind-register", "u0", "0", "3", "4"]);
+                }
                 break;
             default:
                 throw new NotSupportedException($"Shader compilation is not supported for {project.Platform}.");

@@ -633,6 +633,8 @@ namespace libe
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
+        void RecordSkinning(std::span<const RhiSkinningJob> jobs);
+        void PublishSkinning(std::span<const RhiSkinningJob> jobs);
         void PublishRayScene();
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
         void EncodeDraws(std::span<const RhiDrawCommand> commands);
@@ -738,7 +740,7 @@ namespace libe
                         .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
                     };
                     result->Temporary.emplace_back();
-                    const bool allowUpdate = instance.Geometry->m_allowsVertexUpdates;
+                    const bool allowUpdate = instance.Geometry->m_skinPaletteBytes != 0;
                     pending = BuildVulkanAcceleration(Device->Ray, device, physicalDevice, Commands,
                         VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometry,
                         instance.Geometry->m_vertexCount / 3u, result->Temporary.back(),
@@ -855,7 +857,8 @@ namespace libe
             .pAccelerationStructures = &result->Acceleration->Handle,
         };
         const auto surfaces = BuildRaySurfaceTable(instances);
-        const auto surfaceBytes = surfaces.size() * sizeof(RhiRaySurfaceRow);
+        const auto surfaceBytes = surfaces.RowCount * sizeof(RhiRaySurfaceRow);
+        const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
         VkPhysicalDeviceProperties properties;
         vkGetPhysicalDeviceProperties(physicalDevice, &properties);
         if (surfaceBytes > properties.limits.maxStorageBufferRange)
@@ -863,11 +866,31 @@ namespace libe
             throw std::length_error("Ray surface table exceeds the Vulkan device's storage buffer range.");
         }
         result->Surfaces = CreateVulkanRayBuffer(device, physicalDevice, surfaceBytes,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        Check(vkMapMemory(device, result->Surfaces->Memory, 0, surfaceBytes, 0, &mapped), "Map ray surface table");
-        std::memcpy(mapped, surfaces.data(), surfaceBytes);
+        Check(vkMapMemory(device, result->Surfaces->Memory, 0, uploadBytes, 0, &mapped), "Map ray surface table");
+        std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
         vkUnmapMemory(device, result->Surfaces->Memory);
+        for (const auto& copy : surfaces.SkinNormals)
+        {
+            const VkBufferCopy range
+            {
+                .srcOffset = copy.VertexCount * sizeof(RhiVertex),
+                .dstOffset = copy.DestinationRow * sizeof(RhiRaySurfaceRow),
+                .size = copy.VertexCount * sizeof(RhiRaySurfaceRow),
+            };
+            vkCmdCopyBuffer(Commands, copy.Geometry->m_state->VertexBuffer, result->Surfaces->Buffer, 1, &range);
+        }
+        if (!surfaces.SkinNormals.empty())
+        {
+            const VkMemoryBarrier normals
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+            };
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, traceStages, 0, 1, &normals, 0, nullptr, 0, nullptr);
+        }
 
         const VkDescriptorBufferInfo surfaceInfo
         {
@@ -906,6 +929,89 @@ namespace libe
 
         result->Instances.assign(instances.begin(), instances.end());
         ActiveRays = std::move(result);
+    }
+
+    void VulkanFrameTarget::RecordSkinning(std::span<const RhiSkinningJob> jobs)
+    {
+        bool dispatched = false;
+        for (const auto& job : jobs)
+        {
+            auto& skin = *job.Geometry->m_state;
+            // Previous submissions have completed at this point, including the one-time source upload.
+            if (skin.SkinRevision != 0)
+            {
+                skin.SkinSourceUpload.reset();
+            }
+            if (skin.SkinRevision == job.Revision)
+            {
+                continue;
+            }
+
+            if (skin.SkinSourceUpload)
+            {
+                const VkBufferCopy upload
+                {
+                    .size = job.Geometry->m_vertexCount * sizeof(RhiSkinVertex),
+                };
+                vkCmdCopyBuffer(Commands, skin.SkinSourceUpload->Buffer, skin.SkinVertices->Buffer, 1, &upload);
+                const VkBufferMemoryBarrier ready
+                {
+                    .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+                    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .buffer = skin.SkinVertices->Buffer,
+                    .size = VK_WHOLE_SIZE,
+                };
+                vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0, 0, nullptr, 1, &ready, 0, nullptr);
+            }
+
+            const auto device = Device->Device;
+            void* mapped = nullptr;
+            Check(vkMapMemory(device, skin.SkinPalette->Memory, 0, job.Palette.size_bytes(), 0, &mapped),
+                "Map skinning palette");
+            std::memcpy(mapped, job.Palette.data(), job.Palette.size_bytes());
+            vkUnmapMemory(device, skin.SkinPalette->Memory);
+            const RhiSkinningConstants constants
+            {
+                .VertexCount = job.Geometry->m_vertexCount,
+                .Color = job.Color,
+            };
+            vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningPipeline);
+            vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningLayout,
+                0, 1, &skin.SkinningSet, 0, nullptr);
+            vkCmdPushConstants(Commands, skin.SkinningLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+            const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
+            vkCmdDispatch(Commands, std::min(groups, kSkinningMaxGroupsX),
+                (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
+            skin.RayGeometryDirty = true;
+            dispatched = true;
+        }
+        if (dispatched)
+        {
+            const bool rays = Device->SupportsRayQuery || Device->SupportsRayDispatch;
+            const VkMemoryBarrier vertices
+            {
+                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+                .dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                    (rays ? VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR : 0u),
+            };
+            vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+                    (rays ? VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR : 0u),
+                0, 1, &vertices, 0, nullptr, 0, nullptr);
+        }
+    }
+
+    void VulkanFrameTarget::PublishSkinning(std::span<const RhiSkinningJob> jobs)
+    {
+        for (const auto& job : jobs)
+        {
+            job.Geometry->m_state->SkinRevision = job.Revision;
+        }
     }
 
     void VulkanFrameTarget::PublishRayScene()
@@ -1559,10 +1665,7 @@ namespace libe
             {
                 throw std::invalid_argument("Draw viewport is outside the Vulkan frame extent.");
             }
-            auto& pipeline = *draw.Pipeline->m_state;
-            auto& geometry = pipeline.GeometrySource ? *pipeline.GeometrySource->m_state : pipeline;
-            geometry.FlushVertexUpdate();
-            pipeline.Prepare(format, pass);
+            draw.Pipeline->m_state->Prepare(format, pass);
         }
     }
 
@@ -1806,6 +1909,7 @@ namespace libe
             state.BeginCommands();
             state.GpuTimer.Begin(state.Device->PhysicalDevice, device, state.Device->GraphicsFamily, state.Commands, scene.Profiler);
             state.GpuTimer.Start(state.Commands, RhiGpuPass::Total);
+            state.RecordSkinning(scene.Skinning);
             state.RecordRayScene(scene.RayInstances);
             VkImageMemoryBarrier barrier
             {
@@ -1878,6 +1982,7 @@ namespace libe
             };
             Check(vkQueueSubmit(state.Device->GraphicsQueue, 1, &submit, state.Fence), "vkQueueSubmit");
             state.GpuTimer.MarkSubmitted();
+            state.PublishSkinning(scene.Skinning);
             state.PublishRayScene();
             state.Initialized[index] = true;
             const VkPresentInfoKHR present
@@ -2000,6 +2105,7 @@ namespace libe
             BeginCommands();
             GpuTimer.Begin(Device->PhysicalDevice, device, Device->GraphicsFamily, Commands, scene.Profiler);
             GpuTimer.Start(Commands, RhiGpuPass::Total);
+            RecordSkinning(scene.Skinning);
             RecordRayScene(scene.RayInstances);
 
             VkImageMemoryBarrier barrier
@@ -2112,6 +2218,7 @@ namespace libe
             };
             Check(vkQueueSubmit(Device->GraphicsQueue, 1, &submit, Fence), "Submit offscreen frame");
             GpuTimer.MarkSubmitted();
+            PublishSkinning(scene.Skinning);
             PublishRayScene();
             Check(vkWaitForFences(device, 1, &Fence, VK_TRUE, 10000000000ULL), "Wait for offscreen frame");
             GpuTimer.Publish();

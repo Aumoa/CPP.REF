@@ -223,7 +223,7 @@ namespace libe
         }
 
         const auto& geometry = desc.GeometrySource;
-        const bool hasVertices = geometry || !desc.Vertices.empty();
+        const bool hasVertices = geometry || !desc.Vertices.empty() || !desc.Skinning.Vertices.empty();
         auto* native = device.m_state->Device.Get();
         const D3D12_ROOT_PARAMETER parameter
         {
@@ -432,6 +432,10 @@ namespace libe
             result->VertexBuffer = geometry->m_state->VertexBuffer;
             result->VertexView = geometry->m_state->VertexView;
         }
+        else if (!desc.Skinning.Vertices.empty())
+        {
+            result->InitializeSkinning(desc.Skinning);
+        }
         else if (hasVertices)
         {
             ComPtr<ID3D12Resource> buffer;
@@ -475,18 +479,111 @@ namespace libe
         m_state = std::move(result);
     }
 
-    void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
+    void RhiPipeline::State::InitializeSkinning(const RhiSkinningDesc& skin)
     {
-        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
-        // The frame target waits for the previous draw and acceleration builds before returning.
+        static_assert(sizeof(RhiVertex) == 36 && sizeof(RhiSkinVertex) == 64);
+        auto* device = Device->Device.Get();
+        const auto createBuffer = [device](uint64_t bytes, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state,
+            D3D12_RESOURCE_FLAGS flags)
+        {
+            const D3D12_HEAP_PROPERTIES heap
+            {
+                .Type = type,
+            };
+            const D3D12_RESOURCE_DESC desc
+            {
+                .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
+                .Width = bytes,
+                .Height = 1,
+                .DepthOrArraySize = 1,
+                .MipLevels = 1,
+                .SampleDesc =
+                {
+                    .Count = 1,
+                },
+                .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                .Flags = flags,
+            };
+            ComPtr<ID3D12Resource> buffer;
+            Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state,
+                nullptr, IID_PPV_ARGS(&buffer)), "Create skinning buffer");
+            return buffer;
+        };
+
+        SkinVertices = createBuffer(skin.Vertices.size_bytes(), D3D12_HEAP_TYPE_DEFAULT,
+            D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE);
+        SkinSourceUpload = createBuffer(skin.Vertices.size_bytes(), D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE);
+        SkinPalette = createBuffer(skin.PaletteBytes, D3D12_HEAP_TYPE_UPLOAD,
+            D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE);
+        VertexBuffer = createBuffer(skin.Vertices.size() * (sizeof(RhiVertex) + sizeof(RhiRaySurfaceRow)),
+            D3D12_HEAP_TYPE_DEFAULT, d3d12::kSkinnedVertexReadState, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        VertexView =
+        {
+            .BufferLocation = VertexBuffer->GetGPUVirtualAddress(),
+            .SizeInBytes = static_cast<UINT>(skin.Vertices.size() * sizeof(RhiVertex)),
+            .StrideInBytes = sizeof(RhiVertex),
+        };
         const D3D12_RANGE readRange
         {
-            0, 0,
         };
         void* mapped = nullptr;
-        Check(m_state->VertexBuffer->Map(0, &readRange, &mapped), "Map deforming vertex buffer");
-        std::memcpy(mapped, vertices.data(), vertices.size_bytes());
-        m_state->VertexBuffer->Unmap(0, nullptr);
-        m_state->RayGeometryDirty = true;
+        Check(SkinSourceUpload->Map(0, &readRange, &mapped), "Map skinning source");
+        std::memcpy(mapped, skin.Vertices.data(), skin.Vertices.size_bytes());
+        SkinSourceUpload->Unmap(0, nullptr);
+
+        const D3D12_ROOT_PARAMETER parameters[]
+        {
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                .Constants =
+                {
+                    .ShaderRegister = 0,
+                    .Num32BitValues = 4,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 0,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 2,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV,
+                .Descriptor =
+                {
+                    .ShaderRegister = 0,
+                },
+            },
+        };
+        const D3D12_ROOT_SIGNATURE_DESC root
+        {
+            .NumParameters = static_cast<UINT>(std::size(parameters)),
+            .pParameters = parameters,
+        };
+        ComPtr<ID3DBlob> serialized;
+        ComPtr<ID3DBlob> diagnostic;
+        Check(D3D12SerializeRootSignature(&root, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &diagnostic),
+            "Serialize skinning root signature");
+        Check(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(),
+            IID_PPV_ARGS(&SkinningRoot)), "Create skinning root signature");
+        const D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline
+        {
+            .pRootSignature = SkinningRoot.Get(),
+            .CS =
+            {
+                .pShaderBytecode = skin.Shader.data(),
+                .BytecodeLength = skin.Shader.size_bytes(),
+            },
+        };
+        Check(device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&SkinningPipeline)), "Create skinning pipeline");
     }
 }

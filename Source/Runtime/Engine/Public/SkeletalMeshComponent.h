@@ -36,6 +36,7 @@ namespace libe
 
         std::shared_ptr<const MeshDeformationSource> GetDeformationSource() const noexcept;
         const std::shared_ptr<const MeshDeformation>& GetDeformation() const noexcept;
+        std::span<const Vector3f> GetPickingPositions() const;
 
         LIBEFUNCTION(Property)
         SharedPtr<Material> GetMaterial() const noexcept
@@ -58,7 +59,8 @@ namespace libe
         std::shared_ptr<const MeshDeformationSource> m_deformationSource;
         std::shared_ptr<const MeshDeformation> m_deformation;
         std::array<std::shared_ptr<MeshDeformation>, 3> m_poseBuffers;
-        std::vector<Matrix4x4f> m_skinMatrices;
+        mutable std::vector<Vector3f> m_pickingPositions;
+        mutable uint64_t m_pickingRevision = 0;
         uint64_t m_poseRevision = 0;
         double m_time = 0.0;
     };

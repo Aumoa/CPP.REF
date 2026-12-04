@@ -8,43 +8,84 @@
 
 namespace libe
 {
-    std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances)
+    RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances)
     {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
-        constexpr std::size_t kMaxRows = 1u << 24;
+        constexpr uint32_t kMaxRows = 1u << 24;
         constexpr std::size_t kRowsPerInstance = 6;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
         }
 
-        std::vector<RhiRaySurfaceRow> rows(instances.size() * kRowsPerInstance);
-        std::unordered_map<const std::vector<RhiRaySurfaceRow>*, float> offsets;
-        for (std::size_t index = 0; index < instances.size(); ++index)
+        RhiRaySurfaceTable table
         {
-            const auto& instance = instances[index];
+            .Rows = std::vector<RhiRaySurfaceRow>(instances.size() * kRowsPerInstance),
+            .SkinNormals = {},
+            .RowCount = 0,
+        };
+        std::unordered_map<const std::vector<RhiRaySurfaceRow>*, uint32_t> staticOffsets;
+        for (const auto& instance : instances)
+        {
+            if (!instance.VertexNormals)
+            {
+                continue;
+            }
+
             const auto& normals = *instance.VertexNormals;
-            const auto [offset, inserted] = offsets.try_emplace(&normals, static_cast<float>(rows.size()));
+            const auto [offset, inserted] = staticOffsets.try_emplace(&normals, static_cast<uint32_t>(table.Rows.size()));
             if (inserted)
             {
-                if (normals.size() > kMaxRows - rows.size())
+                if (normals.size() > kMaxRows - table.Rows.size())
                 {
                     throw std::length_error("Ray surface table exceeds its addressable size.");
                 }
-                rows.insert(rows.end(), normals.begin(), normals.end());
+                table.Rows.insert(table.Rows.end(), normals.begin(), normals.end());
+            }
+        }
+
+        table.RowCount = static_cast<uint32_t>(table.Rows.size());
+        std::unordered_map<const RhiPipeline*, uint32_t> skinOffsets;
+        for (std::size_t index = 0; index < instances.size(); ++index)
+        {
+            const auto& instance = instances[index];
+            uint32_t normalOffset;
+            if (instance.VertexNormals)
+            {
+                normalOffset = staticOffsets.at(instance.VertexNormals.get());
+            }
+            else
+            {
+                const auto* geometry = instance.Geometry.get();
+                const auto [offset, inserted] = skinOffsets.try_emplace(geometry, table.RowCount);
+                normalOffset = offset->second;
+                if (inserted)
+                {
+                    if (instance.SkinVertexCount > kMaxRows - table.RowCount)
+                    {
+                        throw std::length_error("Ray surface table exceeds its addressable size.");
+                    }
+                    table.SkinNormals.push_back(RhiRayNormalCopy
+                    {
+                        .Geometry = geometry,
+                        .VertexCount = instance.SkinVertexCount,
+                        .DestinationRow = table.RowCount,
+                    });
+                    table.RowCount += instance.SkinVertexCount;
+                }
             }
 
             const auto first = index * kRowsPerInstance;
-            rows[first] = instance.SurfaceInfo;
-            for (std::size_t axis = 0; axis < instance.NormalToWorld.size(); ++axis)
+            table.Rows[first] = instance.SurfaceInfo;
+            for (std::size_t axis = 0; axis < 3; ++axis)
             {
-                rows[first + 1 + axis] = instance.NormalToWorld[axis];
+                table.Rows[first + 1 + axis] = instance.NormalToWorld[axis];
             }
-            rows[first + 1][3] = offset->second;
-            rows[first + 4] = instance.SurfaceValues[0];
-            rows[first + 5] = instance.SurfaceValues[1];
+            table.Rows[first + 1][3] = static_cast<float>(normalOffset);
+            table.Rows[first + 4] = instance.SurfaceValues[0];
+            table.Rows[first + 5] = instance.SurfaceValues[1];
         }
-        return rows;
+        return table;
     }
 
     void RhiFrame::BeginFrame(uint32_t width, uint32_t height, const std::array<float, 4>& clearColor)
@@ -189,11 +230,22 @@ namespace libe
         check(m_recording);
         if (!instance.Geometry || instance.Geometry->m_deviceIdentity != m_deviceIdentity ||
             !instance.Geometry->m_writesGBuffer || instance.Geometry->m_vertexCount == 0 ||
-            !instance.VertexNormals || instance.VertexNormals->size() != instance.Geometry->m_vertexCount)
+            (instance.SkinRevision != 0
+                ? (instance.VertexNormals || instance.Geometry->m_skinPaletteBytes == 0 ||
+                    instance.SkinVertexCount != instance.Geometry->m_vertexCount)
+                : (!instance.VertexNormals || instance.VertexNormals->size() != instance.Geometry->m_vertexCount)))
         {
             throw std::logic_error("Ray queries require a mesh pipeline from this device.");
         }
         m_framePasses.RayInstances.push_back(instance);
+    }
+
+    void RhiFrame::AddSkinning(const RhiSkinningJob& job)
+    {
+        check(m_recording && job.Geometry && job.Geometry->m_deviceIdentity == m_deviceIdentity &&
+            job.Geometry->m_skinPaletteBytes != 0 && job.Geometry->m_skinPaletteBytes == job.Palette.size() &&
+            job.PaletteOwner && job.Revision != 0);
+        m_framePasses.Skinning.push_back(job);
     }
 
     void RhiFrame::CancelFrame() noexcept
@@ -211,6 +263,7 @@ namespace libe
             effect.clear();
         }
         m_framePasses.RayInstances.clear();
+        m_framePasses.Skinning.clear();
         m_recording = false;
     }
 }

@@ -38,6 +38,28 @@ namespace libe
         std::vector<SkeletalMeshSection> Sections;
     };
 
+    struct SkinJointBounds
+    {
+        Vector3f Minimum;
+        Vector3f Maximum;
+        bool HasVertices = false;
+    };
+
+    // Per-instance identity for render resources. Both assets here are immutable, thread-safe data.
+    struct MeshDeformationSource
+    {
+        std::shared_ptr<const MeshGeometry> BindGeometry;
+        std::shared_ptr<const SkeletalMeshData> Skin;
+    };
+
+    struct MeshDeformation
+    {
+        std::vector<Matrix4x4f> Palette;
+        Vector3f Minimum;
+        Vector3f Maximum;
+        uint64_t Revision = 0;
+    };
+
     LIBECLASS()
     class SkeletalMesh final : public MeshAsset
     {
@@ -49,12 +71,15 @@ namespace libe
         std::u8string_view GetName() const noexcept;
         const Skeleton& GetSkeleton() const;
         const SkeletalMeshData& GetData() const noexcept;
+        const std::shared_ptr<const SkeletalMeshData>& GetSkinData() const noexcept;
+        std::span<const SkinJointBounds> GetJointBounds() const noexcept;
         const std::shared_ptr<const MeshGeometry>& GetBindPoseGeometry() const noexcept;
 
     private:
         std::u8string m_name;
         SharedRef<Skeleton> m_skeleton;
-        SkeletalMeshData m_data;
+        std::shared_ptr<const SkeletalMeshData> m_data;
+        std::vector<SkinJointBounds> m_jointBounds;
         std::shared_ptr<const MeshGeometry> m_bindPose;
     };
 }

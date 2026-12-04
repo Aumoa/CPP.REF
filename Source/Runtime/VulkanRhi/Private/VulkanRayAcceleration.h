@@ -38,7 +38,7 @@ namespace libe
 
     VkDeviceAddress GetVulkanBufferAddress(VkDevice device, VkBuffer buffer);
     std::unique_ptr<VulkanRayBuffer> CreateVulkanRayBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
-        VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties);
+        VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, bool requiresAddress = true);
 
     std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
         VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,

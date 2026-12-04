@@ -1,6 +1,6 @@
 #include "RhiPipelineState.h"
+#include "RhiFrame.h"
 
-#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -58,7 +58,8 @@ namespace libe
         ValidateDescription(device, desc);
 
         const auto& geometry = desc.GeometrySource;
-        const bool hasVertices = geometry || !desc.Vertices.empty();
+        const bool hasSkinning = !desc.Skinning.Vertices.empty();
+        const bool hasVertices = geometry || !desc.Vertices.empty() || hasSkinning;
         @autoreleasepool
         {
             auto state = std::make_unique<State>();
@@ -129,9 +130,40 @@ namespace libe
                 layout.layouts[0].stride = sizeof(RhiVertex);
                 layout.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
                 pipeline.vertexDescriptor = layout;
-                state->VertexBuffer = geometry ? [geometry->m_state->VertexBuffer retain]
-                    : [native newBufferWithBytes:desc.Vertices.data()
-                        length:desc.Vertices.size_bytes() options:MTLResourceStorageModeShared];
+                if (hasSkinning)
+                {
+                    static_assert(sizeof(RhiVertex) == 36 && sizeof(RhiSkinVertex) == 64);
+                    const auto& skin = desc.Skinning;
+                    const auto bytes = skin.Vertices.size() * (sizeof(RhiVertex) + sizeof(RhiRaySurfaceRow));
+                    if (bytes > native.maxBufferLength || skin.Vertices.size_bytes() > native.maxBufferLength ||
+                        skin.PaletteBytes > native.maxBufferLength)
+                    {
+                        throw std::invalid_argument("Metal skinning buffer exceeds the device limit.");
+                    }
+
+                    id<MTLLibrary> library = LoadLibrary(native, skin.Shader);
+                    id<MTLFunction> kernel = FindFunction(library, "SkinVertices", MTLFunctionTypeKernel);
+                    NSError* error = nil;
+                    state->SkinningPipeline = [native newComputePipelineStateWithFunction:kernel error:&error];
+                    if (state->SkinningPipeline == nil)
+                    {
+                        throw MetalError("Create Metal skinning pipeline", error);
+                    }
+                    state->SkinVertices = [native newBufferWithBytes:skin.Vertices.data()
+                        length:skin.Vertices.size_bytes() options:MTLResourceStorageModeShared];
+                    state->SkinPalette = [native newBufferWithLength:skin.PaletteBytes options:MTLResourceStorageModeShared];
+                    state->VertexBuffer = [native newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+                    if (state->SkinVertices == nil || state->SkinPalette == nil)
+                    {
+                        throw std::runtime_error("Cannot allocate Metal skinning input.");
+                    }
+                }
+                else
+                {
+                    state->VertexBuffer = geometry ? [geometry->m_state->VertexBuffer retain]
+                        : [native newBufferWithBytes:desc.Vertices.data()
+                            length:desc.Vertices.size_bytes() options:MTLResourceStorageModeShared];
+                }
                 if (state->VertexBuffer == nil)
                 {
                     throw std::runtime_error("Cannot allocate Metal vertex buffer.");
@@ -172,12 +204,5 @@ namespace libe
             SetDrawContract(device, desc);
             m_state = std::move(state);
         }
-    }
-    void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
-    {
-        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
-        // The frame target completes the previous command buffer before returning.
-        std::memcpy([m_state->VertexBuffer contents], vertices.data(), vertices.size_bytes());
-        m_state->RayGeometryDirty = true;
     }
 }

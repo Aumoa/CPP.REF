@@ -13,6 +13,10 @@ namespace libe
         id<MTLDepthStencilState> DepthState = nil;
         id<MTLSamplerState> TextureSampler = nil;
         id<MTLBuffer> VertexBuffer = nil;
+        id<MTLComputePipelineState> SkinningPipeline = nil;
+        id<MTLBuffer> SkinVertices = nil;
+        id<MTLBuffer> SkinPalette = nil;
+        uint64_t SkinRevision = 0;
         id<MTLAccelerationStructure> RayGeometry = nil;
         id<MTLBuffer> RayRefitScratch = nil;
         bool RayGeometryDirty = false;
@@ -23,6 +27,9 @@ namespace libe
             [RayGeometry release];
             [RayRefitScratch release];
             [VertexBuffer release];
+            [SkinningPipeline release];
+            [SkinVertices release];
+            [SkinPalette release];
             [TextureSampler release];
             [DepthState release];
             [Pipeline release];

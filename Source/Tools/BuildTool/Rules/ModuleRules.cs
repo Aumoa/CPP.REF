@@ -62,7 +62,7 @@ public abstract class ModuleRules
     public abstract ModuleDefinition Evaluate(BuildContext context);
 }
 
-// HLSL: vs_6_0, ps_6_0, or ps_6_5 with an entry point.
+// HLSL: vs_6_0, ps_6_0, ps_6_5 or cs_6_0 with an entry point.
 // Windows and Linux accept HLSL ray pipeline libraries (lib_6_3, empty entry point).
 // macOS accepts HLSL ray-query compute kernels (cs_6_5 with an entry point).
 // macOS also accepts native MSL with the metal-library profile and an empty entry point.

@@ -7,6 +7,7 @@
 #include "SelectionOutlinePixel.generated.h"
 #include "StaticMeshVertex.generated.h"
 #include "StaticMeshPixel.generated.h"
+#include "Skinning.generated.h"
 
 #include <algorithm>
 #include <cmath>
@@ -170,21 +171,73 @@ namespace libe
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
     {
         const auto& pose = instance.Deformation;
-        const auto revision = pose ? pose->Revision : 0;
         const void* identity = pose ? static_cast<const void*>(instance.DeformationSource.get()) :
             instance.Mesh.get();
         const auto found = m_meshes.find(identity);
-        if (found != m_meshes.end() && found->second.Revision == revision)
+        if (found != m_meshes.end())
         {
             return found->second;
         }
 
-        const auto& positions = pose ? pose->Positions : instance.Mesh->Positions;
+        const auto& positions = instance.Mesh->Positions;
         const auto& indices = instance.Mesh->Indices;
-        const auto& normals = pose ? pose->Normals : instance.Mesh->Normals;
+        const auto& normals = instance.Mesh->Normals;
         if (indices.size() > std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
+        }
+
+        if (pose)
+        {
+            const auto& skin = *instance.DeformationSource->Skin;
+            std::vector<RhiSkinVertex> vertices;
+            vertices.reserve(indices.size());
+            for (const auto index : indices)
+            {
+                const auto& position = skin.Geometry.Positions[index];
+                const auto& normal = skin.Geometry.Normals[index];
+                const auto& influence = skin.Influences[index];
+                vertices.push_back(RhiSkinVertex
+                {
+                    .Position =
+                    {
+                        position[0], position[1], position[2], 0.0f,
+                    },
+                    .Normal =
+                    {
+                        normal[0], normal[1], normal[2], 0.0f,
+                    },
+                    .Joints = influence.Joints,
+                    .Weights = influence.Weights.Values,
+                });
+            }
+
+            static_assert(sizeof(Matrix4x4f) == 64);
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
+                .DepthTest = true,
+                .UsesVertexNormal = true,
+                .WritesGBuffer = true,
+                .Skinning =
+                {
+                    .Vertices = vertices,
+                    .Shader = std::as_bytes(std::span(shaders::kSkinning)),
+                    .PaletteBytes = static_cast<uint32_t>(pose->Palette.size() * sizeof(Matrix4x4f)),
+                },
+            });
+            return m_meshes.emplace(identity, MeshEntry
+            {
+                .Source = instance.DeformationSource,
+                .Pipeline = std::move(pipeline),
+                .Surfaces = {},
+                .VertexNormals = nullptr,
+                .VertexCount = static_cast<uint32_t>(vertices.size()),
+                .Minimum = {},
+                .Maximum = {},
+            }).first->second;
         }
 
         // The current RHI consumes triangle lists. Reuse the expansion scratch and GPU storage.
@@ -243,17 +296,6 @@ namespace libe
                 maximum[axis] = std::max(maximum[axis], position[axis]);
             }
         }
-        if (found != m_meshes.end())
-        {
-            auto& entry = found->second;
-            entry.Pipeline->UpdateVertices(m_vertices);
-            entry.VertexNormals = std::move(vertexNormals);
-            entry.Minimum = minimum;
-            entry.Maximum = maximum;
-            entry.Revision = revision;
-            return entry;
-        }
-
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
@@ -263,19 +305,16 @@ namespace libe
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
-            .AllowsVertexUpdates = static_cast<bool>(pose),
         });
         return m_meshes.emplace(identity, MeshEntry
         {
-            .Source = pose ? std::weak_ptr<const void>(instance.DeformationSource) :
-                std::weak_ptr<const void>(instance.Mesh),
+            .Source = instance.Mesh,
             .Pipeline = std::move(pipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
             .VertexCount = static_cast<uint32_t>(m_vertices.size()),
             .Minimum = minimum,
             .Maximum = maximum,
-            .Revision = revision,
         }).first->second;
     }
 
@@ -357,6 +396,18 @@ namespace libe
         for (const auto& instance : instances)
         {
             auto& mesh = GetMesh(device, instance);
+            const auto& pose = instance.Deformation;
+            if (pose)
+            {
+                target.AddSkinning(RhiSkinningJob
+                {
+                    .Geometry = mesh.Pipeline,
+                    .PaletteOwner = pose,
+                    .Palette = std::as_bytes(std::span(pose->Palette)),
+                    .Revision = pose->Revision,
+                    .Color = kDefaultMeshColor,
+                });
+            }
             const auto localToWorld = instance.Transform.GetMatrix();
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             if (useRayTracing && HasInvertibleScale(instance))
@@ -380,6 +431,8 @@ namespace libe
                         surface ? surface->Reflectance.Metallic : 0.0f,
                         0.0f,
                     },
+                    .SkinRevision = pose ? pose->Revision : 0,
+                    .SkinVertexCount = pose ? mesh.VertexCount : 0,
                 };
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
@@ -409,8 +462,8 @@ namespace libe
                 .Source = mesh.Source,
                 .LocalToWorld = localToWorld,
                 .VertexCount = mesh.VertexCount,
-                .Minimum = mesh.Minimum,
-                .Maximum = mesh.Maximum,
+                .Minimum = pose ? pose->Minimum : mesh.Minimum,
+                .Maximum = pose ? pose->Maximum : mesh.Maximum,
             });
             draws.push_back(MeshDraw
             {

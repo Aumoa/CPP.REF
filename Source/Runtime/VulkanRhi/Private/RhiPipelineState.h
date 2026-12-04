@@ -4,7 +4,6 @@
 #include "RhiDeviceState.h"
 
 #include <string>
-#include <vector>
 
 namespace libe
 {
@@ -45,11 +44,21 @@ namespace libe
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
         bool RayGeometryDirty = false;
         std::shared_ptr<const RhiPipeline> GeometrySource;
-        std::vector<RhiVertex> PendingVertices;
-        void FlushVertexUpdate();
+        std::unique_ptr<VulkanRayBuffer> SkinVertices;
+        std::unique_ptr<VulkanRayBuffer> SkinSourceUpload;
+        std::unique_ptr<VulkanRayBuffer> SkinPalette;
+        std::unique_ptr<VulkanRayBuffer> SkinOutput;
+        VkShaderModule SkinningShader = VK_NULL_HANDLE;
+        VkPipelineLayout SkinningLayout = VK_NULL_HANDLE;
+        VkPipeline SkinningPipeline = VK_NULL_HANDLE;
+        VkDescriptorSetLayout SkinningSetLayout = VK_NULL_HANDLE;
+        VkDescriptorPool SkinningPool = VK_NULL_HANDLE;
+        VkDescriptorSet SkinningSet = VK_NULL_HANDLE;
+        uint64_t SkinRevision = 0;
         // The pass kind is fixed by the pipeline description. Compatible passes reuse the same handle.
         void Prepare(VkFormat format, VkRenderPass renderPass);
         void InitializeRayDispatch(const RhiPipelineDesc& desc);
+        void InitializeSkinning(const RhiSkinningDesc& desc);
         std::unique_ptr<VulkanRayBuffer> ShaderTable;
         std::array<VkStridedDeviceAddressRegionKHR, 3> ShaderTableRegions;
         uint32_t MaxRayDispatchInvocations = 0;
@@ -63,7 +72,7 @@ namespace libe
             {
                 vkDeviceWaitIdle(Device->Device);
                 vkDestroyPipeline(Device->Device, Pipeline, nullptr);
-                if (!GeometrySource)
+                if (!GeometrySource && !SkinOutput)
                 {
                     vkDestroyBuffer(Device->Device, VertexBuffer, nullptr);
                     vkFreeMemory(Device->Device, VertexMemory, nullptr);
@@ -76,6 +85,11 @@ namespace libe
                 vkDestroyDescriptorSetLayout(Device->Device, TextureLayout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, GBufferLayout, nullptr);
                 vkDestroyDescriptorSetLayout(Device->Device, SceneInputLayout, nullptr);
+                vkDestroyPipeline(Device->Device, SkinningPipeline, nullptr);
+                vkDestroyPipelineLayout(Device->Device, SkinningLayout, nullptr);
+                vkDestroyDescriptorPool(Device->Device, SkinningPool, nullptr);
+                vkDestroyDescriptorSetLayout(Device->Device, SkinningSetLayout, nullptr);
+                vkDestroyShaderModule(Device->Device, SkinningShader, nullptr);
             }
         }
 

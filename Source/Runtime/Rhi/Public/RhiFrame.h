@@ -47,12 +47,46 @@ namespace libe
 
         std::array<RhiRaySurfaceRow, 2> SurfaceValues = {};
         RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, reserved.
+        uint64_t SkinRevision = 0;
+        uint32_t SkinVertexCount = 0;
 
         bool operator==(const RhiRayInstance&) const = default;
     };
 
-    // Six rows per instance, followed by the shared local-space mesh normals.
-    std::vector<RhiRaySurfaceRow> BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
+    struct RhiRayNormalCopy
+    {
+        const RhiPipeline* Geometry;
+        uint32_t VertexCount;
+        uint32_t DestinationRow;
+    };
+
+    struct RhiRaySurfaceTable
+    {
+        std::vector<RhiRaySurfaceRow> Rows;
+        std::vector<RhiRayNormalCopy> SkinNormals;
+        uint32_t RowCount;
+    };
+
+    // Upload the headers and static normals. The frame encoder copies the remaining rows from skinned meshes.
+    RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
+
+    struct RhiSkinningJob
+    {
+        std::shared_ptr<RhiPipeline> Geometry;
+        std::shared_ptr<const void> PaletteOwner;
+        std::span<const std::byte> Palette;
+        uint64_t Revision;
+        std::array<float, 3> Color;
+    };
+
+    inline constexpr uint32_t kSkinningGroupSize = 64;
+    inline constexpr uint32_t kSkinningMaxGroupsX = 65535;
+
+    struct RhiSkinningConstants
+    {
+        uint32_t VertexCount;
+        std::array<float, 3> Color;
+    };
 
     constexpr std::size_t LightingEffectIndex(RhiLightingEffect effect) noexcept
     {
@@ -90,6 +124,7 @@ namespace libe
         std::vector<RhiDrawCommand> Slate;
         std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
+        std::vector<RhiSkinningJob> Skinning;
         std::shared_ptr<RhiGpuProfiler> Profiler;
     };
 
@@ -102,6 +137,7 @@ namespace libe
         void SetPostProcess(const std::shared_ptr<class RhiTexture>& sceneColor,
             std::span<const RhiTexturePass> passes);
         void AddRayInstance(const RhiRayInstance& instance);
+        void AddSkinning(const RhiSkinningJob& job);
         void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
