@@ -1,5 +1,6 @@
 #include "RhiPipelineState.h"
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -171,5 +172,13 @@ namespace libe
             SetDrawContract(device, desc);
             m_state = std::move(state);
         }
+    }
+    void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
+    {
+        check(m_state && m_state->VertexBuffer && vertices.size() == m_vertexCount);
+        // The frame target completes the previous command buffer before returning.
+        std::memcpy([m_state->VertexBuffer contents], vertices.data(), vertices.size_bytes());
+        [m_state->RayGeometry release];
+        m_state->RayGeometry = nil;
     }
 }

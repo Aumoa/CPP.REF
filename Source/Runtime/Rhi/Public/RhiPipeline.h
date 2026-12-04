@@ -31,7 +31,7 @@ namespace libe
         std::array<float, 3> Normal{};
     };
 
-    // Graphics pipeline with optional immutable float3 position/color/normal vertex input.
+    // Graphics pipeline with optional float3 position/color/normal vertex input.
     struct RhiPipelineDesc
     {
         std::span<const RhiVertex> Vertices = {};
@@ -55,7 +55,7 @@ namespace libe
         bool SamplesReflections = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
-        // Reuse another same-device pipeline's immutable vertex input in place of Vertices.
+        // Reuse another same-device pipeline's vertex input in place of Vertices.
         std::shared_ptr<const RhiPipeline> GeometrySource = nullptr;
         // A backend ray pipeline or compute kernel replaces the graphics stages.
         std::span<const std::byte> RayTracingLibrary = {};
@@ -80,6 +80,10 @@ namespace libe
         friend struct VulkanFrameTarget;
         friend struct MetalFrameEncoder;
         friend class RhiFrame;
+        friend class StaticMeshRenderer;
+        // Same-sized updates to owned geometry used by a single frame target.
+        // Shared geometry pipelines see the new data at the next submission.
+        void UpdateVertices(std::span<const RhiVertex> vertices);
         void ValidateDescription(const RhiDevice& device, const RhiPipelineDesc& desc) const;
         void SetDrawContract(const RhiDevice& device, const RhiPipelineDesc& desc) noexcept;
 

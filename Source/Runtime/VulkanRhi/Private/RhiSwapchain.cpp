@@ -1556,7 +1556,10 @@ namespace libe
             {
                 throw std::invalid_argument("Draw viewport is outside the Vulkan frame extent.");
             }
-            draw.Pipeline->m_state->Prepare(format, pass);
+            auto& pipeline = *draw.Pipeline->m_state;
+            auto& geometry = pipeline.GeometrySource ? *pipeline.GeometrySource->m_state : pipeline;
+            geometry.FlushVertexUpdate();
+            pipeline.Prepare(format, pass);
         }
     }
 

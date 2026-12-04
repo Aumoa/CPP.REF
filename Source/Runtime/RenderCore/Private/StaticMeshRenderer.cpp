@@ -156,7 +156,7 @@ namespace libe
     {
         std::erase_if(m_meshes, [](const auto& entry)
         {
-            return entry.second.Mesh.expired();
+            return entry.second.Source.expired();
         });
         for (auto& entry : m_meshes)
         {
@@ -167,26 +167,29 @@ namespace libe
         }
     }
 
-    StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device,
-        const std::shared_ptr<const MeshGeometry>& data)
+    StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
     {
-        const auto* identity = data.get();
-        if (const auto found = m_meshes.find(identity); found != m_meshes.end())
+        const auto& pose = instance.Deformation;
+        const auto revision = pose ? pose->Revision : 0;
+        const void* identity = pose ? static_cast<const void*>(instance.DeformationSource.get()) :
+            instance.Mesh.get();
+        const auto found = m_meshes.find(identity);
+        if (found != m_meshes.end() && found->second.Revision == revision)
         {
             return found->second;
         }
 
-        const auto& positions = data->Positions;
-        const auto& indices = data->Indices;
-        const auto& normals = data->Normals;
+        const auto& positions = pose ? pose->Positions : instance.Mesh->Positions;
+        const auto& indices = instance.Mesh->Indices;
+        const auto& normals = pose ? pose->Normals : instance.Mesh->Normals;
         if (indices.size() > std::numeric_limits<uint32_t>::max())
         {
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
         }
 
-        // Expand triangles once for the current RHI's immutable vertex input.
-        std::vector<RhiVertex> vertices;
-        vertices.reserve(indices.size());
+        // The current RHI consumes triangle lists. Reuse the expansion scratch and GPU storage.
+        m_vertices.clear();
+        m_vertices.reserve(indices.size());
         std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexNormals;
         if (device.GetInfo().SupportsRayQuery || device.GetInfo().SupportsRayDispatch)
         {
@@ -214,7 +217,7 @@ namespace libe
                 const auto index = indices[triangle + corner];
                 const auto& position = positions[index];
                 const auto& normal = normals.empty() ? faceNormal : normals[index];
-                vertices.push_back(
+                m_vertices.push_back(
                 {
                     .Position = position.Values,
                     .Color = kDefaultMeshColor,
@@ -230,16 +233,6 @@ namespace libe
             }
         }
 
-        auto pipeline = std::make_shared<RhiPipeline>();
-        pipeline->Initialize(device, RhiPipelineDesc
-        {
-            .Vertices = vertices,
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
-            .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
-            .DepthTest = true,
-            .UsesVertexNormal = true,
-            .WritesGBuffer = true,
-        });
         Vector3f minimum(std::numeric_limits<float>::infinity());
         Vector3f maximum(-std::numeric_limits<float>::infinity());
         for (const auto& position : positions)
@@ -250,16 +243,38 @@ namespace libe
                 maximum[axis] = std::max(maximum[axis], position[axis]);
             }
         }
-        const auto vertexCount = static_cast<uint32_t>(vertices.size());
+        if (found != m_meshes.end())
+        {
+            auto& entry = found->second;
+            entry.Pipeline->UpdateVertices(m_vertices);
+            entry.VertexNormals = std::move(vertexNormals);
+            entry.Minimum = minimum;
+            entry.Maximum = maximum;
+            entry.Revision = revision;
+            return entry;
+        }
+
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, RhiPipelineDesc
+        {
+            .Vertices = m_vertices,
+            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
+            .DepthTest = true,
+            .UsesVertexNormal = true,
+            .WritesGBuffer = true,
+        });
         return m_meshes.emplace(identity, MeshEntry
         {
-            .Mesh = data,
+            .Source = pose ? std::weak_ptr<const void>(instance.DeformationSource) :
+                std::weak_ptr<const void>(instance.Mesh),
             .Pipeline = std::move(pipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
-            .VertexCount = vertexCount,
+            .VertexCount = static_cast<uint32_t>(m_vertices.size()),
             .Minimum = minimum,
             .Maximum = maximum,
+            .Revision = revision,
         }).first->second;
     }
 
@@ -340,7 +355,7 @@ namespace libe
         draws.reserve(instances.size());
         for (const auto& instance : instances)
         {
-            auto& mesh = GetMesh(device, instance.Mesh);
+            auto& mesh = GetMesh(device, instance);
             const auto localToWorld = instance.Transform.GetMatrix();
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             if (useRayTracing && HasInvertibleScale(instance))
@@ -390,7 +405,7 @@ namespace libe
             geometry.push_back(EffectGeometry
             {
                 .Pipeline = mesh.Pipeline,
-                .Mesh = instance.Mesh,
+                .Source = mesh.Source,
                 .LocalToWorld = localToWorld,
                 .VertexCount = mesh.VertexCount,
                 .Minimum = mesh.Minimum,

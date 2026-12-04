@@ -25,7 +25,9 @@ namespace libe
     void SkeletalMeshComponent::SetMesh(const SharedPtr<SkeletalMesh>& mesh)
     {
         CheckCompatibility(mesh, m_clip);
+        auto source = mesh ? std::make_shared<const MeshDeformationSource>(mesh->GetBindPoseGeometry()) : nullptr;
         m_mesh = mesh;
+        m_deformationSource = std::move(source);
         ResetPose();
     }
 
@@ -44,16 +46,17 @@ namespace libe
     void SkeletalMeshComponent::ResetPose() noexcept
     {
         m_time = 0.0;
-        m_poseGeometry.reset();
+        m_deformation.reset();
     }
 
-    std::shared_ptr<const MeshGeometry> SkeletalMeshComponent::GetRenderGeometry() const
+    std::shared_ptr<const MeshDeformationSource> SkeletalMeshComponent::GetDeformationSource() const noexcept
     {
-        if (!m_mesh)
-        {
-            return nullptr;
-        }
-        return m_clip && m_poseGeometry ? m_poseGeometry : m_mesh->GetBindPoseGeometry();
+        return m_mesh ? m_deformationSource : nullptr;
+    }
+
+    const std::shared_ptr<const MeshDeformation>& SkeletalMeshComponent::GetDeformation() const noexcept
+    {
+        return m_deformation;
     }
 
     void SkeletalMeshComponent::Tick(float deltaTime)
@@ -69,7 +72,7 @@ namespace libe
         const double duration = clip->GetDuration();
         const double elapsed = m_time + deltaTime;
         const double time = clip->IsLooping() ? std::fmod(elapsed, duration) : std::min(elapsed, duration);
-        if (time == m_time && m_poseGeometry)
+        if (time == m_time && m_deformation)
         {
             return;
         }
@@ -84,7 +87,18 @@ namespace libe
             m_skinMatrices[index] = joint.InverseBind * pose[joint.Node];
         }
 
-        auto geometry = std::make_shared<MeshGeometry>(*mesh->GetBindPoseGeometry());
+        // Recycle only slots whose previous results are no longer visible to render frames.
+        const auto poseSlot = std::ranges::find_if(m_poseBuffers, [](const auto& buffer)
+        {
+            return buffer.use_count() <= 1;
+        });
+        auto geometry = poseSlot != m_poseBuffers.end() && *poseSlot ? *poseSlot : std::make_shared<MeshDeformation>();
+        if (poseSlot != m_poseBuffers.end() && !*poseSlot)
+        {
+            *poseSlot = geometry;
+        }
+        geometry->Positions.resize(data.Geometry.Positions.size());
+        geometry->Normals.resize(data.Geometry.Normals.size());
         for (std::size_t vertex = 0; vertex < geometry->Positions.size(); ++vertex)
         {
             const auto& influence = data.Influences[vertex];
@@ -120,7 +134,8 @@ namespace libe
         }
 
         // View capture retains this immutable result while the render thread is using it.
-        m_poseGeometry = std::move(geometry);
+        geometry->Revision = ++m_poseRevision;
+        m_deformation = std::move(geometry);
         m_time = time;
     }
 }

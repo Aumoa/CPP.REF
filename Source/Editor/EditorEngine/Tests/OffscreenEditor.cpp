@@ -2100,6 +2100,126 @@ namespace
             "Build Settings did not remove the scene from the list while preserving the source asset.");
     }
 
+    void VerifyDeformingMesh(const SharedPtr<Material>& material)
+    {
+        const auto skeleton = MakeShared<Skeleton>("852d23f0-d271-4eba-928d-9b5e3291d28d", u8"Skeleton",
+            std::vector<SkeletonNode>
+            {
+                SkeletonNode
+                {
+                    .Parent = -1,
+                    .Name = u8"Root",
+                    .LocalPose = {},
+                },
+            });
+        const auto normal = Vector3f(0.0f, 0.0f, 1.0f);
+        const auto mesh = MakeShared<SkeletalMesh>("f7c09e93-a396-403e-82bf-6654ec7706d3", u8"Mesh", skeleton,
+            SkeletalMeshData
+            {
+                .MeshNode = 0,
+                .Geometry =
+                {
+                    .Positions =
+                    {
+                        Vector3f(-0.75f, -0.5f, -2.0f), Vector3f(0.75f, -0.5f, -2.0f), Vector3f(0.0f, 0.5f, -2.0f),
+                    },
+                    .Indices =
+                    {
+                        0, 1, 2,
+                    },
+                    .Normals =
+                    {
+                        normal, normal, normal,
+                    },
+                },
+                .Tangents = {},
+                .Influences = std::vector<SkeletalMeshInfluences>(3, SkeletalMeshInfluences
+                {
+                    .Joints = {},
+                    .Weights = Vector4f(1.0f, 0.0f, 0.0f, 0.0f),
+                }),
+                .Joints =
+                {
+                    SkeletalMeshJoint
+                    {
+                        .Node = 0,
+                        .InverseBind = Matrix4x4f::Identity(),
+                    },
+                },
+                .Sections = {},
+            });
+        const auto scene = MakeShared<Scene>();
+        const auto actor = scene->CreateActor<Actor>();
+        const auto component = actor->AddComponent<SkeletalMeshComponent>();
+        component->SetMesh(mesh);
+        component->SetMaterial(material);
+        component->SetClip(MakeShared<AnimationClip>("5c63bc07-34d2-41b4-be10-20182c81783f", u8"Translation",
+            std::string(skeleton->GetGuid()), 1.0f, false, std::vector<AnimationTrack>
+            {
+                AnimationTrack
+                {
+                    .Node = 0,
+                    .Positions =
+                    {
+                        AnimationKey<3>
+                        {
+                            .Time = 0.0f,
+                            .Value = {},
+                            .InSlope = {},
+                            .OutSlope = {},
+                        },
+                        AnimationKey<3>
+                        {
+                            .Time = 1.0f,
+                            .Value = Vector3f(2.0f, 0.0f, 0.0f),
+                            .InSlope = {},
+                            .OutSlope = {},
+                        },
+                    },
+                    .Rotations = {},
+                    .Scales = {},
+                },
+            }));
+
+        constexpr uint32_t kExtent = 96;
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 3.0f,
+        };
+        const RhiViewport viewport
+        {
+            0, 0, kExtent, kExtent,
+        };
+        const std::array views
+        {
+            OverlayView
+            {
+                .View = camera.CreateRenderView(Transformf(), viewport),
+            },
+        };
+        WindowRenderer renderer;
+        renderer.InitializeOffscreen();
+        const auto capture = [&]
+        {
+            return CaptureRenderFrame(kExtent, kExtent, *scene, views, {});
+        };
+        component->Tick(0.0f);
+        const auto original = capture();
+        const auto initial = renderer.RenderOffscreen(original);
+        const Vector3f origin(0.0f, 0.0f, 0.0f);
+        const Vector3f end(0.0f, 0.0f, -3.0f);
+        Require(scene->PickMesh(origin, end) == actor.AsPtr(), "The initial skeletal pose was not pickable.");
+
+        component->Tick(1.0f);
+        const auto moved = renderer.RenderOffscreen(capture());
+        Require(!scene->PickMesh(origin, end), "Picking still used the previous skeletal pose.");
+        const auto center = (kExtent * (kExtent / 2) + kExtent / 2) * 4;
+        Require(!std::ranges::equal(std::span(initial).subspan(center, 3), std::span(moved).subspan(center, 3)),
+            "The reused vertex buffer did not draw the new skeletal pose.");
+        Require(renderer.RenderOffscreen(original) == initial, "A retained skeletal snapshot was overwritten.");
+    }
+
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)
     {
         std::vector<SharedPtr<StaticMeshComponent>> meshes;
@@ -2340,6 +2460,7 @@ namespace
         constexpr std::string_view kUnlit = "bd7dfc69-0839-4626-9bc9-11704ed4ad74";
         const auto lit = assets.LoadMaterial(kLit);
         const auto unlit = assets.LoadMaterial(kUnlit);
+        VerifyDeformingMesh(unlit);
 
         // A restored component must retain its asset references and remain a target for later history entries.
         const auto skeleton = MakeShared<Skeleton>("187b1dd0-b02d-4971-9c40-5ec4c3ed8ba7", u8"Skeleton",

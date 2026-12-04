@@ -48,6 +48,8 @@ namespace libe
         Transformf Transform;
         std::optional<StaticMeshSurface> Surface;
         bool IsSelected = false;
+        std::shared_ptr<const MeshDeformationSource> DeformationSource = nullptr;
+        std::shared_ptr<const MeshDeformation> Deformation = nullptr;
     };
 
     class StaticMeshRenderer final : public Renderer
@@ -70,21 +72,23 @@ namespace libe
 
         struct MeshEntry
         {
-            std::weak_ptr<const MeshGeometry> Mesh;
+            std::weak_ptr<const void> Source;
             std::shared_ptr<RhiPipeline> Pipeline;
             std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
             uint32_t VertexCount;
             Vector3f Minimum;
             Vector3f Maximum;
+            uint64_t Revision = 0;
         };
 
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
-        MeshEntry& GetMesh(RhiDevice& device, const std::shared_ptr<const MeshGeometry>& data);
+        MeshEntry& GetMesh(RhiDevice& device, const StaticMeshInstance& instance);
         static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
 
-        std::unordered_map<const MeshGeometry*, MeshEntry> m_meshes;
+        std::unordered_map<const void*, MeshEntry> m_meshes;
+        std::vector<RhiVertex> m_vertices;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;

@@ -202,7 +202,7 @@ namespace libe
                         });
                         cached = DepthGeometry
                         {
-                            .Mesh = geometry.Mesh,
+                            .Mesh = geometry.Source,
                             .Pipeline = std::move(pipeline),
                         };
                     }
@@ -234,7 +234,7 @@ namespace libe
         private:
             struct DepthGeometry
             {
-                std::weak_ptr<const MeshGeometry> Mesh;
+                std::weak_ptr<const void> Mesh;
                 std::shared_ptr<RhiPipeline> Pipeline;
             };
             std::unordered_map<const RhiPipeline*, DepthGeometry> m_geometry;

@@ -677,4 +677,26 @@ namespace libe
         m_state = std::move(result);
     }
 
+    void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
+    {
+        check(m_state && !m_state->GeometrySource && m_state->VertexBuffer && vertices.size() == m_vertexCount);
+        // Windowed frames may still be in flight. PrepareDraws uploads after the frame fence.
+        m_state->PendingVertices.assign(vertices.begin(), vertices.end());
+    }
+
+    void RhiPipeline::State::FlushVertexUpdate()
+    {
+        if (PendingVertices.empty())
+        {
+            return;
+        }
+
+        const auto sizeBytes = PendingVertices.size() * sizeof(RhiVertex);
+        void* mapped = nullptr;
+        Check(vkMapMemory(Device->Device, VertexMemory, 0, sizeBytes, 0, &mapped), "Map deforming vertex buffer");
+        std::memcpy(mapped, PendingVertices.data(), sizeBytes);
+        vkUnmapMemory(Device->Device, VertexMemory);
+        PendingVertices.clear();
+        RayGeometry.reset();
+    }
 }

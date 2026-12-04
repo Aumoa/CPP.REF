@@ -4,6 +4,7 @@
 #include "RhiDeviceState.h"
 
 #include <string>
+#include <vector>
 
 namespace libe
 {
@@ -43,6 +44,8 @@ namespace libe
         VkDescriptorSetLayout SceneInputLayout = VK_NULL_HANDLE;
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
         std::shared_ptr<const RhiPipeline> GeometrySource;
+        std::vector<RhiVertex> PendingVertices;
+        void FlushVertexUpdate();
         // The pass kind is fixed by the pipeline description. Compatible passes reuse the same handle.
         void Prepare(VkFormat format, VkRenderPass renderPass);
         void InitializeRayDispatch(const RhiPipelineDesc& desc);

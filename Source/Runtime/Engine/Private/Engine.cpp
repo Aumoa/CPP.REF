@@ -68,6 +68,8 @@ namespace libe
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> geometry;
+                std::shared_ptr<const MeshDeformationSource> deformationSource;
+                std::shared_ptr<const MeshDeformation> deformation;
                 SharedPtr<Material> material;
                 if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
                 {
@@ -79,9 +81,11 @@ namespace libe
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
                 {
-                    geometry = skeletalMesh->GetRenderGeometry();
-                    if (geometry)
+                    deformationSource = skeletalMesh->GetDeformationSource();
+                    if (deformationSource)
                     {
+                        geometry = deformationSource->BindGeometry;
+                        deformation = skeletalMesh->GetDeformation();
                         material = skeletalMesh->GetMaterial();
                     }
                 }
@@ -110,6 +114,8 @@ namespace libe
                     .Transform = actor.GetTransform(),
                     .Surface = std::move(surface),
                     .IsSelected = &actor == outlinedActor,
+                    .DeformationSource = std::move(deformationSource),
+                    .Deformation = std::move(deformation),
                 });
             });
         });

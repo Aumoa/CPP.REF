@@ -179,6 +179,7 @@ namespace libe
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> mesh;
+                std::shared_ptr<const MeshDeformation> deformation;
                 if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
                 {
                     if (const auto asset = staticMesh->GetMesh())
@@ -188,14 +189,18 @@ namespace libe
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
                 {
-                    mesh = skeletalMesh->GetRenderGeometry();
+                    if (const auto source = skeletalMesh->GetDeformationSource())
+                    {
+                        mesh = source->BindGeometry;
+                        deformation = skeletalMesh->GetDeformation();
+                    }
                 }
                 if (!mesh)
                 {
                     return;
                 }
 
-                const auto& positions = mesh->Positions;
+                const auto& positions = deformation ? deformation->Positions : mesh->Positions;
                 const auto& indices = mesh->Indices;
                 for (std::size_t index = 0; index < indices.size(); index += 3)
                 {
