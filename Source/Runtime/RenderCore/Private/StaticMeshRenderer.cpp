@@ -263,6 +263,7 @@ namespace libe
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
+            .AllowsVertexUpdates = static_cast<bool>(pose),
         });
         return m_meshes.emplace(identity, MeshEntry
         {

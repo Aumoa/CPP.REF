@@ -43,6 +43,7 @@ namespace libe
         VkDescriptorSetLayout GBufferLayout = VK_NULL_HANDLE;
         VkDescriptorSetLayout SceneInputLayout = VK_NULL_HANDLE;
         std::shared_ptr<VulkanRayAcceleration> RayGeometry;
+        bool RayGeometryDirty = false;
         std::shared_ptr<const RhiPipeline> GeometrySource;
         std::vector<RhiVertex> PendingVertices;
         void FlushVertexUpdate();

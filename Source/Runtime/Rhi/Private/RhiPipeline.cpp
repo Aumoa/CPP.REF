@@ -38,6 +38,7 @@ namespace libe
             throw std::invalid_argument("Texture passes require a color-only graphics pipeline.");
         }
         const bool hasVertices = geometry || !desc.Vertices.empty();
+        check(!desc.AllowsVertexUpdates || (!geometry && hasVertices && desc.WritesGBuffer));
         const bool dispatchesRays = !desc.RayTracingLibrary.empty();
         if (dispatchesRays)
         {
@@ -90,5 +91,6 @@ namespace libe
         m_samplesVisibility = desc.SamplesVisibility;
         m_samplesReflections = desc.SamplesReflections;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();
+        m_allowsVertexUpdates = desc.AllowsVertexUpdates;
     }
 }

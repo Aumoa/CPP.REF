@@ -128,16 +128,18 @@ namespace libe
     std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
         VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,
         const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
-        std::unique_ptr<VulkanRayBuffer>& scratch)
+        std::unique_ptr<VulkanRayBuffer>& scratch, bool allowUpdate,
+        const std::shared_ptr<VulkanRayAcceleration>& previous)
     {
         VkAccelerationStructureBuildGeometryInfoKHR build
         {
             .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
             .pNext = nullptr,
             .type = type,
-            .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR,
-            .mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
-            .srcAccelerationStructure = VK_NULL_HANDLE,
+            .flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+                (allowUpdate ? VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR : 0u),
+            .mode = previous ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR,
+            .srcAccelerationStructure = previous ? previous->Handle : VK_NULL_HANDLE,
             .dstAccelerationStructure = VK_NULL_HANDLE,
             .geometryCount = 1,
             .pGeometries = &geometry,
@@ -146,45 +148,58 @@ namespace libe
             {
             },
         };
-        VkAccelerationStructureBuildSizesInfoKHR sizes
-        {
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR,
-            .pNext = nullptr,
-            .accelerationStructureSize = 0,
-            .updateScratchSize = 0,
-            .buildScratchSize = 0,
-        };
-        ray.GetSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &primitiveCount, &sizes);
-
-        auto result = std::make_shared<VulkanRayAcceleration>();
-        result->Storage = CreateVulkanRayBuffer(device, physicalDevice, sizes.accelerationStructureSize,
-            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        result->Destroy = ray.Destroy;
-        const VkAccelerationStructureCreateInfoKHR desc
-        {
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
-            .pNext = nullptr,
-            .createFlags = 0,
-            .buffer = result->Storage->Buffer,
-            .offset = 0,
-            .size = sizes.accelerationStructureSize,
-            .type = type,
-            .deviceAddress = 0,
-        };
-        Check(ray.Create(device, &desc, nullptr, &result->Handle), "Create acceleration structure");
-        const VkAccelerationStructureDeviceAddressInfoKHR address
-        {
-            .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
-            .pNext = nullptr,
-            .accelerationStructure = result->Handle,
-        };
-        result->Address = ray.GetAddress(device, &address);
         const auto padding = ray.ScratchAlignment - 1;
-        scratch = CreateVulkanRayBuffer(device, physicalDevice, sizes.buildScratchSize + padding,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        auto result = previous;
+        if (!result)
+        {
+            VkAccelerationStructureBuildSizesInfoKHR sizes
+            {
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR,
+                .pNext = nullptr,
+                .accelerationStructureSize = 0,
+                .updateScratchSize = 0,
+                .buildScratchSize = 0,
+            };
+            ray.GetSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &build, &primitiveCount, &sizes);
+
+            result = std::make_shared<VulkanRayAcceleration>();
+            result->Storage = CreateVulkanRayBuffer(device, physicalDevice, sizes.accelerationStructureSize,
+                VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            result->Destroy = ray.Destroy;
+            const VkAccelerationStructureCreateInfoKHR desc
+            {
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .createFlags = 0,
+                .buffer = result->Storage->Buffer,
+                .offset = 0,
+                .size = sizes.accelerationStructureSize,
+                .type = type,
+                .deviceAddress = 0,
+            };
+            Check(ray.Create(device, &desc, nullptr, &result->Handle), "Create acceleration structure");
+            const VkAccelerationStructureDeviceAddressInfoKHR address
+            {
+                .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+                .pNext = nullptr,
+                .accelerationStructure = result->Handle,
+            };
+            result->Address = ray.GetAddress(device, &address);
+            scratch = CreateVulkanRayBuffer(device, physicalDevice, sizes.buildScratchSize + padding,
+                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            build.scratchData.deviceAddress = (scratch->Address + padding) & ~padding;
+            if (allowUpdate && sizes.updateScratchSize != 0)
+            {
+                result->UpdateScratch = CreateVulkanRayBuffer(device, physicalDevice, sizes.updateScratchSize + padding,
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            }
+        }
+        else if (result->UpdateScratch)
+        {
+            build.scratchData.deviceAddress = (result->UpdateScratch->Address + padding) & ~padding;
+        }
 
         build.dstAccelerationStructure = result->Handle;
-        build.scratchData.deviceAddress = (scratch->Address + padding) & ~padding;
         const VkAccelerationStructureBuildRangeInfoKHR range
         {
             .primitiveCount = primitiveCount,

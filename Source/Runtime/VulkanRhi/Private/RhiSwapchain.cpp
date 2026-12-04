@@ -703,7 +703,7 @@ namespace libe
         {
             auto& mesh = *instance.Geometry->m_state;
             auto acceleration = mesh.RayGeometry;
-            if (!acceleration)
+            if (!acceleration || mesh.RayGeometryDirty)
             {
                 auto& pending = result->PendingMeshes[&mesh];
                 if (!pending)
@@ -738,9 +738,11 @@ namespace libe
                         .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
                     };
                     result->Temporary.emplace_back();
+                    const bool allowUpdate = instance.Geometry->m_allowsVertexUpdates;
                     pending = BuildVulkanAcceleration(Device->Ray, device, physicalDevice, Commands,
                         VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometry,
-                        instance.Geometry->m_vertexCount / 3u, result->Temporary.back());
+                        instance.Geometry->m_vertexCount / 3u, result->Temporary.back(),
+                        allowUpdate, allowUpdate ? acceleration : nullptr);
                 }
                 acceleration = pending;
             }
@@ -913,6 +915,7 @@ namespace libe
             for (auto& [mesh, acceleration] : ActiveRays->PendingMeshes)
             {
                 mesh->RayGeometry = std::move(acceleration);
+                mesh->RayGeometryDirty = false;
             }
             ActiveRays->PendingMeshes.clear();
         }

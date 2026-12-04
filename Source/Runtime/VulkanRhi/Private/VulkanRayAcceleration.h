@@ -29,6 +29,7 @@ namespace libe
     struct VulkanRayAcceleration
     {
         std::unique_ptr<VulkanRayBuffer> Storage;
+        std::unique_ptr<VulkanRayBuffer> UpdateScratch;
         PFN_vkDestroyAccelerationStructureKHR Destroy = nullptr;
         VkAccelerationStructureKHR Handle = VK_NULL_HANDLE;
         VkDeviceAddress Address = 0;
@@ -42,5 +43,6 @@ namespace libe
     std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
         VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,
         const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
-        std::unique_ptr<VulkanRayBuffer>& scratch);
+        std::unique_ptr<VulkanRayBuffer>& scratch, bool allowUpdate = false,
+        const std::shared_ptr<VulkanRayAcceleration>& previous = nullptr);
 }

@@ -477,7 +477,7 @@ namespace libe
 
     void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
     {
-        check(m_state && m_state->VertexBuffer && vertices.size() == m_vertexCount);
+        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
         // The frame target waits for the previous draw and acceleration builds before returning.
         const D3D12_RANGE readRange
         {
@@ -487,6 +487,6 @@ namespace libe
         Check(m_state->VertexBuffer->Map(0, &readRange, &mapped), "Map deforming vertex buffer");
         std::memcpy(mapped, vertices.data(), vertices.size_bytes());
         m_state->VertexBuffer->Unmap(0, nullptr);
-        m_state->RayGeometry.Reset();
+        m_state->RayGeometryDirty = true;
     }
 }

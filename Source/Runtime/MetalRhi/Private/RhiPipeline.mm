@@ -175,10 +175,9 @@ namespace libe
     }
     void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
     {
-        check(m_state && m_state->VertexBuffer && vertices.size() == m_vertexCount);
+        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
         // The frame target completes the previous command buffer before returning.
         std::memcpy([m_state->VertexBuffer contents], vertices.data(), vertices.size_bytes());
-        [m_state->RayGeometry release];
-        m_state->RayGeometry = nil;
+        m_state->RayGeometryDirty = true;
     }
 }

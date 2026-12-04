@@ -145,8 +145,8 @@ namespace libe
         void EncodeDraw(const RhiDrawCommand& draw,
             const RayScene* rayScene = nullptr);
         ComPtr<ID3D12Resource> BuildAcceleration(ID3D12GraphicsCommandList4* list,
-            const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
-            std::vector<ComPtr<ID3D12Resource>>& temporary);
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs,
+            std::vector<ComPtr<ID3D12Resource>>& temporary, RhiPipeline::State* deformingMesh = nullptr);
         std::shared_ptr<RayScene> RecordRayScene(std::span<const RhiRayInstance> instances,
             std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>>& pendingMeshes,
             std::vector<ComPtr<ID3D12Resource>>& temporary);
@@ -714,28 +714,55 @@ namespace libe
     }
 
     ComPtr<ID3D12Resource> D3d12FrameTarget::BuildAcceleration(ID3D12GraphicsCommandList4* list,
-        const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& inputs,
-        std::vector<ComPtr<ID3D12Resource>>& temporary)
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs,
+        std::vector<ComPtr<ID3D12Resource>>& temporary, RhiPipeline::State* deformingMesh)
     {
         auto* device = Device->RayDevice.Get();
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info
+        ComPtr<ID3D12Resource> result;
+        D3D12_GPU_VIRTUAL_ADDRESS scratch = 0;
+        const bool update = deformingMesh && deformingMesh->RayGeometry;
+        if (deformingMesh)
         {
-        };
-        device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
-        if (info.ResultDataMaxSizeInBytes == 0 || info.ScratchDataSizeInBytes == 0)
+            inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE;
+        }
+        if (update)
         {
-            throw std::runtime_error("Invalid ray tracing acceleration structure build sizes.");
+            inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+            result = deformingMesh->RayGeometry;
+            scratch = deformingMesh->RayUpdateScratch->GetGPUVirtualAddress();
+        }
+        else
+        {
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info
+            {
+            };
+            device->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
+            if (info.ResultDataMaxSizeInBytes == 0 || info.ScratchDataSizeInBytes == 0)
+            {
+                throw std::runtime_error("Invalid ray tracing acceleration structure build sizes.");
+            }
+
+            result = CreateRayBuffer(device, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+            temporary.push_back(CreateRayBuffer(device, info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+            scratch = temporary.back()->GetGPUVirtualAddress();
+            if (deformingMesh)
+            {
+                const auto updateSize = std::max<UINT64>(info.UpdateScratchDataSizeInBytes,
+                    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+                deformingMesh->RayUpdateScratch = CreateRayBuffer(device, updateSize, D3D12_HEAP_TYPE_DEFAULT,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
         }
 
-        auto result = CreateRayBuffer(device, info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
-            D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-        temporary.push_back(CreateRayBuffer(device, info.ScratchDataSizeInBytes, D3D12_HEAP_TYPE_DEFAULT,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS));
+        const auto address = result->GetGPUVirtualAddress();
         const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build
         {
-            .DestAccelerationStructureData = result->GetGPUVirtualAddress(),
+            .DestAccelerationStructureData = address,
             .Inputs = inputs,
-            .ScratchAccelerationStructureData = temporary.back()->GetGPUVirtualAddress(),
+            .SourceAccelerationStructureData = update ? address : 0,
+            .ScratchAccelerationStructureData = scratch,
         };
         list->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
         const D3D12_RESOURCE_BARRIER barrier
@@ -771,7 +798,7 @@ namespace libe
             auto& source = instances[index];
             auto& mesh = *source.Geometry->m_state;
             auto acceleration = mesh.RayGeometry;
-            if (!acceleration)
+            if (!acceleration || mesh.RayGeometryDirty)
             {
                 auto& pending = pendingMeshes[&mesh];
                 if (!pending)
@@ -799,7 +826,8 @@ namespace libe
                         .DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY,
                         .pGeometryDescs = &geometry,
                     };
-                    pending = BuildAcceleration(list.Get(), input, temporary);
+                    pending = BuildAcceleration(list.Get(), input, temporary,
+                        source.Geometry->m_allowsVertexUpdates ? &mesh : nullptr);
                 }
                 acceleration = pending;
             }
@@ -1128,6 +1156,7 @@ namespace libe
         for (auto& [mesh, acceleration] : pendingMeshes)
         {
             mesh->RayGeometry = std::move(acceleration);
+            mesh->RayGeometryDirty = false;
         }
         RayCache = std::move(rayScene);
         Check(result, "Present");

@@ -49,12 +49,21 @@ namespace libe
         using PendingMeshes = std::unordered_map<RhiPipeline::State*, id<MTLAccelerationStructure>>;
 
         static id<MTLAccelerationStructure> BuildAcceleration(id<MTLCommandBuffer> buffer,
-            id<MTLAccelerationStructureCommandEncoder> encoder, MTLAccelerationStructureDescriptor* desc)
+            id<MTLAccelerationStructureCommandEncoder> encoder, MTLAccelerationStructureDescriptor* desc,
+            RhiPipeline::State* deformingMesh = nullptr)
         {
             if (encoder == nil)
             {
                 throw std::runtime_error("Cannot create Metal acceleration structure encoder.");
             }
+            if (deformingMesh && deformingMesh->RayGeometry != nil)
+            {
+                const auto structure = deformingMesh->RayGeometry;
+                [encoder refitAccelerationStructure:structure descriptor:desc destination:nil
+                    scratchBuffer:deformingMesh->RayRefitScratch scratchBufferOffset:0];
+                return structure;
+            }
+
             const auto device = buffer.device;
             const auto sizes = [device accelerationStructureSizesWithDescriptor:desc];
             auto structure = [[device newAccelerationStructureWithSize:sizes.accelerationStructureSize] autorelease];
@@ -63,6 +72,17 @@ namespace libe
             if (structure == nil || scratch == nil)
             {
                 throw std::runtime_error("Cannot allocate Metal acceleration structure.");
+            }
+            if (deformingMesh && sizes.refitScratchBufferSize != 0)
+            {
+                auto refitScratch = [device newBufferWithLength:sizes.refitScratchBufferSize
+                    options:MTLResourceStorageModePrivate];
+                if (refitScratch == nil)
+                {
+                    throw std::runtime_error("Cannot allocate Metal acceleration structure refit scratch.");
+                }
+                [deformingMesh->RayRefitScratch release];
+                deformingMesh->RayRefitScratch = refitScratch;
             }
             [encoder buildAccelerationStructure:structure descriptor:desc scratchBuffer:scratch scratchBufferOffset:0];
             return structure;
@@ -89,7 +109,7 @@ namespace libe
             {
                 auto& mesh = *source.Geometry->m_state;
                 auto acceleration = mesh.RayGeometry;
-                if (acceleration == nil)
+                if (acceleration == nil || mesh.RayGeometryDirty)
                 {
                     auto& built = pending[&mesh];
                     if (built == nil)
@@ -105,7 +125,12 @@ namespace libe
                         geometry.opaque = YES;
                         auto primitive = [MTLPrimitiveAccelerationStructureDescriptor descriptor];
                         primitive.geometryDescriptors = @[geometry];
-                        built = BuildAcceleration(buffer, encoder, primitive);
+                        const bool allowUpdate = source.Geometry->m_allowsVertexUpdates;
+                        if (allowUpdate)
+                        {
+                            primitive.usage = MTLAccelerationStructureUsageRefit;
+                        }
+                        built = BuildAcceleration(buffer, encoder, primitive, allowUpdate ? &mesh : nullptr);
                     }
                     acceleration = built;
                 }
@@ -449,7 +474,10 @@ namespace libe
             }
             for (const auto& [mesh, acceleration] : pending)
             {
-                mesh->RayGeometry = [acceleration retain];
+                [acceleration retain];
+                [mesh->RayGeometry release];
+                mesh->RayGeometry = acceleration;
+                mesh->RayGeometryDirty = false;
             }
         }
     };

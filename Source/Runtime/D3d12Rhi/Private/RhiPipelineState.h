@@ -59,6 +59,8 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> TextureHeap;
         ComPtr<ID3D12Resource> VertexBuffer;
         ComPtr<ID3D12Resource> RayGeometry;
+        ComPtr<ID3D12Resource> RayUpdateScratch;
+        bool RayGeometryDirty = false;
         bool DepthTest = false;
         D3D12_VERTEX_BUFFER_VIEW VertexView
         {

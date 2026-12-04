@@ -60,6 +60,7 @@ namespace libe
         // A backend ray pipeline or compute kernel replaces the graphics stages.
         std::span<const std::byte> RayTracingLibrary = {};
         std::string_view RayEntryPoint = {}; // Required for a ray dispatch pipeline.
+        bool AllowsVertexUpdates = false;
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -103,5 +104,6 @@ namespace libe
         bool m_samplesVisibility = false;
         bool m_samplesReflections = false;
         bool m_dispatchesRays = false;
+        bool m_allowsVertexUpdates = false;
     };
 }

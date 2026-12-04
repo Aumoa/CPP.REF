@@ -679,7 +679,7 @@ namespace libe
 
     void RhiPipeline::UpdateVertices(std::span<const RhiVertex> vertices)
     {
-        check(m_state && !m_state->GeometrySource && m_state->VertexBuffer && vertices.size() == m_vertexCount);
+        check(m_state && m_allowsVertexUpdates && m_state->VertexBuffer && vertices.size() == m_vertexCount);
         // Windowed frames may still be in flight. PrepareDraws uploads after the frame fence.
         m_state->PendingVertices.assign(vertices.begin(), vertices.end());
     }
@@ -697,6 +697,6 @@ namespace libe
         std::memcpy(mapped, PendingVertices.data(), sizeBytes);
         vkUnmapMemory(Device->Device, VertexMemory);
         PendingVertices.clear();
-        RayGeometry.reset();
+        RayGeometryDirty = true;
     }
 }
