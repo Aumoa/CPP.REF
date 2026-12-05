@@ -90,16 +90,29 @@ public abstract partial class Object : IDisposable
         }
     }
 
+    /// <summary>Forces native destruction, then disposes the wrapper if destruction succeeded.</summary>
+    /// <returns>Whether this call invalidated a live native object.</returns>
     public static bool Destroy(Object? value)
     {
         try
         {
-            return value?.m_native is { } handle && handle.Runtime.Query(handle, destroy: true);
+            if (value is null || !value.DestroyNative())
+            {
+                return false;
+            }
+
+            value.Dispose();
+            return true;
         }
         finally
         {
             GC.KeepAlive(value);
         }
+    }
+
+    private bool DestroyNative()
+    {
+        return m_native is { } handle && handle.Runtime.Query(handle, destroy: true);
     }
 
     /// <summary>Used by generated public instance method wrappers.</summary>
@@ -156,12 +169,13 @@ public abstract partial class Object : IDisposable
     /// disposing is true. The false path can run on a partially constructed object, must not throw, and
     /// must not call thread-affine native APIs. The SafeHandle release below queues foreign-thread cleanup.
     /// Explicit disposal of an authored C# subclass destroys its native peer on the owner thread.
+    /// After Destroy, this hook runs with an already invalidated native peer.
     /// </remarks>
     protected virtual void Dispose(bool disposing)
     {
-        if (disposing && m_isManagedDerived && m_native is { IsClosed: false })
+        if (disposing && m_isManagedDerived)
         {
-            Destroy(this);
+            DestroyNative();
         }
         m_native?.Dispose();
     }

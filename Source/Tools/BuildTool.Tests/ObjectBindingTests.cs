@@ -1194,10 +1194,15 @@ public sealed class ObjectBindingTests
                 }
 
                 public static int FinalizerCalls;
+                public int DisposeCalls { get; private set; }
 
                 protected override void Dispose(bool disposing)
                 {
-                    if (!disposing)
+                    if (disposing)
+                    {
+                        ++DisposeCalls;
+                    }
+                    else
                     {
                         Interlocked.Increment(ref FinalizerCalls);
                     }
@@ -1780,15 +1785,16 @@ public sealed class ObjectBindingTests
                 Require(!first.IsAlive && stats(1) == 1, "Owner-thread Dispose must release the native strong reference.");
                 Require(!Object.Destroy(first), "Destroy of a released wrapper must be harmless.");
 
-                using var second = new Derived();
+                var second = new Derived();
                 Require(Object.Destroy(second) && !Object.Destroy(second), "Forced Destroy must happen once.");
                 Require(!second.IsAlive && stats(1) == 2, "Forced Destroy must invalidate the wrapper immediately.");
+                Require(second.DisposeCalls == 1, "Successful Destroy must invoke managed cleanup once.");
                 try
                 {
                     _ = second.EchoFloat(2.5f);
                     throw new InvalidOperationException("A destroyed object was invoked.");
                 }
-                catch (NativeException)
+                catch (ObjectDisposedException)
                 {
                 }
 
