@@ -703,7 +703,9 @@ bool IsToonOutlineEdge(int2 pixel, int2 offset, int2 first, int2 last, float4 su
     {
         return true;
     }
-    if (neighbor.w <= surface.w || (IsToonFaceSurface(surface) && IsToonSurface(neighbor)))
+    const bool isFace = IsToonFaceSurface(surface);
+    const bool neighborIsFace = IsToonFaceSurface(neighbor);
+    if (neighbor.w <= surface.w || (isFace && neighborIsFace))
     {
         return false;
     }
@@ -713,10 +715,17 @@ bool IsToonOutlineEdge(int2 pixel, int2 offset, int2 first, int2 last, float4 su
     const float inwardDepth = ReadGeometry(Geometry, clamp(pixel - offset, first, last)).w;
     const float slope = inwardDepth >= 0.0 ? max(surface.w - inwardDepth, 0.0) : 0.0;
     const float depthStep = neighbor.w - surface.w - slope;
-    // A shallow transition into the face (for example at an iris) needs a
-    // stronger depth break than the seams between other Toon surfaces.
-    const float threshold = IsToonFaceSurface(surface) ? 0.04 :
-        IsToonFaceSurface(neighbor) ? 0.025 : 0.012;
+    // Keep shallow eye intersections clean while letting the bangs outline over
+    // the forehead and the face outline in front of the neck and clothes.
+    float threshold = 0.012;
+    if (neighborIsFace)
+    {
+        threshold = IsToonFaceOccluder(surface) ? 0.003 : 0.025;
+    }
+    else if (isFace)
+    {
+        threshold = IsToonSurface(neighbor) ? 0.018 : 0.04;
+    }
     if (IsPerspectiveView())
     {
         const float zSlope = Pass.Rows[2].w;

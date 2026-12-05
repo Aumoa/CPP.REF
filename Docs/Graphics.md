@@ -451,9 +451,11 @@ View. Off draws no line. Legacy darkens the inside edge of the original silhouet
 G-buffer is the default and blends a configurable sRGB ink color onto the foreground
 side of visible outlines. It detects depth discontinuities, including where one
 Toon surface occludes another. A depth test that discounts the local slope avoids
-outlining ordinary changes in shading normals. ToonFace does not emit internal
-lines against other Toon surfaces, but a nearer hair surface can outline itself
-against the face. Eyelens overlays do not write into the G-buffer and are
+outlining ordinary changes in shading normals. ToonFace draws the jawline over
+recessed neck and clothing surfaces. Toon materials marked `castsFaceShadow`
+use a lower depth threshold where they cover ToonFace, so bangs draw a line over
+the forehead. The larger threshold for other surfaces keeps shallow eye seams clean.
+Eyelens overlays do not write into the G-buffer and are
 composited after the outline. The editor exposes color presets and widths from
 0.5 to 4 render pixels in half-pixel steps. Fixed Width uses the chosen width
 at every distance. Scale by Screen Size is the default and treats the width as

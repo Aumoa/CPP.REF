@@ -2,10 +2,12 @@
 
 // X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance,
 // Toon Y stores the normal, face bit and outline size with a negative one-based bias.
+// Ordinary Toon X stores the normal and a face occluder bit in place of reflectance.
 // ToonFace X also stores its face shadow group.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
 static const uint kToonFaceBit = 1u << 16;
+static const uint kToonFaceOccluderBit = 1u << 16;
 static const uint kOutlineSizeDeficitShift = 17;
 static const uint kOutlineSizeDeficitMask = 127u;
 static const uint kFaceShadowGroupMask = 32767u;
@@ -64,7 +66,8 @@ float2 UnpackReflectance(float2 encoded)
 }
 
 float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected,
-    uint shadingModel = kSurfaceLit, uint outlineSizeDeficit = 0u, uint faceShadowGroup = 0u)
+    uint shadingModel = kSurfaceLit, uint outlineSizeDeficit = 0u, uint faceShadowGroup = 0u,
+    bool occludesToonFace = false)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -81,6 +84,11 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     if (shadingModel == kSurfaceToonFace)
     {
         encoded.x = sum > 0.0 ? PackFaceNormal(encodedNormal.x, faceShadowGroup) : 0.0;
+    }
+    else if (shadingModel == kSurfaceToon && sum > 0.0)
+    {
+        const uint occluder = occludesToonFace ? kToonFaceOccluderBit : 0u;
+        encoded.x = float(encodedNormal.x | occluder);
     }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
@@ -103,6 +111,11 @@ bool IsToonSurface(float4 surface)
 bool IsToonFaceSurface(float4 surface)
 {
     return HasToonFaceEncoding(surface.y);
+}
+
+bool IsToonFaceOccluder(float4 surface)
+{
+    return IsToonSurface(surface) && !IsToonFaceSurface(surface) && surface.x >= float(kToonFaceOccluderBit);
 }
 
 float ToonOutlineProjectedSize(float4 surface)

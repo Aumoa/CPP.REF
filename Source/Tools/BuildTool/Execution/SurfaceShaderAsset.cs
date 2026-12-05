@@ -116,7 +116,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
-                            descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture, translucent);
+                            descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
+                            translucent, descriptor.CastsFaceShadow);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
@@ -316,7 +317,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
-        Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture, bool translucent)
+        Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture,
+        bool translucent, bool castsFaceShadow)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
@@ -326,6 +328,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         text.AppendLine($"#define LIBE_SURFACE_UNLIT {(shadingModel == "Unlit" ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_MODEL kSurface{shadingModel}");
         text.AppendLine($"#define LIBE_SURFACE_BASE_COLOR_TEXTURE {(samplesBaseColorTexture ? 1 : 0)}");
+        text.AppendLine($"#define LIBE_SURFACE_CASTS_FACE_SHADOW {(castsFaceShadow ? 1 : 0)}");
         if (reflectionEntry is not null)
         {
             text.AppendLine($"#define LIBE_SURFACE_REFLECTION_ENTRY {reflectionEntry}");
