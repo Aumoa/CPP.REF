@@ -43,6 +43,9 @@ scene discards that scene's editing history.
 Dragging a Material from Project onto a mesh in Scene View records one scene
 transaction. Undo and Redo restore the previous or new assignment on the mesh
 component. The Material asset's own saved state is independent of the assignment.
+For an exact component, drop the Material on its Material field in Properties.
+Static and skeletal mesh components both support this. Click the displayed Material
+to open the Project tab and reveal the asset while keeping the Actor in Properties.
 
 The State row compares the current Shader, parameters and reflectance with the last
 successful load or save. After a save, Undo can make the Material modified again.

@@ -9,6 +9,8 @@
 #include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
+#include "ActorInspector.h"
+#include "ComponentInspector.h"
 #include "EditHistory.h"
 #include "EditorWorkspace.h"
 #include "MaterialFile.h"
@@ -2587,6 +2589,30 @@ namespace
         };
         Require(!sameProperties(assigned, undoneAssignment) && sameProperties(assigned, redoneAssignment),
             "Properties did not refresh the displayed Material assignment during Undo and Redo.");
+
+        const auto owner = meshes[1]->GetOwner()->AsRef();
+        ActorInspector actorInspector;
+        actorInspector.AddProperty(0);
+        ComponentInspector componentInspector;
+        componentInspector.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
+        schema.Clear();
+        actorInspector.Build(schema, drawers, WeakPtr<Actor>(owner), false, sceneEdits);
+        componentInspector.Build(schema, drawers, *owner, nullptr, sceneEdits);
+        const auto materialRow = schema.GetRowCount() - 1;
+        Require(componentInspector.GetMaterialTargetAt(materialRow) == meshes[1], "Expected the selected Box Material field.");
+        const auto materialField = schema.GetFieldLayout(schema.GetRowLayout(propertiesBounds, materialRow),
+            {materialRow, 0}).Value;
+        const auto fieldX = static_cast<int32_t>(materialField.X + 12);
+        const auto fieldY = static_cast<int32_t>(materialField.Y + 10);
+        filterAsset(U"Hidden by filter");
+        const auto filtered = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+        const auto revealed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, fieldX, fieldY));
+        Require(sameProperties(filtered, revealed), "Revealing an assigned Material replaced the Actor inspector.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kFirstAssetY,
+            fieldX - kAssetX, fieldY - kFirstAssetY));
+        Require(meshes[1]->GetMaterial()->GetGuid() == kLit, "Revealing the Material did not restore the filtered folder for a field drop.");
+        (void)ReplayEdit(engine, Key::Z);
+        Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Undo did not restore the previous Material after a field drop.");
 
         const auto light = scene.CreateActor();
         light->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.4f);

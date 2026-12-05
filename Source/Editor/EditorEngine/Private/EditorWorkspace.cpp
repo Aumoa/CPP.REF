@@ -1422,7 +1422,14 @@ namespace libe
                 }
                 if (m_projectAssetDrag && m_projectAssetDrag->Target == &application)
                 {
-                    const auto viewport = ToPixels(m_sceneView->GetBounds());
+                    auto bounds = m_sceneView->GetBounds();
+                    if (const auto field = m_projectAssetDrag->MaterialField)
+                    {
+                        const auto& editor = m_properties->GetEditor();
+                        const auto row = editor.GetRowLayout(m_properties->GetBounds(), field->Row);
+                        bounds = editor.GetFieldLayout(row, *field).Value;
+                    }
+                    const auto viewport = ToPixels(bounds);
                     if (!viewport.IsEmpty())
                     {
                         Fill(draws, RhiViewport
@@ -2896,18 +2903,21 @@ namespace libe
                         try
                         {
                             auto metadata = LoadAssetMetadata(path);
-                            SelectAsset(metadata, path);
                             if (metadata.Type == kStaticMeshAssetType || metadata.Type == kSkeletalMeshAssetType ||
                                 metadata.Type == kMaterialAssetType || metadata.Type == kAnimationClipAssetType)
                             {
+                                // Keep the Actor inspector available until a click becomes a drag.
                                 m_projectAssetDrag.emplace(ProjectAssetDrag
                                 {
-                                    .Guid = std::move(metadata.Guid),
-                                    .Type = std::move(metadata.Type),
-                                    .Name = String(path.stem().u16string()),
+                                    .Metadata = std::move(metadata),
+                                    .Path = path,
                                     .Start = Vector2f(x, y),
                                     .Source = m_inputApplication,
                                 });
+                            }
+                            else
+                            {
+                                SelectAsset(metadata, path);
                             }
                         }
                         catch (const std::runtime_error& error)
@@ -2934,9 +2944,26 @@ namespace libe
                 const PlatformApplication* Application = nullptr;
                 WindowPoint Point;
                 bool IsScene = false;
+                std::optional<PropertiesEditor::FieldIndex> MaterialField;
             };
 
-            AssetDrop FindAssetDrop(WindowPoint client) const noexcept
+            std::optional<PropertiesEditor::FieldIndex> FindMaterialField(const Widget& layout, float x, float y) const noexcept
+            {
+                if (m_playScene || !m_selection.GetActor() || !IsActiveTab(*m_properties) ||
+                    !IsInLayout(*m_properties, layout))
+                {
+                    return std::nullopt;
+                }
+
+                const auto hit = m_properties->GetEditor().GetFieldAt(*m_properties, x, y);
+                if (hit && !hit->IsLabel && m_componentInspector.GetMaterialTargetAt(hit->Index.Row))
+                {
+                    return hit->Index;
+                }
+                return std::nullopt;
+            }
+
+            AssetDrop FindAssetDrop(WindowPoint client, bool acceptsMaterial) const noexcept
             {
                 const auto screen = m_inputApplication->HasWindow() ? m_inputApplication->ToScreen(client) : client;
                 const auto tryWindow = [&](const Widget& layout, const PlatformApplication& application)
@@ -2954,6 +2981,7 @@ namespace libe
                         .Point = point,
                         .IsScene = IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, layout) &&
                             m_sceneView->ContainsPoint(x, y),
+                        .MaterialField = acceptsMaterial ? FindMaterialField(layout, x, y) : std::nullopt,
                     };
                 };
 
@@ -2994,10 +3022,12 @@ namespace libe
                     {
                         point[0], point[1],
                     };
-                    const auto drop = drag.IsActive ? FindAssetDrop(client) : AssetDrop();
-                    const auto* target = drop.IsScene ? drop.Application : nullptr;
-                    m_paintDirty |= drag.Target != target;
+                    const auto drop = drag.IsActive ?
+                        FindAssetDrop(client, drag.Metadata.Type == kMaterialAssetType) : AssetDrop();
+                    const auto* target = drop.IsScene || drop.MaterialField ? drop.Application : nullptr;
+                    m_paintDirty |= drag.Target != target || drag.MaterialField != drop.MaterialField;
                     drag.Target = target;
+                    drag.MaterialField = drop.MaterialField;
                 }
                 else if (const auto* button = std::get_if<MouseButtonEvent>(&event);
                     button && button->Button == MouseButton::Left && !button->IsDown)
@@ -3005,24 +3035,43 @@ namespace libe
                     m_pointer = MouseMoveEvent(button->X, button->Y);
                     auto drag = std::move(*m_projectAssetDrag);
                     CancelProjectAssetDrag();
-                    if (drag.IsActive && !button->IsCanceled)
+                    if (button->IsCanceled)
+                    {
+                        return true;
+                    }
+                    if (!drag.IsActive)
+                    {
+                        try
+                        {
+                            SelectAsset(drag.Metadata, drag.Path);
+                        }
+                        catch (const std::runtime_error& error)
+                        {
+                            ReportSceneError(u"Could not open asset. See the editor log.", error);
+                        }
+                    }
+                    else
                     {
                         const WindowPoint point
                         {
                             static_cast<float>(button->X), static_cast<float>(button->Y),
                         };
-                        const auto drop = FindAssetDrop(point);
-                        if (drop.IsScene)
+                        const auto drop = FindAssetDrop(point, drag.Metadata.Type == kMaterialAssetType);
+                        if (const auto field = drop.MaterialField)
+                        {
+                            AssignProjectMaterial(drag.Metadata.Guid, m_componentInspector.GetMaterialTargetAt(field->Row));
+                        }
+                        else if (drop.IsScene)
                         {
                             const auto x = static_cast<int32_t>(drop.Point.X);
                             const auto y = static_cast<int32_t>(drop.Point.Y);
-                            if (drag.Type == kMaterialAssetType)
+                            if (drag.Metadata.Type == kMaterialAssetType)
                             {
-                                ApplyProjectMaterial(drag.Guid, x, y);
+                                ApplyProjectMaterial(drag.Metadata.Guid, x, y);
                             }
-                            else if (drag.Type == kAnimationClipAssetType)
+                            else if (drag.Metadata.Type == kAnimationClipAssetType)
                             {
-                                ApplyProjectAnimation(drag.Guid, x, y);
+                                ApplyProjectAnimation(drag.Metadata.Guid, x, y);
                             }
                             else
                             {
@@ -3071,16 +3120,16 @@ namespace libe
                 try
                 {
                     const auto actor = MakeShared<Actor>();
-                    actor->SetName(drag.Name);
+                    actor->SetName(String(drag.Path.stem().u16string()));
                     actor->GetTransform().Position = *position;
-                    if (drag.Type == kSkeletalMeshAssetType)
+                    if (drag.Metadata.Type == kSkeletalMeshAssetType)
                     {
-                        const auto mesh = m_assets->LoadSkeletalMesh(drag.Guid);
+                        const auto mesh = m_assets->LoadSkeletalMesh(drag.Metadata.Guid);
                         actor->AddComponent<SkeletalMeshComponent>()->SetMesh(mesh);
                     }
                     else
                     {
-                        const auto mesh = m_assets->LoadStaticMesh(drag.Guid);
+                        const auto mesh = m_assets->LoadStaticMesh(drag.Metadata.Guid);
                         actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
                     }
                     m_sceneEdits.AddActor(*scene, actor);
@@ -3105,29 +3154,82 @@ namespace libe
                 {
                     return;
                 }
-                const auto mesh = (*picked)->GetComponent<StaticMeshComponent>();
-                const auto skeletalMesh = mesh ? nullptr : (*picked)->GetComponent<SkeletalMeshComponent>();
-                if (!mesh && !skeletalMesh)
+                SharedPtr<Component> mesh = (*picked)->GetComponent<StaticMeshComponent>();
+                if (!mesh)
                 {
-                    return;
+                    mesh = (*picked)->GetComponent<SkeletalMeshComponent>();
                 }
+                if (AssignProjectMaterial(guid, mesh))
+                {
+                    SelectActor(picked->AsRef());
+                }
+            }
 
+            bool AssignProjectMaterial(std::string_view guid, const SharedPtr<Component>& component)
+            {
+                if (!component)
+                {
+                    return false;
+                }
                 try
                 {
                     const auto material = m_assets->LoadMaterial(guid);
-                    if (mesh)
+                    if (const auto mesh = dynamic_pointer_cast<StaticMeshComponent>(component))
                     {
                         m_sceneEdits.AssignMaterial(mesh.AsRef(), material);
                     }
+                    else if (const auto skeletal = dynamic_pointer_cast<SkeletalMeshComponent>(component))
+                    {
+                        m_sceneEdits.AssignMaterial(skeletal.AsRef(), material);
+                    }
                     else
                     {
-                        m_sceneEdits.AssignMaterial(skeletalMesh.AsRef(), material);
+                        return false;
                     }
-                    SelectActor(picked->AsRef());
+                    m_paintDirty = true;
+                    return true;
                 }
                 catch (const std::exception& error)
                 {
                     ReportSceneError(u"Material could not be applied. See the editor log.", error);
+                    return false;
+                }
+            }
+
+            void RevealProjectMaterial(const Component& component)
+            {
+                SharedPtr<Material> material = nullptr;
+                if (const auto* mesh = dynamic_cast<const StaticMeshComponent*>(&component))
+                {
+                    material = mesh->GetMaterial();
+                }
+                else if (const auto* skeletal = dynamic_cast<const SkeletalMeshComponent*>(&component))
+                {
+                    material = skeletal->GetMaterial();
+                }
+
+                if (!ShowEditorWindow(kProjectId))
+                {
+                    return;
+                }
+                if (material)
+                {
+                    if (const auto path = m_assets->FindPath(material->GetGuid()))
+                    {
+                        m_project->GetBrowser().RevealFile(*path);
+                    }
+                }
+                for (const auto& window : m_floatingWindows)
+                {
+                    if (!window->IsClosing && IsInLayout(*m_project, *window->Root))
+                    {
+                        window->Application.ActivateWindow();
+                        return;
+                    }
+                }
+                if (m_inputApplication != m_mainApplication && IsInLayout(*m_project, *m_root))
+                {
+                    m_mainApplication->ActivateWindow();
                 }
             }
 
@@ -4244,6 +4346,14 @@ namespace libe
                     }
                     else if (const auto field = m_properties->GetEditor().GetFieldAt(*properties, x, y))
                     {
+                        if (!field->IsLabel && m_selection.GetActor())
+                        {
+                            if (const auto component = m_componentInspector.GetMaterialTargetAt(field->Index.Row))
+                            {
+                                RevealProjectMaterial(*component);
+                                return true;
+                            }
+                        }
                         m_properties->GetEditor().BeginEdit(field->Index, field->IsLabel ? std::optional(mouseX) : std::nullopt);
                         if (m_properties->GetEditor().GetTextField())
                         {
@@ -4358,12 +4468,12 @@ namespace libe
 
             struct ProjectAssetDrag
             {
-                std::string Guid;
-                std::string Type;
-                String Name;
+                AssetMetadata Metadata;
+                std::filesystem::path Path;
                 Vector2f Start;
                 const PlatformApplication* Source;
                 const PlatformApplication* Target = nullptr;
+                std::optional<PropertiesEditor::FieldIndex> MaterialField;
                 bool IsActive = false;
             };
 

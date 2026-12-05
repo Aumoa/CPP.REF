@@ -6,6 +6,7 @@
 #include "SceneEdits.h"
 #include "PropertyVisitor.h"
 #include "ScriptComponentInspectorBridge.h"
+#include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <algorithm>
@@ -284,6 +285,12 @@ namespace libe
                 },
                 .Write = {},
             });
+        }
+
+        template<class MeshComponent>
+        void BuildMaterialField(PropertiesEditor& view, MeshComponent& component)
+        {
+            const WeakPtr<MeshComponent> target(component.AsRef());
             const auto readMaterial = [target]
             {
                 if (const auto mesh = target.Lock())
@@ -395,6 +402,7 @@ namespace libe
         const SharedPtr<ScriptComponentInspectorBridge>& scripts, SceneEdits& history)
     {
         m_sections.clear();
+        m_materialFields.clear();
         actor.ForEachComponent([&](Component& component)
         {
             const auto* type = component.GetType();
@@ -416,6 +424,19 @@ namespace libe
                 }
             }
             history.TrackObjectEdits(view, firstField, component.AsRef());
+            const auto materialRow = view.GetRowCount();
+            if (auto* mesh = dynamic_cast<StaticMeshComponent*>(&component))
+            {
+                BuildMaterialField(view, *mesh);
+            }
+            else if (auto* skeletal = dynamic_cast<SkeletalMeshComponent*>(&component))
+            {
+                BuildMaterialField(view, *skeletal);
+            }
+            if (view.GetRowCount() != materialRow)
+            {
+                m_materialFields.emplace(materialRow, target);
+            }
         }, Actor::ComponentOrder::Attachment);
     }
 
@@ -423,5 +444,11 @@ namespace libe
     {
         const auto entry = m_sections.find(row);
         return entry == m_sections.end() ? nullptr : entry->second.Lock();
+    }
+
+    SharedPtr<Component> ComponentInspector::GetMaterialTargetAt(std::size_t row) const noexcept
+    {
+        const auto entry = m_materialFields.find(row);
+        return entry == m_materialFields.end() ? nullptr : entry->second.Lock();
     }
 }

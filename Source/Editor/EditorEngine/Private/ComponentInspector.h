@@ -49,10 +49,12 @@ namespace libe
         void Build(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor,
             const SharedPtr<ScriptComponentInspectorBridge>& scripts, SceneEdits& history);
         SharedPtr<Component> GetComponentAt(std::size_t row) const noexcept;
+        SharedPtr<Component> GetMaterialTargetAt(std::size_t row) const noexcept;
 
     private:
         const NativeComponentInspector* Find(const Type& type) const noexcept;
         std::unordered_map<const Type*, SharedRef<NativeComponentInspector>> m_inspectors;
         std::unordered_map<std::size_t, WeakPtr<Component>> m_sections;
+        std::unordered_map<std::size_t, WeakPtr<Component>> m_materialFields;
     };
 }

@@ -186,13 +186,24 @@ namespace libe
         m_paintChanged = true;
         std::error_code error;
         const auto parent = std::filesystem::canonical(path.parent_path(), error);
-        const auto relative = parent.lexically_relative(m_canonicalRoot);
-        if (error || relative.empty() || *relative.begin() == "..")
+        if (error)
         {
             return;
         }
 
-        const auto folder = relative == "." ? m_root : m_root / relative;
+        auto relative = parent.lexically_relative(m_canonicalRoot);
+        const auto* root = &m_root;
+        if (relative.empty() || *relative.begin() == "..")
+        {
+            relative = parent.lexically_relative(m_canonicalBuiltInRoot);
+            root = &m_builtInRoot;
+        }
+        if (relative.empty() || *relative.begin() == "..")
+        {
+            return;
+        }
+
+        const auto folder = relative == "." ? *root : *root / relative;
         if (!Matches(path.filename().u16string(), m_filter->GetText()))
         {
             m_filter->Clear();
