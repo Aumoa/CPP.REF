@@ -27,6 +27,7 @@ namespace libe
         std::u8string_view GetName() const noexcept;
         std::span<const SkeletonNode> GetNodes() const noexcept;
         std::span<const Matrix4x4f> GetReferenceToModel() const noexcept;
+        void BuildModelPose(std::span<const Transformf> localPose, std::span<Matrix4x4f> modelPose) const;
 
     private:
         std::u8string m_name;

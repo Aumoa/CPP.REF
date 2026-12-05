@@ -16,6 +16,23 @@ namespace libe
                 throw std::invalid_argument("The animation clip and skeletal mesh must use the same skeleton.");
             }
         }
+
+        Transformf BlendTransform(const Transformf& from, const Transformf& to, float weight)
+        {
+            const auto a = from.Rotation.Normalized();
+            const auto b = to.Rotation.Normalized();
+            const float dot = Vector3f::Dot(a.Vector_, b.Vector_) + a.W * b.W;
+            const float targetWeight = dot < 0.0f ? -weight : weight;
+            // Pose-to-matrix conversion normalizes the blended rotation.
+            const auto rotation = Quaternionf(a.Vector_ * (1.0f - weight) + b.Vector_ * targetWeight,
+                a.W * (1.0f - weight) + b.W * targetWeight);
+            return Transformf
+            {
+                .Position = from.Position + (to.Position - from.Position) * weight,
+                .Rotation = rotation,
+                .Scale = from.Scale + (to.Scale - from.Scale) * weight,
+            };
+        }
     }
 
     SkeletalMeshComponent::SkeletalMeshComponent() noexcept
@@ -44,6 +61,39 @@ namespace libe
         ResetPose();
     }
 
+    void SkeletalMeshComponent::BlendToClip(const SharedRef<AnimationClip>& clip, float durationSeconds)
+    {
+        if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f)
+        {
+            throw std::invalid_argument("Animation blend duration must be finite and nonnegative.");
+        }
+        if (durationSeconds == 0.0f || !m_mesh || !m_clip)
+        {
+            SetClip(clip);
+            return;
+        }
+
+        CheckCompatibility(m_mesh, clip);
+        if (!IsBlending())
+        {
+            const auto currentPose = m_clip->SampleLocalPose(m_mesh->GetSkeleton(), static_cast<float>(m_time));
+            m_blendFrom.assign(currentPose.begin(), currentPose.end());
+        }
+        else if (m_blendElapsed > 0.0f)
+        {
+            m_blendFrom = m_blendedLocalPose;
+        }
+        m_clip = clip;
+        m_time = 0.0;
+        m_blendDuration = durationSeconds;
+        m_blendElapsed = 0.0f;
+    }
+
+    bool SkeletalMeshComponent::IsBlending() const noexcept
+    {
+        return m_blendDuration > 0.0f;
+    }
+
     bool SkeletalMeshComponent::IsClipFinished() const noexcept
     {
         return m_clip && !m_clip->IsLooping() && m_time >= m_clip->GetDuration();
@@ -52,7 +102,37 @@ namespace libe
     void SkeletalMeshComponent::ResetPose() noexcept
     {
         m_time = 0.0;
+        m_blendDuration = 0.0f;
+        m_blendElapsed = 0.0f;
         m_deformation.reset();
+    }
+
+    std::span<const Matrix4x4f> SkeletalMeshComponent::SamplePose(const Skeleton& skeleton, const AnimationClip& clip,
+        float time, float deltaTime)
+    {
+        if (!IsBlending())
+        {
+            return clip.SampleModelPose(skeleton, time);
+        }
+
+        m_blendElapsed += deltaTime;
+        if (m_blendElapsed >= m_blendDuration)
+        {
+            m_blendDuration = 0.0f;
+            return clip.SampleModelPose(skeleton, time);
+        }
+
+        const float fraction = m_blendElapsed / m_blendDuration;
+        const float weight = fraction * fraction * (3.0f - 2.0f * fraction);
+        const auto targetPose = clip.SampleLocalPose(skeleton, time);
+        m_blendedLocalPose.resize(targetPose.size());
+        m_blendedModelPose.resize(targetPose.size());
+        for (std::size_t index = 0; index < targetPose.size(); ++index)
+        {
+            m_blendedLocalPose[index] = BlendTransform(m_blendFrom[index], targetPose[index], weight);
+        }
+        skeleton.BuildModelPose(m_blendedLocalPose, m_blendedModelPose);
+        return m_blendedModelPose;
     }
 
     std::shared_ptr<const MeshDeformationSource> SkeletalMeshComponent::GetDeformationSource() const noexcept
@@ -78,12 +158,12 @@ namespace libe
         const double duration = clip->GetDuration();
         const double elapsed = m_time + deltaTime;
         const double time = clip->IsLooping() ? std::fmod(elapsed, duration) : std::min(elapsed, duration);
-        if (time == m_time && m_deformation)
+        if (!IsBlending() && time == m_time && m_deformation)
         {
             return;
         }
 
-        const auto pose = clip->SampleModelPose(skeleton, static_cast<float>(time));
+        const auto pose = SamplePose(skeleton, *clip, static_cast<float>(time), deltaTime);
 
         const auto& data = mesh->GetData();
         const auto jointBounds = mesh->GetJointBounds();

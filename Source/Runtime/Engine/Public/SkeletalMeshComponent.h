@@ -30,6 +30,13 @@ namespace libe
         SharedPtr<AnimationClip> GetClip() const noexcept;
         LIBEFUNCTION(Property)
         void SetClip(const SharedPtr<AnimationClip>& clip);
+
+        // Start the target clip at time zero, fading from the current local joint pose.
+        LIBEFUNCTION()
+        void BlendToClip(const SharedRef<AnimationClip>& clip, float durationSeconds);
+        LIBEFUNCTION(Property)
+        bool IsBlending() const noexcept;
+
         // True after the playback cursor reaches the end of a non-looping clip.
         LIBEFUNCTION(Property)
         bool IsClipFinished() const noexcept;
@@ -55,6 +62,8 @@ namespace libe
 
     private:
         void ResetPose() noexcept;
+        std::span<const Matrix4x4f> SamplePose(const Skeleton& skeleton, const AnimationClip& clip,
+            float time, float deltaTime);
 
         SharedPtr<SkeletalMesh> m_mesh;
         SharedPtr<Material> m_material;
@@ -62,9 +71,14 @@ namespace libe
         std::shared_ptr<const MeshDeformationSource> m_deformationSource;
         std::shared_ptr<const MeshDeformation> m_deformation;
         std::array<std::shared_ptr<MeshDeformation>, 3> m_poseBuffers;
+        std::vector<Transformf> m_blendFrom;
+        std::vector<Transformf> m_blendedLocalPose;
+        std::vector<Matrix4x4f> m_blendedModelPose;
         mutable std::vector<Vector3f> m_pickingPositions;
         mutable uint64_t m_pickingRevision = 0;
         uint64_t m_poseRevision = 0;
         double m_time = 0.0;
+        float m_blendDuration = 0.0f;
+        float m_blendElapsed = 0.0f;
     };
 }

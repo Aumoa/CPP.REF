@@ -40,6 +40,7 @@ namespace libe
         bool IsLooping() const noexcept;
 
         // Time is in seconds. Consume the borrowed owner-thread pose before requesting another sample.
+        std::span<const Transformf> SampleLocalPose(const Skeleton& skeleton, float time) const;
         std::span<const Matrix4x4f> SampleModelPose(const Skeleton& skeleton, float time) const;
 
     private:
@@ -50,6 +51,8 @@ namespace libe
         std::vector<AnimationTrack> m_tracks;
         mutable WeakPtr<const Skeleton> m_sampledSkeleton;
         mutable float m_sampledTime = 0.0f;
+        mutable bool m_hasSampledModelPose = false;
+        mutable std::vector<Transformf> m_sampledLocalPose;
         mutable std::vector<Matrix4x4f> m_sampledPose;
     };
 }

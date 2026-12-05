@@ -62,17 +62,18 @@ namespace libe
         return m_loop;
     }
 
-    std::span<const Matrix4x4f> AnimationClip::SampleModelPose(const Skeleton& skeleton, float time) const
+    std::span<const Transformf> AnimationClip::SampleLocalPose(const Skeleton& skeleton, float time) const
     {
         check(skeleton.GetGuid() == m_skeletonGuid);
         if (time == m_sampledTime && m_sampledSkeleton.Lock().Get() == &skeleton)
         {
-            return m_sampledPose;
+            return m_sampledLocalPose;
         }
 
         m_sampledSkeleton = nullptr;
+        m_hasSampledModelPose = false;
         const auto nodes = skeleton.GetNodes();
-        m_sampledPose.resize(nodes.size());
+        m_sampledLocalPose.resize(nodes.size());
         auto track = m_tracks.begin();
         for (std::size_t index = 0; index < nodes.size(); ++index)
         {
@@ -98,11 +99,22 @@ namespace libe
                 }
                 ++track;
             }
-            const auto matrix = local.GetMatrix();
-            m_sampledPose[index] = node.Parent < 0 ? matrix : matrix * m_sampledPose[static_cast<std::size_t>(node.Parent)];
+            m_sampledLocalPose[index] = local;
         }
         m_sampledSkeleton = skeleton.AsRef();
         m_sampledTime = time;
+        return m_sampledLocalPose;
+    }
+
+    std::span<const Matrix4x4f> AnimationClip::SampleModelPose(const Skeleton& skeleton, float time) const
+    {
+        const auto local = SampleLocalPose(skeleton, time);
+        if (!m_hasSampledModelPose)
+        {
+            m_sampledPose.resize(local.size());
+            skeleton.BuildModelPose(local, m_sampledPose);
+            m_hasSampledModelPose = true;
+        }
         return m_sampledPose;
     }
 }

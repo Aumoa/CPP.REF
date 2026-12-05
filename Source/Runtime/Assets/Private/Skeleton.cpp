@@ -45,4 +45,14 @@ namespace libe
     {
         return m_referenceToModel;
     }
+
+    void Skeleton::BuildModelPose(std::span<const Transformf> localPose, std::span<Matrix4x4f> modelPose) const
+    {
+        check(localPose.size() == m_nodes.size() && modelPose.size() == m_nodes.size());
+        modelPose[0] = localPose[0].GetMatrix();
+        for (std::size_t index = 1; index < m_nodes.size(); ++index)
+        {
+            modelPose[index] = localPose[index].GetMatrix() * modelPose[m_nodes[index].Parent];
+        }
+    }
 }
