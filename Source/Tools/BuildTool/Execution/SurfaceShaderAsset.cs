@@ -9,13 +9,13 @@ namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
-    bool SamplesBaseColorTexture, bool IsTranslucent)
+    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
-        bool SamplesBaseColorTexture = false);
+        bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -89,6 +89,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             "SurfaceOverlay requires Unlit shading with a base color texture.");
                     }
 
+                    if (translucent && descriptor.CastsFaceShadow)
+                    {
+                        throw new InvalidDataException("A face shadow caster must be opaque.");
+                    }
+
                     if (!ids.Add(guid))
                     {
                         throw new InvalidDataException($"Duplicate shader GUID {guid:D}.");
@@ -119,7 +124,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
-                            results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture, translucent));
+                            results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
+                            translucent, descriptor.CastsFaceShadow));
                         continue;
                     }
 
@@ -207,7 +213,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
                 writer.Write(0x3353464c); // LFS3, little endian.
                 writer.Write(RayId);
-                writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) | (IsTranslucent ? 4 : 0));
+                writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
+                    (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);

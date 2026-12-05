@@ -424,9 +424,20 @@ Rebuild the target to regenerate older compiled Shader artifacts.
 `libe/Textured Toon Face` uses the opaque `ToonFace` shading model. Supply a smooth
 normal field in the face mesh (for example, normals transferred from a proxy).
 For a skinned mesh these normals animate with the vertices. The face uses one
-soft shadow band driven by that normal field and directional light, ignoring
-received shadow and ambient occlusion. Face geometry still occludes other
-surfaces. The ordinary `Toon` shading model retains its stepped lighting.
+soft shadow band driven by that normal field and directional light. Face
+geometry still occludes other surfaces. The ordinary `Toon` shading model
+retains its stepped lighting.
+
+For hair, use `libe/Textured Toon Hair` or set `castsFaceShadow: true` in an
+opaque surface Shader descriptor. Attach the hair and `ToonFace` meshes to the
+same Actor. The render snapshot assigns these surfaces a frame-local group.
+Directional ray shadows reuse the skinned hair geometry in the scene
+acceleration structure. An instance mask narrows traversal to tagged casters,
+and the ray only accepts hits with the receiver's group. The second shadow
+visibility channel stores these results, and its filter keeps groups separate
+across face boundaries. The short ray cone
+adds a soft skin tint to the lit portion of the face. With raster shadows or
+shadows disabled, the face uses its normal-driven band alone.
 
 **Window → Rendering Settings → Toon Outline** applies to both Scene and Game
 View. Off draws no line. Legacy darkens the inside edge of the original silhouette.

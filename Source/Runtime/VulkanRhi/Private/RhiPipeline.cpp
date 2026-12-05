@@ -294,6 +294,12 @@ namespace libe
                 .pName = "RayClosestHit",
                 .pSpecializationInfo = nullptr,
             },
+            {
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .stage = VK_SHADER_STAGE_ANY_HIT_BIT_KHR,
+                .module = PixelShader,
+                .pName = "RayFaceShadowAnyHit",
+            },
         };
         const VkRayTracingShaderGroupCreateInfoKHR groups[]
         {
@@ -323,7 +329,7 @@ namespace libe
                 .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
                 .generalShader = VK_SHADER_UNUSED_KHR,
                 .closestHitShader = 2,
-                .anyHitShader = VK_SHADER_UNUSED_KHR,
+                .anyHitShader = 3,
                 .intersectionShader = VK_SHADER_UNUSED_KHR,
                 .pShaderGroupCaptureReplayHandle = nullptr,
             },

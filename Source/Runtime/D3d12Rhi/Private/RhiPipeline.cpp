@@ -106,6 +106,7 @@ namespace libe
         {
             .HitGroupExport = kHitGroup,
             .Type = D3D12_HIT_GROUP_TYPE_TRIANGLES,
+            .AnyHitShaderImport = L"RayFaceShadowAnyHit",
             .ClosestHitShaderImport = L"RayClosestHit",
         };
         const D3D12_RAYTRACING_SHADER_CONFIG shaderConfig

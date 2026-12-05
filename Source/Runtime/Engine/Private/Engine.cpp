@@ -58,6 +58,7 @@ namespace libe
         }
 
         frame.Light = FindDirectionalLight(scene);
+        uint32_t nextFaceShadowGroup = 0;
         scene.ForEachActor([&](const Actor& actor)
         {
             if (!actor.IsActive())
@@ -66,6 +67,7 @@ namespace libe
             }
 
             const auto outlineGroup = frame.Meshes.size();
+            uint32_t faceShadowGroup = 0;
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> geometry;
@@ -109,8 +111,15 @@ namespace libe
                             .SamplesBaseColorTexture = shader->SamplesBaseColorTexture(),
                             .BaseColorTexture = shader->SamplesBaseColorTexture() ? material->GetBaseColorTexture() : nullptr,
                             .IsTranslucent = shader->IsTranslucent(),
+                            .CastsFaceShadow = shader->CastsFaceShadow(),
+                            .ReceivesFaceShadow = shader->ReceivesFaceShadow(),
                         };
                     }
+                }
+                if (surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&
+                    faceShadowGroup == 0 && nextFaceShadowGroup < kMaxFaceShadowGroup)
+                {
+                    faceShadowGroup = ++nextFaceShadowGroup;
                 }
                 frame.Meshes.push_back(StaticMeshInstance
                 {
@@ -121,6 +130,7 @@ namespace libe
                     .DeformationSource = std::move(deformationSource),
                     .Deformation = std::move(deformation),
                     .ToonOutlineGroup = outlineGroup,
+                    .FaceShadowGroup = faceShadowGroup,
                 });
             });
         });

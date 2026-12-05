@@ -29,10 +29,10 @@ float VisibilityPlaneGap(VisibilityPlane plane, float3 offset)
 }
 
 float3 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, GeometryTexture geometry, int2 pixel, float4 viewport,
-    float depth, float3 normal, VisibilityPlane plane, bool refineShadow)
+    float depth, float3 normal, VisibilityPlane plane, bool refineShadow, uint faceShadowGroup)
 {
     // Start with the center sample and never read outside the current view.
-    float3 visibility = ReadVisibility(rays, ambient, pixel, refineShadow) * 9.0;
+    float3 visibility = ReadVisibility(rays, ambient, pixel, refineShadow, faceShadowGroup) * 9.0;
     float weightSum = 9.0;
     const int2 lo = int2(viewport.xy);
     const int2 hi = lo + int2(viewport.zw) - 1;
@@ -48,7 +48,8 @@ float3 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, Ge
             }
 
             const float4 surface = ReadGeometry(geometry, tap);
-            if (surface.w < 0.0 || IsUnlitSurface(surface))
+            if (surface.w < 0.0 || IsUnlitSurface(surface) ||
+                (faceShadowGroup != 0 && FaceShadowGroup(surface) != faceShadowGroup))
             {
                 continue;
             }
@@ -62,7 +63,7 @@ float3 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, Ge
             const float planeGap = VisibilityPlaneGap(plane, float3(x, y, surface.w - depth));
             const float depthWeight = saturate(1.0 - planeGap * 25.0);
             const float weight = float((3 - abs(x)) * (3 - abs(y))) * normalWeight * depthWeight;
-            visibility += ReadVisibility(rays, ambient, tap, refineShadow) * weight;
+            visibility += ReadVisibility(rays, ambient, tap, refineShadow, faceShadowGroup) * weight;
             weightSum += weight;
         }
     }
