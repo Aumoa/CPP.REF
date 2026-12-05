@@ -402,9 +402,9 @@ internal static class ManagedComponentFixture
                 actor.ClearComponents();
                 Require(!second.IsAlive && actor.GetComponent<Component>() is null, "Clear must invalidate and remove all components.");
                 using var afterClear = actor.AddComponent<SampleComponent>();
-                Object.Destroy(actor);
+                Require(Object.Destroy(actor), "Destroy must succeed on a live Actor.");
                 Require(!afterClear.IsAlive, "Actor destruction must invalidate retained children.");
-                Reject<NativeException>(() => actor.GetComponent<Component>());
+                Reject<ObjectDisposedException>(() => actor.GetComponent<Component>());
 
                 using var invalidatedOwner = new Actor();
                 using var control = new Control();
@@ -450,9 +450,9 @@ internal static class ManagedComponentFixture
                     "Scene.Clear must invalidate all remaining children.");
                 scene.Clear();
                 using var afterClear = scene.CreateActor<SampleActor>();
-                Object.Destroy(scene);
+                Require(Object.Destroy(scene), "Destroy must succeed on a live Scene.");
                 Require(!afterClear.IsAlive, "Scene destruction must invalidate runtime-created Actors.");
-                Reject<NativeException>(() => scene.CreateActor<SampleActor>());
+                Reject<ObjectDisposedException>(() => scene.CreateActor<SampleActor>());
 
                 using var invalidatedScene = new Scene();
                 using var control = new Control();
@@ -530,7 +530,7 @@ internal static class ManagedComponentFixture
                 component.Dispose();
                 using var invalidated = new Scene();
                 DestroySceneInConstructor.Target = invalidated;
-                Reject<NativeException>(() => invalidated.CreateActor<DestroySceneInConstructor>());
+                Reject<ObjectDisposedException>(() => invalidated.CreateActor<DestroySceneInConstructor>());
                 DestroySceneInConstructor.Target = null;
                 Require(!invalidated.IsAlive, "C# construction that invalidates its owner must reject attachment safely.");
             }
