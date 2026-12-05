@@ -1111,8 +1111,13 @@ namespace
         Require(distantOccluded == 0 && ambientOccluded > 20,
             "Contact occlusion was missing or extended beyond its world-space radius.");
 
+        const auto originalSettings = engine.GetRenderSettings();
         if (supportsRays)
         {
+            // Use a wider radius so distance-dependent softening is visible at the test resolution.
+            auto penumbraSettings = originalSettings;
+            penumbraSettings.RayShadowAngularRadiusDegrees = 2.0f;
+            engine.SetRenderSettings(penumbraSettings);
             for (const auto tabOffset : {4, 115})
             {
                 box.SetActive(false);
@@ -1162,6 +1167,7 @@ namespace
                     ? "Lifting the Box did not widen the penumbra in Game View."
                     : "Lifting the Box did not widen the penumbra in Scene View.");
             }
+            engine.SetRenderSettings(originalSettings);
         }
         else
         {
@@ -1170,7 +1176,6 @@ namespace
         }
 
         // Switch independent effect implementations on the same renderer and attachments.
-        const auto originalSettings = engine.GetRenderSettings();
         RenderSettings settings
         {
             .Shadows = ShadowMethod::None,
@@ -1281,12 +1286,12 @@ namespace
             "Rendering Settings did not independently apply the clicked shadow option.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75 + 15 * 22));
-        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 1.75f &&
+        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 0.25f &&
             engine.GetRenderSettings().Shadows == ShadowMethod::None && !engine.GetRenderSettings().SmaaEnabled,
             "Decreasing the ray shadow radius changed the wrong settings.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75 + 16 * 22));
-        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 2.0f,
+        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 0.5f,
             "Increasing the ray shadow radius did not restore the default.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Middle, kRightHandle + 140, 14));
