@@ -122,9 +122,11 @@ the other SMAA stages retain the normal configuration settings.
 
 Open **Window → Rendering Settings**. Shadow and AO offer disabled, raster,
 8-ray full resolution, 16-ray half width/height with bilateral upscaling, and
-16-ray full resolution. Reflection offers disabled, SSR and the existing ray
-method. Defaults remain 16-ray upscaled Shadow/AO and ray reflection. Settings
-last for the editor session, apply to Scene/Game View and detached views, and
+16-ray full resolution. Shadow also offers Adaptive x16, the Windows D3D12
+editor default. Other editors and standalone games default to 16-ray upscaled
+shadows. AO defaults to 16-ray upscaling, and Reflection defaults to ray tracing
+with disabled and SSR options available. Settings last for the editor session,
+apply to Scene/Game View and detached views, and
 do not write scene or project assets. Ray Shadow Radius sets the directional
 light's angular radius for ray-traced shadows. It defaults to 0.5 degrees and can
 be adjusted from 0 to 8 degrees in quarter-degree steps.
@@ -253,8 +255,8 @@ References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direc
 
 ### Shadow quality
 
-The default is 16 rays per shaded sample at half width and half height. Shadow
-visibility is reconstructed against full-resolution depth and normals. If strict
+The upscaled pass traces 16 rays per shaded sample at half width and half height.
+Shadow visibility is reconstructed against full-resolution depth and normals. If strict
 interpolation rejects every sample, a wider geometry-ranked search supplies a
 fallback instead of assuming full illumination. This reconstruction work belongs
 to the scene composition GPU interval.

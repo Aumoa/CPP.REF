@@ -21,6 +21,7 @@
 #include "Launch.h"
 #include "ManagedHost.h"
 #include "MovementComponent.h"
+#include "PlatformDefines.h"
 #include "PlatformProcess.h"
 #include "RhiDevice.h"
 #include "RhiOffscreenTarget.h"
@@ -80,6 +81,8 @@ namespace
     {
         Engine player;
         player.InitializeOffscreen();
+        Require(player.GetRenderSettings().Shadows == ShadowMethod::RayTraced16Upscaled,
+            "The standalone engine shadow default differs from 16-ray upscaling.");
         const auto scene = player.GetScene();
         const auto actor = factory.Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
         scene->AddActor(actor);
@@ -1496,9 +1499,10 @@ namespace
                     Require(!timings.Milliseconds[index], "An opaque-only frame reported transparency work.");
                     continue;
                 }
-                if (index == GpuPassIndex(RhiGpuPass::ShadowRefinement))
+                if (index == GpuPassIndex(RhiGpuPass::ShadowRefinement) &&
+                    !(PLATFORM_WINDOWS && deviceInfo.SupportsRayQuery))
                 {
-                    Require(!timings.Milliseconds[index], "A fixed shadow preset reported adaptive refinement work.");
+                    Require(!timings.Milliseconds[index], "A backend without adaptive refinement reported its timing.");
                     continue;
                 }
                 if (index == GpuPassIndex(RhiGpuPass::AntiAliasing))
@@ -2873,6 +2877,10 @@ namespace
             auto& engine = probe.Instance;
             engine.InitializeOffscreen();
             GetApplicationDesc().Configure(engine);
+            constexpr auto kEditorShadowDefault = PLATFORM_WINDOWS
+                ? ShadowMethod::Adaptive16 : ShadowMethod::RayTraced16Upscaled;
+            Require(engine.GetRenderSettings().Shadows == kEditorShadowDefault,
+                "The editor did not select its platform shadow default.");
 
             const auto scene = engine.GetScene();
             if (probe.Mode == "layout")
