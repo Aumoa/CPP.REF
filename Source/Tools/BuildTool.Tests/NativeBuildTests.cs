@@ -124,7 +124,8 @@ public sealed class NativeBuildTests
         File.WriteAllText(header, "#pragma once\nconstexpr int kValue = 1;\nint GetValue();\n");
         File.WriteAllText(source, "#include \"Leaf.h\"\nint GetValue()\n{\n    return kValue;\n}\n");
         File.WriteAllText(extra, "int OtherValue()\n{\n    return 7;\n}\n");
-        File.WriteAllText(Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp"),
+        var entrySource = Path.Combine(fixture.Root, "Source", "Runtime", "Entry", "Private", "Entry.cpp");
+        File.WriteAllText(entrySource,
             "#include \"Leaf.h\"\nint main()\n{\n    return GetValue() == kValue ? 0 : 1;\n}\n");
         (await fixture.GenerateAsync()).AssertSuccess();
         var intDir = fixture.Project("Entry").Descendants(GenerationFixture.Ns + "PropertyGroup")
@@ -198,10 +199,28 @@ public sealed class NativeBuildTests
         Assert.Equal(1, (await Build()).Compiled);
 
         var original = File.ReadAllText(source);
-        File.WriteAllText(source, "invalid C++ !!!");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Build());
+        var originalExtra = File.ReadAllText(extra);
+        File.WriteAllText(source, "#error MissingLeafDefinition\n");
+        File.WriteAllText(extra, "#error MissingNestedLeafDefinition\n");
+        File.AppendAllText(entrySource, "// recompile the independent entry object\n");
+        using (var output = new StringWriter(CultureInfo.InvariantCulture))
+        using (var error = new StringWriter(CultureInfo.InvariantCulture))
+        {
+            var exitCode = await Program.RunAsync(
+            [
+                "build", "--project", manifest, "--target", "Test", "--platform", platform,
+                "--architecture", architecture, "--configuration", configuration.ToString(), "--jobs", "1",
+            ], output, error, CancellationToken.None);
+            Assert.Equal(1, exitCode);
+            Assert.Contains("MissingLeafDefinition", error.ToString());
+            Assert.Contains("MissingNestedLeafDefinition", error.ToString());
+            Assert.Contains("1 compiled, 0 archived, 0 linked", output.ToString());
+            Assert.Contains("2 failed, 2 skipped", output.ToString());
+        }
+
         File.WriteAllText(source, original);
-        Assert.Equal(1, (await Build()).Compiled);
+        File.WriteAllText(extra, originalExtra);
+        Assert.Equal(new BuildResult(2, 1, 1), await Build());
 
         File.Delete(extra);
         project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture);

@@ -182,6 +182,14 @@ internal static class Program
             error.WriteLine("BuildTool: cancelled.");
             return 130;
         }
+        catch (NativeBuildFailedException exception)
+        {
+            foreach (var failure in exception.InnerExceptions)
+            {
+                error.WriteLine($"BuildTool: {failure.GetBaseException().Message.TrimEnd()}");
+            }
+            return 1;
+        }
         catch (Exception exception)
         {
             error.WriteLine($"BuildTool: {exception.GetBaseException().Message}");

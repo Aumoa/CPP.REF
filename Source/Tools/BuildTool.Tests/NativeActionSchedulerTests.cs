@@ -136,41 +136,51 @@ public sealed class NativeActionSchedulerTests
     }
 
     [Fact]
-    public async Task FailureCancelsAndDrainsRunningActionsWithoutStartingConsumers()
+    public async Task FailuresLeaveRunningAndQueuedIndependentActionsEligible()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var stopped = false;
-        var consumerStarted = false;
-        var failure = new InvalidOperationException("compile failed");
-        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() => NativeActionScheduler.ExecuteAsync(
+        var runningStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queuedStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var linked = false;
+        var compileFailure = new InvalidOperationException("compile failed");
+        var linkFailure = new InvalidOperationException("link failed");
+        var unexpectedActions = new List<string>();
+        NativeBuildAction BlockedAction(string output, params string[] inputs) => new(output, inputs, token =>
+        {
+            unexpectedActions.Add(output);
+            return Task.CompletedTask;
+        });
+
+        var thrown = await Assert.ThrowsAsync<NativeBuildFailedException>(() => NativeActionScheduler.ExecuteAsync(
         [
             new("broken.obj", [], async token =>
             {
-                await started.Task.WaitAsync(token);
-                throw failure;
+                await runningStarted.Task.WaitAsync(token);
+                throw compileFailure;
             }),
             new("running.obj", [], async token =>
             {
-                started.SetResult();
-                try
-                {
-                    await Task.Delay(Timeout.Infinite, token);
-                }
-                finally
-                {
-                    stopped = true;
-                }
+                runningStarted.SetResult();
+                await queuedStarted.Task.WaitAsync(token);
             }),
-            new("broken.lib", ["broken.obj"], token =>
+            new("queued.obj", [], token =>
             {
-                consumerStarted = true;
+                queuedStarted.SetResult();
                 return Task.CompletedTask;
             }),
+            new("bad-link.lib", ["queued.obj"], token => throw linkFailure),
+            new("independent.lib", ["queued.obj", "running.obj", "cached.obj"], token =>
+            {
+                linked = true;
+                return Task.CompletedTask;
+            }),
+            BlockedAction("broken.lib", "broken.obj", "running.obj"),
+            BlockedAction("broken.exe", "broken.lib", "independent.lib"),
         ], 2, timeout.Token));
-        Assert.Same(failure, thrown);
-        Assert.True(stopped);
-        Assert.False(consumerStarted);
+        Assert.Equal(new[] { compileFailure, linkFailure }, thrown.InnerExceptions);
+        Assert.Equal(2, thrown.Skipped);
+        Assert.True(linked);
+        Assert.Empty(unexpectedActions);
     }
 
     [Fact]

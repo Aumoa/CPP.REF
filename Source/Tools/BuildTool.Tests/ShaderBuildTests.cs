@@ -113,7 +113,9 @@ public sealed class ShaderBuildTests
         File.Delete(Path.Combine(generated, "TestVertex.generated.h"));
         await Build(true);
         File.WriteAllText(shader, "invalid shader source");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Build(true));
+        var failure = await Assert.ThrowsAsync<NativeBuildFailedException>(() => Build(true));
+        Assert.Single(failure.InnerExceptions);
+        Assert.Equal(2, failure.Skipped);
         Assert.Empty(Directory.GetFiles(generated, "*.state.json"));
         Assert.False(File.Exists(Path.Combine(generated, "TestVertex.generated.h")));
         File.WriteAllText(shader, validShader);

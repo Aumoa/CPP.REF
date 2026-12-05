@@ -2,6 +2,12 @@ namespace BuildTool.Execution;
 
 internal sealed record NativeBuildAction(string Output, IReadOnlyList<string> Inputs, Func<CancellationToken, Task> Execute);
 
+internal sealed class NativeBuildFailedException(IReadOnlyList<Exception> failures, int skipped)
+    : AggregateException("Build actions failed.", failures)
+{
+    public int Skipped { get; } = skipped;
+}
+
 internal static class NativeActionScheduler
 {
     public static async Task ExecuteAsync(IReadOnlyList<NativeBuildAction> actions, int jobs, CancellationToken cancellationToken)
@@ -30,7 +36,25 @@ internal static class NativeActionScheduler
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var running = new List<(Task Completion, int Action)>();
+        var failures = new List<Exception>();
+        var blocked = new bool[actions.Count];
         var completed = 0;
+        var skipped = 0;
+
+        void FinishAction(int index, bool failed)
+        {
+            ++completed;
+            foreach (var consumer in consumers[index])
+            {
+                blocked[consumer] |= failed;
+                if (--remainingInputs[consumer] == 0)
+                {
+                    // Prefer newly unblocked outputs over unrelated, not-yet-started compilations.
+                    ready.AddFirst(consumer);
+                }
+            }
+        }
+
         // Wrap delegates so even synchronous exceptions become tracked tasks.
         async Task RunAsync(int index)
         {
@@ -47,27 +71,39 @@ internal static class NativeActionScheduler
                 {
                     var index = ready.First.Value;
                     ready.RemoveFirst();
+                    if (blocked[index])
+                    {
+                        ++skipped;
+                        FinishAction(index, failed: true);
+                        continue;
+                    }
+
                     running.Add((RunAsync(index), index));
+                }
+                if (completed == actions.Count)
+                {
+                    break;
                 }
                 if (running.Count == 0)
                 {
                     throw new InvalidOperationException("Native build actions contain a dependency cycle.");
                 }
 
-                var finished = await Task.WhenAny(running.Select(action => action.Completion));
+                var finished = await Task.WhenAny(running.Select(action => action.Completion)).WaitAsync(cancellation.Token);
                 var position = running.FindIndex(action => ReferenceEquals(action.Completion, finished));
                 var producer = running[position].Action;
-                await finished;
-                running.RemoveAt(position);
-                ++completed;
-                foreach (var consumer in consumers[producer])
+                var failed = false;
+                try
                 {
-                    if (--remainingInputs[consumer] == 0)
-                    {
-                        // Prefer newly unblocked outputs over unrelated, not-yet-started compilations.
-                        ready.AddFirst(consumer);
-                    }
+                    await finished;
                 }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    failures.Add(exception);
+                    failed = true;
+                }
+                running.RemoveAt(position);
+                FinishAction(producer, failed);
             }
         }
         catch
@@ -79,9 +115,16 @@ internal static class NativeActionScheduler
             }
             catch
             {
-                // Preserve the original failure after all running actions have stopped.
+                // Preserve the scheduler error or caller cancellation after running actions stop.
             }
+            cancellationToken.ThrowIfCancellationRequested();
             throw;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (failures.Count != 0)
+        {
+            throw new NativeBuildFailedException(failures, skipped);
         }
     }
 }
