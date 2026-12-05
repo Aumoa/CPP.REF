@@ -28,6 +28,12 @@ namespace libe
     namespace
     {
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
+        constexpr uint32_t kOutlineSizeDeficitShift = 17;
+        constexpr uint32_t kMaxOutlineSizeDeficit = 127;
+        constexpr float kFullOutlineSizePixels = 180.0f;
+        // These bits share the composite's packed lighting flags. Keep in sync with StaticMesh.hlsl.
+        constexpr uint32_t kLegacyOutlineBit = 1u << 15;
+        constexpr uint32_t kOutlineWidthShift = 16;
 
         constexpr std::array kDefaultMeshColor
         {
@@ -42,6 +48,13 @@ namespace libe
             uint32_t VertexCount;
             const StaticMeshSurface* Surface;
             bool IsSelected;
+            std::size_t OutlineGroup = 0;
+        };
+
+        struct ToonOutlineBounds
+        {
+            Vector3f Minimum = Vector3f(std::numeric_limits<float>::infinity());
+            Vector3f Maximum = Vector3f(-std::numeric_limits<float>::infinity());
         };
 
         struct TranslucentDraw
@@ -124,7 +137,38 @@ namespace libe
             };
         }
 
-        void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw)
+        uint32_t GetOutlineSizeDeficit(const ToonOutlineBounds& bounds, const Matrix4x4f& localToClip,
+            const RhiViewport& viewport)
+        {
+            const float infinity = std::numeric_limits<float>::infinity();
+            Vector2f minimum(infinity);
+            Vector2f maximum(-infinity);
+            for (uint32_t corner = 0; corner < 8; ++corner)
+            {
+                const auto clip = localToClip.TransformVector(Vector4f(
+                    (corner & 1) ? bounds.Maximum[0] : bounds.Minimum[0],
+                    (corner & 2) ? bounds.Maximum[1] : bounds.Minimum[1],
+                    (corner & 4) ? bounds.Maximum[2] : bounds.Minimum[2], 1.0f));
+                if (clip[3] <= 0.0f || clip[2] <= 0.0f)
+                {
+                    // A bounds box crossing the near plane should keep the full outline.
+                    return 0;
+                }
+                for (std::size_t axis = 0; axis < 2; ++axis)
+                {
+                    const float coordinate = clip[axis] / clip[3];
+                    minimum[axis] = std::min(minimum[axis], coordinate);
+                    maximum[axis] = std::max(maximum[axis], coordinate);
+                }
+            }
+            const float width = (maximum[0] - minimum[0]) * static_cast<float>(viewport.Width) * 0.5f;
+            const float height = (maximum[1] - minimum[1]) * static_cast<float>(viewport.Height) * 0.5f;
+            const float scale = std::min(std::max(width, height) / kFullOutlineSizePixels, 1.0f);
+            return static_cast<uint32_t>(std::round((1.0f - scale) * kMaxOutlineSizeDeficit));
+        }
+
+        void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw,
+            uint32_t outlineSizeDeficit = 0)
         {
             // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
             float scaleFactor = 1.0f;
@@ -153,7 +197,8 @@ namespace libe
             const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
             const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
             const uint32_t selection = view.ShowsSelectionOutline && draw.IsSelected ? kGeometrySelectedBit : 0u;
-            constants[23] = static_cast<float>(roughness | (metallic << 8) | selection);
+            constants[23] = static_cast<float>(roughness | (metallic << 8) | selection |
+                (outlineSizeDeficit << kOutlineSizeDeficitShift));
             if (draw.Surface)
             {
                 const auto& properties = draw.Surface->Values;
@@ -237,6 +282,17 @@ namespace libe
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
         }
 
+        Vector3f minimum(std::numeric_limits<float>::infinity());
+        Vector3f maximum(-std::numeric_limits<float>::infinity());
+        for (const auto& position : positions)
+        {
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                minimum[axis] = std::min(minimum[axis], position[axis]);
+                maximum[axis] = std::max(maximum[axis], position[axis]);
+            }
+        }
+
         if (pose)
         {
             const auto& skin = *instance.DeformationSource->Skin;
@@ -282,8 +338,8 @@ namespace libe
                 .Surfaces = {},
                 .VertexNormals = nullptr,
                 .VertexCount = static_cast<uint32_t>(vertices.size()),
-                .Minimum = {},
-                .Maximum = {},
+                .Minimum = minimum,
+                .Maximum = maximum,
             }).first->second;
         }
 
@@ -338,16 +394,6 @@ namespace libe
             }
         }
 
-        Vector3f minimum(std::numeric_limits<float>::infinity());
-        Vector3f maximum(-std::numeric_limits<float>::infinity());
-        for (const auto& position : positions)
-        {
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                minimum[axis] = std::min(minimum[axis], position[axis]);
-                maximum[axis] = std::max(maximum[axis], position[axis]);
-            }
-        }
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
@@ -514,8 +560,13 @@ namespace libe
         draws.reserve(instances.size());
         std::vector<TranslucentDraw> surfaceOverlays;
         std::vector<TranslucentDraw> translucentDraws;
-        for (const auto& instance : instances)
+        const auto& outline = settings.ToonOutline;
+        const bool scaleOutline = outline.Method == ToonOutlineMethod::GBuffer &&
+            outline.WidthMode == ToonOutlineWidthMode::ScreenSize;
+        std::vector<ToonOutlineBounds> outlineBounds(scaleOutline ? instances.size() : 0);
+        for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
         {
+            const auto& instance = instances[instanceIndex];
             auto& mesh = GetMesh(device, instance);
             const auto& pose = instance.Deformation;
             if (pose)
@@ -606,6 +657,18 @@ namespace libe
                 continue;
             }
 
+            const auto outlineGroup = instance.ToonOutlineGroup.value_or(instanceIndex);
+            if (scaleOutline)
+            {
+                check(outlineGroup <= instanceIndex);
+                auto& bounds = outlineBounds[outlineGroup];
+                // Bind geometry keeps the size steady as hair, limbs and clothing animate.
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    bounds.Minimum[axis] = std::min(bounds.Minimum[axis], mesh.Minimum[axis]);
+                    bounds.Maximum[axis] = std::max(bounds.Maximum[axis], mesh.Maximum[axis]);
+                }
+            }
             geometry.push_back(EffectGeometry
             {
                 .Pipeline = mesh.Pipeline,
@@ -623,17 +686,31 @@ namespace libe
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
                 .IsSelected = instance.IsSelected,
+                .OutlineGroup = outlineGroup,
             });
         }
 
         std::vector<RhiDrawConstants> viewConstants;
         viewConstants.reserve(views.size());
+        std::vector<std::optional<uint32_t>> outlineSizes(outlineBounds.size());
 
         for (const auto& view : views)
         {
+            std::ranges::fill(outlineSizes, std::nullopt);
             for (const auto& draw : draws)
             {
-                RecordGeometry(target, view, draw);
+                uint32_t outlineSizeDeficit = 0;
+                if (scaleOutline)
+                {
+                    auto& size = outlineSizes[draw.OutlineGroup];
+                    if (!size)
+                    {
+                        size = GetOutlineSizeDeficit(outlineBounds[draw.OutlineGroup],
+                            draw.LocalToWorld * view.WorldToClip, view.Viewport);
+                    }
+                    outlineSizeDeficit = *size;
+                }
+                RecordGeometry(target, view, draw, outlineSizeDeficit);
             }
 
             RhiDrawConstants constants
@@ -698,13 +775,30 @@ namespace libe
                 effect->Record(context);
             }
         }
+        uint32_t outlineFlags = 0;
+        if (outline.Method == ToonOutlineMethod::Legacy)
+        {
+            outlineFlags = kLegacyOutlineBit;
+        }
+        else if (outline.Method == ToonOutlineMethod::GBuffer)
+        {
+            const auto width = std::clamp(outline.WidthHalfPixels, ToonOutlineSettings::kMinWidthHalfPixels,
+                ToonOutlineSettings::kMaxWidthHalfPixels);
+            outlineFlags = width << kOutlineWidthShift;
+        }
+        const auto outlineColor = static_cast<float>(outline.ColorSrgb & 0xFFFFFFu);
+
         const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
         for (std::size_t index = 0; !draws.empty() && index < views.size(); ++index)
         {
+            auto compositeConstants = viewConstants[index];
+            // Composite-only data. Ray dispatch uses camera W for its tile offset.
+            compositeConstants[23] += static_cast<float>(outlineFlags);
+            compositeConstants[31] = outlineColor;
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = m_lighting,
-                .Constants = viewConstants[index],
+                .Constants = compositeConstants,
                 .ConstantCount = 32,
                 .VertexCount = 3,
                 .Viewport = views[index].Viewport,

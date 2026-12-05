@@ -20,6 +20,40 @@ namespace libe
         constexpr float kShadowRadiusStepDegrees = 0.25f;
         constexpr float kMaxShadowRadiusDegrees = 8.0f;
         constexpr std::size_t kTransparencyStart = kOptions.size() + 2;
+        constexpr std::size_t kOutlineStart = kTransparencyStart + 2;
+        constexpr std::array kOutlineMethods
+        {
+            u"Off", u"Legacy", u"G-buffer",
+        };
+        constexpr std::size_t kOutlineWidthModeStart = kOutlineStart + kOutlineMethods.size();
+        constexpr std::array kOutlineWidthModes
+        {
+            u"Fixed Width", u"Scale by Screen Size",
+        };
+        constexpr std::size_t kOutlineWidthStart = kOutlineWidthModeStart + kOutlineWidthModes.size();
+        constexpr std::size_t kOutlineColorStart = kOutlineWidthStart + 2;
+
+        struct OutlineColor
+        {
+            const char16_t* Name;
+            uint32_t Srgb;
+        };
+
+        constexpr OutlineColor kOutlineColors[]
+        {
+            {
+                u"Black", 0x000000u,
+            },
+            {
+                u"Charcoal", ToonOutlineSettings{}.ColorSrgb,
+            },
+            {
+                u"Warm brown", 0x482931u,
+            },
+            {
+                u"Indigo", 0x283A62u,
+            },
+        };
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -82,6 +116,41 @@ namespace libe
         {
             .Text = String::Format(u"Transparency | {} Ray Traced", rasterized ? u"[ ]" : u"[x]"),
         });
+
+        const auto& outline = settings.ToonOutline;
+        for (std::size_t index = 0; index < kOutlineMethods.size(); ++index)
+        {
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"Toon Outline | {} {}",
+                    index == static_cast<std::size_t>(outline.Method) ? u"[x]" : u"[ ]", kOutlineMethods[index]),
+            });
+        }
+        for (std::size_t index = 0; index < kOutlineWidthModes.size(); ++index)
+        {
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"G-buffer | {} {}",
+                    index == static_cast<std::size_t>(outline.WidthMode) ? u"[x]" : u"[ ]",
+                    kOutlineWidthModes[index]),
+            });
+        }
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"[-] G-buffer Max Outline Width: {:.1f} px", outline.WidthHalfPixels * 0.5f),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = TEXT("[+] Increase G-buffer Outline Width"),
+        });
+        for (const auto& color : kOutlineColors)
+        {
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"G-buffer Outline Color | {} {}",
+                    color.Srgb == outline.ColorSrgb ? u"[x]" : u"[ ]", color.Name),
+            });
+        }
         m_options->SetRows(std::move(rows));
     }
 
@@ -113,9 +182,29 @@ namespace libe
                 settings.RayShadowAngularRadiusDegrees = std::clamp(
                     settings.RayShadowAngularRadiusDegrees + step, 0.0f, kMaxShadowRadiusDegrees);
             }
-            else
+            else if (index < kOutlineStart)
             {
                 settings.Transparency = static_cast<TransparencyMethod>(index - kTransparencyStart);
+            }
+            else if (index < kOutlineWidthModeStart)
+            {
+                settings.ToonOutline.Method = static_cast<ToonOutlineMethod>(index - kOutlineStart);
+            }
+            else if (index < kOutlineWidthStart)
+            {
+                settings.ToonOutline.WidthMode = static_cast<ToonOutlineWidthMode>(index - kOutlineWidthModeStart);
+            }
+            else if (index < kOutlineColorStart)
+            {
+                const auto width = static_cast<int>(settings.ToonOutline.WidthHalfPixels);
+                const int step = index == kOutlineWidthStart ? -1 : 1;
+                settings.ToonOutline.WidthHalfPixels = static_cast<uint32_t>(std::clamp(width + step,
+                    static_cast<int>(ToonOutlineSettings::kMinWidthHalfPixels),
+                    static_cast<int>(ToonOutlineSettings::kMaxWidthHalfPixels)));
+            }
+            else
+            {
+                settings.ToonOutline.ColorSrgb = kOutlineColors[index - kOutlineColorStart].Srgb;
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

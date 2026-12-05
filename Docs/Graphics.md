@@ -345,7 +345,7 @@ metadata uses the asset registry's usual version, GUID and type fields, for exam
 The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit` and `Toon`.
 The built-in `libe/Textured Toon` Shader uses the same Tint and base-color texture
 as `libe/Textured Lit`. The deferred pass shades Toon surfaces with three color
-bands, a view-dependent rim and a thin inner silhouette. Toon surfaces use the
+bands and a view-dependent rim. Toon surfaces use the
 shared shadow and ambient occlusion results and can appear in other surfaces'
 reflections. Their own lighting uses the toon ramp in place of PBR reflections.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
@@ -406,6 +406,23 @@ For a skinned mesh these normals animate with the vertices. The face uses one
 soft shadow band driven by that normal field and directional light, ignoring
 received shadow and ambient occlusion. Face geometry still occludes other
 surfaces. The ordinary `Toon` shading model retains its stepped lighting.
+
+**Window → Rendering Settings → Toon Outline** applies to both Scene and Game
+View. Off draws no line. Legacy darkens the inside edge of the original silhouette.
+G-buffer is the default and blends a configurable sRGB ink color onto the foreground
+side of visible outlines. It detects depth discontinuities, including where one
+Toon surface occludes another. A depth test that discounts the local slope avoids
+outlining ordinary changes in shading normals. ToonFace does not emit internal
+lines against other Toon surfaces, but a nearer hair surface can outline itself
+against the face. Eyelens overlays do not write into the G-buffer and are
+composited after the outline. The editor exposes color presets and widths from
+0.5 to 4 render pixels in half-pixel steps. Fixed Width uses the chosen width
+at every distance. Scale by Screen Size is the default and treats the width as
+a maximum. It projects the combined opaque bind-space bounds of the Actor's
+meshes per view, without clamping to the viewport or using the visible pixel area.
+The longest projected dimension reaches the full width at 180 render pixels.
+Below 54 pixels the width stays at 0.5 pixels and opacity fades to zero at 18 pixels.
+The session settings are shared by all views and do not require ray tracing.
 
 The deferred lighting pass traces a single-bounce closest-hit reflection
 against the scene geometry, including meshes outside the view. Glossy SSR and

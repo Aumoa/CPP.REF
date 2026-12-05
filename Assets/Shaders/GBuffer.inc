@@ -1,10 +1,12 @@
 #include "SurfaceTypes.hlsli"
 
 // X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance,
-// while Toon uses negative Y with a one-based bias and a face bit above the normal.
+// while Toon uses negative Y with a one-based bias, a face bit, and seven outline size bits.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
 static const uint kToonFaceBit = 1u << 16;
+static const uint kOutlineSizeDeficitShift = 17;
+static const uint kOutlineSizeDeficitMask = 127u;
 
 float2 OctSign(float2 value)
 {
@@ -39,7 +41,7 @@ float2 UnpackReflectance(float2 encoded)
 }
 
 float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected,
-    uint shadingModel = kSurfaceLit)
+    uint shadingModel = kSurfaceLit, uint outlineSizeDeficit = 0u)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -50,7 +52,8 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     if (shadingModel == kSurfaceToon || shadingModel == kSurfaceToonFace)
     {
         const uint face = shadingModel == kSurfaceToonFace ? kToonFaceBit : 0u;
-        encoded.y = -float(((uint(encoded.y) & 65535u) | face) + 1u);
+        const uint outline = outlineSizeDeficit << kOutlineSizeDeficitShift;
+        encoded.y = -float(((uint(encoded.y) & 65535u) | face | outline) + 1u);
     }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
@@ -72,7 +75,13 @@ bool IsToonSurface(float4 surface)
 
 bool IsToonFaceSurface(float4 surface)
 {
-    return surface.y < -float(kToonFaceBit);
+    return (uint(max(-surface.y - 1.0, 0.0)) & kToonFaceBit) != 0u;
+}
+
+float ToonOutlineProjectedSize(float4 surface)
+{
+    const uint sizeDeficit = (uint(-surface.y - 1.0) >> kOutlineSizeDeficitShift) & kOutlineSizeDeficitMask;
+    return float(kOutlineSizeDeficitMask - sizeDeficit) / float(kOutlineSizeDeficitMask);
 }
 
 float3 UnpackNormal(float2 encoded)

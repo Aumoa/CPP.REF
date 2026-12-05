@@ -54,6 +54,8 @@ namespace libe
         bool IsSelected = false;
         std::shared_ptr<const MeshDeformationSource> DeformationSource = nullptr;
         std::shared_ptr<const MeshDeformation> Deformation = nullptr;
+        // Index of the first instance sharing this transform and outline size in the frame.
+        std::optional<std::size_t> ToonOutlineGroup = std::nullopt;
     };
 
     class StaticMeshRenderer final : public Renderer
