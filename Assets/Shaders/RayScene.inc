@@ -12,7 +12,8 @@ LIBE_BINDING(1, 2) StructuredBuffer<float4> RaySurfaces : register(t3);
 static const uint kOpaqueRayMask = 0x01;
 static const uint kTranslucentRayMask = 0x02;
 static const uint kFaceShadowRayMask = 0x04;
-static const uint kRaySurfaceRowsPerInstance = 6u;
+static const uint kSurfaceOverlayRayMask = 0x08;
+static const uint kRaySurfaceHeaderRows = 7u;
 
 struct RayHit
 {
@@ -41,7 +42,7 @@ void RayClosestHit(inout RayHit hit, BuiltInTriangleIntersectionAttributes attri
 [shader("anyhit")]
 void RayFaceShadowAnyHit(inout RayHit hit, BuiltInTriangleIntersectionAttributes attributes)
 {
-    if (uint(RaySurfaces[InstanceID() * kRaySurfaceRowsPerInstance].w) != hit.Instance)
+    if (uint(RaySurfaces[InstanceID() * kRaySurfaceHeaderRows].w) != hit.Instance)
     {
         IgnoreHit();
     }
@@ -63,7 +64,7 @@ bool FaceShadowRayIsVisible(float3 origin, float3 direction, float distance, uin
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
-            uint(RaySurfaces[query.CandidateInstanceIndex() * kRaySurfaceRowsPerInstance].w) == faceShadowGroup)
+            uint(RaySurfaces[query.CandidateInstanceIndex() * kRaySurfaceHeaderRows].w) == faceShadowGroup)
         {
             query.CommitNonOpaqueTriangleHit();
         }

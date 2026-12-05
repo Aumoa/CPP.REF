@@ -136,6 +136,7 @@ namespace libe
             .IsSoftwareAdapter = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
             .SupportsRayQuery = supportsRayQuery,
             .SupportsRayDispatch = supportsRayDispatch,
+            .MaxTextureDimension = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
         };
         m_state = std::move(state);
     }

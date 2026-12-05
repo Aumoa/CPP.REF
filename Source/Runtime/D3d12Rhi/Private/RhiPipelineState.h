@@ -24,7 +24,8 @@ namespace libe
         };
         constexpr UINT kDispatchTable = kShadowRefinementSrv + 1; // One G-buffer SRV and one output UAV per effect.
         constexpr UINT kShadowMapSrv = kDispatchTable + 2 * kLightingEffectCount;
-        constexpr UINT kFrameDescriptorCount = kShadowMapSrv + 1;
+        constexpr UINT kRayBaseColorSrv = kShadowMapSrv + 1;
+        constexpr UINT kFrameDescriptorCount = kRayBaseColorSrv + 1;
         constexpr UINT64 kShaderTableStride = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
 
         constexpr DXGI_FORMAT LightingEffectFormat(RhiLightingEffect effect) noexcept

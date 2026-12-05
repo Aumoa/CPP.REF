@@ -380,6 +380,7 @@ namespace libe
             .IsSoftwareAdapter = selectedProperties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU,
             .SupportsRayQuery = state->SupportsRayQuery,
             .SupportsRayDispatch = state->SupportsRayDispatch,
+            .MaxTextureDimension = selectedProperties.limits.maxImageDimension2D,
         };
         m_state = std::move(state);
     }

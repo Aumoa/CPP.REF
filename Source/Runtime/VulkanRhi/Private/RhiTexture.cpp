@@ -410,8 +410,10 @@ namespace libe
                 .layerCount = 1,
             },
         };
+        const VkPipelineStageFlags sampleStages = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+            (Device->SupportsRayDispatch ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0u);
         vkCmdPipelineBarrier(commands,
-            initial ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            initial ? VkPipelineStageFlags(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT) : sampleStages, VK_PIPELINE_STAGE_TRANSFER_BIT,
             0, 0, nullptr, 0, nullptr, 1, &barrier);
         const VkBufferImageCopy copy
         {
@@ -443,7 +445,7 @@ namespace libe
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
         barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, sampleStages,
             0, 0, nullptr, 0, nullptr, 1, &barrier);
         Check(vkEndCommandBuffer(commands), "End texture command buffer");
         const VkSubmitInfo submit

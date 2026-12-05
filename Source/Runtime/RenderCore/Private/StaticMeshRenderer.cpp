@@ -22,7 +22,10 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
@@ -69,6 +72,12 @@ namespace libe
             Vector3f Center;
         };
 
+        struct RayOverlayGroup
+        {
+            const StaticMeshInstance* Source;
+            RhiRayInstance Ray;
+        };
+
         bool IsTranslucent(const StaticMeshInstance& mesh)
         {
             return mesh.Surface && mesh.Surface->IsTranslucent;
@@ -77,6 +86,17 @@ namespace libe
         bool IsSurfaceOverlay(const StaticMeshInstance& mesh)
         {
             return IsTranslucent(mesh) && mesh.Surface->SamplesBaseColorTexture;
+        }
+
+        bool HasSameSkinPose(const StaticMeshInstance& a, const StaticMeshInstance& b)
+        {
+            if (!a.Deformation || !b.Deformation)
+            {
+                return a.Deformation == b.Deformation;
+            }
+
+            return a.DeformationSource->Skin == b.DeformationSource->Skin &&
+                (a.Deformation == b.Deformation || a.Deformation->Palette == b.Deformation->Palette);
         }
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -301,6 +321,20 @@ namespace libe
             }
         }
 
+        std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexUvs;
+        const auto& uvs = instance.Mesh->Uv0;
+        if ((device.GetInfo().SupportsRayQuery || device.GetInfo().SupportsRayDispatch) && !uvs.empty())
+        {
+            vertexUvs = std::make_shared<std::vector<RhiRaySurfaceRow>>((indices.size() + 1) / 2);
+            for (std::size_t vertex = 0; vertex < indices.size(); ++vertex)
+            {
+                const auto& uv = uvs[indices[vertex]];
+                auto& row = (*vertexUvs)[vertex / 2];
+                row[(vertex % 2) * 2] = uv[0];
+                row[(vertex % 2) * 2 + 1] = uv[1];
+            }
+        }
+
         if (pose)
         {
             const auto& skin = *instance.DeformationSource->Skin;
@@ -345,6 +379,7 @@ namespace libe
                 .Pipeline = std::move(pipeline),
                 .Surfaces = {},
                 .VertexNormals = nullptr,
+                .VertexUvs = std::move(vertexUvs),
                 .VertexCount = static_cast<uint32_t>(vertices.size()),
                 .Minimum = minimum,
                 .Maximum = maximum,
@@ -418,6 +453,7 @@ namespace libe
             .Pipeline = std::move(pipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
+            .VertexUvs = std::move(vertexUvs),
             .VertexCount = static_cast<uint32_t>(m_vertices.size()),
             .Minimum = minimum,
             .Maximum = maximum,
@@ -463,6 +499,73 @@ namespace libe
             m_whiteTexture = texture;
         }
         return texture;
+    }
+
+    void StaticMeshRenderer::PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances)
+    {
+        std::vector<std::shared_ptr<const ColorTexture>> sources;
+        for (const auto& instance : instances)
+        {
+            if (instance.Surface && HasInvertibleScale(instance) &&
+                instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
+            {
+                sources.push_back(instance.Surface->BaseColorTexture);
+            }
+        }
+        std::ranges::sort(sources, std::ranges::less{}, &std::shared_ptr<const ColorTexture>::get);
+        sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
+        if (m_rayColors && sources == m_rayColorSources)
+        {
+            return;
+        }
+
+        // Pack source texels in a linear stream. The shader clamps within each source image,
+        // so adjoining images need neither padding nor resampling.
+        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
+        const auto capacity = std::size_t(dimension) * dimension;
+        decltype(m_rayColorRegions) regions;
+        std::size_t count = 0;
+        for (const auto& source : sources)
+        {
+            const auto width = source->Pixels.GetWidth();
+            const auto height = source->Pixels.GetHeight();
+            const auto size = std::size_t(width) * height;
+            if (size <= capacity - count)
+            {
+                regions.emplace(source.get(), std::array
+                {
+                    static_cast<uint32_t>(count) + 1u, width, height,
+                });
+                count += size;
+            }
+        }
+        ensure(regions.size() == sources.size());
+
+        auto texture = count == 0 ? GetBaseColorTexture(device, nullptr) : std::make_shared<RhiTexture>();
+        if (count != 0)
+        {
+            const auto width = std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, count)));
+            const auto height = static_cast<uint32_t>((count + width - 1u) / width);
+            std::vector<std::byte> pixels(std::size_t(width) * height * 4);
+            for (const auto& source : sources)
+            {
+                if (const auto region = regions.find(source.get()); region != regions.end())
+                {
+                    std::ranges::copy(source->Pixels.GetPixels(), pixels.begin() + (region->second[0] - 1u) * 4u);
+                }
+            }
+            texture->Initialize(device, RhiTextureDesc
+            {
+                .Width = width,
+                .Height = height,
+                .Pixels = pixels,
+                .Format = RhiTextureFormat::Rgba8Srgb,
+            });
+        }
+
+        m_rayColorSources = std::move(sources);
+        m_rayColorRegions = std::move(regions);
+        m_rayColors = std::move(texture);
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
@@ -558,6 +661,14 @@ namespace libe
                 return instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
                     HasInvertibleScale(instance);
             });
+
+        const auto& reflection = m_effects[LightingEffectIndex(RhiLightingEffect::Reflection)];
+        const bool usesRayColors = useRayTracing && reflection && reflection->RequiresRayScene();
+        if (usesRayColors)
+        {
+            PrepareRayColors(device, instances);
+        }
+
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
@@ -576,6 +687,7 @@ namespace libe
         draws.reserve(instances.size());
         std::vector<TranslucentDraw> surfaceOverlays;
         std::vector<TranslucentDraw> translucentDraws;
+        std::vector<RayOverlayGroup> rayOverlays;
         const auto& outline = settings.ToonOutline;
         const bool scaleOutline = outline.Method == ToonOutlineMethod::GBuffer &&
             outline.WidthMode == ToonOutlineWidthMode::ScreenSize;
@@ -599,7 +711,12 @@ namespace libe
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
             const bool overlay = IsSurfaceOverlay(instance);
-            if (!overlay && (translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
+            const auto* colorTexture = surface && surface->SamplesBaseColorTexture ? surface->BaseColorTexture.get() : nullptr;
+            const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
+            const bool hasRayColor = colorRegion != m_rayColorRegions.end();
+            const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
+            const bool tracesInstance = overlay ? tracesOverlay : (translucent ? rayTransparency : useRayTracing);
+            if (tracesInstance && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
                 const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
@@ -626,8 +743,11 @@ namespace libe
                     },
                     .SkinRevision = pose ? pose->Revision : 0,
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
-                    .Mask = mask,
+                    .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
+                    .VertexUvs = overlay || hasRayColor ? mesh.VertexUvs : nullptr,
                 };
+                const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
+
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
                 const auto rotation = instance.Transform.Rotation.Normalized();
@@ -648,7 +768,36 @@ namespace libe
                         ray.Transform[row * 4 + column] = localToWorld[column][row];
                     }
                 }
-                target.AddRayInstance(ray);
+                if (overlay)
+                {
+                    // Separately animated components can still draw the same posed triangles.
+                    // Keep their material order while recording a single ray intersection.
+                    auto group = std::ranges::find_if(rayOverlays, [&](const RayOverlayGroup& candidate)
+                    {
+                        return candidate.Source->Mesh == instance.Mesh && candidate.Ray.Transform == ray.Transform &&
+                            HasSameSkinPose(*candidate.Source, instance);
+                    });
+                    if (group == rayOverlays.end())
+                    {
+                        rayOverlays.push_back(RayOverlayGroup
+                        {
+                            .Source = &instance,
+                            .Ray = std::move(ray),
+                        });
+                        group = std::prev(rayOverlays.end());
+                    }
+                    group->Ray.OverlayLayers.push_back(RhiRayOverlayLayer
+                    {
+                        .ShaderId = surface->RayId,
+                        .Values = surface->Values,
+                        .BaseColorTexture = textureRegion,
+                    });
+                }
+                else
+                {
+                    ray.BaseColorTexture = textureRegion;
+                    target.AddRayInstance(ray);
+                }
             }
 
             if (translucent)
@@ -709,6 +858,10 @@ namespace libe
                 .OutlineGroup = outlineGroup,
                 .FaceShadowGroup = faceShadows ? instance.FaceShadowGroup : 0u,
             });
+        }
+        for (const auto& overlay : rayOverlays)
+        {
+            target.AddRayInstance(overlay.Ray);
         }
 
         std::vector<RhiDrawConstants> viewConstants;
@@ -789,6 +942,7 @@ namespace libe
             .Shadows = shadows,
             .AmbientOcclusion = ambient,
             .Constants = viewConstants,
+            .RayColors = usesRayColors ? m_rayColors : nullptr,
         };
         for (const auto& effect : m_effects)
         {
@@ -1039,6 +1193,9 @@ namespace libe
         m_meshes.clear();
         m_colorTextures.clear();
         m_whiteTexture.reset();
+        m_rayColorSources.clear();
+        m_rayColorRegions.clear();
+        m_rayColors.reset();
         m_lighting.reset();
         m_adaptiveLighting.reset();
         m_shadowRefinement.reset();

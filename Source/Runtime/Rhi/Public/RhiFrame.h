@@ -20,6 +20,7 @@ namespace libe
     inline constexpr uint8_t kRhiOpaqueRayMask = 0x01;
     inline constexpr uint8_t kRhiTranslucentRayMask = 0x02;
     inline constexpr uint8_t kRhiFaceShadowRayMask = 0x04;
+    inline constexpr uint8_t kRhiSurfaceOverlayRayMask = 0x08;
 
     enum class RhiColorPass
     {
@@ -41,6 +42,15 @@ namespace libe
 
     using RhiRaySurfaceRow = std::array<float, 4>;
 
+    struct RhiRayOverlayLayer
+    {
+        uint32_t ShaderId;
+        std::array<RhiRaySurfaceRow, 2> Values;
+        std::array<uint32_t, 3> BaseColorTexture; // First texel plus one, width, height.
+
+        bool operator==(const RhiRayOverlayLayer&) const = default;
+    };
+
     struct RhiRayInstance
     {
         std::shared_ptr<RhiPipeline> Geometry;
@@ -54,6 +64,11 @@ namespace libe
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
         uint8_t Mask = kRhiOpaqueRayMask;
+        // Up to two triangle-list UVs per row. A missing UV channel uses (0, 0).
+        std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexUvs = nullptr;
+        std::array<uint32_t, 3> BaseColorTexture = {}; // First texel plus one, width, height.
+        // Coincident surface layers in raster submission order.
+        std::vector<RhiRayOverlayLayer> OverlayLayers = {};
 
         bool operator==(const RhiRayInstance&) const = default;
     };
@@ -72,7 +87,7 @@ namespace libe
         uint32_t RowCount;
     };
 
-    // Upload the headers and static normals. The frame encoder copies the remaining rows from skinned meshes.
+    // Upload the headers, UVs and static normals. The frame encoder copies skinned normals.
     RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
     struct RhiSkinningJob

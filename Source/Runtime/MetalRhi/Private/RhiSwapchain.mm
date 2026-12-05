@@ -297,6 +297,10 @@ namespace libe
             for (const auto& draw : draws)
             {
                 [encoder setComputePipelineState:draw.Pipeline->m_state->RayPipeline];
+                if (draw.Texture)
+                {
+                    [encoder setTexture:draw.Texture->m_state->Texture atIndex:0];
+                }
                 [encoder setBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
                 const auto groups = MTLSizeMake((draw.Viewport.Width + kGroupSize - 1) / kGroupSize,
                     (draw.Viewport.Height + kGroupSize - 1) / kGroupSize, 1);
