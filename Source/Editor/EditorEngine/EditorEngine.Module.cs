@@ -44,6 +44,8 @@ public sealed class EditorEngine : ModuleRules
             "../../../Assets/BuiltIn/Shaders/TexturedLit.shader.libeasset.meta",
             "../../../Assets/BuiltIn/Shaders/TexturedToon.shader.libeasset",
             "../../../Assets/BuiltIn/Shaders/TexturedToon.shader.libeasset.meta",
+            "../../../Assets/BuiltIn/Shaders/TexturedToonFace.shader.libeasset",
+            "../../../Assets/BuiltIn/Shaders/TexturedToonFace.shader.libeasset.meta",
             "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset",
             "../../../Assets/BuiltIn/Shaders/Unlit.shader.libeasset.meta",
             "../../../Assets/BuiltIn/Shaders/Translucent.hlsl",

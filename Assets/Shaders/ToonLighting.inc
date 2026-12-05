@@ -15,3 +15,11 @@ float3 ShadeToon(float3 albedo, float3 normal, float3 towardLight, float3 toward
     const float rim = (1.0 - smoothstep(0.13, 0.28, facing)) * midBand;
     return albedo * lighting * occlusion + float3(0.40, 0.57, 0.88) * radiance * (0.12 * rim);
 }
+
+// A smooth proxy normal field supplied by the face mesh gives a single broad shadow shape.
+float3 ShadeToonFace(float3 albedo, float3 normal, float3 towardLight, float3 radiance)
+{
+    const float lit = smoothstep(0.00, 0.18, dot(normal, towardLight));
+    const float3 shadowTint = float3(0.83, 0.70, 0.72);
+    return albedo * lerp(shadowTint, 1.0, lit * saturate(radiance));
+}

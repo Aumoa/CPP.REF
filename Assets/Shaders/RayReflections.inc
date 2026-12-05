@@ -26,6 +26,10 @@ float3 SampleRayReflection(float3 origin, float3 direction)
 
     const float3 towardLight = Pass.RotationOrLight.xyz;
     const float3 radiance = Pass.InverseScaleOrRadiance.xyz;
+    if (shadingModel == kSurfaceToonFace)
+    {
+        return ShadeToonFace(albedo, normal, towardLight, radiance);
+    }
     const float diffuse = dot(normal, towardLight);
     float visibility = 1.0;
     if (HasShadow() && diffuse > 0.0 && any(radiance > 0.0))

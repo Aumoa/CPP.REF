@@ -391,6 +391,13 @@ taking `(SurfaceInput, MaterialParameters, float2 defaults)` and returning
 The compiled Shader format includes the shading model for offscreen ray hits.
 Rebuild the target to regenerate older compiled Shader artifacts.
 
+`libe/Textured Toon Face` uses the opaque `ToonFace` shading model. Supply a smooth
+normal field in the face mesh (for example, normals transferred from a proxy).
+For a skinned mesh these normals animate with the vertices. The face uses one
+soft shadow band driven by that normal field and directional light, ignoring
+received shadow and ambient occlusion. Face geometry still occludes other
+surfaces. The ordinary `Toon` shading model retains its stepped lighting.
+
 The deferred lighting pass traces a single-bounce closest-hit reflection
 against the scene geometry, including meshes outside the view. Glossy SSR and
 ray-traced reflections use three disk samples stratified in radius and rotated

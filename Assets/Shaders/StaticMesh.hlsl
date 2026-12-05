@@ -1,6 +1,5 @@
 #include "ShaderPlatform.hlsli"
 #include "GBuffer.inc"
-#include "SurfaceTypes.hlsli"
 
 struct PassConstants
 {
@@ -123,6 +122,10 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
     const float3 normal = UnpackNormal(surface.xy);
+    if (IsToonFaceSurface(surface))
+    {
+        return float4(ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz), 1.0);
+    }
     if (IsToonSurface(surface))
     {
         const float3 towardViewer = ToonViewDirection(TransformPosition(clip, Pass.Rows));
@@ -308,6 +311,12 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
 float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
+    const float3 albedo = UnpackAlbedo(surface.z);
+    if (IsToonFaceSurface(surface))
+    {
+        return ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz);
+    }
+
     const float4 world = TransformPosition(clip, Pass.Rows);
     float2 visibility = float2(1.0, 1.0);
     if ((HasShadow() && !HalfShadowResolution()) || (HasAmbientOcclusion() && !HalfAmbientResolution()))
@@ -329,7 +338,6 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
     }
     visibility.x = HasShadow() ? visibility.x : 1.0;
     visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
-    const float3 albedo = UnpackAlbedo(surface.z);
     if (IsToonSurface(surface))
     {
         return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),

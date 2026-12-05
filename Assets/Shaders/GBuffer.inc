@@ -1,7 +1,10 @@
-// Each X/Y magnitude stores 16 normal bits and 8 material bits as an exact float integer.
-// A negative Y marks a toon surface, with a bias to preserve the tag at zero.
+#include "SurfaceTypes.hlsli"
+
+// X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance,
+// while Toon uses negative Y with a one-based bias and a face bit above the normal.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
+static const uint kToonFaceBit = 1u << 16;
 
 float2 OctSign(float2 value)
 {
@@ -28,11 +31,15 @@ float2 DecodeReflectance(uint packed)
 
 float2 UnpackReflectance(float2 encoded)
 {
-    encoded.y = encoded.y < 0.0 ? -encoded.y - 1.0 : encoded.y;
+    if (encoded.y < 0.0)
+    {
+        return float2(1.0, 0.0);
+    }
     return float2(uint2(max(encoded, 0.0)) >> 16) / 255.0;
 }
 
-float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected, bool toon = false)
+float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected,
+    uint shadingModel = kSurfaceLit)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -40,7 +47,11 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     const uint2 encodedNormal = uint2(round(saturate(oct * 0.5 + 0.5) * 65535.0));
     const uint2 encodedReflectance = uint2(round(saturate(reflectance) * 255.0));
     float2 encoded = sum > 0.0 ? float2(encodedNormal | (encodedReflectance << 16)) : float2(kDegenerateSurface, 0.0);
-    encoded.y = toon ? -encoded.y - 1.0 : encoded.y;
+    if (shadingModel == kSurfaceToon || shadingModel == kSurfaceToonFace)
+    {
+        const uint face = shadingModel == kSurfaceToonFace ? kToonFaceBit : 0u;
+        encoded.y = -float(((uint(encoded.y) & 65535u) | face) + 1u);
+    }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
 
@@ -57,6 +68,11 @@ bool IsUnlitSurface(float4 surface)
 bool IsToonSurface(float4 surface)
 {
     return surface.y < 0.0;
+}
+
+bool IsToonFaceSurface(float4 surface)
+{
+    return surface.y < -float(kToonFaceBit);
 }
 
 float3 UnpackNormal(float2 encoded)

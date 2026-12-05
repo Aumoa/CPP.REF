@@ -74,7 +74,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     {
                         throw new InvalidDataException("Expected a version 1 surface shader with up to two properties and a valid GUID.");
                     }
-                    if (descriptor.ShadingModel is not ("Lit" or "Unlit" or "Toon") ||
+                    if (descriptor.ShadingModel is not ("Lit" or "Unlit" or "Toon" or "ToonFace") ||
                         (descriptor.ReflectionEntry is not null &&
                             (descriptor.ShadingModel != "Lit" || !IsIdentifier(descriptor.ReflectionEntry))))
                     {
@@ -315,7 +315,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
         text.AppendLine($"#define LIBE_SURFACE_TRANSLUCENT {(translucent ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_UNLIT {(shadingModel == "Unlit" ? 1 : 0)}");
-        text.AppendLine($"#define LIBE_SURFACE_TOON {(shadingModel == "Toon" ? 1 : 0)}");
+        text.AppendLine($"#define LIBE_SURFACE_MODEL kSurface{shadingModel}");
         text.AppendLine($"#define LIBE_SURFACE_BASE_COLOR_TEXTURE {(samplesBaseColorTexture ? 1 : 0)}");
         if (reflectionEntry is not null)
         {

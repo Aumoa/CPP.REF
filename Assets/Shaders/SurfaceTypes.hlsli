@@ -3,6 +3,7 @@
 static const uint kSurfaceLit = 0u;
 static const uint kSurfaceUnlit = 1u;
 static const uint kSurfaceToon = 2u;
+static const uint kSurfaceToonFace = 3u;
 
 struct VertexOutput
 {
