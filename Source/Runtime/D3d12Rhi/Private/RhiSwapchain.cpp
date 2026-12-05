@@ -53,6 +53,18 @@ namespace libe
             };
         }
 
+        D3D12_RESOURCE_BARRIER AccelerationBuildBarrier(ID3D12Resource* resource)
+        {
+            return D3D12_RESOURCE_BARRIER
+            {
+                .Type = D3D12_RESOURCE_BARRIER_TYPE_UAV,
+                .UAV =
+                {
+                    .pResource = resource,
+                },
+            };
+        }
+
         ComPtr<ID3D12Resource> CreateRayBuffer(ID3D12Device* device, uint64_t size,
             D3D12_HEAP_TYPE memory, D3D12_RESOURCE_STATES initialState)
         {
@@ -766,15 +778,6 @@ namespace libe
             .ScratchAccelerationStructureData = scratch,
         };
         list->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
-        const D3D12_RESOURCE_BARRIER barrier
-        {
-            .Type = D3D12_RESOURCE_BARRIER_TYPE_UAV,
-            .UAV =
-            {
-                .pResource = result.Get(),
-            },
-        };
-        list->ResourceBarrier(1, &barrier);
         return result;
     }
 
@@ -794,6 +797,7 @@ namespace libe
         ComPtr<ID3D12GraphicsCommandList4> list;
         Check(Commands.As(&list), "Get DXR command list");
         std::vector<D3D12_RAYTRACING_INSTANCE_DESC> nativeInstances(instances.size());
+        std::vector<D3D12_RESOURCE_BARRIER> meshBarriers;
         for (std::size_t index = 0; index < instances.size(); ++index)
         {
             auto& source = instances[index];
@@ -829,6 +833,7 @@ namespace libe
                     };
                     pending = BuildAcceleration(list.Get(), input, temporary,
                         source.Geometry->m_skinPaletteBytes != 0 ? &mesh : nullptr);
+                    meshBarriers.push_back(AccelerationBuildBarrier(pending.Get()));
                 }
                 acceleration = pending;
             }
@@ -838,6 +843,12 @@ namespace libe
             instance.InstanceID = static_cast<UINT>(index);
             instance.InstanceMask = 0xff;
             instance.AccelerationStructure = acceleration->GetGPUVirtualAddress();
+        }
+
+        // Independent BLAS builds use separate scratch buffers. The TLAS is their first consumer.
+        if (!meshBarriers.empty())
+        {
+            list->ResourceBarrier(static_cast<UINT>(meshBarriers.size()), meshBarriers.data());
         }
 
         const auto size = nativeInstances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
@@ -889,6 +900,8 @@ namespace libe
         }
 
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
+        const auto barrier = AccelerationBuildBarrier(result->Acceleration.Get());
+        list->ResourceBarrier(1, &barrier);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
     }
