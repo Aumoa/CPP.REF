@@ -1316,6 +1316,21 @@ namespace
         Require(engine.GetRenderSettings().Transparency == TransparencyMethod::RayTraced,
             "Rendering Settings did not select ray-traced transparency.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 20 * 22));
+        Require(engine.GetRenderSettings().ToonOutline.Method == ToonOutlineMethod::Legacy,
+            "Rendering Settings did not select the legacy Toon outline.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 23 * 22));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 24 * 22));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 21 * 22));
+        const auto outline = engine.GetRenderSettings().ToonOutline;
+        Require(outline.Method == ToonOutlineMethod::GBuffer &&
+            outline.WidthHalfPixels == originalSettings.ToonOutline.WidthHalfPixels + 1 &&
+            outline.ColorSrgb == 0x000000u,
+            "Rendering Settings did not apply the G-buffer outline width and color independently.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Middle, kRightHandle + 140, 14));
         engine.SetRenderSettings(originalSettings);
 

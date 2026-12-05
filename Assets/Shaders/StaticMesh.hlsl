@@ -596,6 +596,87 @@ bool IsToonSilhouette(int2 pixel, float depth)
     return false;
 }
 
+bool IsToonOutlineEdge(int2 pixel, int2 offset, int2 first, int2 last, float4 surface)
+{
+    const float4 neighbor = ReadGeometry(Geometry, clamp(pixel + offset, first, last));
+    if (neighbor.w < 0.0)
+    {
+        return true;
+    }
+    if (neighbor.w <= surface.w || (IsToonFaceSurface(surface) && IsToonSurface(neighbor)))
+    {
+        return false;
+    }
+
+    // Device depth is affine on a triangle. Subtract the inward slope so a
+    // smooth, steep surface doesn't turn into a line across the model.
+    const float inwardDepth = ReadGeometry(Geometry, clamp(pixel - offset, first, last)).w;
+    const float slope = inwardDepth >= 0.0 ? max(surface.w - inwardDepth, 0.0) : 0.0;
+    const float depthStep = neighbor.w - surface.w - slope;
+    // A shallow transition into the face (for example at an iris) needs a
+    // stronger depth break than the seams between other Toon surfaces.
+    const float threshold = IsToonFaceSurface(surface) ? 0.04 :
+        IsToonFaceSurface(neighbor) ? 0.025 : 0.012;
+    if (IsPerspectiveView())
+    {
+        const float zSlope = Pass.Rows[2].w;
+        const float nearInverseDepth = surface.w * zSlope + Pass.Rows[3].w;
+        const float farInverseDepth = neighbor.w * zSlope + Pass.Rows[3].w;
+        // Convert the depth step to view units and also keep a relative floor at a distance.
+        return depthStep * abs(zSlope) >
+            threshold * max(nearInverseDepth, 1.0) * farInverseDepth;
+    }
+    return depthStep * length(Pass.Rows[2].xyz) > threshold;
+}
+
+float ToonOutlineCoverage(int2 pixel, float4 surface, float width)
+{
+    const int2 first = int2(Pass.Viewport.xy);
+    const int2 last = first + int2(Pass.Viewport.zw) - 1;
+    float coverage = 0.0;
+    // Walk outwards and stop once the remaining taps cannot increase coverage.
+    for (int step = 1; step <= int(ceil(width)); ++step)
+    {
+        const float axial = saturate(width + 1.0 - float(step));
+        if (axial <= coverage)
+        {
+            break;
+        }
+        const int2 offsets[] =
+        {
+            int2(-step, 0), int2(step, 0), int2(0, -step), int2(0, step),
+        };
+        for (uint index = 0; index < 4; ++index)
+        {
+            if (IsToonOutlineEdge(pixel, offsets[index], first, last, surface))
+            {
+                return axial;
+            }
+        }
+        const float diagonal = saturate(width + 1.0 - float(step) * 1.41421356);
+        if (diagonal > coverage)
+        {
+            for (uint index = 0; index < 4; ++index)
+            {
+                const int2 offset = int2((index & 1) ? step : -step, (index & 2) ? step : -step);
+                if (IsToonOutlineEdge(pixel, offset, first, last, surface))
+                {
+                    coverage = diagonal;
+                    break;
+                }
+            }
+        }
+    }
+    return coverage;
+}
+
+float3 ToonOutlineColor()
+{
+    const uint packed = uint(Pass.CameraPosition.w);
+    const float3 srgb = float3((packed >> 16) & 255u, (packed >> 8) & 255u, packed & 255u) / 255.0;
+    return lerp(srgb / 12.92, pow((srgb + 0.055) / 1.055, 2.4), step(0.04045, srgb));
+}
+
 float4 CompositePixel(LightingVertexOutput input) : SV_Target0
 {
     const int2 pixel = int2(input.Position.xy);
@@ -613,8 +694,21 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
     const float3 base = ShadeLitSurface(pixel, surface, clip);
     if (IsToonSurface(surface))
     {
-        const float3 color = IsToonSilhouette(pixel, surface.w) ? base * 0.38 : base;
-        return float4(color, 1.0);
+        const uint flags = uint(Pass.InverseScaleOrRadiance.w);
+        if ((flags & (1u << 15u)) != 0)
+        {
+            return float4(IsToonSilhouette(pixel, surface.w) ? base * 0.38 : base, 1.0);
+        }
+        const float width = float((flags >> 16u) & 15u) * 0.5;
+        if (width > 0.0)
+        {
+            const float coverage = ToonOutlineCoverage(pixel, surface, width);
+            if (coverage > 0.0)
+            {
+                return float4(lerp(base, ToonOutlineColor(), coverage), 1.0);
+            }
+        }
+        return float4(base, 1.0);
     }
     const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);

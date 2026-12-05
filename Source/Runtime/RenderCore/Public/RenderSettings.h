@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace libe
 {
     enum class ShadowMethod
@@ -33,6 +35,24 @@ namespace libe
         RayTraced,
     };
 
+    enum class ToonOutlineMethod
+    {
+        None,
+        Legacy,
+        GBuffer,
+    };
+
+    struct ToonOutlineSettings
+    {
+        static constexpr uint32_t kMinWidthHalfPixels = 1;
+        static constexpr uint32_t kMaxWidthHalfPixels = 8;
+
+        ToonOutlineMethod Method = ToonOutlineMethod::GBuffer;
+        uint32_t WidthHalfPixels = 3;
+        uint32_t ColorSrgb = 0x26202Cu;
+        bool operator==(const ToonOutlineSettings&) const = default;
+    };
+
     constexpr TransparencyMethod ResolveTransparency(TransparencyMethod requested, bool supportsRays) noexcept
     {
         return supportsRays ? requested : TransparencyMethod::Rasterized;
@@ -47,6 +67,7 @@ namespace libe
         bool SmaaEnabled = true;
         float RayShadowAngularRadiusDegrees = 0.5f;
         TransparencyMethod Transparency = TransparencyMethod::RayTraced;
+        ToonOutlineSettings ToonOutline;
         bool operator==(const RenderSettings&) const = default;
     };
 }

@@ -28,6 +28,9 @@ namespace libe
     namespace
     {
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
+        // These bits share the composite's packed lighting flags. Keep in sync with StaticMesh.hlsl.
+        constexpr uint32_t kLegacyOutlineBit = 1u << 15;
+        constexpr uint32_t kOutlineWidthShift = 16;
 
         constexpr std::array kDefaultMeshColor
         {
@@ -698,13 +701,31 @@ namespace libe
                 effect->Record(context);
             }
         }
+        uint32_t outlineFlags = 0;
+        const auto& outline = settings.ToonOutline;
+        if (outline.Method == ToonOutlineMethod::Legacy)
+        {
+            outlineFlags = kLegacyOutlineBit;
+        }
+        else if (outline.Method == ToonOutlineMethod::GBuffer)
+        {
+            const auto width = std::clamp(outline.WidthHalfPixels, ToonOutlineSettings::kMinWidthHalfPixels,
+                ToonOutlineSettings::kMaxWidthHalfPixels);
+            outlineFlags = width << kOutlineWidthShift;
+        }
+        const auto outlineColor = static_cast<float>(outline.ColorSrgb & 0xFFFFFFu);
+
         const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
         for (std::size_t index = 0; !draws.empty() && index < views.size(); ++index)
         {
+            auto compositeConstants = viewConstants[index];
+            // Composite-only data. Ray dispatch uses camera W for its tile offset.
+            compositeConstants[23] += static_cast<float>(outlineFlags);
+            compositeConstants[31] = outlineColor;
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = m_lighting,
-                .Constants = viewConstants[index],
+                .Constants = compositeConstants,
                 .ConstantCount = 32,
                 .VertexCount = 3,
                 .Viewport = views[index].Viewport,
