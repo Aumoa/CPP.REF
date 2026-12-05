@@ -36,12 +36,12 @@ namespace libe
                 : m_output(output), m_rayTracing(rayTracing)
             {
                 const auto index = LightingEffectIndex(output);
-                const std::array<std::span<const unsigned char>, kLightingEffectCount> rayPixels
+                const std::array<std::span<const unsigned char>, kOpaqueLightingEffectCount> rayPixels
                 {
                     shaders::kDeferredRayShadowPixel, shaders::kDeferredRayAmbientOcclusionPixel,
                     shaders::kDeferredRayReflectionPixel,
                 };
-                const std::array<std::span<const unsigned char>, kLightingEffectCount> rasterPixels
+                const std::array<std::span<const unsigned char>, kOpaqueLightingEffectCount> rasterPixels
                 {
                     shaders::kShadowMapVisibility, shaders::kScreenAmbientOcclusion, shaders::kScreenReflection,
                 };
@@ -69,7 +69,7 @@ namespace libe
                     desc.VertexShader = {};
                     desc.PixelShader = {};
 #if PLATFORM_MACOS
-                    const std::array<std::span<const unsigned char>, kLightingEffectCount> kernels
+                    const std::array<std::span<const unsigned char>, kOpaqueLightingEffectCount> kernels
                     {
                         shaders::kDeferredRayDispatch, shaders::kDeferredAmbientOcclusionCompute,
                         shaders::kDeferredReflectionCompute,

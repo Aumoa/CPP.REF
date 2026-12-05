@@ -38,6 +38,7 @@ namespace libe
         const PlatformApplication& GetApplication() const noexcept;
         const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
         const RenderSettings& GetRenderSettings() const noexcept;
+        TransparencyMethod GetEffectiveTransparency() const noexcept;
         void SetRenderSettings(const RenderSettings& settings) noexcept;
         void SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept;
         // Called after the event batch is applied and before gameplay input is routed.

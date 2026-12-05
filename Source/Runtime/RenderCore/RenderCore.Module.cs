@@ -40,6 +40,8 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayShadowPixel", "ps_6_5", "DeferredRayShadowPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayAmbientOcclusionPixel", "ps_6_5", "DeferredRayAmbientOcclusionPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayReflectionPixel", "ps_6_5", "DeferredRayReflectionPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "RayTransparencyPixel", "ps_6_5", "RayTransparencyPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "TransparencyCompositePixel", "ps_6_0", "TransparencyCompositePixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "CompositePixel", "ps_6_0", "DeferredCompositePixel")
             {
                 // Unoptimized Metal resolve can produce inconsistent visibility and reflection pixels.
@@ -52,6 +54,7 @@ public sealed class RenderCore : ModuleRules
             {
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "AmbientOcclusionCompute", "cs_6_5", "DeferredAmbientOcclusionCompute"),
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "ReflectionCompute", "cs_6_5", "DeferredReflectionCompute"),
+                new("../../../Assets/Shaders/StaticMesh.hlsl", "TransparencyCompute", "cs_6_5", "TransparencyCompute"),
             } : [],
         ],
         PrivateDependencies = context.Platform switch

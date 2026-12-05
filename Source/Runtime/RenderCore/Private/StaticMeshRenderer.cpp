@@ -2,12 +2,20 @@
 #include "RhiFrame.h"
 #include "RhiDevice.h"
 #include "LightingEffectPass.h"
+#include "PlatformDefines.h"
 #include "DeferredLightingVertex.generated.h"
 #include "DeferredCompositePixel.generated.h"
 #include "SelectionOutlinePixel.generated.h"
 #include "StaticMeshVertex.generated.h"
 #include "StaticMeshPixel.generated.h"
 #include "Skinning.generated.h"
+#include "RayTransparencyPixel.generated.h"
+#include "TransparencyCompositePixel.generated.h"
+#if PLATFORM_MACOS
+#include "TransparencyCompute.generated.h"
+#else
+#include "DeferredRayDispatch.generated.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -35,6 +43,17 @@ namespace libe
             const StaticMeshSurface* Surface;
             bool IsSelected;
         };
+
+        struct TranslucentDraw
+        {
+            MeshDraw Draw;
+            Vector3f Center;
+        };
+
+        bool IsTranslucent(const StaticMeshInstance& mesh)
+        {
+            return mesh.Surface && mesh.Surface->IsTranslucent;
+        }
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
         {
@@ -147,6 +166,28 @@ namespace libe
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
             });
+        }
+
+        void RecordRasterTransparency(RhiFrame& target, std::span<const StaticMeshView> views,
+            std::span<const TranslucentDraw> draws)
+        {
+            std::vector<std::pair<float, const MeshDraw*>> order;
+            order.reserve(draws.size());
+            for (const auto& view : views)
+            {
+                order.clear();
+                for (const auto& item : draws)
+                {
+                    const auto& center = item.Center.Values;
+                    const auto clip = view.WorldToClip.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
+                    order.emplace_back(clip[2], &item.Draw);
+                }
+                std::ranges::stable_sort(order, std::ranges::greater(), &std::pair<float, const MeshDraw*>::first);
+                for (const auto& item : order)
+                {
+                    RecordGeometry(target, view, *item.second);
+                }
+            }
         }
     }
 
@@ -382,14 +423,16 @@ namespace libe
             .Vertices = std::span<const RhiVertex>(),
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
             .PixelShader = *surface.PixelShader,
+            .AlphaBlend = surface.IsTranslucent,
             .Textures =
             {
                 surface.SamplesBaseColorTexture ? GetBaseColorTexture(device, surface.BaseColorTexture) : nullptr,
             },
-            .DepthTest = true,
+            .DepthTest = !surface.IsTranslucent,
             .UsesVertexNormal = true,
-            .WritesGBuffer = true,
-            .PixelEntryPoint = "GBufferPixel",
+            .WritesGBuffer = !surface.IsTranslucent,
+            .SamplesGBuffer = surface.IsTranslucent,
+            .PixelEntryPoint = surface.IsTranslucent ? "TranslucentPixel" : "GBufferPixel",
             .GeometrySource = mesh.Pipeline,
         });
         return mesh.Surfaces.insert_or_assign(identity, SurfacePipeline
@@ -444,11 +487,23 @@ namespace libe
         const bool useRayTracing = std::ranges::any_of(m_effects, [](const auto& pass)
         {
             return pass && pass->RequiresRayScene();
-        }) && std::ranges::any_of(instances, HasInvertibleScale);
+        }) && std::ranges::any_of(instances, [](const auto& instance)
+        {
+            return !IsTranslucent(instance) && HasInvertibleScale(instance);
+        });
+        const auto& deviceInfo = device.GetInfo();
+        const bool rayTransparency = ResolveTransparency(settings.Transparency,
+            deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) == TransparencyMethod::RayTraced &&
+            std::ranges::any_of(instances, IsTranslucent) && std::ranges::none_of(instances, [](const auto& instance)
+            {
+                return IsTranslucent(instance) && !HasInvertibleScale(instance);
+            });
+
         std::vector<EffectGeometry> geometry;
         geometry.reserve(instances.size());
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
+        std::vector<TranslucentDraw> translucentDraws;
         for (const auto& instance : instances)
         {
             auto& mesh = GetMesh(device, instance);
@@ -465,7 +520,8 @@ namespace libe
             }
             const auto localToWorld = instance.Transform.GetMatrix();
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
-            if (useRayTracing && HasInvertibleScale(instance))
+            const bool translucent = IsTranslucent(instance);
+            if ((translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
                 RhiRayInstance ray
@@ -488,6 +544,7 @@ namespace libe
                     },
                     .SkinRevision = pose ? pose->Revision : 0,
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
+                    .Mask = translucent ? kRhiTranslucentRayMask : kRhiOpaqueRayMask,
                 };
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
@@ -511,6 +568,32 @@ namespace libe
                 }
                 target.AddRayInstance(ray);
             }
+
+            if (translucent)
+            {
+                if (!rayTransparency)
+                {
+                    const auto minimum = pose ? pose->Minimum : mesh.Minimum;
+                    const auto maximum = pose ? pose->Maximum : mesh.Maximum;
+                    const auto center = ((minimum + maximum) * 0.5f).Values;
+                    const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
+                    translucentDraws.push_back(TranslucentDraw
+                    {
+                        .Draw = MeshDraw
+                        {
+                            .LocalToWorld = localToWorld,
+                            .Transform = instance.Transform,
+                            .Pipeline = GetSurfacePipeline(device, mesh, *surface),
+                            .VertexCount = mesh.VertexCount,
+                            .Surface = surface,
+                            .IsSelected = false,
+                        },
+                        .Center = Vector3f(world[0], world[1], world[2]),
+                    });
+                }
+                continue;
+            }
+
             geometry.push_back(EffectGeometry
             {
                 .Pipeline = mesh.Pipeline,
@@ -598,13 +681,13 @@ namespace libe
         };
         for (const auto& effect : m_effects)
         {
-            if (effect && (!effect->RequiresRayScene() || useRayTracing))
+            if (!draws.empty() && effect && (!effect->RequiresRayScene() || useRayTracing))
             {
                 effect->Record(context);
             }
         }
         const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
-        for (std::size_t index = 0; index < views.size(); ++index)
+        for (std::size_t index = 0; !draws.empty() && index < views.size(); ++index)
         {
             target.Draw(RhiDrawCommand
             {
@@ -644,6 +727,82 @@ namespace libe
                 });
             }
         }
+
+        if (rayTransparency)
+        {
+            PrepareTransparencyPipelines(device);
+            for (std::size_t index = 0; index < views.size(); ++index)
+            {
+                const RhiDrawCommand rayDraw
+                {
+                    .Pipeline = m_rayTransparency,
+                    .Constants = viewConstants[index],
+                    .ConstantCount = 32,
+                    .VertexCount = 3,
+                    .Viewport = views[index].Viewport,
+                };
+                target.Draw(rayDraw);
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_transparencyComposite,
+                    .Constants = {},
+                    .ConstantCount = 0,
+                    .VertexCount = 3,
+                    .Viewport = rayDraw.Viewport,
+                });
+            }
+        }
+        else if (!translucentDraws.empty())
+        {
+            RecordRasterTransparency(target, views, translucentDraws);
+        }
+    }
+
+    void StaticMeshRenderer::PrepareTransparencyPipelines(RhiDevice& device)
+    {
+        if (m_rayTransparency)
+        {
+            return;
+        }
+
+        const auto vertex = std::as_bytes(std::span(shaders::kDeferredLightingVertex));
+        RhiPipelineDesc desc
+        {
+            .VertexShader = vertex,
+            .PixelShader = std::as_bytes(std::span(shaders::kRayTransparencyPixel)),
+            .SamplesGBuffer = true,
+            .SamplesRayScene = true,
+            .LightingEffect = RhiLightingEffect::Transparency,
+            .VertexEntryPoint = "LightingVertex",
+            .PixelEntryPoint = "RayTransparencyPixel",
+        };
+        if (!device.GetInfo().SupportsRayQuery)
+        {
+            desc.VertexShader = {};
+            desc.PixelShader = {};
+#if PLATFORM_MACOS
+            desc.RayTracingLibrary = std::as_bytes(std::span(shaders::kTransparencyCompute));
+            desc.RayEntryPoint = "TransparencyCompute";
+#else
+            desc.RayTracingLibrary = std::as_bytes(std::span(shaders::kDeferredRayDispatch));
+            desc.RayEntryPoint = "TransparencyRayGen";
+#endif
+        }
+
+        auto ray = std::make_shared<RhiPipeline>();
+        ray->Initialize(device, desc);
+        auto composite = std::make_shared<RhiPipeline>();
+        composite->Initialize(device, RhiPipelineDesc
+        {
+            .VertexShader = vertex,
+            .PixelShader = std::as_bytes(std::span(shaders::kTransparencyCompositePixel)),
+            .AlphaBlend = true,
+            .ColorSource = RhiLightingEffect::Transparency,
+            .VertexEntryPoint = "LightingVertex",
+            .PixelEntryPoint = "TransparencyCompositePixel",
+        });
+        m_rayTransparency = std::move(ray);
+        m_transparencyComposite = std::move(composite);
     }
 
     void StaticMeshRenderer::PreparePipelines(RhiDevice& device, const RenderSettings& settings)
@@ -662,8 +821,8 @@ namespace libe
         };
         const auto methods = methodsFor(settings);
         const auto previous = methodsFor(m_settings.value_or(settings));
-        std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> replacements;
-        std::array<bool, kLightingEffectCount> changed
+        decltype(m_effects) replacements;
+        std::array<bool, kOpaqueLightingEffectCount> changed
         {
         };
         for (std::size_t index = 0; index < methods.size(); ++index)
@@ -707,6 +866,8 @@ namespace libe
         m_whiteTexture.reset();
         m_lighting.reset();
         m_selectionOutline.reset();
+        m_rayTransparency.reset();
+        m_transparencyComposite.reset();
         m_settings.reset();
         for (auto& effect : m_effects)
         {

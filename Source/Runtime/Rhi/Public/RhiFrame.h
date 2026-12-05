@@ -17,6 +17,9 @@ namespace libe
     // 128 bytes is the Vulkan minimum guaranteed push-constant capacity.
     using RhiDrawConstants = std::array<float, 32>;
 
+    inline constexpr uint8_t kRhiOpaqueRayMask = 0x01;
+    inline constexpr uint8_t kRhiTranslucentRayMask = 0x02;
+
     enum class RhiColorPass
     {
         Scene,
@@ -49,6 +52,7 @@ namespace libe
         RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, reserved.
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
+        uint8_t Mask = kRhiOpaqueRayMask;
 
         bool operator==(const RhiRayInstance&) const = default;
     };
@@ -93,7 +97,7 @@ namespace libe
 
     inline constexpr std::array kLightingGpuPasses
     {
-        RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection,
+        RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection, RhiGpuPass::Transparency,
     };
 
     struct RhiDepthMapPass
@@ -112,7 +116,9 @@ namespace libe
     {
         RhiDepthMapPass DepthMap;
         std::vector<RhiDrawCommand> GBuffer;
-        // Shadow, ambient occlusion, then reflection; each owns a separate output.
+        // Depth consumers can require a clear even when there are no opaque draws.
+        bool UsesGBuffer = false;
+        // Each effect owns a separate output.
         std::array<std::vector<RhiDrawCommand>, kLightingEffectCount> LightingEffects;
         // Scene color includes the background and deferred lighting resolve.
         std::vector<RhiDrawCommand> SceneColor;

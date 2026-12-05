@@ -1,0 +1,12 @@
+{
+    "version": 1,
+    "name": "libe/Translucent",
+    "domain": "TranslucentSurface",
+    "shadingModel": "Unlit",
+    "source": "Translucent.hlsl",
+    "entry": "EvaluateTransparency",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
+        "Opacity": { "type": "Float", "default": 0.5 }
+    }
+}

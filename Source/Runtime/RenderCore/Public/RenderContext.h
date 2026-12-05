@@ -14,6 +14,7 @@ namespace libe
         void InitializeOffscreen();
         RhiOffscreenTarget& GetOffscreenTarget() noexcept;
         RhiDevice& GetDevice() noexcept;
+        const RhiDevice& GetDevice() const noexcept;
         RhiSwapchain& GetSwapchain() noexcept;
         void Shutdown() noexcept;
 

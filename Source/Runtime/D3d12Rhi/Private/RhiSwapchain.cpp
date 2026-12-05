@@ -570,15 +570,11 @@ namespace libe
             return;
         }
         auto* native = Device->Device.Get();
-        constexpr std::array srvIndices
-        {
-            d3d12::kVisibilitySrv, d3d12::kAmbientOcclusionSrv, d3d12::kReflectionSrv,
-        };
         const auto format = dispatch ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            (effect == LightingEffectIndex(RhiLightingEffect::Reflection) ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16_FLOAT);
+            (effect >= LightingEffectIndex(RhiLightingEffect::Reflection) ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16_FLOAT);
         auto output = CreateSampledColor(format, dispatch ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS :
             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        native->CreateShaderResourceView(output.Get(), nullptr, GetFrameDescriptor(srvIndices[effect]));
+        native->CreateShaderResourceView(output.Get(), nullptr, GetFrameDescriptor(d3d12::kEffectSrvs[effect]));
         if (dispatch)
         {
             const auto tableIndex = d3d12::kDispatchTable + 2 * static_cast<UINT>(effect);
@@ -841,7 +837,7 @@ namespace libe
             auto& instance = nativeInstances[index];
             std::memcpy(instance.Transform, source.Transform.data(), sizeof(instance.Transform));
             instance.InstanceID = static_cast<UINT>(index);
-            instance.InstanceMask = 0xff;
+            instance.InstanceMask = source.Mask;
             instance.AccelerationStructure = acceleration->GetGPUVirtualAddress();
         }
 
@@ -1003,14 +999,20 @@ namespace libe
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
         }
-        if (draw.Pipeline->m_samplesGBuffer)
+        if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_colorSource)
         {
             ID3D12DescriptorHeap* heaps[]
             {
                 GBufferSrv.Get(),
             };
             Commands->SetDescriptorHeaps(1, heaps);
-            Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
+            auto descriptor = heaps[0]->GetGPUDescriptorHandleForHeapStart();
+            if (draw.Pipeline->m_colorSource)
+            {
+                descriptor.ptr += d3d12::kEffectSrvs[LightingEffectIndex(*draw.Pipeline->m_colorSource)] *
+                    Device->Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            }
+            Commands->SetGraphicsRootDescriptorTable(1, descriptor);
         }
         if (draw.Pipeline->m_samplesRayScene)
         {
@@ -1028,16 +1030,19 @@ namespace libe
             Resize(width, height);
         }
 
-        if (!scene.GBuffer.empty() && !GBuffer)
+        if (scene.UsesGBuffer && !GBuffer)
         {
             CreateGBuffer();
         }
-        if (!scene.GBuffer.empty())
+        if (scene.UsesGBuffer)
         {
             for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
             {
                 const auto& draws = scene.LightingEffects[effect];
-                PrepareEffectTarget(effect, !draws.empty() && draws.front().Pipeline->m_dispatchesRays);
+                if (effect < LightingEffectIndex(RhiLightingEffect::Transparency) || !draws.empty())
+                {
+                    PrepareEffectTarget(effect, !draws.empty() && draws.front().Pipeline->m_dispatchesRays);
+                }
             }
         }
         if (!scene.DepthMap.Commands.empty() && !DepthMap)
@@ -1055,7 +1060,7 @@ namespace libe
         RecordSkinning(scene.Skinning);
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
 
-        if (!scene.GBuffer.empty())
+        if (scene.UsesGBuffer)
         {
             GpuTimer.Start(Commands.Get(), RhiGpuPass::GBuffer);
             RecordGeometry(scene.GBuffer);

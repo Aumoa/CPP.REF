@@ -117,9 +117,10 @@ namespace libe
         {
             throw std::logic_error("Draw texture must belong to the same device.");
         }
-        if (draw.Pipeline->m_samplesGBuffer && m_framePasses.GBuffer.empty())
+        if (draw.Pipeline->m_colorSource &&
+            m_framePasses.LightingEffects[LightingEffectIndex(*draw.Pipeline->m_colorSource)].empty())
         {
-            throw std::logic_error("Lighting requires recorded G-buffer geometry.");
+            throw std::logic_error("Color sampling requires a recorded effect.");
         }
         if (draw.Pipeline->m_samplesRayScene && m_framePasses.RayInstances.empty())
         {
@@ -154,8 +155,10 @@ namespace libe
     {
         ValidateDraw(draw, m_width, m_height, false);
         const auto effect = draw.Pipeline->m_lightingEffect;
+        m_framePasses.UsesGBuffer |= draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_writesGBuffer;
         check(draw.ColorPass != RhiColorPass::Slate ||
-            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && effect == RhiLightingEffect::None));
+            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && !draw.Pipeline->m_colorSource &&
+                effect == RhiLightingEffect::None));
         auto& commands = draw.Pipeline->m_depthOnly ? m_framePasses.DepthMap.Commands :
             (draw.Pipeline->m_writesGBuffer ? m_framePasses.GBuffer :
             (effect != RhiLightingEffect::None ? m_framePasses.LightingEffects[LightingEffectIndex(effect)] :
@@ -255,6 +258,7 @@ namespace libe
         m_framePasses.SceneColorTarget.reset();
         m_framePasses.PostProcess.clear();
         m_framePasses.GBuffer.clear();
+        m_framePasses.UsesGBuffer = false;
         m_framePasses.Slate.clear();
         m_framePasses.TexturePasses.clear();
         m_framePasses.Profiler.reset();

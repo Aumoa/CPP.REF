@@ -27,6 +27,17 @@ namespace libe
         RayTraced,
     };
 
+    enum class TransparencyMethod
+    {
+        Rasterized,
+        RayTraced,
+    };
+
+    constexpr TransparencyMethod ResolveTransparency(TransparencyMethod requested, bool supportsRays) noexcept
+    {
+        return supportsRays ? requested : TransparencyMethod::Rasterized;
+    }
+
     // Owner-thread settings, copied into each immutable render submission.
     struct RenderSettings
     {
@@ -35,6 +46,7 @@ namespace libe
         ReflectionMethod Reflections = ReflectionMethod::RayTraced;
         bool SmaaEnabled = true;
         float RayShadowAngularRadiusDegrees = 0.5f;
+        TransparencyMethod Transparency = TransparencyMethod::RayTraced;
         bool operator==(const RenderSettings&) const = default;
     };
 }

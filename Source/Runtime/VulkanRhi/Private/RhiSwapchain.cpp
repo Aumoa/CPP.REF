@@ -776,7 +776,7 @@ namespace libe
                 {
                 },
                 .instanceCustomIndex = static_cast<uint32_t>(nativeInstances.size()),
-                .mask = 0xff,
+                .mask = instance.Mask,
                 .instanceShaderBindingTableRecordOffset = 0,
                 .flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
                 .accelerationStructureReference = acceleration->Address,
@@ -1343,10 +1343,6 @@ namespace libe
 
     void VulkanFrameTarget::RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target)
     {
-        if (draws.empty())
-        {
-            return;
-        }
         if (target == GBuffer.get())
         {
             GpuTimer.Start(Commands, RhiGpuPass::GBuffer);
@@ -1624,7 +1620,7 @@ namespace libe
             constexpr auto size = RhiDepthMapPass::kResolution;
             PrepareDraws(scene.DepthMap.Commands, DepthMap->Format, DepthMap->Pass, VkExtent2D(size, size));
         }
-        if (!scene.GBuffer.empty())
+        if (scene.UsesGBuffer)
         {
             if (!GBuffer)
             {
@@ -1635,10 +1631,14 @@ namespace libe
         for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
         {
             const auto& draws = scene.LightingEffects[effect];
+            if (effect == LightingEffectIndex(RhiLightingEffect::Transparency) && draws.empty())
+            {
+                continue;
+            }
             const bool dispatch = !draws.empty() && draws.front().Pipeline->m_dispatchesRays;
             const auto format = dispatch ? kRayDispatchFormat :
-                (effect == LightingEffectIndex(RhiLightingEffect::Reflection) ? VK_FORMAT_R16G16B16A16_SFLOAT : kRayVisibilityFormat);
-            if (!scene.GBuffer.empty() && (!EffectOutputs[effect] || EffectOutputs[effect]->Format != format ||
+                (effect >= LightingEffectIndex(RhiLightingEffect::Reflection) ? VK_FORMAT_R16G16B16A16_SFLOAT : kRayVisibilityFormat);
+            if (scene.UsesGBuffer && (!EffectOutputs[effect] || EffectOutputs[effect]->Format != format ||
                 EffectOutputs[effect]->Storage != dispatch))
             {
                 auto replacement = CreateSampledColor(format, false, Extent, dispatch);
@@ -1840,6 +1840,12 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     1, 1, &GBuffer->Set, 0, nullptr);
             }
+            if (draw.Pipeline->m_colorSource)
+            {
+                const auto& source = EffectOutputs[LightingEffectIndex(*draw.Pipeline->m_colorSource)];
+                vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
+                    0, 1, &source->Set, 0, nullptr);
+            }
             if (draw.Pipeline->m_samplesVisibility)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
@@ -1964,7 +1970,10 @@ namespace libe
             vkCmdPipelineBarrier(state.Commands, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             state.PrepareEffectLayouts(scene);
-            state.RecordSampledColor(scene.GBuffer, state.GBuffer.get());
+            if (scene.UsesGBuffer)
+            {
+                state.RecordSampledColor(scene.GBuffer, state.GBuffer.get());
+            }
             for (const auto& effect : scene.LightingEffects)
             {
                 state.RecordLightingEffects(effect, scene.DepthMap);
@@ -2161,7 +2170,10 @@ namespace libe
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                 0, 0, nullptr, 0, nullptr, 1, &barrier);
             PrepareEffectLayouts(scene);
-            RecordSampledColor(scene.GBuffer, GBuffer.get());
+            if (scene.UsesGBuffer)
+            {
+                RecordSampledColor(scene.GBuffer, GBuffer.get());
+            }
             for (const auto& effect : scene.LightingEffects)
             {
                 RecordLightingEffects(effect, scene.DepthMap);

@@ -162,7 +162,7 @@ namespace libe
                         MTLPackedFloat3Make(m[2], m[6], m[10]),
                         MTLPackedFloat3Make(m[3], m[7], m[11])),
                     .options = MTLAccelerationStructureInstanceOptionOpaque,
-                    .mask = 0xff,
+                    .mask = source.Mask,
                     .accelerationStructureIndex = static_cast<uint32_t>(index),
                 });
             }
@@ -321,7 +321,7 @@ namespace libe
             EncodeSkinning(buffer, scene.Skinning);
             rayCache = EncodeRayScene(buffer, scene.RayInstances, rayCache, pending);
 
-            if (!scene.GBuffer.empty())
+            if (scene.UsesGBuffer)
             {
                 EnsureSampledColor(queue.device, gBuffer, MTLPixelFormatRGBA32Float, target.width, target.height);
 
@@ -353,10 +353,10 @@ namespace libe
             for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
             {
                 const auto& draws = scene.LightingEffects[effect];
-                if (!scene.GBuffer.empty())
+                if (scene.UsesGBuffer && (effect < LightingEffectIndex(RhiLightingEffect::Transparency) || !draws.empty()))
                 {
                     const auto format = !draws.empty() && draws.front().Pipeline->m_dispatchesRays ? MTLPixelFormatRGBA16Float :
-                        effect == LightingEffectIndex(RhiLightingEffect::Reflection) ? MTLPixelFormatRGBA16Float : MTLPixelFormatRG16Float;
+                        effect >= LightingEffectIndex(RhiLightingEffect::Reflection) ? MTLPixelFormatRGBA16Float : MTLPixelFormatRG16Float;
                     EnsureSampledColor(queue.device, rayOutputs[effect], format, target.width, target.height,
                         MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite);
                 }
@@ -372,7 +372,7 @@ namespace libe
                 }
                 else
                 {
-                    const auto format = effect == LightingEffectIndex(RhiLightingEffect::Reflection) ?
+                    const auto format = effect >= LightingEffectIndex(RhiLightingEffect::Reflection) ?
                         MTLPixelFormatRGBA16Float : MTLPixelFormatRG16Float;
                     EnsureSampledColor(queue.device, rayOutputs[effect], format, target.width, target.height);
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -395,7 +395,7 @@ namespace libe
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
             timer.Attach(pass, RhiGpuPass::SceneColor);
-            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1]);
+            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
             if (scene.SceneColorTarget)
             {
                 for (std::size_t index = 0; index < scene.PostProcess.size(); ++index)
@@ -446,7 +446,8 @@ namespace libe
         static void EncodeDraws(id<MTLCommandBuffer> buffer, MTLRenderPassDescriptor* pass,
             std::span<const RhiDrawCommand> commands, id<MTLTexture> gBuffer,
             const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil, id<MTLTexture> rayReflections = nil,
-            id<MTLTexture> ambientOcclusion = nil, id<MTLTexture> depthMap = nil)
+            id<MTLTexture> ambientOcclusion = nil, id<MTLTexture> depthMap = nil,
+            const std::array<id<MTLTexture>, kLightingEffectCount>* colorSources = nullptr)
         {
             id<MTLRenderCommandEncoder> encoder = [buffer renderCommandEncoderWithDescriptor:pass];
             if (encoder == nil)
@@ -508,6 +509,10 @@ namespace libe
                 if (draw.Pipeline->m_samplesGBuffer)
                 {
                     [encoder setFragmentTexture:gBuffer atIndex:1];
+                }
+                if (draw.Pipeline->m_colorSource)
+                {
+                    [encoder setFragmentTexture:(*colorSources)[LightingEffectIndex(*draw.Pipeline->m_colorSource)] atIndex:0];
                 }
                 if (draw.Pipeline->m_samplesVisibility)
                 {

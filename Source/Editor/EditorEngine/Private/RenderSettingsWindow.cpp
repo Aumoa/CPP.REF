@@ -19,6 +19,7 @@ namespace libe
         };
         constexpr float kShadowRadiusStepDegrees = 0.25f;
         constexpr float kMaxShadowRadiusDegrees = 8.0f;
+        constexpr std::size_t kTransparencyStart = kOptions.size() + 2;
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -70,6 +71,17 @@ namespace libe
         {
             .Text = TEXT("[+] Increase Ray Shadow Radius"),
         });
+        const auto effective = m_engine.GetEffectiveTransparency();
+        const bool rasterized = effective == TransparencyMethod::Rasterized;
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"Transparency | {} Rasterized{}", rasterized ? u"[x]" : u"[ ]",
+                rasterized && settings.Transparency == TransparencyMethod::RayTraced ? u" (fallback)" : u""),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"Transparency | {} Ray Traced", rasterized ? u"[ ]" : u"[x]"),
+        });
         m_options->SetRows(std::move(rows));
     }
 
@@ -95,11 +107,15 @@ namespace libe
             {
                 settings.SmaaEnabled = index == 14;
             }
-            else
+            else if (index < kTransparencyStart)
             {
                 const float step = index == kOptions.size() ? -kShadowRadiusStepDegrees : kShadowRadiusStepDegrees;
                 settings.RayShadowAngularRadiusDegrees = std::clamp(
                     settings.RayShadowAngularRadiusDegrees + step, 0.0f, kMaxShadowRadiusDegrees);
+            }
+            else
+            {
+                settings.Transparency = static_cast<TransparencyMethod>(index - kTransparencyStart);
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

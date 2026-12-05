@@ -43,6 +43,7 @@ namespace libe
         uint32_t RayId = 0;
         bool SamplesBaseColorTexture = false;
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
+        bool IsTranslucent = false;
     };
 
     struct StaticMeshInstance
@@ -86,6 +87,7 @@ namespace libe
         };
 
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
+        void PrepareTransparencyPipelines(RhiDevice& device);
         MeshEntry& GetMesh(RhiDevice& device, const StaticMeshInstance& instance);
         const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const StaticMeshSurface& surface);
@@ -97,7 +99,9 @@ namespace libe
         std::shared_ptr<RhiTexture> m_whiteTexture;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
-        std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;
+        std::shared_ptr<RhiPipeline> m_rayTransparency;
+        std::shared_ptr<RhiPipeline> m_transparencyComposite;
+        std::array<std::unique_ptr<LightingEffectPass>, kOpaqueLightingEffectCount> m_effects;
         std::optional<RenderSettings> m_settings;
     };
 }

@@ -11,7 +11,15 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
-        check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::Reflection);
+        check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::Transparency);
+        check(!desc.ColorSource || (*desc.ColorSource > RhiLightingEffect::None &&
+            *desc.ColorSource <= RhiLightingEffect::Transparency));
+        if (desc.ColorSource && (desc.SamplesTexture || desc.Textures[0] ||
+            desc.SamplesGBuffer || desc.WritesGBuffer || desc.WritesTexture || desc.DepthOnly ||
+            desc.LightingEffect != RhiLightingEffect::None))
+        {
+            throw std::invalid_argument("Effect color sources require a scene color pipeline.");
+        }
         bool missingTexture = false;
         for (const auto& texture : desc.Textures)
         {
@@ -71,7 +79,7 @@ namespace libe
                 (!desc.SamplesVisibility || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||
                 desc.SamplesTexture || desc.SamplesGBuffer)) ||
-            (desc.SamplesGBuffer && (desc.DepthTest || hasVertices)) ||
+            (desc.SamplesGBuffer && desc.DepthTest) ||
             (desc.SamplesRayScene && (!desc.SamplesGBuffer || !device.GetInfo().SupportsRayQuery)) ||
             desc.VertexEntryPoint.empty() || (!desc.DepthOnly && desc.PixelEntryPoint.empty()) ||
             desc.VertexEntryPoint.find('\0') != std::string_view::npos ||
@@ -97,6 +105,7 @@ namespace libe
         m_lightingEffect = desc.LightingEffect;
         m_samplesVisibility = desc.SamplesVisibility;
         m_samplesReflections = desc.SamplesReflections;
+        m_colorSource = desc.ColorSource;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();
         m_skinPaletteBytes = desc.Skinning.PaletteBytes;
     }

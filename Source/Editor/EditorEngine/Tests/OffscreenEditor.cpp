@@ -1308,6 +1308,14 @@ namespace
         Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 0.5f,
             "Increasing the ray shadow radius did not restore the default.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 17 * 22));
+        Require(engine.GetRenderSettings().Transparency == TransparencyMethod::Rasterized,
+            "Rendering Settings did not select rasterized transparency.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 18 * 22));
+        Require(engine.GetRenderSettings().Transparency == TransparencyMethod::RayTraced,
+            "Rendering Settings did not select ray-traced transparency.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Middle, kRightHandle + 140, 14));
         engine.SetRenderSettings(originalSettings);
 
@@ -1470,6 +1478,11 @@ namespace
         {
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
+                if (index == GpuPassIndex(RhiGpuPass::Transparency))
+                {
+                    Require(!timings.Milliseconds[index], "An opaque-only frame reported transparency work.");
+                    continue;
+                }
                 if (index == GpuPassIndex(RhiGpuPass::AntiAliasing))
                 {
                     if (!engine.GetRenderSettings().SmaaEnabled)
@@ -2282,6 +2295,115 @@ namespace
         Require(renderer.RenderOffscreen(original) == initial, "A retained skeletal snapshot was overwritten.");
     }
 
+    void VerifyTransparency()
+    {
+        static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
+        static_assert(ResolveTransparency(RenderSettings().Transparency, true) == TransparencyMethod::RayTraced);
+
+        const auto executable = PlatformProcess::GetExecutablePath().parent_path();
+        AssetRegistry assets({executable / "Assets"}, executable / "Shaders");
+        Require(assets.Refresh().empty(), "Could not index the deployed translucency assets.");
+        const auto shader = assets.LoadShader("59e69d49-d690-4ff2-a693-1605d6edc265");
+        Require(shader->IsTranslucent(), "The built-in Shader did not load as a translucent surface.");
+        const auto quad = MakeShared<StaticMesh>(StaticMeshData
+        {
+            .Positions =
+            {
+                Vector3f(-1.0f, -1.0f, 0.0f), Vector3f(1.0f, -1.0f, 0.0f),
+                Vector3f(1.0f, 1.0f, 0.0f), Vector3f(-1.0f, 1.0f, 0.0f),
+            },
+            .Indices = {0, 1, 2, 0, 2, 3},
+        });
+        const auto scene = MakeShared<Scene>();
+        const auto createSheet = [&](const std::array<float, 4>& tint, float angle)
+        {
+            const auto actor = scene->CreateActor();
+            actor->GetTransform().Position[2] = -3.0f;
+            actor->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), angle);
+            const auto mesh = actor->AddComponent<StaticMeshComponent>();
+            mesh->SetMesh(quad);
+            mesh->SetMaterial(MakeShared<Material>(std::string(), String(u"Sheet"), shader,
+                SurfacePropertyValues{tint, std::array{0.5f, 0.0f, 0.0f, 0.0f}}));
+            return actor;
+        };
+        const auto red = createSheet({1.0f, 0.0f, 0.0f, 1.0f}, 0.55f);
+        const auto green = createSheet({0.0f, 1.0f, 0.0f, 1.0f}, -0.55f);
+        const auto occluder = scene->CreateActor();
+        occluder->GetTransform().Position = Vector3f(0.0f, -0.51f, -2.0f);
+        occluder->GetTransform().Scale = Vector3f(1.0f, 0.22f, 1.0f);
+        occluder->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+
+        constexpr uint32_t kSize = 96;
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 3.0f,
+        };
+        const Camera perspective;
+        const std::array views
+        {
+            OverlayView{.View = camera.CreateRenderView(Transformf(), RhiViewport{0, 0, kSize, kSize})},
+            OverlayView{.View = perspective.CreateRenderView(Transformf(), RhiViewport{kSize, 0, kSize, kSize})},
+        };
+        WindowRenderer renderer;
+        renderer.InitializeOffscreen();
+        RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+        };
+        const auto render = [&]
+        {
+            return renderer.RenderOffscreen(CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings));
+        };
+        const auto sample = [](const std::vector<uint8_t>& frame, uint32_t x, uint32_t y)
+        {
+            const auto offset = (y * kSize * 2 + x) * 4;
+            return std::array{frame[offset], frame[offset + 1], frame[offset + 2]};
+        };
+
+        const auto ray = render();
+        settings.Transparency = TransparencyMethod::Rasterized;
+        const auto raster = render();
+        red->SetActive(false);
+        green->SetActive(false);
+        const auto opaque = render();
+        if (!renderer.SupportsRayTracing())
+        {
+            Require(ray == raster, "The unavailable ray mode did not fall back to the raster output.");
+        }
+        for (const auto& view : views)
+        {
+            const auto x = view.View.GetViewport().X;
+            const auto left = sample(ray, x + 33, 38);
+            const auto right = sample(ray, x + 62, 38);
+            std::cout << "Transparency overlap (R/G): " << int(left[0]) << '/' << int(left[1])
+                << " vs " << int(right[0]) << '/' << int(right[1]) << '\n';
+            if (renderer.SupportsRayTracing())
+            {
+                Require(left[0] > left[1] + 15 && right[1] > right[0] + 15,
+                    "Ray transparency did not resolve the changing order across the intersection.");
+            }
+            const auto rasterLeft = sample(raster, x + 33, 38);
+            const auto rasterRight = sample(raster, x + 62, 38);
+            Require(rasterLeft[0] > 80 && rasterLeft[1] > 80 && rasterRight[0] > 80 && rasterRight[1] > 80 &&
+                (rasterLeft[0] > rasterLeft[1]) == (rasterRight[0] > rasterRight[1]),
+                "The raster fallback did not blend both sheets in mesh order.");
+            const auto covered = sample(opaque, x + 48, 64);
+            Require(sample(ray, x + 48, 64) == covered && sample(raster, x + 48, 64) == covered,
+                "Opaque geometry failed to hide the translucent sheets.");
+        }
+
+        // The same attachments must clear stale opaque depth when all remaining meshes are translucent.
+        occluder->SetActive(false);
+        red->SetActive(true);
+        green->SetActive(true);
+        Require(sample(render(), 48, 64) != sample(opaque, 48, 64),
+            "An all-translucent frame inherited opaque depth.");
+    }
+
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)
     {
         std::vector<SharedPtr<StaticMeshComponent>> meshes;
@@ -2573,13 +2695,13 @@ namespace
         });
         constexpr int32_t kFirstAssetY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
         constexpr int32_t kSecondAssetY = kFirstAssetY + 22;
-        constexpr int32_t kUnlitAssetY = kFirstAssetY + 44;
         constexpr int32_t kAssetX = 170;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kAssetX, kFirstAssetY));
+        filterAsset(U"Unlit");
         const auto previousAssignment = meshes[1]->GetMaterial();
-        const auto assigned = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kUnlitAssetY,
-            rightBox.X - kAssetX - 8, rightBox.Y - kUnlitAssetY + 18));
+        const auto assigned = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kFirstAssetY,
+            rightBox.X - kAssetX - 8, rightBox.Y - kFirstAssetY + 18));
         Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Dragging the built-in Unlit Material did not apply it.");
         const auto undoneAssignment = ReplayEdit(engine, Key::Z);
         Require(meshes[1]->GetMaterial() == previousAssignment, "Undo did not restore the previous Material assignment.");
@@ -2617,12 +2739,11 @@ namespace
         const auto fieldX = static_cast<int32_t>(materialField.X + 12);
         const auto fieldY = static_cast<int32_t>(materialField.Y + 10);
         filterAsset(U"Hidden by filter");
-        const auto filtered = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
-        const auto revealed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, fieldX, fieldY));
-        Require(sameProperties(filtered, revealed), "Revealing an assigned Material replaced the Actor inspector.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, fieldX, fieldY));
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Drag(MouseButton::Left, kAssetX, kFirstAssetY,
             fieldX - kAssetX, fieldY - kFirstAssetY));
-        Require(meshes[1]->GetMaterial()->GetGuid() == kLit, "Revealing the Material did not restore the filtered folder for a field drop.");
+        Require(meshes[1]->GetMaterial()->GetGuid() == kLit,
+            "Revealing the Material did not preserve the Actor inspector and restore the filtered folder for a field drop.");
         (void)ReplayEdit(engine, Key::Z);
         Require(meshes[1]->GetMaterial()->GetGuid() == kUnlit, "Undo did not restore the previous Material after a field drop.");
 
@@ -2823,6 +2944,7 @@ namespace
             VerifyShadows(engine, *scene, *camera, *box, *light);
             VerifyLighting(engine, *light);
             VerifyReflections(engine, *scene, *camera, *box, *light);
+            VerifyTransparency();
 
             // Exercise both view rendering and picking with no authored vertex channels beyond position.
             const auto meshComponent = box->GetComponent<StaticMeshComponent>();

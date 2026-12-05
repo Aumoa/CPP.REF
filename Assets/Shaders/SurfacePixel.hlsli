@@ -14,6 +14,21 @@ LIBE_BINDING(0, 0) Texture2D<float4> BaseColorTexture : register(t0);
 LIBE_BINDING(1, 0) SamplerState BaseColorSampler : register(s0);
 #endif
 
+#if LIBE_SURFACE_TRANSLUCENT
+LIBE_BINDING(0, 1) Texture2D<float4> OpaqueGeometry : register(t1);
+
+float4 TranslucentPixel(VertexOutput input) : SV_Target0
+{
+    const float opaqueDepth = OpaqueGeometry.Load(int3(int2(input.Position.xy), 0)).w;
+    if (opaqueDepth >= 0.0 && input.Position.z >= opaqueDepth)
+    {
+        discard;
+    }
+    const SurfaceInput surfaceInput = {NormalizeSurfaceNormal(input.Normal)};
+    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
+    return saturate(LIBE_SURFACE_ENTRY(surfaceInput, material));
+}
+#else
 float4 GBufferPixel(VertexOutput input) : SV_Target0
 {
     const SurfaceInput surfaceInput = {NormalizeSurfaceNormal(input.Normal)};
@@ -37,3 +52,4 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
     return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected, LIBE_SURFACE_TOON != 0);
 #endif
 }
+#endif

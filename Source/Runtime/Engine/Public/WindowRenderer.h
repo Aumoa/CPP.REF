@@ -40,6 +40,7 @@ namespace libe
         std::vector<uint8_t> RenderOffscreen(const RenderFrameData& frame);
         void Shutdown() noexcept;
         const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
+        bool SupportsRayTracing() const noexcept;
 
 
     private:

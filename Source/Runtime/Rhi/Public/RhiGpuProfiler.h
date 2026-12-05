@@ -15,6 +15,7 @@ namespace libe
         Shadow,
         AmbientOcclusion,
         Reflection,
+        Transparency,
         SceneColor,
         AntiAliasing,
         Slate,

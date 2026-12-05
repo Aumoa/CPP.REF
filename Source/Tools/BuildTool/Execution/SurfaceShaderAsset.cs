@@ -9,7 +9,7 @@ namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
-    bool SamplesBaseColorTexture)
+    bool SamplesBaseColorTexture, bool IsTranslucent)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
@@ -68,17 +68,23 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     if (metadata.Version != 1 || metadata.Type != "Shader" ||
                         !Guid.TryParseExact(metadata.Guid, "D", out var guid) || guid == Guid.Empty ||
                         metadata.Guid != guid.ToString("D") ||
-                        descriptor.Version != 1 || descriptor.Domain != "OpaqueSurface" ||
+                        descriptor.Version != 1 || descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface") ||
                         string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
                         !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > 2)
                     {
-                        throw new InvalidDataException("Expected a version 1 OpaqueSurface shader with up to two properties and a valid GUID.");
+                        throw new InvalidDataException("Expected a version 1 surface shader with up to two properties and a valid GUID.");
                     }
                     if (descriptor.ShadingModel is not ("Lit" or "Unlit" or "Toon") ||
                         (descriptor.ReflectionEntry is not null &&
                             (descriptor.ShadingModel != "Lit" || !IsIdentifier(descriptor.ReflectionEntry))))
                     {
                         throw new InvalidDataException("Shading model must be Lit, Unlit or Toon. Only Lit shaders may declare a valid reflectionEntry.");
+                    }
+
+                    var translucent = descriptor.Domain == "TranslucentSurface";
+                    if (translucent && (descriptor.ShadingModel != "Unlit" || descriptor.SamplesBaseColorTexture))
+                    {
+                        throw new InvalidDataException("TranslucentSurface currently requires Unlit shading without a base color texture.");
                     }
 
                     if (!ids.Add(guid))
@@ -103,7 +109,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
-                            descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture);
+                            descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture, translucent);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
@@ -111,7 +117,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
-                            results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture));
+                            results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture, translucent));
                         continue;
                     }
 
@@ -145,7 +151,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out uint shadingModel)";
         text.AppendLine(evaluateRaySurface)
             .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in assets)
+        foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
             text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
@@ -158,6 +164,14 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         }
         text.AppendLine("    }").AppendLine("    SurfaceOutput surface = { values[0].rgb, input.WorldNormal };")
             .AppendLine("    return surface;").AppendLine("}");
+        const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, float4 values[2])";
+        text.AppendLine(evaluateTransparency).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
+        foreach (var asset in assets.Where(asset => asset.IsTranslucent))
+        {
+            text.AppendLine($"    case {asset.RayId}:")
+                .AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values));");
+        }
+        text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
         var catalog = Path.Combine(directory, "RaySurfaceFunctions.hlsli");
         var wrapperPath = Path.Combine(directory, "RayStaticMesh.hlsl");
         foreach (var (path, content) in new[]
@@ -165,6 +179,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             (catalog, text.ToString()),
             (wrapperPath, Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")) + "\n" +
                 evaluateRaySurface + ";\n" +
+                evaluateTransparency + ";\n" +
                 Include(Path.Combine(engine, "Assets/Shaders/StaticMesh.hlsl")) + "\n" + Include(catalog) + "\n"),
         })
         {
@@ -176,7 +191,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         return wrapperPath;
     }
 
-    public ShaderDefinition Definition => new(WrapperPath, "GBufferPixel", "ps_6_0", "Surface");
+    public ShaderDefinition Definition => new(WrapperPath, IsTranslucent ? "TranslucentPixel" : "GBufferPixel", "ps_6_0", "Surface");
 
     public async Task WriteCompiledAsync(byte[] bytecode, CancellationToken cancellationToken)
     {
@@ -189,7 +204,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
                 writer.Write(0x3353464c); // LFS3, little endian.
                 writer.Write(RayId);
-                writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0));
+                writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) | (IsTranslucent ? 4 : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -292,12 +307,13 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
-        Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture)
+        Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture, bool translucent)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
         text.Append(MakeMaterialSource(directory, source, properties));
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
+        text.AppendLine($"#define LIBE_SURFACE_TRANSLUCENT {(translucent ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_UNLIT {(shadingModel == "Unlit" ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_TOON {(shadingModel == "Toon" ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_BASE_COLOR_TEXTURE {(samplesBaseColorTexture ? 1 : 0)}");

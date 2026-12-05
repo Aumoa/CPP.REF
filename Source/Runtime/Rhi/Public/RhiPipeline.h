@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -19,9 +20,11 @@ namespace libe
         Shadow,
         AmbientOcclusion,
         Reflection,
+        Transparency,
     };
 
-    inline constexpr std::size_t kLightingEffectCount = 3;
+    inline constexpr std::size_t kLightingEffectCount = static_cast<std::size_t>(RhiLightingEffect::Transparency);
+    inline constexpr std::size_t kOpaqueLightingEffectCount = static_cast<std::size_t>(RhiLightingEffect::Reflection);
 
     struct RhiVertex
     {
@@ -70,6 +73,7 @@ namespace libe
         RhiLightingEffect LightingEffect = RhiLightingEffect::None; // Writes the selected independent effect target.
         bool SamplesVisibility = false; // Reads both Shadow and AmbientOcclusion.
         bool SamplesReflections = false;
+        std::optional<RhiLightingEffect> ColorSource = std::nullopt;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
         // Reuse another same-device pipeline's vertex input in place of Vertices.
@@ -116,6 +120,7 @@ namespace libe
         RhiLightingEffect m_lightingEffect = RhiLightingEffect::None;
         bool m_samplesVisibility = false;
         bool m_samplesReflections = false;
+        std::optional<RhiLightingEffect> m_colorSource;
         bool m_dispatchesRays = false;
         uint32_t m_skinPaletteBytes = 0;
     };

@@ -129,6 +129,11 @@ do not write scene or project assets. Ray Shadow Radius sets the directional
 light's angular radius for ray-traced shadows. It defaults to 0.5 degrees and can
 be adjusted from 0 to 8 degrees in quarter-degree steps.
 
+Transparency defaults to **Ray Traced**. Choose **Rasterized** to use the
+sorted forward pass. When the device exposes neither inline queries nor ray
+dispatch, the settings window shows **Rasterized (fallback)**. Scene View, Game
+View and standalone rendering share the same selection and material contract.
+
 `Engine` owns the owner-thread `RenderSettings` value and copies it into
 `RenderFrameData`. The render worker never reads mutable editor state.
 `StaticMeshRenderer` resolves a built-in implementation per output slot.
@@ -141,9 +146,27 @@ pipelines. Acceleration data is requested only when a selected pass needs it.
 
 The factory is explicit. This is the seam for future pipeline authoring, not a
 public Scriptable Render Pipeline API or resource-dependency graph. Current
-contracts fix G-buffer → Shadow → AO → Reflection → composition → Slate and
-three visibility/radiance output slots. Custom resource declarations, arbitrary
+contracts fix G-buffer, lighting effects, scene composition with transparency,
+SMAA and Slate. Custom resource declarations, arbitrary
 ordering, serialization and C# registration require a later public contract.
+
+### Translucent surfaces
+
+Apply **Engine Assets → Materials → Translucent**, or author a Material that
+references `libe/Translucent`. Its linear `Tint` and `Opacity` parameters can
+be edited on a game-owned Material. Custom shaders use the `TranslucentSurface`
+domain and `Unlit` shading model. Their surface entry returns `float4` with
+straight RGB and opacity. The ray and raster paths evaluate the same function.
+
+The raster path sorts mesh bounds centers from back to front for each view.
+Both paths read the opaque depth, composite into scene color, and run before
+SMAA and Slate. The ray path includes translucent geometry in the shared
+acceleration structure with a separate instance mask. Each camera ray traverses
+up to 16 surfaces in closest-hit order within the visible segment. Surfaces
+beyond that limit contribute no color, and coincident hits share an ambiguous
+depth. A noninvertible translucent instance selects raster for that frame.
+Translucent surfaces are excluded from the existing shadow, AO and reflection
+rays. Texture alpha, lit translucency and refraction are outside this contract.
 
 Shadow Map uses a 2048-square depth map fitted to transformed cached mesh bounds,
 shared across the target's views, receiver bias and 3×3 PCF. GPU Profiler's Shadow
@@ -405,8 +428,8 @@ Edit Tint and other overrides in Properties or the Material file; see [asset edi
 The first surface contract
 supports two `Float` or `Color` properties in the
 existing 128-byte draw constants. The user function receives the interpolated
-world normal. Material textures, additional vertex inputs, transparency and
-custom passes require separate renderer contracts. Draws using the same mesh
+world normal. Additional vertex inputs and custom passes require separate
+renderer contracts. Draws using the same mesh
 and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
 pass and ray geometry reuse the mesh's immutable vertex data.
 

@@ -107,6 +107,7 @@ namespace libe
                             .RayId = shader->GetRayId(),
                             .SamplesBaseColorTexture = shader->SamplesBaseColorTexture(),
                             .BaseColorTexture = shader->SamplesBaseColorTexture() ? material->GetBaseColorTexture() : nullptr,
+                            .IsTranslucent = shader->IsTranslucent(),
                         };
                     }
                 }
@@ -363,6 +364,17 @@ namespace libe
     const std::shared_ptr<RhiGpuProfiler>& Engine::GetGpuProfiler() const noexcept
     {
         return m_renderer.GetGpuProfiler();
+    }
+
+    bool WindowRenderer::SupportsRayTracing() const noexcept
+    {
+        const auto& device = m_renderContext.GetDevice();
+        if (!device.IsInitialized())
+        {
+            return false;
+        }
+        const auto& info = device.GetInfo();
+        return info.SupportsRayQuery || info.SupportsRayDispatch;
     }
 
     void WindowRenderer::InitializeRenderers()
@@ -651,6 +663,11 @@ namespace libe
     const RenderSettings& Engine::GetRenderSettings() const noexcept
     {
         return m_renderSettings;
+    }
+
+    TransparencyMethod Engine::GetEffectiveTransparency() const noexcept
+    {
+        return ResolveTransparency(m_renderSettings.Transparency, m_renderer.SupportsRayTracing());
     }
 
     void Engine::SetRenderSettings(const RenderSettings& settings) noexcept

@@ -124,10 +124,11 @@ namespace libe
     }
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
-        std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture)
+        std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture, bool isTranslucent)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
         m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit),
-        m_samplesBaseColorTexture(samplesBaseColorTexture), m_rayId(rayId), m_parameterSchemaIdentity(ParameterSchema(m_properties))
+        m_samplesBaseColorTexture(samplesBaseColorTexture), m_isTranslucent(isTranslucent), m_rayId(rayId),
+        m_parameterSchemaIdentity(ParameterSchema(m_properties))
     {
     }
 
@@ -149,6 +150,11 @@ namespace libe
     bool Shader::SamplesBaseColorTexture() const noexcept
     {
         return m_samplesBaseColorTexture;
+    }
+
+    bool Shader::IsTranslucent() const noexcept
+    {
+        return m_isTranslucent;
     }
 
     std::string_view Shader::GetName() const noexcept
@@ -267,7 +273,7 @@ namespace libe
         }
         const auto rayId = reader.Word();
         const auto flags = reader.Word();
-        if (flags > 3)
+        if (flags > 7)
         {
             throw AssetError(path, "invalid compiled Shader flags.");
         }
@@ -317,7 +323,7 @@ namespace libe
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
         return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), (flags & 1u) != 0,
-            rayId, (flags & 2u) != 0);
+            rayId, (flags & 2u) != 0, (flags & 4u) != 0);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,

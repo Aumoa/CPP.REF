@@ -40,6 +40,11 @@ namespace libe
         return m_device;
     }
 
+    const RhiDevice& RenderContext::GetDevice() const noexcept
+    {
+        return m_device;
+    }
+
     RhiSwapchain& RenderContext::GetSwapchain() noexcept
     {
         return m_swapchain;

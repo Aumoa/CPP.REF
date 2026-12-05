@@ -534,7 +534,7 @@ namespace libe
                 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
         };
-        const bool hasScreenInput = desc.SamplesVisibility || desc.SamplesDepthMap;
+        const bool hasScreenInput = desc.SamplesVisibility || desc.SamplesDepthMap || desc.ColorSource.has_value();
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,

@@ -343,9 +343,15 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
 
 #if LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH
 #include "RayReflections.inc"
+#include "RayTransparency.inc"
 #endif
 
 #if LIBE_SHADER_RAY_QUERY && !LIBE_SHADER_RAY_COMPUTE
+float4 RayTransparencyPixel(LightingVertexOutput input) : SV_Target0
+{
+    return TraceTransparency(uint2(input.Position.xy));
+}
+
 float4 RayReflectionPixel(LightingVertexOutput input) : SV_Target0
 {
     const uint2 pixel = uint2(input.Position.xy);
@@ -360,6 +366,12 @@ float4 RayReflectionPixel(LightingVertexOutput input) : SV_Target0
 
 #if LIBE_SHADER_RAY_DISPATCH || LIBE_SHADER_RAY_COMPUTE
 LIBE_BINDING(3, 0) RWTexture2D<float4> RayOutput : register(u0);
+
+void WriteTransparency(uint2 localPixel)
+{
+    const uint2 pixel = uint2(Pass.Viewport.xy) + localPixel;
+    RayOutput[pixel] = TraceTransparency(pixel);
+}
 
 void WriteRayEffect(uint2 localPixel, uint effect)
 {
@@ -392,6 +404,12 @@ void WriteRayEffect(uint2 localPixel, uint effect)
 }
 #if LIBE_SHADER_RAY_DISPATCH
 [shader("raygeneration")]
+void TransparencyRayGen()
+{
+    WriteTransparency(DispatchRaysIndex().xy + uint2(0, uint(Pass.CameraPosition.w)));
+}
+
+[shader("raygeneration")]
 void ShadowRayGen()
 {
     WriteRayEffect(DispatchRaysIndex().xy + uint2(0, uint(Pass.CameraPosition.w)), 0);
@@ -409,6 +427,15 @@ void ReflectionRayGen()
     WriteRayEffect(DispatchRaysIndex().xy + uint2(0, uint(Pass.CameraPosition.w)), 2);
 }
 #else
+[numthreads(8, 8, 1)]
+void TransparencyCompute(uint3 threadId : SV_DispatchThreadID)
+{
+    if (all(threadId.xy < uint2(Pass.Viewport.zw)))
+    {
+        WriteTransparency(threadId.xy);
+    }
+}
+
 [numthreads(8, 8, 1)]
 void ShadowCompute(uint3 threadId : SV_DispatchThreadID)
 {
@@ -441,6 +468,14 @@ void ReflectionCompute(uint3 threadId : SV_DispatchThreadID)
 #endif
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
+LIBE_BINDING(0, 0) Texture2D<float4> Transparency : register(t0);
+
+float4 TransparencyCompositePixel(LightingVertexOutput input) : SV_Target0
+{
+    const float4 color = Transparency.Load(int3(int2(input.Position.xy), 0));
+    return float4(color.rgb / max(color.a, 1e-8), color.a);
+}
+
 LIBE_BINDING(0, 2) Texture2D<float4> RayReflections : register(t4);
 
 float3 ResolveReflection(int2 pixel, float4 surface, float4 clip)
