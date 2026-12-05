@@ -29,7 +29,7 @@ namespace libe
     template<class ArchiveType, class T>
     void SerializeArchive(ArchiveType& archive, Quaternion<T>& value)
     {
-        archive.Field(0, value.Imaginary);
+        archive.Field(0, value.Vector_);
         archive.Field(1, value.W);
     }
 

@@ -185,9 +185,9 @@ namespace libe
             const Quaternion<T>& rotation) requires (RowCount == 4 && ColumnCount == 4)
         {
             const auto unit = rotation.Normalized();
-            const T x = unit.Imaginary[0];
-            const T y = unit.Imaginary[1];
-            const T z = unit.Imaginary[2];
+            const T x = unit.Vector_[0];
+            const T y = unit.Vector_[1];
+            const T z = unit.Vector_[2];
             const T w = unit.W;
             const T xx = T(2) * x * x;
             const T yy = T(2) * y * y;

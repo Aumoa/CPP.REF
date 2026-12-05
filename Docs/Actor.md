@@ -27,7 +27,7 @@ conversion and C# value bindings; see [Color values](Color.md).
 - `Vector<T, N>` stores floating-point components in `Values`, accessed with
   `operator[]`. `Vector2<T>`, `Vector3<T>`, `Vector4<T>` default to float;
   `Vector2f`, `Vector3f`, `Vector4f` are explicit float aliases.
-- `Quaternion<T>` stores xyz in `Imaginary` and w in `W`. `Quaternionf` is float.
+- `Quaternion<T>` stores xyz in `Vector_` and w in `W`. `Quaternionf` is float.
   The default is identity. `FromAxisAngle(axis, angleRadians)` normalizes the axis.
   Positive angles follow the right-hand rule (positive Z rotates +X toward +Y).
   `(left * right).RotateVector(v)` applies right then left. Rotation accepts

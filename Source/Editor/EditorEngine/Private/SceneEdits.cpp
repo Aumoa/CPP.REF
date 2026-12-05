@@ -71,7 +71,7 @@ namespace libe
         ObjectState Value;
         SharedPtr<StaticMesh> Mesh;
         SharedPtr<SkeletalMesh> Skeletal;
-        SharedPtr<Material> MaterialValue;
+        SharedPtr<Material> Material_;
         SharedPtr<AnimationClip> Clip;
     };
 
@@ -170,7 +170,7 @@ namespace libe
             .Value = Capture(component),
             .Mesh = mesh ? mesh->GetMesh() : nullptr,
             .Skeletal = skeletalMesh ? skeletalMesh->GetMesh() : nullptr,
-            .MaterialValue = mesh ? mesh->GetMaterial() : skeletalMesh ? skeletalMesh->GetMaterial() : nullptr,
+            .Material_ = mesh ? mesh->GetMaterial() : skeletalMesh ? skeletalMesh->GetMaterial() : nullptr,
             .Clip = skeletalMesh ? skeletalMesh->GetClip() : nullptr,
         };
     }
@@ -212,13 +212,13 @@ namespace libe
         if (auto* mesh = dynamic_cast<StaticMeshComponent*>(&component))
         {
             mesh->SetMesh(state.Mesh);
-            mesh->SetMaterial(state.MaterialValue);
+            mesh->SetMaterial(state.Material_);
         }
         else if (auto* skeletalMesh = dynamic_cast<SkeletalMeshComponent*>(&component))
         {
             skeletalMesh->SetMesh(state.Skeletal);
             skeletalMesh->SetClip(state.Clip);
-            skeletalMesh->SetMaterial(state.MaterialValue);
+            skeletalMesh->SetMaterial(state.Material_);
         }
     }
 

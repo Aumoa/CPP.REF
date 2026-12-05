@@ -186,7 +186,7 @@ namespace libe
             WriteMatrix(draw.LocalToWorld * view.WorldToClip, std::span(constants).first<16>());
             for (std::size_t axis = 0; axis < 3; ++axis)
             {
-                constants[16 + axis] = rotation.Imaginary[axis];
+                constants[16 + axis] = rotation.Vector_[axis];
                 const auto scale = draw.Transform.Scale[axis];
                 constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
             }

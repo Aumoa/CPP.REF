@@ -136,7 +136,7 @@ Use the following conventions consistently in project-owned C++ code. Preserve e
 - Keep conventional names required for standard-library interoperability, such as `begin()`, `end()`, and `value_type`.
 - Do not introduce identifiers with a leading underscore or a double underscore.
 - Prefer typed constants over macros for constant values. Constant naming takes precedence over member prefixes: use `kMaxFramesInFlight` for a static constexpr constant.
-- Public fields use the same PascalCase convention as properties, including fields in structs and internal state structs. Use meaningful alternative names when a field would conflict with a type or another member; for example, `Imaginary` for a quaternion vector part and `DisplayHandle` for a native display handle. Named constants keep the `kPascalCase` rule regardless of accessibility.
+- Public fields use the same PascalCase convention as properties, including fields in structs and internal state structs. If the natural field name would collide with a class or struct type name, append a single trailing underscore, for example, `SharedRef<Shader> Shader_;`. This exception applies only to data members. Use a role-specific name when the role itself is distinct. Named constants keep the `kPascalCase` rule regardless of accessibility.
 - Unlike CPP.REF's `m_Compiler` spelling, use `m_compiler` for non-public fields here. The variable name following a member prefix is always camelCase.
 
 ### Example

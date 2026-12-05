@@ -96,9 +96,9 @@ namespace libe::bindings
         {
             .Values =
             {
-                value.Imaginary[0],
-                value.Imaginary[1],
-                value.Imaginary[2],
+                value.Vector_[0],
+                value.Vector_[1],
+                value.Vector_[2],
                 value.W,
             },
         };
@@ -252,9 +252,9 @@ namespace libe::bindings
                 value.Position[0],
                 value.Position[1],
                 value.Position[2],
-                value.Rotation.Imaginary[0],
-                value.Rotation.Imaginary[1],
-                value.Rotation.Imaginary[2],
+                value.Rotation.Vector_[0],
+                value.Rotation.Vector_[1],
+                value.Rotation.Vector_[2],
                 value.Rotation.W,
                 value.Scale[0],
                 value.Scale[1],
