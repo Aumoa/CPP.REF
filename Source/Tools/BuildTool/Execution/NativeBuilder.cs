@@ -381,9 +381,12 @@ internal static class NativeBuilder
             await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
             gameContent?.RemoveObsoleteAssets();
         }
-        catch
+        catch (Exception exception)
         {
-            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            var failedTasks = exception is NativeBuildFailedException failure
+                ? $", {failure.InnerExceptions.Count} failed, {failure.Skipped} skipped"
+                : "";
+            output.WriteLine(FormattableString.Invariant($"Build {(cancellationToken.IsCancellationRequested ? "cancelled" : "failed")}: {shadersCompiled} shaders, {compiled} compiled, {archived} archived, {linked} linked, {managedCompiled} managed, {staged} staged{failedTasks} in {elapsed.Elapsed.TotalSeconds:F2}s."));
             throw;
         }
 
