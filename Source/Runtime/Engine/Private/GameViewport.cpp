@@ -1,6 +1,7 @@
 #include "GameViewport.h"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace libe
 {
@@ -16,11 +17,12 @@ namespace libe
             return current == &viewport;
         }
 
-        SharedPtr<Widget> RouteButton(const SharedRef<Widget>& widget, const MouseButtonEvent& button)
+        // A handler can consume the event while destroying its own subtree.
+        std::optional<SharedRef<Widget>> RouteButton(const SharedRef<Widget>& widget, const MouseButtonEvent& button)
         {
             if (!widget->ContainsPoint(static_cast<float>(button.X), static_cast<float>(button.Y)))
             {
-                return nullptr;
+                return std::nullopt;
             }
             std::vector<SharedPtr<Widget>> children;
             if (auto* panel = dynamic_cast<Panel*>(widget.Get()))
@@ -40,15 +42,19 @@ namespace libe
                     }
                 }
             }
+            if (!widget)
+            {
+                return std::nullopt;
+            }
             const auto local = widget->GetGeometry().RootToLocal(SlatePoint
             {
                 static_cast<float>(button.X), static_cast<float>(button.Y),
             });
-            if (widget && widget->OnPointerButton(static_cast<int>(button.Button), local.X, local.Y, button.IsDown))
+            if (widget->OnPointerButton(static_cast<int>(button.Button), local.X, local.Y, button.IsDown))
             {
-                return widget.AsPtr();
+                return widget;
             }
-            return nullptr;
+            return std::nullopt;
         }
 
         SharedPtr<Widget> RouteMove(const SharedRef<Widget>& widget, const MouseMoveEvent& move)
@@ -239,14 +245,14 @@ namespace libe
                 {
                     if (auto handled = RouteButton(widget.AsRef(), *button))
                     {
-                        if (!IsAttachedTo(*handled, *this))
+                        if (!*handled || !IsAttachedTo(**handled, *this))
                         {
                             return true;
                         }
-                        m_focus = handled;
+                        m_focus = *handled;
                         if (button->IsDown)
                         {
-                            m_capture = handled;
+                            m_capture = *handled;
                             m_captureButton = button->Button;
                         }
                         return true;

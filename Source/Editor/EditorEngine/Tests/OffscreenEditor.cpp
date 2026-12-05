@@ -144,6 +144,18 @@ namespace
         draws.clear();
         gameView->PaintContent(gameContext);
         Require(draws.front().Color[2] == 1, "Editor input did not reach the managed widget.");
+        gameView->RouteUiInput(*scene, MouseButtonEvent
+        {
+            MouseButton::Left, false, 35, 25,
+        });
+        Require(gameView->RouteUiInput(*scene, MouseButtonEvent
+        {
+            MouseButton::Left, true, 35, 25,
+        }), "A managed press that cleared its own controls was not consumed.");
+        Require(!viewport->RouteInput(KeyEvent
+        {
+            Key::Space, true,
+        }), "A destroyed control retained keyboard focus.");
         const auto checkBox = MakeShared<CheckBox>();
         viewport->AddWidgetAtOrder(checkBox, 2);
         player.TickOffscreen(320, 180, kDeltaTime, {}, 2);
