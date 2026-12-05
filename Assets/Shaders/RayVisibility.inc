@@ -55,3 +55,13 @@ float TraceShadow(uint2 pixel, float4 surface, float4 clip)
     }
     return visibility;
 }
+
+#if LIBE_SHADER_D3D12 && LIBE_SHADER_RAY_QUERY && !LIBE_SHADER_RAY_COMPUTE
+bool TraceShadowCenter(float4 surface, float4 clip)
+{
+    const float3 normal = UnpackNormal(surface.xy);
+    const float4 world = TransformPosition(clip, Pass.Rows);
+    const float3 origin = OffsetDepthSurfaceRay(world, normal, kSurfaceRayBias);
+    return RayIsVisible(origin, Pass.RotationOrLight.xyz, 1e20);
+}
+#endif

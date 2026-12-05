@@ -17,14 +17,25 @@ namespace libe
         constexpr UINT kReflectionSrv = 3;
         constexpr UINT kAmbientOcclusionSrv = 4;
         constexpr UINT kTransparencySrv = 5;
+        constexpr UINT kShadowRefinementSrv = 6;
         constexpr std::array kEffectSrvs
         {
-            kVisibilitySrv, kAmbientOcclusionSrv, kReflectionSrv, kTransparencySrv,
+            kVisibilitySrv, kAmbientOcclusionSrv, kReflectionSrv, kTransparencySrv, kShadowRefinementSrv,
         };
-        constexpr UINT kDispatchTable = 6; // One G-buffer SRV and one output UAV per effect.
+        constexpr UINT kDispatchTable = kShadowRefinementSrv + 1; // One G-buffer SRV and one output UAV per effect.
         constexpr UINT kShadowMapSrv = kDispatchTable + 2 * kLightingEffectCount;
         constexpr UINT kFrameDescriptorCount = kShadowMapSrv + 1;
         constexpr UINT64 kShaderTableStride = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
+
+        constexpr DXGI_FORMAT LightingEffectFormat(RhiLightingEffect effect) noexcept
+        {
+            if (effect == RhiLightingEffect::ShadowRefinement)
+            {
+                return DXGI_FORMAT_R16_FLOAT;
+            }
+            return effect >= RhiLightingEffect::Reflection
+                ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16_FLOAT;
+        }
     }
 
     struct RhiPipeline::State

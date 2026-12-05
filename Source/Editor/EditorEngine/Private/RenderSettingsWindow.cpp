@@ -13,12 +13,16 @@ namespace libe
         constexpr std::array kOptions
         {
             u"No Shadow", u"Shadow Map", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
+            u"Ray-Traced Adaptive x16",
             u"No AO", u"SSAO", u"Ray-Traced x8", u"Ray-Traced x16 Upscaled", u"Ray-Traced x16",
             u"No Reflection", u"SSR", u"Ray-Traced",
             u"Off", u"SMAA 1x",
         };
         constexpr float kShadowRadiusStepDegrees = 0.25f;
         constexpr float kMaxShadowRadiusDegrees = 8.0f;
+        constexpr std::size_t kAmbientStart = static_cast<std::size_t>(ShadowMethod::Adaptive16) + 1;
+        constexpr std::size_t kReflectionStart = kAmbientStart + static_cast<std::size_t>(AmbientOcclusionMethod::RayTraced16) + 1;
+        constexpr std::size_t kAntiAliasingStart = kReflectionStart + static_cast<std::size_t>(ReflectionMethod::RayTraced) + 1;
         constexpr std::size_t kTransparencyStart = kOptions.size() + 2;
         constexpr std::size_t kOutlineStart = kTransparencyStart + 2;
         constexpr std::array kOutlineMethods
@@ -73,7 +77,7 @@ namespace libe
         content->AddStretchChild(m_options, 1);
         content->AddChild(CreateLabel(EditorText
         {
-            .Value = TEXT("Upscaled = half width/height.\nWithout ray support: Shadow Map / SSAO / SSR."),
+            .Value = TEXT("Upscaled = half width/height.\nAdaptive uses D3D12 inline rays.\nOther ray paths use Upscaled.\nWithout rays: Shadow Map / SSAO / SSR."),
         }));
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);
@@ -87,14 +91,15 @@ namespace libe
         std::vector<ListView::Row> rows;
         for (std::size_t index = 0; index < kOptions.size(); ++index)
         {
-            const bool selected = index < 5 ? index == static_cast<std::size_t>(settings.Shadows) :
-                index < 10 ? index - 5 == static_cast<std::size_t>(settings.AmbientOcclusion) :
-                index < 13 ? index - 10 == static_cast<std::size_t>(settings.Reflections) :
-                index - 13 == static_cast<std::size_t>(settings.SmaaEnabled);
+            const bool selected = index < kAmbientStart ? index == static_cast<std::size_t>(settings.Shadows) :
+                index < kReflectionStart ? index - kAmbientStart == static_cast<std::size_t>(settings.AmbientOcclusion) :
+                index < kAntiAliasingStart ? index - kReflectionStart == static_cast<std::size_t>(settings.Reflections) :
+                index - kAntiAliasingStart == static_cast<std::size_t>(settings.SmaaEnabled);
+            const auto category = index < kAmbientStart ? u"Shadow" : index < kReflectionStart ? u"AO" :
+                index < kAntiAliasingStart ? u"Reflection" : u"Anti-aliasing";
             rows.push_back(ListView::Row
             {
-                .Text = String::Format(u"{} | {} {}", index < 5 ? u"Shadow" : index < 10 ? u"AO" : index < 13 ? u"Reflection" : u"Anti-aliasing",
-                    selected ? u"[x]" : u"[ ]", kOptions[index]),
+                .Text = String::Format(u"{} | {} {}", category, selected ? u"[x]" : u"[ ]", kOptions[index]),
             });
         }
         rows.push_back(ListView::Row
@@ -160,21 +165,21 @@ namespace libe
         {
             const auto index = *row;
             auto settings = m_engine.GetRenderSettings();
-            if (index < 5)
+            if (index < kAmbientStart)
             {
                 settings.Shadows = static_cast<ShadowMethod>(index);
             }
-            else if (index < 10)
+            else if (index < kReflectionStart)
             {
-                settings.AmbientOcclusion = static_cast<AmbientOcclusionMethod>(index - 5);
+                settings.AmbientOcclusion = static_cast<AmbientOcclusionMethod>(index - kAmbientStart);
             }
-            else if (index < 13)
+            else if (index < kAntiAliasingStart)
             {
-                settings.Reflections = static_cast<ReflectionMethod>(index - 10);
+                settings.Reflections = static_cast<ReflectionMethod>(index - kReflectionStart);
             }
             else if (index < kOptions.size())
             {
-                settings.SmaaEnabled = index == 14;
+                settings.SmaaEnabled = index != kAntiAliasingStart;
             }
             else if (index < kTransparencyStart)
             {

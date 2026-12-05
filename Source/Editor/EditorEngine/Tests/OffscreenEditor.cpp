@@ -21,6 +21,7 @@
 #include "Launch.h"
 #include "ManagedHost.h"
 #include "MovementComponent.h"
+#include "PlatformDefines.h"
 #include "PlatformProcess.h"
 #include "RhiDevice.h"
 #include "RhiOffscreenTarget.h"
@@ -80,6 +81,8 @@ namespace
     {
         Engine player;
         player.InitializeOffscreen();
+        Require(player.GetRenderSettings().Shadows == ShadowMethod::RayTraced16Upscaled,
+            "The standalone engine shadow default differs from 16-ray upscaling.");
         const auto scene = player.GetScene();
         const auto actor = factory.Construct(String(u"libe.GameViewportProbe, libe.EditorEngine"));
         scene->AddActor(actor);
@@ -1253,11 +1256,11 @@ namespace
         engine.SetRenderSettings(originalSettings);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(3, 6));
         const auto aaOffPixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 13 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 14 * 22));
         const std::vector<uint8_t> aaOff(aaOffPixels.begin(), aaOffPixels.end());
         engine.GetGpuProfiler()->SetEnabled(true);
         const auto aaOn = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 14 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 15 * 22));
         Require(engine.GetRenderSettings().SmaaEnabled, "Rendering Settings did not enable SMAA.");
         int smoothedPixels = 0;
         for (int32_t y = 150; y < static_cast<int32_t>(kHeight) - 20; ++y)
@@ -1284,7 +1287,7 @@ namespace
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         engine.GetGpuProfiler()->SetEnabled(false);
         const auto restored = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 13 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 14 * 22));
         Require(!engine.GetRenderSettings().SmaaEnabled, "Rendering Settings did not disable SMAA.");
         for (int32_t y = 150; y < static_cast<int32_t>(kHeight) - 20; ++y)
         {
@@ -1293,46 +1296,60 @@ namespace
             Require(std::equal(restored.begin() + first, restored.begin() + last, aaOff.begin() + first),
                 "Disabling SMAA did not restore the original scene output.");
         }
+        engine.GetGpuProfiler()->SetEnabled(true);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 5 * 22));
+        Require(engine.GetRenderSettings().Shadows == ShadowMethod::Adaptive16 &&
+            engine.GetRenderSettings().AmbientOcclusion == originalSettings.AmbientOcclusion,
+            "Rendering Settings did not independently select Adaptive x16 shadows.");
+        const auto adaptiveTimings = engine.GetGpuProfiler()->Read();
+        Require(!adaptiveTimings.Milliseconds[GpuPassIndex(RhiGpuPass::ShadowRefinement)] ||
+            adaptiveTimings.Milliseconds[GpuPassIndex(RhiGpuPass::Shadow)].has_value(),
+            "Shadow refinement ran without its half-resolution input.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75));
         Require(engine.GetRenderSettings().Shadows == ShadowMethod::None &&
             engine.GetRenderSettings().AmbientOcclusion == originalSettings.AmbientOcclusion,
             "Rendering Settings did not independently apply the clicked shadow option.");
+        Require(!engine.GetGpuProfiler()->Read().Milliseconds[GpuPassIndex(RhiGpuPass::ShadowRefinement)],
+            "Turning off shadows reported stale refinement timings.");
+        engine.GetGpuProfiler()->SetEnabled(false);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 15 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 16 * 22));
         Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 0.25f &&
             engine.GetRenderSettings().Shadows == ShadowMethod::None && !engine.GetRenderSettings().SmaaEnabled,
             "Decreasing the ray shadow radius changed the wrong settings.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 16 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 17 * 22));
         Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 0.5f,
             "Increasing the ray shadow radius did not restore the default.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 17 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 18 * 22));
         Require(engine.GetRenderSettings().Transparency == TransparencyMethod::Rasterized,
             "Rendering Settings did not select rasterized transparency.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 18 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 19 * 22));
         Require(engine.GetRenderSettings().Transparency == TransparencyMethod::RayTraced,
             "Rendering Settings did not select ray-traced transparency.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 20 * 22));
+        constexpr auto kOutlineSettingsHeight = kHeight + 100;
+        (void)TickWorkspace(engine, kWidth, kOutlineSettingsHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 21 * 22));
         Require(engine.GetRenderSettings().ToonOutline.Method == ToonOutlineMethod::Legacy,
             "Rendering Settings did not select the legacy Toon outline.");
         std::vector<PlatformEvent> outlineSettings;
-        AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 21 * 22);
         AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 22 * 22);
-        AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 25 * 22);
+        AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 23 * 22);
         AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 26 * 22);
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, outlineSettings);
+        AppendClick(outlineSettings, MouseButton::Left, kRightHandle + 24, 75 + 27 * 22);
+        (void)TickWorkspace(engine, kWidth, kOutlineSettingsHeight, kDeltaTime, outlineSettings);
         const auto outline = engine.GetRenderSettings().ToonOutline;
         Require(outline.Method == ToonOutlineMethod::GBuffer &&
             outline.WidthMode == ToonOutlineWidthMode::Fixed &&
             outline.WidthHalfPixels == originalSettings.ToonOutline.WidthHalfPixels + 1 &&
             outline.ColorSrgb == 0x000000u,
             "Rendering Settings did not apply the G-buffer outline mode, width and color independently.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 23 * 22));
+        (void)TickWorkspace(engine, kWidth, kOutlineSettingsHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 24 * 22));
         Require(engine.GetRenderSettings().ToonOutline.WidthMode == ToonOutlineWidthMode::ScreenSize,
             "Rendering Settings did not restore screen-size Toon outline scaling.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
@@ -1501,6 +1518,12 @@ namespace
                 if (index == GpuPassIndex(RhiGpuPass::Transparency))
                 {
                     Require(!timings.Milliseconds[index], "An opaque-only frame reported transparency work.");
+                    continue;
+                }
+                if (index == GpuPassIndex(RhiGpuPass::ShadowRefinement) &&
+                    !(PLATFORM_WINDOWS && deviceInfo.SupportsRayQuery))
+                {
+                    Require(!timings.Milliseconds[index], "A backend without adaptive refinement reported its timing.");
                     continue;
                 }
                 if (index == GpuPassIndex(RhiGpuPass::AntiAliasing))
@@ -2875,6 +2898,10 @@ namespace
             auto& engine = probe.Instance;
             engine.InitializeOffscreen();
             GetApplicationDesc().Configure(engine);
+            constexpr auto kEditorShadowDefault = PLATFORM_WINDOWS
+                ? ShadowMethod::Adaptive16 : ShadowMethod::RayTraced16Upscaled;
+            Require(engine.GetRenderSettings().Shadows == kEditorShadowDefault,
+                "The editor did not select its platform shadow default.");
 
             const auto scene = engine.GetScene();
             if (probe.Mode == "layout")

@@ -19,6 +19,7 @@ namespace libe
         SceneColor,
         AntiAliasing,
         Slate,
+        ShadowRefinement,
         Total, // Whole submission interval, independent of the per-pass samples.
         Count,
     };

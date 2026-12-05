@@ -11,7 +11,7 @@ namespace libe
         {
             throw std::logic_error("A fresh pipeline and initialized device are required.");
         }
-        check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::Transparency);
+        check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::ShadowRefinement);
         check(!desc.ColorSource || (*desc.ColorSource > RhiLightingEffect::None &&
             *desc.ColorSource <= RhiLightingEffect::Transparency));
         if (desc.ColorSource && (desc.SamplesTexture || desc.Textures[0] ||
@@ -79,7 +79,10 @@ namespace libe
             (desc.SamplesDepthMap && (!desc.SamplesGBuffer || desc.SamplesRayScene)) ||
             (desc.SamplesTexture && desc.SamplesGBuffer) ||
             (desc.LightingEffect != RhiLightingEffect::None && (!desc.SamplesGBuffer || desc.AlphaBlend)) ||
-            (desc.SamplesVisibility && (!desc.SamplesGBuffer || desc.LightingEffect != RhiLightingEffect::None)) ||
+            (desc.SamplesVisibility && (!desc.SamplesGBuffer ||
+                (desc.LightingEffect != RhiLightingEffect::None && desc.LightingEffect != RhiLightingEffect::ShadowRefinement))) ||
+            (desc.SamplesShadowRefinement &&
+                (!desc.SamplesVisibility || desc.SamplesDepthMap || desc.LightingEffect != RhiLightingEffect::None)) ||
             (desc.SamplesReflections &&
                 (!desc.SamplesVisibility || desc.SamplesRayScene)) ||
             (desc.WritesGBuffer && (!desc.DepthTest || desc.AlphaBlend ||

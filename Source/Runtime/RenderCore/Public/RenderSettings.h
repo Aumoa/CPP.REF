@@ -11,6 +11,7 @@ namespace libe
         RayTraced8,
         RayTraced16Upscaled,
         RayTraced16,
+        Adaptive16,
     };
 
     enum class AmbientOcclusionMethod

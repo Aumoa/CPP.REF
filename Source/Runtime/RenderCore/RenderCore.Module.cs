@@ -39,6 +39,11 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "SsrPixel", "ps_6_0", "ScreenReflection"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayShadowPixel", "ps_6_5", "DeferredRayShadowPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayAmbientOcclusionPixel", "ps_6_5", "DeferredRayAmbientOcclusionPixel"),
+            .. context.Platform == "Windows" ? new ShaderDefinition[]
+            {
+                new("../../../Assets/Shaders/StaticMesh.hlsl", "RayShadowRefinementPixel", "ps_6_5", "RayShadowRefinementPixel"),
+                new("../../../Assets/Shaders/StaticMesh.hlsl", "AdaptiveCompositePixel", "ps_6_0", "AdaptiveCompositePixel"),
+            } : [],
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayReflectionPixel", "ps_6_5", "DeferredRayReflectionPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayTransparencyPixel", "ps_6_5", "RayTransparencyPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "TransparencyCompositePixel", "ps_6_0", "TransparencyCompositePixel"),

@@ -21,9 +21,10 @@ namespace libe
         AmbientOcclusion,
         Reflection,
         Transparency,
+        ShadowRefinement,
     };
 
-    inline constexpr std::size_t kLightingEffectCount = static_cast<std::size_t>(RhiLightingEffect::Transparency);
+    inline constexpr std::size_t kLightingEffectCount = static_cast<std::size_t>(RhiLightingEffect::ShadowRefinement);
     inline constexpr std::size_t kOpaqueLightingEffectCount = static_cast<std::size_t>(RhiLightingEffect::Reflection);
 
     struct RhiVertex
@@ -74,6 +75,7 @@ namespace libe
         RhiLightingEffect LightingEffect = RhiLightingEffect::None; // Writes the selected independent effect target.
         bool SamplesVisibility = false; // Reads both Shadow and AmbientOcclusion.
         bool SamplesReflections = false;
+        bool SamplesShadowRefinement = false;
         std::optional<RhiLightingEffect> ColorSource = std::nullopt;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";

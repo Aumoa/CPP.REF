@@ -574,7 +574,7 @@ namespace libe
         }
         auto* native = Device->Device.Get();
         const auto format = dispatch ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            (effect >= LightingEffectIndex(RhiLightingEffect::Reflection) ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R16G16_FLOAT);
+            d3d12::LightingEffectFormat(static_cast<RhiLightingEffect>(effect + 1));
         auto output = CreateSampledColor(format, dispatch ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS :
             D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         native->CreateShaderResourceView(output.Get(), nullptr, GetFrameDescriptor(d3d12::kEffectSrvs[effect]));
