@@ -125,7 +125,9 @@ Open **Window → Rendering Settings**. Shadow and AO offer disabled, raster,
 16-ray full resolution. Reflection offers disabled, SSR and the existing ray
 method. Defaults remain 16-ray upscaled Shadow/AO and ray reflection. Settings
 last for the editor session, apply to Scene/Game View and detached views, and
-do not write scene or project assets.
+do not write scene or project assets. Ray Shadow Radius sets the directional
+light's angular radius for ray-traced shadows. It defaults to 2 degrees and can
+be adjusted from 0 to 8 degrees in quarter-degree steps.
 
 `Engine` owns the owner-thread `RenderSettings` value and copies it into
 `RenderFrameData`. The render worker never reads mutable editor state.

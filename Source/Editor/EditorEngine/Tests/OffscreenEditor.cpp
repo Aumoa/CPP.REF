@@ -1280,6 +1280,15 @@ namespace
             engine.GetRenderSettings().AmbientOcclusion == originalSettings.AmbientOcclusion,
             "Rendering Settings did not independently apply the clicked shadow option.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 15 * 22));
+        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 1.75f &&
+            engine.GetRenderSettings().Shadows == ShadowMethod::None && !engine.GetRenderSettings().SmaaEnabled,
+            "Decreasing the ray shadow radius changed the wrong settings.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 16 * 22));
+        Require(engine.GetRenderSettings().RayShadowAngularRadiusDegrees == 2.0f,
+            "Increasing the ray shadow radius did not restore the default.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Middle, kRightHandle + 140, 14));
         engine.SetRenderSettings(originalSettings);
 

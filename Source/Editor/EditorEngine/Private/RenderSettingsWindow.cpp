@@ -4,6 +4,8 @@
 #include "Engine.h"
 #include "VerticalBox.h"
 
+#include <algorithm>
+
 namespace libe
 {
     namespace
@@ -15,6 +17,8 @@ namespace libe
             u"No Reflection", u"SSR", u"Ray-Traced",
             u"Off", u"SMAA 1x",
         };
+        constexpr float kShadowRadiusStepDegrees = 0.25f;
+        constexpr float kMaxShadowRadiusDegrees = 8.0f;
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -58,6 +62,14 @@ namespace libe
                     selected ? u"[x]" : u"[ ]", kOptions[index]),
             });
         }
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"[-] Ray Shadow Radius: {:.2f}\u00b0", settings.RayShadowAngularRadiusDegrees),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = TEXT("[+] Increase Ray Shadow Radius"),
+        });
         m_options->SetRows(std::move(rows));
     }
 
@@ -79,9 +91,15 @@ namespace libe
             {
                 settings.Reflections = static_cast<ReflectionMethod>(index - 10);
             }
-            else
+            else if (index < kOptions.size())
             {
                 settings.SmaaEnabled = index == 14;
+            }
+            else
+            {
+                const float step = index == kOptions.size() ? -kShadowRadiusStepDegrees : kShadowRadiusStepDegrees;
+                settings.RayShadowAngularRadiusDegrees = std::clamp(
+                    settings.RayShadowAngularRadiusDegrees + step, 0.0f, kMaxShadowRadiusDegrees);
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

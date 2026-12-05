@@ -34,6 +34,7 @@ namespace libe
         AmbientOcclusionMethod AmbientOcclusion = AmbientOcclusionMethod::RayTraced16Upscaled;
         ReflectionMethod Reflections = ReflectionMethod::RayTraced;
         bool SmaaEnabled = true;
+        float RayShadowAngularRadiusDegrees = 2.0f;
         bool operator==(const RenderSettings&) const = default;
     };
 }

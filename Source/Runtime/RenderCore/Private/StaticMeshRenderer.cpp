@@ -19,7 +19,6 @@ namespace libe
 {
     namespace
     {
-        constexpr float kDirectionalLightAngularRadiusRadians = 2.0f * std::numbers::pi_v<float> / 180.0f;
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
 
         constexpr std::array kDefaultMeshColor
@@ -357,6 +356,8 @@ namespace libe
 
         PreparePipelines(device, settings);
         const auto& light = sourceLight;
+        const float shadowConeScale = std::tan(settings.RayShadowAngularRadiusDegrees *
+            (std::numbers::pi_v<float> / 180.0f));
         RayVisibilityQuality shadows;
         RayVisibilityQuality ambient;
         if (settings.Shadows >= ShadowMethod::RayTraced8)
@@ -524,7 +525,7 @@ namespace libe
                 (ambient.RayCount << 6u) | (ambient.HalfResolution ? 2048u : 0u));
             std::ranges::copy(view.CameraPosition.Values, constants.begin() + 28);
 
-            constants[19] = std::tan(kDirectionalLightAngularRadiusRadians);
+            constants[19] = shadowConeScale;
             // Active bits make skipped outputs neutral and prevent stale-frame reads.
             constants[23] += static_cast<float>((m_effects[0] && (!m_effects[0]->RequiresRayScene() || useRayTracing) ? 4096u : 0u) |
                 (m_effects[1] && (!m_effects[1]->RequiresRayScene() || useRayTracing) ? 8192u : 0u) |
