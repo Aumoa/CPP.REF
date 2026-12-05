@@ -64,13 +64,14 @@ float3 SampleRayReflection(float3 origin, float3 direction)
     return albedo * (1.0 - metallic) * (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
 }
 
-float3 TraceReflection(float4 surface, float4 clip)
+float3 TraceReflection(uint2 pixel, float4 surface, float4 clip)
 {
     const ReflectionSample reflection = PrepareReflection(surface, clip);
+    const ReflectionCone cone = PrepareReflectionCone(reflection, pixel);
     float3 radiance = 0.0;
     for (uint sample = 0; sample < reflection.Count; ++sample)
     {
-        radiance += SampleRayReflection(reflection.Origin, ReflectionDirection(reflection, sample));
+        radiance += SampleRayReflection(reflection.Origin, ReflectionDirection(reflection, cone, sample));
     }
     radiance /= float(max(reflection.Count, 1u));
     return ComposeReflection(reflection, radiance);

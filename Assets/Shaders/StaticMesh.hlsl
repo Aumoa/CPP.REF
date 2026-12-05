@@ -328,12 +328,13 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
 #if LIBE_SHADER_RAY_QUERY && !LIBE_SHADER_RAY_COMPUTE
 float4 RayReflectionPixel(LightingVertexOutput input) : SV_Target0
 {
-    const float4 surface = Geometry.Load(int3(int2(input.Position.xy), 0));
+    const uint2 pixel = uint2(input.Position.xy);
+    const float4 surface = Geometry.Load(int3(pixel, 0));
     if (surface.w < 0.0 || IsUnlitSurface(surface))
     {
         discard;
     }
-    return float4(TraceReflection(surface, float4(input.ClipXY, surface.w, 1.0)), 0.0);
+    return float4(TraceReflection(pixel, surface, float4(input.ClipXY, surface.w, 1.0)), 0.0);
 }
 #endif
 
@@ -364,7 +365,7 @@ void WriteRayEffect(uint2 localPixel, uint effect)
         }
         else
         {
-            result.rgb = TraceReflection(surface, clip);
+            result.rgb = TraceReflection(pixel, surface, clip);
         }
     }
     RayOutput[outputPixel] = result;
@@ -422,6 +423,60 @@ void ReflectionCompute(uint3 threadId : SV_DispatchThreadID)
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
 LIBE_BINDING(0, 2) Texture2D<float4> RayReflections : register(t4);
 
+float3 ResolveReflection(int2 pixel, float4 surface, float4 clip)
+{
+    const float3 center = RayReflections.Load(int3(pixel, 0)).rgb;
+    const float2 reflectance = UnpackReflectance(surface.xy);
+    if (surface.x < 0.0 || reflectance.x <= kGlossyReflectionStart || reflectance.x >= 0.70)
+    {
+        return center;
+    }
+
+    const float3 normal = UnpackNormal(surface.xy);
+    const float3 albedo = UnpackAlbedo(surface.z);
+    const float4 world = TransformPosition(clip, Pass.Rows);
+    const float3 position = world.xyz / world.w;
+    const float4 stepX = Pass.Rows[0] * (2.0 / Pass.Viewport.z);
+    const float4 stepY = Pass.Rows[1] * (-2.0 / Pass.Viewport.w);
+    const int2 first = int2(Pass.Viewport.xy);
+    const int2 end = first + int2(Pass.Viewport.zw);
+    float3 reflection = center * 9.0;
+    float total = 9.0;
+
+    // A receiver-space bilateral filter smooths the stochastic rays without
+    // borrowing reflections from a neighboring surface or a different view.
+    for (int y = -2; y <= 2; ++y)
+    {
+        for (int x = -2; x <= 2; ++x)
+        {
+            const int2 tap = pixel + int2(x, y);
+            if ((x == 0 && y == 0) || any(tap < first) || any(tap >= end))
+            {
+                continue;
+            }
+            const float4 neighbor = Geometry.Load(int3(tap, 0));
+            if (neighbor.w < 0.0 || neighbor.x < 0.0)
+            {
+                continue;
+            }
+            const float2 tapReflectance = UnpackReflectance(neighbor.xy);
+            const float2 difference = abs(reflectance - tapReflectance);
+            const float normalWeight = saturate((dot(normal, UnpackNormal(neighbor.xy)) - 0.95) * 20.0);
+            const float materialWeight = saturate(1.0 - 24.0 * max(difference.x, difference.y));
+            const float3 colorDifference = abs(albedo - UnpackAlbedo(neighbor.z));
+            const float colorWeight = saturate(1.0 - reflectance.y * 8.0 *
+                max(max(colorDifference.r, colorDifference.g), colorDifference.b));
+            const float4 tapWorld = world + stepX * float(x) + stepY * float(y) + Pass.Rows[2] * (neighbor.w - surface.w);
+            const float planeGap = abs(dot(normal, tapWorld.xyz / tapWorld.w - position));
+            const float weight = float((3 - abs(x)) * (3 - abs(y))) *
+                normalWeight * materialWeight * colorWeight * saturate(1.0 - planeGap * 25.0);
+            reflection += RayReflections.Load(int3(tap, 0)).rgb * weight;
+            total += weight;
+        }
+    }
+    return lerp(center, reflection / total, smoothstep(kGlossyReflectionStart, 0.25, reflectance.x));
+}
+
 bool IsSelectionEdge(int2 pixel, float4 surface)
 {
     if (surface.z < 0.0)
@@ -476,7 +531,7 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
     const float3 base = ShadeRayLitSurface(pixel, surface, clip);
-    const float3 reflection = HasReflection() ? RayReflections.Load(int3(pixel, 0)).rgb : 0.0;
+    const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);
 }
 #endif

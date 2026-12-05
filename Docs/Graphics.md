@@ -364,8 +364,11 @@ The compiled Shader format includes the shading model for offscreen ray hits.
 Rebuild the target to regenerate older compiled Shader artifacts.
 
 The deferred lighting pass traces a single-bounce closest-hit reflection
-against the scene geometry, including meshes outside the view. It fades traced
-reflections on rough surfaces. Rough metals retain an approximate sky reflection.
+against the scene geometry, including meshes outside the view. Glossy SSR and
+ray-traced reflections use three disk samples stratified in radius and rotated
+per pixel. Composition smooths the result with a 5×5 filter guided by the
+receiver's plane, normal and material. Smooth surfaces keep a single sharp
+reflection, and rough surfaces fade toward an approximate sky reflection.
 
 Rasterization and ray hits execute the same authored `EvaluateSurface` function.
 Both receive a normalized, interpolated world normal and the same Material

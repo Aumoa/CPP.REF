@@ -2,6 +2,7 @@
 #include "SkyLighting.inc"
 
 static const float kReflectionDistance = 40.0;
+static const float kGlossyReflectionStart = 0.15;
 
 bool IsPerspectiveView()
 {
@@ -70,25 +71,61 @@ ReflectionSample PrepareReflection(float4 surface, float4 clip)
     sample.Weight = (f0 + (1.0 - f0) * fresnel) * materialWeight;
     sample.Roughness = reflectance.x;
     sample.TraceWeight = traceWeight;
-    sample.Count = traceWeight == 0.0 ? 0u : (reflectance.x > 0.15 ? 3u : 1u);
+    sample.Count = traceWeight == 0.0 ? 0u : (reflectance.x > kGlossyReflectionStart ? 3u : 1u);
     return sample;
 }
 
-float3 ReflectionDirection(ReflectionSample sample, uint index)
+struct ReflectionCone
 {
-    if (index == 0)
+    float3 Tangent;
+    float3 Bitangent;
+    float RadiusOffset;
+};
+
+ReflectionCone PrepareReflectionCone(ReflectionSample sample, uint2 pixel)
+{
+    ReflectionCone cone = (ReflectionCone)0;
+    if (sample.Count <= 1)
     {
-        return sample.Direction;
+        return cone;
     }
-    // Use a stable cone in world space. Rough surfaces use a wider lobe.
+
+    // Vary the cone samples between pixels so the fixed ray budget does not
+    // produce coherent, offset copies of the reflected geometry.
+    uint hash = pixel.x * 0x9e3779b9u ^ pixel.y * 0x85ebca6bu ^ 0x5ec041u;
+    hash ^= hash >> 16u;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15u;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16u;
+    const float angle = float(hash & 0xffffu) * (6.28318530718 / 65536.0);
+    float sine;
+    float cosine;
+    sincos(angle, sine, cosine);
+
     const float3 axis = abs(sample.Direction.y) > 0.95 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
     const float3 tangent = normalize(cross(axis, sample.Direction));
     const float3 bitangent = cross(sample.Direction, tangent);
-    const float angle = dot(sample.Origin, float3(2.13, 1.73, 2.67));
-    const float3 offset = cos(angle) * tangent + sin(angle) * bitangent;
-    const float spread = sample.Roughness * sample.Roughness * 0.65;
-    const float3 direction = normalize(sample.Direction + (index == 1 ? spread : -spread) * offset);
-    return dot(direction, sample.Normal) > 0.0 ? direction : sample.Direction;
+    const float spread = 0.65 * (sample.Roughness * sample.Roughness - kGlossyReflectionStart * kGlossyReflectionStart);
+    cone.Tangent = (cosine * tangent + sine * bitangent) * spread;
+    cone.Bitangent = (cosine * bitangent - sine * tangent) * spread;
+    cone.RadiusOffset = (float(hash >> 16u) + 0.5) / 65536.0;
+    return cone;
+}
+
+float3 ReflectionDirection(ReflectionSample sample, ReflectionCone cone, uint index)
+{
+    if (sample.Count == 1)
+    {
+        return sample.Direction;
+    }
+    const float2 directions[] =
+    {
+        float2(1.0, 0.0), float2(-0.5, 0.8660254), float2(-0.5, -0.8660254),
+    };
+    const float2 directionInDisk = directions[index] * sqrt((float(index) + cone.RadiusOffset) / 3.0);
+    const float3 direction = normalize(sample.Direction + cone.Tangent * directionInDisk.x + cone.Bitangent * directionInDisk.y);
+    return dot(direction, sample.Normal) > 0.0 ? direction : reflect(direction, sample.Normal);
 }
 
 float3 ReflectionSky(float3 direction)

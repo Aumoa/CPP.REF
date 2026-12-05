@@ -301,10 +301,11 @@ float4 SsrPixel(LightingVertexOutput input) : SV_Target0
     float3 radiance = ReflectionSky(sample.Direction);
     if (sample.Count != 0)
     {
+        const ReflectionCone cone = PrepareReflectionCone(sample, uint2(pixel));
         radiance = 0.0;
         for (uint index = 0; index < sample.Count; ++index)
         {
-            radiance += ScreenReflectedRadiance(sample.Origin, ReflectionDirection(sample, index), pixel);
+            radiance += ScreenReflectedRadiance(sample.Origin, ReflectionDirection(sample, cone, index), pixel);
         }
         radiance /= float(sample.Count);
     }
