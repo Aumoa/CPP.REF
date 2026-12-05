@@ -31,6 +31,12 @@ namespace libe
         LIBEFUNCTION(Property)
         void SetClip(const SharedPtr<AnimationClip>& clip);
 
+        // Clip seconds per simulation second. Zero holds the clip cursor while blends keep progressing.
+        LIBEFUNCTION(Property)
+        float GetPlaybackRate() const noexcept;
+        LIBEFUNCTION(Property)
+        void SetPlaybackRate(float rate);
+
         // Start the target clip at time zero, fading from the current local joint pose.
         LIBEFUNCTION()
         void BlendToClip(const SharedRef<AnimationClip>& clip, float durationSeconds);
@@ -78,6 +84,7 @@ namespace libe
         mutable uint64_t m_pickingRevision = 0;
         uint64_t m_poseRevision = 0;
         double m_time = 0.0;
+        float m_playbackRate = 1.0f;
         float m_blendDuration = 0.0f;
         float m_blendElapsed = 0.0f;
     };

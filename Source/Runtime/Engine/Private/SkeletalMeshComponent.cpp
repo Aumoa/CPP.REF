@@ -61,6 +61,21 @@ namespace libe
         ResetPose();
     }
 
+    float SkeletalMeshComponent::GetPlaybackRate() const noexcept
+    {
+        return m_playbackRate;
+    }
+
+    void SkeletalMeshComponent::SetPlaybackRate(float rate)
+    {
+        if (!std::isfinite(rate) || rate < 0.0f)
+        {
+            throw std::invalid_argument("Animation playback rate must be finite and nonnegative.");
+        }
+
+        m_playbackRate = rate;
+    }
+
     void SkeletalMeshComponent::BlendToClip(const SharedRef<AnimationClip>& clip, float durationSeconds)
     {
         if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f)
@@ -156,7 +171,7 @@ namespace libe
         const auto clip = m_clip.Borrow();
         const auto& skeleton = mesh->GetSkeleton();
         const double duration = clip->GetDuration();
-        const double elapsed = m_time + deltaTime;
+        const double elapsed = m_time + static_cast<double>(deltaTime) * m_playbackRate;
         const double time = clip->IsLooping() ? std::fmod(elapsed, duration) : std::min(elapsed, duration);
         if (!IsBlending() && time == m_time && m_deformation)
         {
