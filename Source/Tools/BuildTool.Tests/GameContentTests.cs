@@ -26,6 +26,7 @@ public sealed class GameContentTests
         const string mesh = "bbcb27b6-f798-48f0-a542-e16e164cca64";
         const string material = "285194fa-79c2-4ab3-a9c8-d73ed403b4fe";
         const string shader = "aca294eb-7ca3-4218-872a-ed1cc7b2880a";
+        const string texture = "40418eae-438d-455a-a2c0-f545d611520f";
 
         async Task WriteAssetAsync(string name, string guid, string type, string contents = "")
         {
@@ -131,6 +132,7 @@ public sealed class GameContentTests
         await WriteAssetAsync("Mesh", mesh, "StaticMesh");
         await WriteAssetAsync("Material", material, "Material", $"version: 1\nshader: {shader}\n");
         await WriteAssetAsync("Shader", shader, "Shader");
+        await WriteAssetAsync("Color", texture, "ColorTexture", "encoded pixels");
         await File.WriteAllTextAsync(settings, $"version: 1\nscenes:\n  - {second}\n  - {first}\n");
         var unorderedScene = Path.Combine(fixture.Root, "Assets", "Second.libeasset");
         var orderedBytes = BinaryAssetDocument.Compile(unorderedScene, "Scene", schemas);
@@ -168,6 +170,14 @@ public sealed class GameContentTests
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Material.libeasset")));
         Assert.Equal("LMT2", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
+        Assert.False(File.Exists(Path.Combine(packagedAssets, "Color.libeasset")));
+
+        await WriteAssetAsync("Material", material, "Material", $"version: 1\nshader: {shader}\nbaseColorTexture: {texture}\n");
+        await StageAsync();
+        Assert.Equal("LMT3", System.Text.Encoding.ASCII.GetString(
+            (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
+        Assert.Equal("encoded pixels", await File.ReadAllTextAsync(Path.Combine(packagedAssets, "Color.libeasset")));
+        Assert.True(File.Exists(Path.Combine(packagedAssets, "Color.libeasset.meta")));
         Assert.Equal("LSC2", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "First.libeasset"))).AsSpan(0, 4)));
         Assert.StartsWith("version:", await File.ReadAllTextAsync(Path.Combine(staged, "First.libeasset")));

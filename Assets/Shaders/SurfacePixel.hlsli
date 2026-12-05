@@ -9,11 +9,20 @@ struct SurfaceDrawConstants
 
 LIBE_PUSH_CONSTANT(SurfaceDrawConstants, SurfaceDraw, 0);
 
+#if LIBE_SURFACE_BASE_COLOR_TEXTURE
+LIBE_BINDING(0, 0) Texture2D<float4> BaseColorTexture : register(t0);
+LIBE_BINDING(1, 0) SamplerState BaseColorSampler : register(s0);
+#endif
+
 float4 GBufferPixel(VertexOutput input) : SV_Target0
 {
     const SurfaceInput surfaceInput = {NormalizeSurfaceNormal(input.Normal)};
     const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
-    const SurfaceOutput surface = LIBE_SURFACE_ENTRY(surfaceInput, material);
+    SurfaceOutput surface = LIBE_SURFACE_ENTRY(surfaceInput, material);
+#if LIBE_SURFACE_BASE_COLOR_TEXTURE
+    const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);
+    surface.BaseColor *= BaseColorTexture.Sample(BaseColorSampler, imageUv).rgb;
+#endif
     const uint drawFlags = uint(SurfaceDraw.Geometry[5].w);
     const bool selected = IsSelectedMesh(drawFlags);
 #if LIBE_SURFACE_UNLIT

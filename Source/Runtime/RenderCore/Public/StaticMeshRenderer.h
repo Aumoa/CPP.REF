@@ -8,6 +8,7 @@
 #include "RhiPipeline.h"
 #include "SkeletalMesh.h"
 #include "Transform.h"
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -40,6 +41,8 @@ namespace libe
         SurfacePropertyValues Values;
         SurfaceReflectance Reflectance;
         uint32_t RayId = 0;
+        bool SamplesBaseColorTexture = false;
+        std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
     };
 
     struct StaticMeshInstance
@@ -67,6 +70,7 @@ namespace libe
         struct SurfacePipeline
         {
             std::weak_ptr<const std::vector<std::byte>> PixelShader;
+            std::weak_ptr<const ColorTexture> Texture;
             std::shared_ptr<RhiPipeline> Pipeline;
         };
 
@@ -74,7 +78,7 @@ namespace libe
         {
             std::weak_ptr<const void> Source;
             std::shared_ptr<RhiPipeline> Pipeline;
-            std::unordered_map<const std::vector<std::byte>*, SurfacePipeline> Surfaces;
+            std::map<std::pair<const std::vector<std::byte>*, const ColorTexture*>, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
             uint32_t VertexCount;
             Vector3f Minimum;
@@ -83,11 +87,14 @@ namespace libe
 
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
         MeshEntry& GetMesh(RhiDevice& device, const StaticMeshInstance& instance);
-        static const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
-            const std::shared_ptr<const std::vector<std::byte>>& pixelShader);
+        const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
+            const StaticMeshSurface& surface);
+        std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
         std::vector<RhiVertex> m_vertices;
+        std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
+        std::shared_ptr<RhiTexture> m_whiteTexture;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::array<std::unique_ptr<LightingEffectPass>, kLightingEffectCount> m_effects;

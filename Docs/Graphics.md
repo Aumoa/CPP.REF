@@ -341,6 +341,21 @@ properties:
   Tint: [0.88, 0.055, 0.36, 1]
 ```
 
+For base-color textures, use the built-in `libe/Textured Lit` Shader (GUID
+`08c58d0b-da7e-485c-9975-4c028f723940`), or set `samplesBaseColorTexture` to
+`true` in a custom Shader descriptor. Add `baseColorTexture: "<GUID>"` to the
+Material. The referenced `ColorTexture` asset stores PNG, JPEG or TGA bytes
+in its `.libeasset` payload, with the standard metadata sidecar. Packaging
+follows the Material's texture GUID and preserves the encoded image. An
+opted-in Shader without a texture uses white.
+
+The opaque pixel shader samples linear-filtered sRGB color at the mesh's UV0
+(bottom-left origin) and multiplies the evaluated base color. Static, bind-pose
+and GPU-skinned meshes use the same UV convention. The renderer shares the GPU
+upload while the texture is in use. This path uses one mip with clamp addressing.
+It ignores alpha and does not sample the texture at ray-reflection hits, where
+the authored surface function still supplies color.
+
 Lit Materials accept `roughness` and `metallic` in [0,1], defaulting to 1 and 0.
 An optional Lit Shader descriptor `reflectionEntry` names an HLSL function
 taking `(SurfaceInput, MaterialParameters, float2 defaults)` and returning

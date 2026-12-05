@@ -235,7 +235,6 @@ namespace libe
                 const RhiSkinningConstants constants
                 {
                     .VertexCount = job.Geometry->m_vertexCount,
-                    .Color = job.Color,
                 };
                 [encoder setComputePipelineState:skin.SkinningPipeline];
                 [encoder setBuffer:skin.SkinVertices offset:0 atIndex:0];

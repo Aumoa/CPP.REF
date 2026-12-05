@@ -105,6 +105,8 @@ namespace libe
                             .Values = material->GetValues(),
                             .Reflectance = material->GetReflectance(),
                             .RayId = shader->GetRayId(),
+                            .SamplesBaseColorTexture = shader->SamplesBaseColorTexture(),
+                            .BaseColorTexture = shader->SamplesBaseColorTexture() ? material->GetBaseColorTexture() : nullptr,
                         };
                     }
                 }

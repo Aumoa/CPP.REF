@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Image.h"
 #include "Shader.h"
 #include "SharedRef.h"
 #include "String_.h"
@@ -14,6 +15,12 @@ namespace libe
         float Metallic = 0.0f;
     };
 
+    struct ColorTexture
+    {
+        std::string Guid;
+        Image Pixels;
+    };
+
     LIBECLASS()
     class Material final : public Asset
     {
@@ -21,11 +28,13 @@ namespace libe
 
     public:
         Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values,
-            SurfaceReflectance reflectance = {}, std::optional<std::array<float, 3>> reflectionTint = {});
+            SurfaceReflectance reflectance = {}, std::optional<std::array<float, 3>> reflectionTint = {},
+            std::shared_ptr<const ColorTexture> baseColorTexture = nullptr);
 
         const String& GetName() const noexcept;
         const SharedRef<Shader>& GetShader() const noexcept;
         const SurfacePropertyValues& GetValues() const noexcept;
+        const std::shared_ptr<const ColorTexture>& GetBaseColorTexture() const noexcept;
         SurfaceReflectance GetReflectance() const noexcept;
         const std::array<float, 3>& GetReflectionTint() const noexcept;
 
@@ -37,6 +46,7 @@ namespace libe
         SharedRef<Shader> m_shader;
         SurfacePropertyValues m_values;
         SurfaceReflectance m_reflectance;
+        std::shared_ptr<const ColorTexture> m_baseColorTexture;
         std::array<float, 3> m_reflectionTint;
     };
 }

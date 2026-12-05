@@ -19,14 +19,14 @@ float4 TransformPosition(float4 position, float4 rows[4])
 }
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
-VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3 normal : NORMAL)
+VertexOutput VertexMain(float3 position : POSITION, float3 uv : COLOR, float3 normal : NORMAL)
 {
     const float3 scaledNormal = normal * Pass.InverseScaleOrRadiance.xyz;
     const float3 twiceCross = 2.0 * cross(Pass.RotationOrLight.xyz, scaledNormal);
     VertexOutput output =
     {
         TransformPosition(float4(position, 1.0), Pass.Rows),
-        color,
+        uv.xy,
         scaledNormal + Pass.RotationOrLight.w * twiceCross + cross(Pass.RotationOrLight.xyz, twiceCross),
     };
     return output;
@@ -35,7 +35,7 @@ VertexOutput VertexMain(float3 position : POSITION, float3 color : COLOR, float3
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
     const uint drawFlags = uint(Pass.InverseScaleOrRadiance.w);
-    return PackSurface(input.Normal, input.Color, input.Position.z,
+    return PackSurface(input.Normal, float3(0.72, 0.22, 0.055), input.Position.z,
         DecodeReflectance(drawFlags), IsSelectedMesh(drawFlags));
 }
 

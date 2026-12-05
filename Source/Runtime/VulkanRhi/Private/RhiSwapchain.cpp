@@ -1007,7 +1007,6 @@ namespace libe
             const RhiSkinningConstants constants
             {
                 .VertexCount = job.Geometry->m_vertexCount,
-                .Color = job.Color,
             };
             vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningPipeline);
             vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningLayout,

@@ -2,8 +2,10 @@
 
 struct SkinVertex
 {
-    float4 Position;
-    float4 Normal;
+    float3 Position;
+    float U;
+    float3 Normal;
+    float V;
     uint4 Joints;
     float4 Weights;
 };
@@ -11,9 +13,6 @@ struct SkinVertex
 struct SkinningConstants
 {
     uint VertexCount;
-    float Red;
-    float Green;
-    float Blue;
 };
 
 LIBE_PUSH_CONSTANT(SkinningConstants, Skinning, 0);
@@ -58,7 +57,7 @@ void SkinVertices(uint3 thread : SV_DispatchThreadID)
     // A triangle-list vertex stream followed by contiguous float4 normals for the ray surface table.
     const uint vertexOffset = index * 36u;
     OutputVertices.Store3(vertexOffset, asuint(position));
-    OutputVertices.Store3(vertexOffset + 12u, asuint(float3(Skinning.Red, Skinning.Green, Skinning.Blue)));
+    OutputVertices.Store3(vertexOffset + 12u, asuint(float3(input.U, input.V, 0.0f)));
     OutputVertices.Store3(vertexOffset + 24u, asuint(normal));
     OutputVertices.Store4(Skinning.VertexCount * 36u + index * 16u, asuint(float4(normal, 0.0f)));
 }

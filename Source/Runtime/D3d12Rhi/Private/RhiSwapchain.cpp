@@ -939,11 +939,10 @@ namespace libe
             const RhiSkinningConstants constants
             {
                 .VertexCount = job.Geometry->m_vertexCount,
-                .Color = job.Color,
             };
             Commands->SetPipelineState(skin.SkinningPipeline.Get());
             Commands->SetComputeRootSignature(skin.SkinningRoot.Get());
-            Commands->SetComputeRoot32BitConstants(0, 4, &constants, 0);
+            Commands->SetComputeRoot32BitConstant(0, constants.VertexCount, 0);
             Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
             Commands->SetComputeRootShaderResourceView(2, skin.SkinPalette->GetGPUVirtualAddress());
             Commands->SetComputeRootUnorderedAccessView(3, skin.VertexBuffer->GetGPUVirtualAddress());

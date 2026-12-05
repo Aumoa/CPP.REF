@@ -124,9 +124,10 @@ namespace libe
     }
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
-        std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId)
+        std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit), m_rayId(rayId), m_parameterSchemaIdentity(ParameterSchema(m_properties))
+        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit),
+        m_samplesBaseColorTexture(samplesBaseColorTexture), m_rayId(rayId), m_parameterSchemaIdentity(ParameterSchema(m_properties))
     {
     }
 
@@ -143,6 +144,11 @@ namespace libe
     bool Shader::IsUnlit() const noexcept
     {
         return m_isUnlit;
+    }
+
+    bool Shader::SamplesBaseColorTexture() const noexcept
+    {
+        return m_samplesBaseColorTexture;
     }
 
     std::string_view Shader::GetName() const noexcept
@@ -166,9 +172,11 @@ namespace libe
     }
 
     Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values,
-        SurfaceReflectance reflectance, std::optional<std::array<float, 3>> reflectionTint)
+        SurfaceReflectance reflectance, std::optional<std::array<float, 3>> reflectionTint,
+        std::shared_ptr<const ColorTexture> baseColorTexture)
         : Asset(std::move(guid)), m_name(std::move(name)), m_shader(std::move(shader)),
-        m_values(values), m_reflectance(reflectance), m_reflectionTint(reflectionTint.value_or(std::array{1.0f, 1.0f, 1.0f}))
+        m_values(values), m_reflectance(reflectance), m_baseColorTexture(std::move(baseColorTexture)),
+        m_reflectionTint(reflectionTint.value_or(std::array{1.0f, 1.0f, 1.0f}))
     {
         if (!reflectionTint)
         {
@@ -208,6 +216,11 @@ namespace libe
     const SurfacePropertyValues& Material::GetValues() const noexcept
     {
         return m_values;
+    }
+
+    const std::shared_ptr<const ColorTexture>& Material::GetBaseColorTexture() const noexcept
+    {
+        return m_baseColorTexture;
     }
 
     SurfaceReflectance Material::GetReflectance() const noexcept
@@ -253,10 +266,10 @@ namespace libe
             throw AssetError(path, "unknown compiled Shader format.");
         }
         const auto rayId = reader.Word();
-        const auto shadingModel = reader.Word();
-        if (shadingModel > 1)
+        const auto flags = reader.Word();
+        if (flags > 3)
         {
-            throw AssetError(path, "invalid compiled Shader shading model.");
+            throw AssetError(path, "invalid compiled Shader flags.");
         }
         auto name = reader.Text();
         const auto count = reader.Word();
@@ -303,7 +316,8 @@ namespace libe
         {
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
-        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), shadingModel != 0, rayId);
+        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), (flags & 1u) != 0,
+            rayId, (flags & 2u) != 0);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,
@@ -324,9 +338,11 @@ namespace libe
                 throw std::runtime_error("could not read Material.");
             }
 
-            if (contents.starts_with("LMT2"))
+            const bool hasTexture = contents.starts_with("LMT3");
+            if (hasTexture || contents.starts_with("LMT2"))
             {
-                CookedAssetReader input(contents, "LMT2", CookedWireIdentity(kMaterialWire));
+                CookedAssetReader input(contents, hasTexture ? "LMT3" : "LMT2",
+                    CookedWireIdentity(hasTexture ? kTexturedMaterialWire : kMaterialWire));
                 const auto shaderGuid = input.Reference();
                 const auto shader = registry.LoadShader(shaderGuid);
                 const auto layout = input.Value<uint64_t>();
@@ -352,9 +368,11 @@ namespace libe
                 {
                     input.Value<float>(), input.Value<float>(), input.Value<float>(),
                 };
+                const auto textureGuid = hasTexture ? input.Reference() : std::string();
                 input.Finish();
+                auto texture = hasTexture ? registry.LoadColorTexture(textureGuid) : nullptr;
                 return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), shader, values,
-                    reflectance, hasTint ? std::optional(tint) : std::nullopt);
+                    reflectance, hasTint ? std::optional(tint) : std::nullopt, std::move(texture));
             }
             const auto document = ParseAssetDocument(contents);
             std::map<std::string_view, const YamlNode*> fields;
@@ -363,7 +381,7 @@ namespace libe
             {
                 const auto key = Scalar(entries[entry]);
                 if ((key != "version" && key != "shader" && key != "properties" &&
-                    key != "roughness" && key != "metallic" && key != "reflectionTint") ||
+                    key != "roughness" && key != "metallic" && key != "reflectionTint" && key != "baseColorTexture") ||
                     !fields.emplace(key, &entries[entry + 1]).second)
                 {
                     throw std::runtime_error("unknown or duplicate Material field.");
@@ -435,8 +453,10 @@ namespace libe
                     ReadNumber(node.Children[0]), ReadNumber(node.Children[1]), ReadNumber(node.Children[2]),
                 };
             }
+            const auto texture = fields.find("baseColorTexture");
+            auto baseColorTexture = texture == fields.end() ? nullptr : registry.LoadColorTexture(Scalar(*texture->second));
             return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), std::move(shader), values,
-                reflectance, reflectionTint);
+                reflectance, reflectionTint, std::move(baseColorTexture));
         }
         catch (const std::invalid_argument& error)
         {

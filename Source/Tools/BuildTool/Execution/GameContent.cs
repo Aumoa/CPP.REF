@@ -146,6 +146,10 @@ internal sealed class GameContent(string directory)
             {
                 var material = ReadMapping(asset.Source, 64 * 1024);
                 Include(ReadScalar(material, "shader") ?? "", "Shader", asset.Source);
+                if (ReadField(material, "baseColorTexture") is not null)
+                {
+                    Include(ReadScalar(material, "baseColorTexture") ?? "", "ColorTexture", asset.Source);
+                }
             }
             else if (type is "SkeletalMesh" or "AnimationClip")
             {

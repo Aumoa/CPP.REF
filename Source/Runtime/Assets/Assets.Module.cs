@@ -12,7 +12,7 @@ public sealed class Assets : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PublicDependencies = ["libe.CoreObject", "libe.Numerics"],
+        PublicDependencies = ["libe.CoreObject", "libe.Numerics", "libe.Image"],
         PrivateDependencies = ["ThirdParty.LibYaml"],
     };
 }

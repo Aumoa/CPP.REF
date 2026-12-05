@@ -11,6 +11,7 @@ internal static class BinaryAssetDocument
     internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     internal const string SkeletalSceneWire = "scene/4;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
+    internal const string TexturedMaterialWire = "material/3;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32;baseColorTexture:string";
 
     public static ulong Hash(string text)
     {
@@ -276,8 +277,9 @@ internal static class BinaryAssetDocument
             {
                 throw new InvalidDataException("Unsupported Material version.");
             }
-            writer.Write("LMT2"u8);
-            writer.Write(Hash(MaterialWire));
+            var texture = Find(root, "baseColorTexture");
+            writer.Write(texture is null ? "LMT2"u8 : "LMT3"u8);
+            writer.Write(Hash(texture is null ? MaterialWire : TexturedMaterialWire));
             var shader = Text(Required(root, "shader"));
             WriteString(writer, shader);
             var data = shaderData?.Invoke(shader) ?? throw new InvalidDataException("Material cooking needs its compiled Shader layout.");
@@ -353,6 +355,10 @@ internal static class BinaryAssetDocument
             for (var index = 0; index < 3; ++index)
             {
                 writer.Write(tint is null ? 1.0f : float.Parse(Text(tint.Children[index]), CultureInfo.InvariantCulture));
+            }
+            if (texture is not null)
+            {
+                WriteString(writer, Text(texture));
             }
         }
         else

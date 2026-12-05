@@ -20,6 +20,10 @@ namespace libe
         auto result = fmt::format("version: 1\nshader: {}\nroughness: {:.9g}\nmetallic: {:.9g}\n"
             "reflectionTint: [{:.9g}, {:.9g}, {:.9g}]\n",
             shader->GetGuid(), reflectance.Roughness, reflectance.Metallic, tint[0], tint[1], tint[2]);
+        if (const auto& texture = material.GetBaseColorTexture())
+        {
+            result += fmt::format("baseColorTexture: {}\n", texture->Guid);
+        }
         const auto properties = shader->GetProperties();
         result += properties.empty() ? "properties: {}\n" : "properties:\n";
         for (std::size_t index = 0; index < properties.size(); ++index)

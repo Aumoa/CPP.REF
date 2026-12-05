@@ -107,6 +107,7 @@ namespace libe
         }
         m_paths = std::move(paths);
         m_shaders.clear();
+        m_colorTextures.clear();
         m_skeletalMeshes.clear();
         m_animationClips.clear();
         m_skeletons.clear();
@@ -228,6 +229,26 @@ namespace libe
         auto shader = LoadCompiledSurfaceShader(m_compiledShaders / (std::string(guid) + ".bin"), std::string(guid));
         m_shaders.insert_or_assign(std::string(guid), WeakPtr<Shader>(shader));
         return shader;
+    }
+
+    std::shared_ptr<const ColorTexture> AssetRegistry::LoadColorTexture(std::string_view guid) const
+    {
+        const auto path = Resolve(guid, kColorTextureAssetType);
+        if (const auto cached = m_colorTextures.find(guid); cached != m_colorTextures.end())
+        {
+            if (auto texture = cached->second.lock())
+            {
+                return texture;
+            }
+        }
+
+        auto texture = std::make_shared<const ColorTexture>(ColorTexture
+        {
+            .Guid = std::string(guid),
+            .Pixels = Image::Load(path),
+        });
+        m_colorTextures.insert_or_assign(texture->Guid, texture);
+        return texture;
     }
 
     SharedRef<Material> AssetRegistry::LoadMaterial(std::string_view guid) const

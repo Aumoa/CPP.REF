@@ -539,7 +539,7 @@ namespace libe
                 .Constants =
                 {
                     .ShaderRegister = 0,
-                    .Num32BitValues = 4,
+                    .Num32BitValues = sizeof(RhiSkinningConstants) / sizeof(uint32_t),
                 },
             },
             {

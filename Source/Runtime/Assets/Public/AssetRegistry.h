@@ -33,6 +33,7 @@ namespace libe
         SharedRef<AnimationClip> LoadAnimationClip(std::string_view guid) const;
         SharedRef<Shader> LoadShader(std::string_view guid) const;
         SharedRef<Material> LoadMaterial(std::string_view guid) const;
+        std::shared_ptr<const ColorTexture> LoadColorTexture(std::string_view guid) const;
 
     private:
         std::filesystem::path Resolve(std::string_view guid, std::string_view type) const;
@@ -41,6 +42,7 @@ namespace libe
         std::filesystem::path m_compiledShaders;
         mutable std::map<std::string, WeakPtr<Shader>, std::less<>> m_shaders;
         mutable std::map<std::string, WeakPtr<Material>, std::less<>> m_materials;
+        mutable std::map<std::string, std::weak_ptr<const ColorTexture>, std::less<>> m_colorTextures;
         mutable std::map<std::string, WeakPtr<Skeleton>, std::less<>> m_skeletons;
         mutable std::map<std::string, WeakPtr<SkeletalMesh>, std::less<>> m_skeletalMeshes;
         mutable std::map<std::string, WeakPtr<AnimationClip>, std::less<>> m_animationClips;

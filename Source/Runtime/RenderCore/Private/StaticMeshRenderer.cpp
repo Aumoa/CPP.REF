@@ -163,9 +163,13 @@ namespace libe
         {
             std::erase_if(entry.second.Surfaces, [](const auto& surface)
             {
-                return surface.second.PixelShader.expired();
+                return surface.second.PixelShader.expired() || (surface.first.second && surface.second.Texture.expired());
             });
         }
+        std::erase_if(m_colorTextures, [](const auto& entry)
+        {
+            return entry.first.expired() || entry.second.expired();
+        });
     }
 
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
@@ -196,17 +200,14 @@ namespace libe
             {
                 const auto& position = skin.Geometry.Positions[index];
                 const auto& normal = skin.Geometry.Normals[index];
+                const auto uv = skin.Geometry.Uv0.empty() ? Vector2f() : skin.Geometry.Uv0[index];
                 const auto& influence = skin.Influences[index];
                 vertices.push_back(RhiSkinVertex
                 {
-                    .Position =
-                    {
-                        position[0], position[1], position[2], 0.0f,
-                    },
-                    .Normal =
-                    {
-                        normal[0], normal[1], normal[2], 0.0f,
-                    },
+                    .Position = position.Values,
+                    .U = uv[0],
+                    .Normal = normal.Values,
+                    .V = uv[1],
                     .Joints = influence.Joints,
                     .Weights = influence.Weights.Values,
                 });
@@ -270,10 +271,15 @@ namespace libe
                 const auto index = indices[triangle + corner];
                 const auto& position = positions[index];
                 const auto& normal = normals.empty() ? faceNormal : normals[index];
+                const auto uv = instance.Mesh->Uv0.empty() ? Vector2f() : instance.Mesh->Uv0[index];
                 m_vertices.push_back(
                 {
                     .Position = position.Values,
-                    .Color = kDefaultMeshColor,
+                    // Mesh pipelines use the generic COLOR input slot for UV0.
+                    .Color =
+                    {
+                        uv[0], uv[1], 0.0f,
+                    },
                     .Normal = normal.Values,
                 });
                 if (vertexNormals)
@@ -318,11 +324,54 @@ namespace libe
         }).first->second;
     }
 
-    const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
-        const std::shared_ptr<const std::vector<std::byte>>& pixelShader)
+    std::shared_ptr<RhiTexture> StaticMeshRenderer::GetBaseColorTexture(RhiDevice& device,
+        const std::shared_ptr<const ColorTexture>& source)
     {
-        const auto* identity = pixelShader.get();
-        if (const auto found = mesh.Surfaces.find(identity); found != mesh.Surfaces.end())
+        if (source)
+        {
+            if (const auto cached = m_colorTextures.find(source); cached != m_colorTextures.end())
+            {
+                if (auto texture = cached->second.lock())
+                {
+                    return texture;
+                }
+            }
+        }
+        else if (m_whiteTexture)
+        {
+            return m_whiteTexture;
+        }
+
+        constexpr std::array white
+        {
+            std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255},
+        };
+        auto texture = std::make_shared<RhiTexture>();
+        texture->Initialize(device, RhiTextureDesc
+        {
+            .Width = source ? source->Pixels.GetWidth() : 1u,
+            .Height = source ? source->Pixels.GetHeight() : 1u,
+            .Pixels = source ? source->Pixels.GetPixels() : std::span<const std::byte>(white),
+            .Format = RhiTextureFormat::Rgba8Srgb,
+        });
+        if (source)
+        {
+            m_colorTextures.insert_or_assign(source, texture);
+        }
+        else
+        {
+            m_whiteTexture = texture;
+        }
+        return texture;
+    }
+
+    const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
+        const StaticMeshSurface& surface)
+    {
+        const auto identity = std::pair(surface.PixelShader.get(), surface.BaseColorTexture.get());
+        const auto found = mesh.Surfaces.find(identity);
+        if (found != mesh.Surfaces.end() && !found->second.PixelShader.expired() &&
+            (!identity.second || !found->second.Texture.expired()))
         {
             return found->second.Pipeline;
         }
@@ -332,16 +381,21 @@ namespace libe
         {
             .Vertices = std::span<const RhiVertex>(),
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
-            .PixelShader = *pixelShader,
+            .PixelShader = *surface.PixelShader,
+            .Textures =
+            {
+                surface.SamplesBaseColorTexture ? GetBaseColorTexture(device, surface.BaseColorTexture) : nullptr,
+            },
             .DepthTest = true,
             .UsesVertexNormal = true,
             .WritesGBuffer = true,
             .PixelEntryPoint = "GBufferPixel",
             .GeometrySource = mesh.Pipeline,
         });
-        return mesh.Surfaces.emplace(identity, SurfacePipeline
+        return mesh.Surfaces.insert_or_assign(identity, SurfacePipeline
         {
-            .PixelShader = pixelShader,
+            .PixelShader = surface.PixelShader,
+            .Texture = surface.BaseColorTexture,
             .Pipeline = std::move(pipeline),
         }).first->second.Pipeline;
     }
@@ -407,7 +461,6 @@ namespace libe
                     .PaletteOwner = pose,
                     .Palette = std::as_bytes(std::span(pose->Palette)),
                     .Revision = pose->Revision,
-                    .Color = kDefaultMeshColor,
                 });
             }
             const auto localToWorld = instance.Transform.GetMatrix();
@@ -471,7 +524,7 @@ namespace libe
             {
                 .LocalToWorld = localToWorld,
                 .Transform = instance.Transform,
-                .Pipeline = surface ? GetSurfacePipeline(device, mesh, surface->PixelShader) : mesh.Pipeline,
+                .Pipeline = surface ? GetSurfacePipeline(device, mesh, *surface) : mesh.Pipeline,
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
                 .IsSelected = instance.IsSelected,
@@ -650,6 +703,8 @@ namespace libe
     void StaticMeshRenderer::Shutdown() noexcept
     {
         m_meshes.clear();
+        m_colorTextures.clear();
+        m_whiteTexture.reset();
         m_lighting.reset();
         m_selectionOutline.reset();
         m_settings.reset();

@@ -76,7 +76,6 @@ namespace libe
         std::shared_ptr<const void> PaletteOwner;
         std::span<const std::byte> Palette;
         uint64_t Revision;
-        std::array<float, 3> Color;
     };
 
     inline constexpr uint32_t kSkinningGroupSize = 64;
@@ -85,7 +84,6 @@ namespace libe
     struct RhiSkinningConstants
     {
         uint32_t VertexCount;
-        std::array<float, 3> Color;
     };
 
     constexpr std::size_t LightingEffectIndex(RhiLightingEffect effect) noexcept

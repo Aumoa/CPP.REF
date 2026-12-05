@@ -15,6 +15,8 @@ namespace libe
     inline constexpr std::string_view kShaderAssetType = "Shader";
     inline constexpr std::string_view kMaterialAssetType = "Material";
 
+    inline constexpr std::string_view kColorTextureAssetType = "ColorTexture";
+
     struct AssetMetadata
     {
         std::string Guid;

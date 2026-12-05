@@ -33,8 +33,10 @@ namespace libe
 
     struct RhiSkinVertex
     {
-        std::array<float, 4> Position;
-        std::array<float, 4> Normal;
+        std::array<float, 3> Position;
+        float U;
+        std::array<float, 3> Normal;
+        float V;
         std::array<uint32_t, 4> Joints;
         std::array<float, 4> Weights;
     };

@@ -1,0 +1,12 @@
+{
+    "version": 1,
+    "name": "libe/Textured Lit",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Lit",
+    "samplesBaseColorTexture": true,
+    "source": "SurfaceTint.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+    }
+}
