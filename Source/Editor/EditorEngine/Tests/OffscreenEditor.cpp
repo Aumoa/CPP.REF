@@ -1819,12 +1819,31 @@ namespace
         constexpr float kExtraDelta = 0.5f;
         const auto playActorCount = playScene->GetActorCount();
         const auto editorActorCount = editorScene.GetActorCount();
+        playScene->GetGameViewport()->AddWidget(MakeShared<ColorBlock>(24, 24, std::array<float, 4>
+        {
+            1, 0, 1, 1,
+        }));
         auto pointerEvents = MainMenuAction(2, 0);
         AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
         AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 115, 14);
         AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
         AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 4, 14);
         const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, pointerEvents);
+        const std::array<uint8_t, 4> hudColor
+        {
+            255, 0, 255, 255,
+        };
+        const auto editContent = std::span(editing).subspan(kSceneOffset);
+        std::size_t hudPixel = 0;
+        for (; hudPixel < running.size(); hudPixel += hudColor.size())
+        {
+            if (std::ranges::equal(std::span(running).subspan(hudPixel, hudColor.size()), hudColor) &&
+                !std::ranges::equal(editContent.subspan(hudPixel, hudColor.size()), hudColor))
+            {
+                break;
+            }
+        }
+        Require(hudPixel < running.size(), "The Play session HUD did not appear in Game View before Stop.");
         Require(sessionActor->GetName() == String(u"PIE Probe Clicked"), "The Game View click did not reach the game.");
         Require(playScene->GetActorCount() == playActorCount && editorScene.GetActorCount() == editorActorCount,
             "An Actor menu command edited the scene during Play.");
@@ -1838,9 +1857,13 @@ namespace
             "The Rotator did not advance and render only in the play scene.");
 
         const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        const auto stoppedContent = std::span(stopped).subspan(kSceneOffset);
+        Require(std::ranges::equal(stoppedContent.subspan(hudPixel, hudColor.size()),
+            editContent.subspan(hudPixel, hudColor.size())),
+            "Game View retained cached HUD pixels after Stop.");
         Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator && !sessionActor &&
             editorBox->GetTransform().Rotation == authoredRotation &&
-            std::ranges::equal(std::span(stopped).subspan(kSceneOffset), std::span(editing).subspan(kSceneOffset)),
+            std::ranges::equal(stoppedContent, editContent),
             "Stop did not discard the play scene and restore the editor preview.");
         Require(iconPixel(stopped, kWidth / 2, kToolbarY) == iconPixel(editing, kWidth / 2, kToolbarY) &&
             iconPixel(stopped, kWidth / 2 + 3, kToolbarY - 4) == iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4),

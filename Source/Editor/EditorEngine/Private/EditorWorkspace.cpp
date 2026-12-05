@@ -1780,6 +1780,8 @@ namespace libe
                     m_playScene.Destroy();
                     m_playScene.Reset();
                     m_gameView->ClearInputView();
+                    // The runtime viewport is already gone, but Game View still owns its cached HUD draws.
+                    m_gameView->InvalidatePaint();
                     m_gameViewApplication = nullptr;
                 }
             }
