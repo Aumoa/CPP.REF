@@ -1,4 +1,5 @@
 #include "RhiFrame.h"
+#include "BuildConfig.h"
 #include "RhiTexture.h"
 #include <algorithm>
 #include <cmath>
@@ -201,10 +202,12 @@ namespace libe
             for (const auto& draw : pass.Commands)
             {
                 ValidateDraw(draw, m_width, m_height, pass.Target != nullptr);
+#if DO_CHECK
                 for (const auto& input : draw.Pipeline->m_textures)
                 {
                     check(!input || input != pass.Target);
                 }
+#endif
             }
         }
         check(!passes.back().Target);
