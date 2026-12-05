@@ -879,6 +879,17 @@ namespace libe
                 return HandleWindowInput(events, m_root, *m_mainApplication);
             }
 
+            virtual bool HandleSimulationFailure(const SharedPtr<Scene>& scene, std::exception_ptr failure) override
+            {
+                if (m_playScene != scene)
+                {
+                    return false;
+                }
+
+                FailPlay("simulation tick", std::move(failure));
+                return true;
+            }
+
             InputCapture HandleWindowInput(std::span<const PlatformEvent> events, SharedPtr<Widget>& layout,
                 const PlatformApplication& application)
             {
@@ -901,6 +912,7 @@ namespace libe
                 std::optional<bool> playRequested;
                 for (const auto& event : events)
                 {
+                    HandleGameViewFailure();
                     if (IsPackageModalOpen())
                     {
                         m_editorClick = false;
@@ -923,10 +935,8 @@ namespace libe
                             (press && press->IsDown && !m_gameView->GetBounds().Contains(
                                 static_cast<float>(press->X), static_cast<float>(press->Y))))
                         {
-                            if (auto ui = m_playScene->GetGameViewport())
-                            {
-                                ui->CancelInput();
-                            }
+                            m_gameView->CancelUiInput();
+                            HandleGameViewFailure();
                         }
                     }
                     if (const auto* menu = std::get_if<MenuCommandEvent>(&event); menu && &application == m_mainApplication)
@@ -1269,6 +1279,7 @@ namespace libe
                     }
                 }
 
+                HandleGameViewFailure();
                 if (!IsPackageModalOpen() && playRequested && *playRequested != static_cast<bool>(m_playScene))
                 {
                     TogglePlay();
@@ -1740,30 +1751,34 @@ namespace libe
                     return false;
                 }
 
-                if (auto ui = m_playScene->GetGameViewport())
+                try
                 {
                     if (m_gameView->RouteUiInput(*m_playScene, event))
                     {
                         m_paintDirty = true;
                         return true;
                     }
+                    if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+                    {
+                        m_pointer = MouseMoveEvent{button->X, button->Y};
+                    }
+                    else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                    {
+                        m_pointer = *move;
+                    }
+                    else if (!std::holds_alternative<MouseWheelEvent>(event))
+                    {
+                        return false;
+                    }
+                    if (!m_pointer || !m_gameView->RoutePointer(*m_playScene, m_playSession.get(), event, *m_pointer))
+                    {
+                        return false;
+                    }
                 }
-                if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+                catch (...)
                 {
-                    m_pointer = MouseMoveEvent{button->X, button->Y};
-                }
-                else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
-                {
-                    m_pointer = *move;
-                }
-                else if (!std::holds_alternative<MouseWheelEvent>(event))
-                {
-                    return false;
-                }
-
-                if (!m_pointer || !m_gameView->RoutePointer(*m_playScene, m_playSession.get(), event, *m_pointer))
-                {
-                    return false;
+                    FailPlay("Game View input", std::current_exception());
+                    return true;
                 }
                 if (const auto* button = std::get_if<MouseButtonEvent>(&event); button && button->IsDown)
                 {
@@ -1774,9 +1789,38 @@ namespace libe
                 return true;
             }
 
+            void HandleGameViewFailure()
+            {
+                if (auto failure = m_gameView->TakeUiInputFailure(); failure && m_playScene)
+                {
+                    FailPlay("Game View input cancellation", std::move(failure));
+                }
+            }
+
+            void FailPlay(const char* operation, std::exception_ptr failure)
+            {
+                try
+                {
+                    std::rethrow_exception(failure);
+                }
+                catch (const std::exception& error)
+                {
+                    std::fprintf(stderr, "Play In Editor stopped after %s failed: %s\n", operation, error.what());
+                }
+                catch (...)
+                {
+                    std::fprintf(stderr, "Play In Editor stopped after %s failed: unknown exception\n", operation);
+                }
+
+                StopPlay();
+                m_paintDirty = true;
+                m_cursorDirty = true;
+                m_playErrorLabel->SetText(String(u"Play stopped after an error"));
+            }
+
             void StopPlay() noexcept
             {
-                if (m_playScene || m_playSession)
+                if (m_playScene != SharedPtr<Scene>(nullptr) || m_playSession)
                 {
                     if (m_playScene)
                     {
@@ -2866,10 +2910,8 @@ namespace libe
                     m_properties->GetEditor().FinishEdit(false);
                     if (m_playScene)
                     {
-                        if (const auto viewport = m_playScene->GetGameViewport())
-                        {
-                            viewport->CancelInput();
-                        }
+                        m_gameView->CancelUiInput();
+                        HandleGameViewFailure();
                     }
                 }
                 m_paintDirty = true;
@@ -4609,11 +4651,51 @@ namespace libe
 
     void GameViewWindow::OnDeactivate()
     {
-        if (auto ui = m_gameUi.Lock())
-        {
-            ui->CancelInput();
-        }
+        CancelUiInput();
         ClearInputView();
+    }
+
+    void GameViewWindow::CancelUiInput() noexcept
+    {
+        if (auto ui = m_gameUi.Lock(); ui && !m_uiInputFailure)
+        {
+            try
+            {
+                ui->CancelInput();
+            }
+            catch (...)
+            {
+                m_uiInputFailure = std::current_exception();
+            }
+        }
+    }
+
+    std::exception_ptr GameViewWindow::TakeUiInputFailure() noexcept
+    {
+        return std::exchange(m_uiInputFailure, nullptr);
+    }
+
+    bool GameViewWindow::TryArrangeUi(GameViewport& ui) const noexcept
+    {
+        if (m_uiInputFailure)
+        {
+            return false;
+        }
+
+        try
+        {
+            ui.ArrangeViewport(GetGeometry(), SlatePoint
+            {
+                GetBounds().X, GetBounds().Y,
+            });
+            return true;
+        }
+        catch (...)
+        {
+            // Finish the layout or paint pass before tearing down the session.
+            m_uiInputFailure = std::current_exception();
+            return false;
+        }
     }
 
     bool GameViewWindow::RouteUiInput(Scene& scene, const PlatformEvent& event)
@@ -4679,12 +4761,8 @@ namespace libe
         const auto ui = scene ? scene->GetGameViewport() : nullptr;
         paintDirty |= m_gameUi.Lock() != ui;
         m_gameUi = ui;
-        if (ui)
+        if (ui && TryArrangeUi(*ui))
         {
-            ui->ArrangeViewport(GetGeometry(), SlatePoint
-            {
-                GetBounds().X, GetBounds().Y,
-            });
             paintDirty |= ui->HasPendingViewportPaint();
         }
         const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
@@ -4712,12 +4790,8 @@ namespace libe
 
     void GameViewWindow::PaintContent(SlatePaintContext& draws) const
     {
-        if (auto ui = m_gameUi.Lock())
+        if (auto ui = m_gameUi.Lock(); ui && TryArrangeUi(*ui))
         {
-            ui->ArrangeViewport(GetGeometry(), SlatePoint
-            {
-                GetBounds().X, GetBounds().Y,
-            });
             ui->AppendViewportDraws(draws);
         }
         if (!m_hasCamera && m_noCameraLabel && m_gameUi.IsExpired())

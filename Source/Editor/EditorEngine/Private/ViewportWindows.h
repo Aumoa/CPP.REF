@@ -5,6 +5,7 @@
 #include "EngineOverlay.h"
 #include "TransformGizmo.h"
 #include "ViewportWindows.generated.h"
+#include <exception>
 
 namespace libe
 {
@@ -61,17 +62,21 @@ namespace libe
         void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
         std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
         void ClearInputView() noexcept;
+        void CancelUiInput() noexcept;
+        std::exception_ptr TakeUiInputFailure() noexcept;
         bool RouteUiInput(Scene& scene, const PlatformEvent& event);
         bool RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer);
         virtual void OnDeactivate() override;
         virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
+        bool TryArrangeUi(GameViewport& ui) const noexcept;
         SharedPtr<const CameraComponent> FindCamera(const SharedPtr<Scene>& scene);
         WeakPtr<const CameraComponent> m_camera;
         std::optional<RenderView> m_inputView;
         SharedPtr<TextBlock> m_noCameraLabel;
         bool m_hasCamera = false;
         WeakPtr<GameViewport> m_gameUi;
+        mutable std::exception_ptr m_uiInputFailure;
     };
 }

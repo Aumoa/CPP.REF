@@ -1806,6 +1806,28 @@ namespace
     {
     };
 
+    class ThrowingPlayControl final : public ColorBlock
+    {
+    public:
+        virtual bool OnPointerButton(int, float, float, bool isDown) override
+        {
+            if (isDown)
+            {
+                throw std::runtime_error("PIE probe input failure");
+            }
+            return true;
+        }
+    };
+
+    class ThrowingPlayActor final : public Actor
+    {
+    public:
+        virtual void Tick(float) override
+        {
+            throw std::runtime_error("PIE probe tick failure");
+        }
+    };
+
     void VerifyPlayInEditor(Engine& engine, Scene& editorScene, const SharedPtr<Actor>& editorBox)
     {
         constexpr auto kFrameHeight = kHeight + kToolbarHeight;
@@ -1910,6 +1932,25 @@ namespace
             iconPixel(stopped, kWidth / 2 + 3, kToolbarY - 4) == iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4),
             "The toolbar did not restore the play triangle after Stop.");
         Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
+
+        engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        const auto inputScene = engine.GetScene();
+        Require(inputScene.Get() != &editorScene, "Play did not start for the input failure probe.");
+        const auto inputViewport = inputScene->GetGameViewport();
+        const auto control = MakeShared<ThrowingPlayControl>();
+        inputViewport->AddWidget(control);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, kMiddleY));
+        Require(engine.GetScene().Get() == &editorScene && !inputScene && !inputViewport && !control,
+            "A Game View input failure did not end only the Play session.");
+
+        engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
+        const auto tickScene = engine.GetScene();
+        Require(tickScene.Get() != &editorScene, "Play did not restart after the input failure.");
+        const auto actor = tickScene->CreateActor<ThrowingPlayActor>();
+        actor->SetTickEnabled(true);
+        engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime);
+        Require(engine.GetScene().Get() == &editorScene && !tickScene && !actor,
+            "A simulation tick failure did not end only the Play session.");
     }
 
     void VerifyDpiChanges(Engine& engine, Actor& camera)

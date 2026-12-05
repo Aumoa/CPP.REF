@@ -22,6 +22,10 @@ its asset registry. Actors that were started and remain live receive `EndPlay()`
 in reverse order on Stop, before the clone is destroyed. Actors added during
 Play can tick normally and do not participate in this initial lifecycle pass.
 
+An exception from the simulation tick or Game View input stops the Play session,
+logs the failure, and restores the editing scene. The toolbar reports the stop,
+and Play can start a fresh session afterward.
+
 For a left-button press in the active Game View, `OnPointerPressed()` receives
 the near and far world-space points from the view that drew the frame. A game
 can call `Scene.PickMesh()` to get the closest active mesh Actor on that segment

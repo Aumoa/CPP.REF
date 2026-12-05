@@ -605,7 +605,17 @@ namespace libe
     {
         if (const auto scene = m_simulationScene.Lock())
         {
-            scene->Tick(deltaTime);
+            try
+            {
+                scene->Tick(deltaTime);
+            }
+            catch (...)
+            {
+                if (!m_overlay || !m_overlay->HandleSimulationFailure(scene, std::current_exception()))
+                {
+                    throw;
+                }
+            }
         }
     }
 

@@ -5,11 +5,13 @@
 #include "RenderView.h"
 #include "SharedPtr.h"
 #include "SlateDrawData.h"
+#include <exception>
 #include <span>
 
 namespace libe
 {
     class Actor;
+    class Scene;
 
     struct OverlayView
     {
@@ -28,6 +30,11 @@ namespace libe
         }
         virtual void Arrange(uint32_t width, uint32_t height, float dpiScale = 1) noexcept = 0;
         virtual InputCapture HandleInput(std::span<const PlatformEvent> events) = 0;
+        // The host can end a failed simulation after its Tick has unwound.
+        virtual bool HandleSimulationFailure(const SharedPtr<Scene>&, std::exception_ptr)
+        {
+            return false;
+        }
         virtual std::span<const OverlayView> UpdateViews(const InputState&, float)
         {
             return {};

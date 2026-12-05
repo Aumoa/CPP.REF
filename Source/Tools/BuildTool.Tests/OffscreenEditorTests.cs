@@ -296,10 +296,14 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         Assert.Contains("Inspector amount: 20 meters", workspaceResult);
         Assert.Contains("Inspector amount: 0 meters", workspaceResult);
         Assert.Contains("Managed scene properties restored.", workspaceResult);
+        Assert.Contains("Play In Editor stopped after Game View input failed: PIE probe input failure", workspaceResult);
+        Assert.Contains("Play In Editor stopped after simulation tick failed: PIE probe tick failure", workspaceResult);
         var probeEvents = workspaceResult.Split('\n').Select(line => line.Trim())
             .Where(line => line.StartsWith("PIE session ", StringComparison.Ordinal));
         Assert.Equal(
             ["PIE session started", "PIE session received click", "PIE session stopped with live scene",
+                "PIE session started", "PIE session stopped with live scene",
+                "PIE session started", "PIE session stopped with live scene",
                 "PIE session started", "PIE session stopped with live scene"],
             probeEvents);
         await VerifyWorkspace(runDirectory, timeout.Token);
