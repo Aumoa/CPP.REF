@@ -107,6 +107,9 @@ namespace libe
         ComPtr<ID3D12Resource> GBuffer;
         ComPtr<ID3D12DescriptorHeap> GBufferRtv;
         ComPtr<ID3D12DescriptorHeap> GBufferSrv;
+        ComPtr<ID3D12DescriptorHeap> TexturedSceneSrv;
+        UINT TexturedSceneSrvCapacity = 0;
+        UINT TexturedSceneSrvOffset = 0;
         std::array<ComPtr<ID3D12Resource>, kLightingEffectCount> EffectOutputs;
         std::array<bool, kLightingEffectCount> DispatchOutputs
         {
@@ -999,7 +1002,27 @@ namespace libe
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, texture.Heap->GetGPUDescriptorHandleForHeapStart());
         }
-        if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_colorSource)
+        if (draw.Pipeline->m_samplesGBuffer && draw.Pipeline->m_textures[0])
+        {
+            auto* native = Device->Device.Get();
+            const auto stride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            auto cpu = TexturedSceneSrv->GetCPUDescriptorHandleForHeapStart();
+            auto gpu = TexturedSceneSrv->GetGPUDescriptorHandleForHeapStart();
+            cpu.ptr += static_cast<SIZE_T>(TexturedSceneSrvOffset) * stride;
+            gpu.ptr += static_cast<UINT64>(TexturedSceneSrvOffset) * stride;
+            native->CreateShaderResourceView(draw.Pipeline->m_textures[0]->m_state->Texture.Get(), nullptr, cpu);
+            cpu.ptr += stride;
+            native->CreateShaderResourceView(GBuffer.Get(), nullptr, cpu);
+            TexturedSceneSrvOffset += 2;
+
+            ID3D12DescriptorHeap* heaps[]
+            {
+                TexturedSceneSrv.Get(),
+            };
+            Commands->SetDescriptorHeaps(1, heaps);
+            Commands->SetGraphicsRootDescriptorTable(1, gpu);
+        }
+        else if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_colorSource)
         {
             ID3D12DescriptorHeap* heaps[]
             {
@@ -1033,6 +1056,28 @@ namespace libe
         if (scene.UsesGBuffer && !GBuffer)
         {
             CreateGBuffer();
+        }
+        const auto texturedSceneDraws = std::ranges::count_if(commands, [](const RhiDrawCommand& draw)
+        {
+            return draw.Pipeline->m_samplesGBuffer && draw.Pipeline->m_textures[0];
+        });
+        TexturedSceneSrvOffset = 0;
+        if (texturedSceneDraws > TexturedSceneSrvCapacity / 2)
+        {
+            if (texturedSceneDraws > D3D12_MAX_SHADER_VISIBLE_DESCRIPTOR_HEAP_SIZE_TIER_1 / 2)
+            {
+                throw std::length_error("Too many textured scene draws for the Direct3D 12 descriptor heap.");
+            }
+            const D3D12_DESCRIPTOR_HEAP_DESC heap
+            {
+                .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                .NumDescriptors = static_cast<UINT>(texturedSceneDraws) * 2,
+                .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+            };
+            ComPtr<ID3D12DescriptorHeap> descriptors;
+            Check(Device->Device->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&descriptors)), "Create textured scene descriptor table");
+            TexturedSceneSrv = std::move(descriptors);
+            TexturedSceneSrvCapacity = heap.NumDescriptors;
         }
         if (scene.UsesGBuffer)
         {

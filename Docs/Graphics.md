@@ -166,7 +166,14 @@ up to 16 surfaces in closest-hit order within the visible segment. Surfaces
 beyond that limit contribute no color, and coincident hits share an ambiguous
 depth. A noninvertible translucent instance selects raster for that frame.
 Translucent surfaces are excluded from the existing shadow, AO and reflection
-rays. Texture alpha, lit translucency and refraction are outside this contract.
+rays. Lit translucency and refraction are outside this contract.
+
+Use `SurfaceOverlay` for an unlit layer attached to an opaque surface, such as
+an eye catchlight. Set `shadingModel` to `Unlit` and `samplesBaseColorTexture`
+to `true`. The raster pass multiplies the surface entry's RGB and opacity by
+the texture's RGB and alpha and depth-tests against opaque geometry. It blends
+before world translucency in both rendering modes. Overlays do not enter the
+ray scene.
 
 Shadow Map uses a 2048-square depth map fitted to transformed cached mesh bounds,
 shared across the target's views, receiver bias and 3×3 PCF. GPU Profiler's Shadow

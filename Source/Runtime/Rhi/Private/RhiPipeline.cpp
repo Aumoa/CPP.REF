@@ -28,10 +28,15 @@ namespace libe
                 missingTexture = true;
             }
             else if (missingTexture || !texture->IsInitialized() || texture->m_deviceIdentity != device.m_state.get() ||
-                desc.SamplesTexture || desc.SamplesGBuffer || desc.SamplesRayScene)
+                desc.SamplesTexture || desc.SamplesRayScene)
             {
                 throw std::invalid_argument("Invalid immutable pipeline texture bindings.");
             }
+        }
+        if (desc.SamplesGBuffer && desc.Textures[0] && (desc.Textures[1] || desc.SamplesDepthMap ||
+            desc.SamplesVisibility || desc.LightingEffect != RhiLightingEffect::None))
+        {
+            throw std::invalid_argument("G-buffer sampling supports one immutable texture in a scene color pipeline.");
         }
         const auto& geometry = desc.GeometrySource;
         if (geometry && (!desc.Vertices.empty() || geometry->m_deviceIdentity != device.m_state.get() ||

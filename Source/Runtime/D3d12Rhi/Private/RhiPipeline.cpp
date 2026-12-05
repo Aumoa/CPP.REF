@@ -235,15 +235,17 @@ namespace libe
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
+        const auto immutableTextureCount = static_cast<UINT>(std::ranges::count_if(desc.Textures, [](const auto& texture)
+        {
+            return texture != nullptr;
+        }));
+        const auto sceneTextureCount = immutableTextureCount + static_cast<UINT>(desc.SamplesGBuffer);
         const D3D12_DESCRIPTOR_RANGE ranges[]
         {
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-                .NumDescriptors = desc.Textures[0] ? static_cast<UINT>(std::count_if(desc.Textures.begin(), desc.Textures.end(), [](const auto& texture)
-                {
-                    return texture != nullptr;
-                })) : (desc.SamplesVisibility ? 2u : 1u),
-                .BaseShaderRegister = desc.SamplesGBuffer && !desc.SamplesVisibility ? 1u : 0u,
+                .NumDescriptors = desc.SamplesVisibility ? 2u : std::max(sceneTextureCount, 1u),
+                .BaseShaderRegister = desc.SamplesGBuffer && immutableTextureCount == 0 && !desc.SamplesVisibility ? 1u : 0u,
                 .OffsetInDescriptorsFromTableStart = desc.SamplesVisibility ? d3d12::kVisibilitySrv : 0u,
             },
             {
@@ -407,7 +409,7 @@ namespace libe
         result->RootSignature = std::move(root);
         result->Pipeline = std::move(pipeline);
         result->DepthTest = desc.DepthTest;
-        if (desc.Textures[0])
+        if (desc.Textures[0] && !desc.SamplesGBuffer)
         {
             const D3D12_DESCRIPTOR_HEAP_DESC heap
             {

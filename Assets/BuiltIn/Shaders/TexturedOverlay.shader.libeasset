@@ -1,0 +1,13 @@
+{
+    "version": 1,
+    "name": "libe/Textured Overlay",
+    "domain": "SurfaceOverlay",
+    "shadingModel": "Unlit",
+    "samplesBaseColorTexture": true,
+    "source": "Translucent.hlsl",
+    "entry": "EvaluateTransparency",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
+        "Opacity": { "type": "Float", "default": 1 }
+    }
+}

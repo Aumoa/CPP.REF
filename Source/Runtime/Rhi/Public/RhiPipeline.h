@@ -62,6 +62,7 @@ namespace libe
         bool WritesTexture = false; // Color-only attachment, no depth or scene inputs.
         RhiTextureFormat TextureFormat = RhiTextureFormat::R16Float;
         // Immutable, contiguous t0..t2 inputs with a linear sampler at s0.
+        // A scene color pipeline sampling the G-buffer may also bind one immutable texture at t0.
         std::array<std::shared_ptr<RhiTexture>, 3> Textures{};
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;

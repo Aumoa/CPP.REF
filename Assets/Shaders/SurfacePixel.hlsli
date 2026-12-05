@@ -26,7 +26,12 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
     }
     const SurfaceInput surfaceInput = {NormalizeSurfaceNormal(input.Normal)};
     const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
-    return saturate(LIBE_SURFACE_ENTRY(surfaceInput, material));
+    float4 color = LIBE_SURFACE_ENTRY(surfaceInput, material);
+#if LIBE_SURFACE_BASE_COLOR_TEXTURE
+    const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);
+    color *= BaseColorTexture.Sample(BaseColorSampler, imageUv);
+#endif
+    return saturate(color);
 }
 #else
 float4 GBufferPixel(VertexOutput input) : SV_Target0

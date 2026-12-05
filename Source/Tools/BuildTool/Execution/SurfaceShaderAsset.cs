@@ -68,7 +68,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     if (metadata.Version != 1 || metadata.Type != "Shader" ||
                         !Guid.TryParseExact(metadata.Guid, "D", out var guid) || guid == Guid.Empty ||
                         metadata.Guid != guid.ToString("D") ||
-                        descriptor.Version != 1 || descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface") ||
+                        descriptor.Version != 1 || descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface" or "SurfaceOverlay") ||
                         string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
                         !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > 2)
                     {
@@ -81,10 +81,12 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         throw new InvalidDataException("Shading model must be Lit, Unlit or Toon. Only Lit shaders may declare a valid reflectionEntry.");
                     }
 
-                    var translucent = descriptor.Domain == "TranslucentSurface";
-                    if (translucent && (descriptor.ShadingModel != "Unlit" || descriptor.SamplesBaseColorTexture))
+                    var translucent = descriptor.Domain != "OpaqueSurface";
+                    var overlay = descriptor.Domain == "SurfaceOverlay";
+                    if (translucent && (descriptor.ShadingModel != "Unlit" || descriptor.SamplesBaseColorTexture != overlay))
                     {
-                        throw new InvalidDataException("TranslucentSurface currently requires Unlit shading without a base color texture.");
+                        throw new InvalidDataException("TranslucentSurface requires Unlit shading without a base color texture. " +
+                            "SurfaceOverlay requires Unlit shading with a base color texture.");
                     }
 
                     if (!ids.Add(guid))
@@ -141,7 +143,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         string Include(string path) => MakeInclude(directory, path);
         var text = new StringBuilder();
         text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
-        foreach (var asset in assets)
+        var rayAssets = assets.Where(asset => !asset.IsTranslucent || !asset.SamplesBaseColorTexture).ToArray();
+        foreach (var asset in rayAssets)
         {
             text.AppendLine($"namespace Surface{asset.RayId}").AppendLine("{");
             text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties));
@@ -151,7 +154,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out uint shadingModel)";
         text.AppendLine(evaluateRaySurface)
             .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
+        foreach (var asset in rayAssets.Where(asset => !asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
             text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
@@ -166,7 +169,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             .AppendLine("    return surface;").AppendLine("}");
         const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, float4 values[2])";
         text.AppendLine(evaluateTransparency).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in assets.Where(asset => asset.IsTranslucent))
+        foreach (var asset in rayAssets.Where(asset => asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:")
                 .AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values));");

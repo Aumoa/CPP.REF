@@ -55,6 +55,11 @@ namespace libe
             return mesh.Surface && mesh.Surface->IsTranslucent;
         }
 
+        bool IsSurfaceOverlay(const StaticMeshInstance& mesh)
+        {
+            return IsTranslucent(mesh) && mesh.Surface->SamplesBaseColorTexture;
+        }
+
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
         {
             for (std::size_t row = 0; row < 4; ++row)
@@ -492,17 +497,22 @@ namespace libe
             return !IsTranslucent(instance) && HasInvertibleScale(instance);
         });
         const auto& deviceInfo = device.GetInfo();
+        const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
+        {
+            return IsTranslucent(instance) && !IsSurfaceOverlay(instance);
+        };
         const bool rayTransparency = ResolveTransparency(settings.Transparency,
             deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) == TransparencyMethod::RayTraced &&
-            std::ranges::any_of(instances, IsTranslucent) && std::ranges::none_of(instances, [](const auto& instance)
+            std::ranges::any_of(instances, isWorldTranslucent) && std::ranges::none_of(instances, [&](const auto& instance)
             {
-                return IsTranslucent(instance) && !HasInvertibleScale(instance);
+                return isWorldTranslucent(instance) && !HasInvertibleScale(instance);
             });
 
         std::vector<EffectGeometry> geometry;
         geometry.reserve(instances.size());
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
+        std::vector<TranslucentDraw> surfaceOverlays;
         std::vector<TranslucentDraw> translucentDraws;
         for (const auto& instance : instances)
         {
@@ -521,7 +531,8 @@ namespace libe
             const auto localToWorld = instance.Transform.GetMatrix();
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
-            if ((translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
+            const bool overlay = IsSurfaceOverlay(instance);
+            if (!overlay && (translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
                 RhiRayInstance ray
@@ -571,13 +582,14 @@ namespace libe
 
             if (translucent)
             {
-                if (!rayTransparency)
+                if (overlay || !rayTransparency)
                 {
                     const auto minimum = pose ? pose->Minimum : mesh.Minimum;
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
                     const auto center = ((minimum + maximum) * 0.5f).Values;
                     const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
-                    translucentDraws.push_back(TranslucentDraw
+                    auto& rasterDraws = overlay ? surfaceOverlays : translucentDraws;
+                    rasterDraws.push_back(TranslucentDraw
                     {
                         .Draw = MeshDraw
                         {
@@ -728,6 +740,10 @@ namespace libe
             }
         }
 
+        if (!surfaceOverlays.empty())
+        {
+            RecordRasterTransparency(target, views, surfaceOverlays);
+        }
         if (rayTransparency)
         {
             PrepareTransparencyPipelines(device);
