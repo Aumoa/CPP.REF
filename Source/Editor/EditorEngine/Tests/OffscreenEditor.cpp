@@ -2307,6 +2307,96 @@ namespace
         Require(renderer.RenderOffscreen(original) == initial, "A retained skeletal snapshot was overwritten.");
     }
 
+    void VerifyReflectedSurfaceOverlays(WindowRenderer& renderer, const AssetRegistry& assets,
+        const SharedRef<StaticMesh>& quad)
+    {
+        const auto scene = MakeShared<Scene>();
+        const auto placeQuad = [&](const Vector3f& position, const Vector3f& scale)
+        {
+            const auto actor = scene->CreateActor();
+            actor->GetTransform().Position = position;
+            actor->GetTransform().Scale = scale;
+            actor->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+            return actor;
+        };
+        placeQuad(Vector3f(0.0f, 1.0f, 0.0f), Vector3f(0.7f, 0.6f, 1.0f));
+        placeQuad(Vector3f(-0.5f, 1.0f, 0.18f), Vector3f(0.48f, 0.6f, 1.0f));
+
+        const auto mirror = scene->CreateActor();
+        mirror->GetTransform().Scale = Vector3f(8.0f, 1.0f, 8.0f);
+        const auto floor = mirror->AddComponent<StaticMeshComponent>();
+        const auto polished = assets.LoadMaterial("339ec923-f8ad-4b7a-a747-82167d867986");
+        floor->SetMesh(assets.LoadStaticMesh("4eefa7e1-241d-4041-9933-1c2694855894"));
+        floor->SetMaterial(MakeShared<Material>(std::string(), String(u"Mirror"), polished->GetShader(),
+            polished->GetValues(), SurfaceReflectance{.Roughness = 0.0f, .Metallic = 1.0f}));
+
+        const auto shader = assets.LoadShader("4a7bf5de-fe0b-4c00-8da5-c674cb961633");
+        const auto overlay = scene->CreateActor();
+        overlay->GetTransform().Position = Vector3f(0.0f, 1.0f, 0.02f);
+        overlay->GetTransform().Scale = Vector3f(0.6f, 0.45f, 1.0f);
+        const SurfacePropertyValues values
+        {
+            std::array{1.0f, 1.0f, 1.0f, 1.0f},
+            std::array{1.0f, 0.0f, 0.0f, 0.0f},
+        };
+        for (const bool green : {false, true})
+        {
+            // One straight-alpha TGA texel per layer. Both use the same triangles and depth.
+            const std::array<uint8_t, 22> texture
+            {
+                0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28,
+                0, static_cast<uint8_t>(green ? 255 : 0), static_cast<uint8_t>(green ? 0 : 255), 128,
+            };
+            const auto layer = overlay->AddComponent<StaticMeshComponent>();
+            layer->SetMesh(quad);
+            layer->SetMaterial(MakeShared<Material>(std::string(), String(u"Overlay"), shader, values,
+                SurfaceReflectance(), std::nullopt, std::make_shared<ColorTexture>(ColorTexture
+                {
+                    .Guid = {},
+                    .Pixels = Image::Decode(std::as_bytes(std::span(texture))),
+                })));
+        }
+        constexpr uint32_t kSize = 96;
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 4.5f,
+        };
+        Transformf pose;
+        pose.Position = Vector3f(0.0f, 2.0f, 3.0f);
+        pose.Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.7853982f);
+        const std::array views
+        {
+            OverlayView{.View = camera.CreateRenderView(pose, RhiViewport{0, 0, kSize, kSize})},
+        };
+        const RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .SmaaEnabled = false,
+        };
+        const auto render = [&]
+        {
+            return renderer.RenderOffscreen(CaptureRenderFrame(kSize, kSize, *scene, views, {}, nullptr, settings));
+        };
+        const auto sample = [](const std::vector<uint8_t>& frame, uint32_t x, uint32_t y)
+        {
+            const auto offset = (y * kSize + x) * 4;
+            return std::array{frame[offset], frame[offset + 1], frame[offset + 2]};
+        };
+        const auto layered = render();
+        overlay->SetActive(false);
+        const auto opaque = render();
+        for (const auto y : {18u, 48u})
+        {
+            const auto visible = sample(layered, 56, y);
+            Require(visible[1] > visible[0] + 15 && visible[0] > visible[2] + 35,
+                "The coincident red and green overlays must blend in order in both the camera and the mirror.");
+            Require(sample(layered, 40, y) == sample(opaque, 40, y) && visible != sample(opaque, 56, y),
+                "Opaque geometry must hide reflected and directly visible overlays.");
+        }
+    }
+
     void VerifyTransparency()
     {
         static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
@@ -2414,6 +2504,10 @@ namespace
         green->SetActive(true);
         Require(sample(render(), 48, 64) != sample(opaque, 48, 64),
             "An all-translucent frame inherited opaque depth.");
+        if (renderer.SupportsRayTracing())
+        {
+            VerifyReflectedSurfaceOverlays(renderer, assets, quad);
+        }
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

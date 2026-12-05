@@ -19,6 +19,7 @@ namespace libe
 
     inline constexpr uint8_t kRhiOpaqueRayMask = 0x01;
     inline constexpr uint8_t kRhiTranslucentRayMask = 0x02;
+    inline constexpr uint8_t kRhiSurfaceOverlayRayMask = 0x04;
 
     enum class RhiColorPass
     {
@@ -40,6 +41,15 @@ namespace libe
 
     using RhiRaySurfaceRow = std::array<float, 4>;
 
+    struct RhiRayOverlayLayer
+    {
+        uint32_t ShaderId;
+        std::array<RhiRaySurfaceRow, 2> Values;
+        std::array<uint32_t, 3> BaseColorTexture; // First texel plus one, width, height.
+
+        bool operator==(const RhiRayOverlayLayer&) const = default;
+    };
+
     struct RhiRayInstance
     {
         std::shared_ptr<RhiPipeline> Geometry;
@@ -56,6 +66,8 @@ namespace libe
         // Up to two triangle-list UVs per row. A missing UV channel uses (0, 0).
         std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexUvs = nullptr;
         std::array<uint32_t, 3> BaseColorTexture = {}; // First texel plus one, width, height.
+        // Coincident surface layers in raster submission order.
+        std::vector<RhiRayOverlayLayer> OverlayLayers = {};
 
         bool operator==(const RhiRayInstance&) const = default;
     };

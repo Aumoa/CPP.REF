@@ -11,6 +11,7 @@ LIBE_BINDING(1, 2) StructuredBuffer<float4> RaySurfaces : register(t3);
 // Match the instance masks in RhiFrame.h.
 static const uint kOpaqueRayMask = 0x01;
 static const uint kTranslucentRayMask = 0x02;
+static const uint kSurfaceOverlayRayMask = 0x04;
 static const uint kRaySurfaceHeaderRows = 7u;
 
 struct RayHit

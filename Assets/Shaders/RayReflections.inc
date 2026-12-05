@@ -22,12 +22,12 @@ float2 ReadRaySurfaceUv(RayHit hit, uint firstRow)
         ReadRayVertexUv(firstRow, vertex + 1u) * bary.x + ReadRayVertexUv(firstRow, vertex + 2u) * bary.y;
 }
 
-float3 ReadRayColorTexel(uint texel, uint atlasWidth)
+float4 ReadRayColorTexel(uint texel, uint atlasWidth)
 {
-    return RayBaseColors.Load(int3(texel % atlasWidth, texel / atlasWidth, 0)).rgb;
+    return RayBaseColors.Load(int3(texel % atlasWidth, texel / atlasWidth, 0));
 }
 
-float3 SampleRayBaseColor(RayHit hit, float4 texture)
+float4 SampleRayBaseColor(float2 uv, float4 texture)
 {
     const uint firstTexel = asuint(texture.x);
     if (firstTexel == 0u)
@@ -35,7 +35,6 @@ float3 SampleRayBaseColor(RayHit hit, float4 texture)
         return 1.0;
     }
 
-    const float2 uv = ReadRaySurfaceUv(hit, uint(texture.w));
     const float2 imageUv = float2(uv.x, 1.0 - uv.y);
     const float2 texel = clamp(imageUv * texture.yz - 0.5, 0.0, texture.yz - 1.0);
     const uint2 low = uint2(texel);
@@ -47,15 +46,15 @@ float3 SampleRayBaseColor(RayHit hit, float4 texture)
     const uint startHigh = firstTexel - 1u + high.y * uint(texture.y);
 
     // Loads decode the sRGB texels before interpolation, matching the G-buffer sampler.
-    const float3 top = lerp(ReadRayColorTexel(startLow + low.x, width), ReadRayColorTexel(startLow + high.x, width), blend.x);
-    const float3 bottom = lerp(ReadRayColorTexel(startHigh + low.x, width), ReadRayColorTexel(startHigh + high.x, width), blend.x);
+    const float4 top = lerp(ReadRayColorTexel(startLow + low.x, width),
+        ReadRayColorTexel(startLow + high.x, width), blend.x);
+    const float4 bottom = lerp(ReadRayColorTexel(startHigh + low.x, width),
+        ReadRayColorTexel(startHigh + high.x, width), blend.x);
     return lerp(top, bottom, blend.y);
 }
 
-float3 SampleRayReflection(float3 origin, float3 direction)
+float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
 {
-    const RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
-    const RayHit intersection = FindClosestRayHit(ray, kOpaqueRayMask);
     if (intersection.Distance < 0.0)
     {
         return ReflectionSky(direction);
@@ -68,7 +67,9 @@ float3 SampleRayReflection(float3 origin, float3 direction)
     uint shadingModel;
     const SurfaceInput surfaceInput = {ReadRaySurfaceNormal(intersection, header)};
     const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel);
-    const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(intersection, RaySurfaces[header + 6u]));
+    const float4 texture = RaySurfaces[header + 6u];
+    const float2 uv = ReadRaySurfaceUv(intersection, uint(texture.w));
+    const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(uv, texture).rgb);
     const float3 normal = NormalizeSurfaceNormal(surface.WorldNormal);
     const float metallic = saturate(reflectance.y);
     const float3 hit = origin + direction * intersection.Distance;
@@ -95,6 +96,61 @@ float3 SampleRayReflection(float3 origin, float3 direction)
         return ShadeToon(albedo, normal, towardLight, -direction, radiance, float2(visibility, 1.0));
     }
     return albedo * (1.0 - metallic) * (0.25 + saturate(diffuse) * visibility * radiance);
+}
+
+float4 CompositeRayOverlayLayers(RayHit hit)
+{
+    const uint header = hit.Instance * kRaySurfaceHeaderRows;
+    const float4 geometry = RaySurfaces[header + 6u];
+    const uint first = uint(geometry.x);
+    const uint count = uint(RaySurfaces[header].w);
+    const float2 uv = ReadRaySurfaceUv(hit, uint(geometry.w));
+    const SurfaceInput input = {ReadRaySurfaceNormal(hit, header)};
+
+    float4 result = 0.0;
+    for (uint layer = 0u; layer < count; ++layer)
+    {
+        const uint row = first + layer * 3u;
+        const float4 texture = RaySurfaces[row];
+        const float4 values[2] = {RaySurfaces[row + 1u], RaySurfaces[row + 2u]};
+        const float4 color = saturate(EvaluateRayTransparency(uint(texture.w), input, values) *
+            SampleRayBaseColor(uv, texture));
+        result = float4(color.rgb * color.a, color.a) + (1.0 - color.a) * result;
+    }
+    return result;
+}
+
+float3 SampleRayReflection(float3 origin, float3 direction)
+{
+    RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
+    RayHit hit = FindClosestRayHit(ray, kOpaqueRayMask | kSurfaceOverlayRayMask);
+    if (hit.Distance < 0.0 || RaySurfaces[hit.Instance * kRaySurfaceHeaderRows].w == 0.0)
+    {
+        return ShadeRayReflection(hit, origin, direction);
+    }
+
+    // A separate opaque hit bounds the overlay stack, including cases where
+    // an overlay and the opaque surface share a depth.
+    const RayHit opaque = FindClosestRayHit(ray, kOpaqueRayMask);
+    ray.TMax = opaque.Distance < 0.0 ? ray.TMax : opaque.Distance;
+    float4 accumulated = 0.0;
+    const uint maxOverlayHits = 16u;
+    for (uint step = 0u; step < maxOverlayHits && hit.Distance >= 0.0 && hit.Distance < ray.TMax; ++step)
+    {
+        accumulated += (1.0 - accumulated.a) * CompositeRayOverlayLayers(hit);
+        if (accumulated.a >= 1.0 || step + 1u == maxOverlayHits)
+        {
+            break;
+        }
+
+        ray.TMin = asfloat(asuint(hit.Distance) + 1u);
+        if (ray.TMin >= ray.TMax)
+        {
+            break;
+        }
+        hit = FindClosestRayHit(ray, kSurfaceOverlayRayMask);
+    }
+    return accumulated.rgb + (1.0 - accumulated.a) * ShadeRayReflection(opaque, origin, direction);
 }
 
 float3 TraceReflection(uint2 pixel, float4 surface, float4 clip)

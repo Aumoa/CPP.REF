@@ -143,8 +143,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         string Include(string path) => MakeInclude(directory, path);
         var text = new StringBuilder();
         text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
-        var rayAssets = assets.Where(asset => !asset.IsTranslucent || !asset.SamplesBaseColorTexture).ToArray();
-        foreach (var asset in rayAssets)
+        foreach (var asset in assets)
         {
             text.AppendLine($"namespace Surface{asset.RayId}").AppendLine("{");
             text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties));
@@ -154,7 +153,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out uint shadingModel)";
         text.AppendLine(evaluateRaySurface)
             .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in rayAssets.Where(asset => !asset.IsTranslucent))
+        foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
             text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
@@ -169,7 +168,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             .AppendLine("    return surface;").AppendLine("}");
         const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, float4 values[2])";
         text.AppendLine(evaluateTransparency).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in rayAssets.Where(asset => asset.IsTranslucent))
+        foreach (var asset in assets.Where(asset => asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:")
                 .AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values));");

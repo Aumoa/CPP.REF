@@ -21,6 +21,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
@@ -52,6 +53,12 @@ namespace libe
             Vector3f Center;
         };
 
+        struct RayOverlayGroup
+        {
+            const StaticMeshInstance* Source;
+            RhiRayInstance Ray;
+        };
+
         bool IsTranslucent(const StaticMeshInstance& mesh)
         {
             return mesh.Surface && mesh.Surface->IsTranslucent;
@@ -60,6 +67,17 @@ namespace libe
         bool IsSurfaceOverlay(const StaticMeshInstance& mesh)
         {
             return IsTranslucent(mesh) && mesh.Surface->SamplesBaseColorTexture;
+        }
+
+        bool HasSameSkinPose(const StaticMeshInstance& a, const StaticMeshInstance& b)
+        {
+            if (!a.Deformation || !b.Deformation)
+            {
+                return a.Deformation == b.Deformation;
+            }
+
+            return a.DeformationSource->Skin == b.DeformationSource->Skin &&
+                (a.Deformation == b.Deformation || a.Deformation->Palette == b.Deformation->Palette);
         }
 
         void WriteMatrix(const Matrix4x4f& matrix, std::span<float, 16> output)
@@ -434,7 +452,7 @@ namespace libe
         std::vector<std::shared_ptr<const ColorTexture>> sources;
         for (const auto& instance : instances)
         {
-            if (instance.Surface && !IsTranslucent(instance) && HasInvertibleScale(instance) &&
+            if (instance.Surface && HasInvertibleScale(instance) &&
                 instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
             {
                 sources.push_back(instance.Surface->BaseColorTexture);
@@ -606,6 +624,7 @@ namespace libe
         draws.reserve(instances.size());
         std::vector<TranslucentDraw> surfaceOverlays;
         std::vector<TranslucentDraw> translucentDraws;
+        std::vector<RayOverlayGroup> rayOverlays;
         for (const auto& instance : instances)
         {
             auto& mesh = GetMesh(device, instance);
@@ -624,7 +643,12 @@ namespace libe
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
             const bool overlay = IsSurfaceOverlay(instance);
-            if (!overlay && (translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
+            const auto* colorTexture = surface && surface->SamplesBaseColorTexture ? surface->BaseColorTexture.get() : nullptr;
+            const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
+            const bool hasRayColor = colorRegion != m_rayColorRegions.end();
+            const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
+            const bool tracesInstance = overlay ? tracesOverlay : (translucent ? rayTransparency : useRayTracing);
+            if (tracesInstance && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
                 RhiRayInstance ray
@@ -647,17 +671,11 @@ namespace libe
                     },
                     .SkinRevision = pose ? pose->Revision : 0,
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
-                    .Mask = translucent ? kRhiTranslucentRayMask : kRhiOpaqueRayMask,
+                    .Mask = overlay ? kRhiSurfaceOverlayRayMask :
+                        (translucent ? kRhiTranslucentRayMask : kRhiOpaqueRayMask),
+                    .VertexUvs = overlay || hasRayColor ? mesh.VertexUvs : nullptr,
                 };
-                if (usesRayColors && surface && !translucent && surface->SamplesBaseColorTexture)
-                {
-                    if (const auto colorRegion = m_rayColorRegions.find(surface->BaseColorTexture.get());
-                        colorRegion != m_rayColorRegions.end())
-                    {
-                        ray.VertexUvs = mesh.VertexUvs;
-                        ray.BaseColorTexture = colorRegion->second;
-                    }
-                }
+                const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
 
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
@@ -679,7 +697,36 @@ namespace libe
                         ray.Transform[row * 4 + column] = localToWorld[column][row];
                     }
                 }
-                target.AddRayInstance(ray);
+                if (overlay)
+                {
+                    // Separately animated components can still draw the same posed triangles.
+                    // Keep their material order while recording a single ray intersection.
+                    auto group = std::ranges::find_if(rayOverlays, [&](const RayOverlayGroup& candidate)
+                    {
+                        return candidate.Source->Mesh == instance.Mesh && candidate.Ray.Transform == ray.Transform &&
+                            HasSameSkinPose(*candidate.Source, instance);
+                    });
+                    if (group == rayOverlays.end())
+                    {
+                        rayOverlays.push_back(RayOverlayGroup
+                        {
+                            .Source = &instance,
+                            .Ray = std::move(ray),
+                        });
+                        group = std::prev(rayOverlays.end());
+                    }
+                    group->Ray.OverlayLayers.push_back(RhiRayOverlayLayer
+                    {
+                        .ShaderId = surface->RayId,
+                        .Values = surface->Values,
+                        .BaseColorTexture = textureRegion,
+                    });
+                }
+                else
+                {
+                    ray.BaseColorTexture = textureRegion;
+                    target.AddRayInstance(ray);
+                }
             }
 
             if (translucent)
@@ -726,6 +773,10 @@ namespace libe
                 .Surface = surface,
                 .IsSelected = instance.IsSelected,
             });
+        }
+        for (const auto& overlay : rayOverlays)
+        {
+            target.AddRayInstance(overlay.Ray);
         }
 
         std::vector<RhiDrawConstants> viewConstants;

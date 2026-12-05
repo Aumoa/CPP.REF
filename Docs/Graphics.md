@@ -172,8 +172,11 @@ Use `SurfaceOverlay` for an unlit layer attached to an opaque surface, such as
 an eye catchlight. Set `shadingModel` to `Unlit` and `samplesBaseColorTexture`
 to `true`. The raster pass multiplies the surface entry's RGB and opacity by
 the texture's RGB and alpha and depth-tests against opaque geometry. It blends
-before world translucency in both rendering modes. Overlays do not enter the
-ray scene.
+before world translucency in both rendering modes. Ray reflections sample the
+same straight-alpha textures and surface entries against the closest opaque
+hit. The ray path groups layers with the same mesh, transform and skin pose,
+blends each group in raster submission order, then composites up to 16 separate
+overlay hits by depth. The overlay mask is visible only to reflection rays.
 
 Shadow Map uses a 2048-square depth map fitted to transformed cached mesh bounds,
 shared across the target's views, receiver bias and 3×3 PCF. GPU Profiler's Shadow
@@ -394,7 +397,8 @@ one mip with clamp addressing and ignore texture alpha for opaque surfaces.
 Ray hits interpolate the same UV0 on static and skinned triangles and filter
 decoded sRGB texels in linear light. The renderer retains the packed reflection
 texture across frames with the same source images. If their combined pixels
-exceed a single device-sized texture, excess images use the authored color.
+exceed a single device-sized texture, opaque hits with excess images use the
+authored color and the affected overlay layers leave the reflection uncovered.
 
 Lit Materials accept `roughness` and `metallic` in [0,1], defaulting to 1 and 0.
 An optional Lit Shader descriptor `reflectionEntry` names an HLSL function
@@ -430,7 +434,8 @@ accepted for existing files and does not replace evaluated surface color.
 An Unlit hit returns its evaluated color directly. A Lit hit receives ambient
 and directional lighting with a shadow ray. Toon hits use the matching toon or
 face lighting with the reflected viewing direction. Lighting remains a single
-bounce. The reflected result excludes surface overlays, editor overlays and UI.
+bounce. Reflections include surface overlays on visible hits. Editor overlays
+and UI are drawn on the camera image.
 
 A full target build discovers Shader assets in the game and engine asset trees.
 To share an engine-owned Shader across games, stage its descriptor and metadata

@@ -14,6 +14,7 @@ namespace libe
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr uint32_t kMaxRows = 1u << 24;
         constexpr std::size_t kRowsPerInstance = 7;
+        constexpr std::size_t kRowsPerOverlayLayer = 3;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
@@ -43,10 +44,45 @@ namespace libe
                 table.Rows.insert(table.Rows.end(), rows->begin(), rows->end());
             }
         };
-        for (const auto& instance : instances)
+        const auto textureRow = [](const std::array<uint32_t, 3>& texture, float extra)
         {
+            return RhiRaySurfaceRow
+            {
+                std::bit_cast<float>(texture[0]), static_cast<float>(texture[1]),
+                static_cast<float>(texture[2]), extra,
+            };
+        };
+        for (std::size_t index = 0; index < instances.size(); ++index)
+        {
+            const auto& instance = instances[index];
             addRows(instance.VertexNormals);
             addRows(instance.VertexUvs);
+
+            const auto first = index * kRowsPerInstance;
+            const float uvOffset = instance.VertexUvs ? static_cast<float>(staticOffsets.at(instance.VertexUvs.get())) : 0.0f;
+            const auto& layers = instance.OverlayLayers;
+            table.Rows[first] = instance.SurfaceInfo;
+            table.Rows[first][3] = static_cast<float>(layers.size());
+            if (layers.empty())
+            {
+                table.Rows[first + 6] = textureRow(instance.BaseColorTexture, uvOffset);
+                continue;
+            }
+
+            if (layers.size() > (kMaxRows - table.Rows.size()) / kRowsPerOverlayLayer)
+            {
+                throw std::length_error("Ray surface table exceeds its addressable size.");
+            }
+            table.Rows[first + 6] = RhiRaySurfaceRow
+            {
+                static_cast<float>(table.Rows.size()), 0.0f, 0.0f, uvOffset,
+            };
+            for (const auto& layer : layers)
+            {
+                table.Rows.push_back(textureRow(layer.BaseColorTexture, static_cast<float>(layer.ShaderId)));
+                table.Rows.push_back(layer.Values[0]);
+                table.Rows.push_back(layer.Values[1]);
+            }
         }
 
         table.RowCount = static_cast<uint32_t>(table.Rows.size());
@@ -81,7 +117,6 @@ namespace libe
             }
 
             const auto first = index * kRowsPerInstance;
-            table.Rows[first] = instance.SurfaceInfo;
             for (std::size_t axis = 0; axis < 3; ++axis)
             {
                 table.Rows[first + 1 + axis] = instance.NormalToWorld[axis];
@@ -89,14 +124,6 @@ namespace libe
             table.Rows[first + 1][3] = static_cast<float>(normalOffset);
             table.Rows[first + 4] = instance.SurfaceValues[0];
             table.Rows[first + 5] = instance.SurfaceValues[1];
-            const auto& texture = instance.BaseColorTexture;
-            table.Rows[first + 6] =
-            {
-                std::bit_cast<float>(texture[0]),
-                static_cast<float>(texture[1]),
-                static_cast<float>(texture[2]),
-                instance.VertexUvs ? static_cast<float>(staticOffsets.at(instance.VertexUvs.get())) : 0.0f,
-            };
         }
         return table;
     }
@@ -255,6 +282,7 @@ namespace libe
             throw std::logic_error("Ray queries require a mesh pipeline from this device.");
         }
         check(!instance.VertexUvs || instance.VertexUvs->size() == (instance.Geometry->m_vertexCount + 1u) / 2u);
+        check((instance.Mask == kRhiSurfaceOverlayRayMask) == !instance.OverlayLayers.empty());
         m_framePasses.RayInstances.push_back(instance);
     }
 
