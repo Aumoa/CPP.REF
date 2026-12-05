@@ -33,6 +33,7 @@ namespace libe
         RayVisibilityQuality Shadows;
         RayVisibilityQuality AmbientOcclusion;
         std::span<const RhiDrawConstants> Constants;
+        std::shared_ptr<RhiTexture> RayColors;
     };
 
     class LightingEffectPass

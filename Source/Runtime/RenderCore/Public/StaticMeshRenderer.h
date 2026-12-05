@@ -81,6 +81,7 @@ namespace libe
             std::shared_ptr<RhiPipeline> Pipeline;
             std::map<std::pair<const std::vector<std::byte>*, const ColorTexture*>, SurfacePipeline> Surfaces;
             std::shared_ptr<const std::vector<std::array<float, 4>>> VertexNormals;
+            std::shared_ptr<const std::vector<std::array<float, 4>>> VertexUvs;
             uint32_t VertexCount;
             Vector3f Minimum;
             Vector3f Maximum;
@@ -92,11 +93,15 @@ namespace libe
         const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const StaticMeshSurface& surface);
         std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
+        void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances);
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
         std::vector<RhiVertex> m_vertices;
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
+        std::vector<std::shared_ptr<const ColorTexture>> m_rayColorSources;
+        std::unordered_map<const ColorTexture*, std::array<uint32_t, 3>> m_rayColorRegions;
+        std::shared_ptr<RhiTexture> m_rayColors;
         std::shared_ptr<RhiPipeline> m_lighting;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::shared_ptr<RhiPipeline> m_rayTransparency;

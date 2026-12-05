@@ -420,6 +420,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "name": "Ray Surface",
                 "domain": "OpaqueSurface",
                 "shadingModel": "Unlit",
+                "samplesBaseColorTexture": true,
                 "source": "RaySurface.hlsl",
                 "entry": "EvaluateSurface",
                 "properties": {

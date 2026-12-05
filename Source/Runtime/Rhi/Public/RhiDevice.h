@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WindowSurface.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -20,6 +21,7 @@ namespace libe
         bool IsSoftwareAdapter = false;
         bool SupportsRayQuery = false;
         bool SupportsRayDispatch = false;
+        uint32_t MaxTextureDimension = 0;
     };
 
     // One backend supplies device construction through link-time selection.

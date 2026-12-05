@@ -51,6 +51,7 @@ namespace libe
                 .IsSoftwareAdapter = false,
                 .SupportsRayQuery = state->Device.supportsRaytracingFromRender != NO,
                 .SupportsRayDispatch = state->Device.supportsRaytracing != NO,
+                .MaxTextureDimension = 16384,
             };
             m_state = std::move(state);
         }

@@ -1400,11 +1400,23 @@ namespace
             "Polished Metal did not load its authored reflectance.");
         SurfacePropertyValues values
         {
-            std::array{0.01f, 0.88f, 0.55f, 1.0f},
+            std::array{0.62f, 0.88f, 0.77f, 1.0f},
             std::array{0.8f, 0.0f, 0.0f, 0.0f},
         };
+        // A top-left-origin TGA supplies the magenta. The material's tint alone is nearly white.
+        constexpr std::array<uint8_t, 30> texture
+        {
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 24, 0x20,
+            255, 8, 255, 225, 25, 255,
+            245, 12, 255, 255, 35, 250,
+        };
         mesh->SetMaterial(MakeShared<Material>("3b703580-6d11-448d-be89-8af5a09cfe69", String(u"Reflection source"),
-            assets.LoadShader("d9805022-4f22-4dd6-b52e-ef11a7a33d74"), values));
+            assets.LoadShader("d9805022-4f22-4dd6-b52e-ef11a7a33d74"), values, SurfaceReflectance(), std::nullopt,
+            std::make_shared<ColorTexture>(ColorTexture
+            {
+                .Guid = {},
+                .Pixels = Image::Decode(std::as_bytes(std::span(texture))),
+            })));
 
         const auto plane = scene.CreateActor();
         plane->GetTransform().Scale = Vector3f(16.0f, 1.0f, 16.0f);
@@ -1437,7 +1449,7 @@ namespace
         constexpr auto kHeightWithToolbar = kHeight + kToolbarHeight;
         const auto rasterSurface = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         Require(countMagenta(rasterSurface, 45, kMiddleY) > 64,
-            "Rasterized surface did not evaluate the authored color transform.");
+            "Rasterized surface did not combine the authored material and base-color texture.");
         const auto originalSettings = engine.GetRenderSettings();
         auto screenSettings = originalSettings;
         screenSettings.Reflections = ReflectionMethod::Ssr;
@@ -1466,7 +1478,7 @@ namespace
             << ", ray dispatch " << deviceInfo.SupportsRayDispatch << '\n';
         Require(countMagenta(rayHidden, 45, kMiddleY) == 0 &&
             countMagenta(matte, kMiddleY + 35, kHeight) == 0 && (supportsRays ? rayHit > 64 : rayHit == 0),
-            "Offscreen reflection did not match the ray-tracing capability or the matte material.");
+            "The offscreen ray hit did not retain the source texture color, or a matte surface reflected it.");
 
         const auto timings = engine.GetGpuProfiler()->Read();
         Require(timings.SampleNumber > 0, "The renderer did not publish completed GPU timings.");

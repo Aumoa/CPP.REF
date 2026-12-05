@@ -57,6 +57,7 @@ namespace libe
                 {
                     .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
                     .PixelShader = std::as_bytes(rayTracing ? rayPixels[index] : rasterPixels[index]),
+                    .SamplesTexture = rayTracing && output == RhiLightingEffect::Reflection,
                     .SamplesDepthMap = !rayTracing && output == RhiLightingEffect::Shadow,
                     .SamplesGBuffer = true,
                     .SamplesRayScene = rayTracing,
@@ -124,6 +125,7 @@ namespace libe
                     .ConstantCount = 32,
                     .VertexCount = 3,
                     .Viewport = viewport,
+                    .Texture = m_rayTracing && m_output == RhiLightingEffect::Reflection ? context.RayColors : nullptr,
                 });
             }
 

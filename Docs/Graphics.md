@@ -389,9 +389,12 @@ opted-in Shader without a texture uses white.
 The opaque pixel shader samples linear-filtered sRGB color at the mesh's UV0
 (bottom-left origin) and multiplies the evaluated base color. Static, bind-pose
 and GPU-skinned meshes use the same UV convention. The renderer shares the GPU
-upload while the texture is in use. This path uses one mip with clamp addressing.
-It ignores alpha and does not sample the texture at ray-reflection hits, where
-the authored surface function still supplies color.
+upload while the texture is in use. Rasterization and ray-reflection hits use
+one mip with clamp addressing and ignore texture alpha for opaque surfaces.
+Ray hits interpolate the same UV0 on static and skinned triangles and filter
+decoded sRGB texels in linear light. The renderer retains the packed reflection
+texture across frames with the same source images. If their combined pixels
+exceed a single device-sized texture, excess images use the authored color.
 
 Lit Materials accept `roughness` and `metallic` in [0,1], defaulting to 1 and 0.
 An optional Lit Shader descriptor `reflectionEntry` names an HLSL function
@@ -425,8 +428,9 @@ packing introduces quantization. Ray hits evaluate surfaces independently of
 camera-visible G-buffer values. The legacy `reflectionTint` Material field is
 accepted for existing files and does not replace evaluated surface color.
 An Unlit hit returns its evaluated color directly. A Lit hit receives ambient
-and directional lighting with a shadow ray. Lighting remains a single bounce.
-The reflected result excludes editor overlays and UI.
+and directional lighting with a shadow ray. Toon hits use the matching toon or
+face lighting with the reflected viewing direction. Lighting remains a single
+bounce. The reflected result excludes surface overlays, editor overlays and UI.
 
 A full target build discovers Shader assets in the game and engine asset trees.
 To share an engine-owned Shader across games, stage its descriptor and metadata

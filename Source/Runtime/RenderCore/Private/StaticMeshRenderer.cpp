@@ -18,7 +18,9 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <stdexcept>
@@ -237,6 +239,20 @@ namespace libe
             throw std::length_error("Static mesh exceeds the draw vertex limit.");
         }
 
+        std::shared_ptr<std::vector<RhiRaySurfaceRow>> vertexUvs;
+        const auto& uvs = instance.Mesh->Uv0;
+        if ((device.GetInfo().SupportsRayQuery || device.GetInfo().SupportsRayDispatch) && !uvs.empty())
+        {
+            vertexUvs = std::make_shared<std::vector<RhiRaySurfaceRow>>((indices.size() + 1) / 2);
+            for (std::size_t vertex = 0; vertex < indices.size(); ++vertex)
+            {
+                const auto& uv = uvs[indices[vertex]];
+                auto& row = (*vertexUvs)[vertex / 2];
+                row[(vertex % 2) * 2] = uv[0];
+                row[(vertex % 2) * 2 + 1] = uv[1];
+            }
+        }
+
         if (pose)
         {
             const auto& skin = *instance.DeformationSource->Skin;
@@ -281,6 +297,7 @@ namespace libe
                 .Pipeline = std::move(pipeline),
                 .Surfaces = {},
                 .VertexNormals = nullptr,
+                .VertexUvs = std::move(vertexUvs),
                 .VertexCount = static_cast<uint32_t>(vertices.size()),
                 .Minimum = {},
                 .Maximum = {},
@@ -364,6 +381,7 @@ namespace libe
             .Pipeline = std::move(pipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
+            .VertexUvs = std::move(vertexUvs),
             .VertexCount = static_cast<uint32_t>(m_vertices.size()),
             .Minimum = minimum,
             .Maximum = maximum,
@@ -409,6 +427,73 @@ namespace libe
             m_whiteTexture = texture;
         }
         return texture;
+    }
+
+    void StaticMeshRenderer::PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances)
+    {
+        std::vector<std::shared_ptr<const ColorTexture>> sources;
+        for (const auto& instance : instances)
+        {
+            if (instance.Surface && !IsTranslucent(instance) && HasInvertibleScale(instance) &&
+                instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
+            {
+                sources.push_back(instance.Surface->BaseColorTexture);
+            }
+        }
+        std::ranges::sort(sources, std::ranges::less{}, &std::shared_ptr<const ColorTexture>::get);
+        sources.erase(std::unique(sources.begin(), sources.end()), sources.end());
+        if (m_rayColors && sources == m_rayColorSources)
+        {
+            return;
+        }
+
+        // Pack source texels in a linear stream. The shader clamps within each source image,
+        // so adjoining images need neither padding nor resampling.
+        const auto dimension = std::bit_floor(device.GetInfo().MaxTextureDimension);
+        const auto capacity = std::size_t(dimension) * dimension;
+        decltype(m_rayColorRegions) regions;
+        std::size_t count = 0;
+        for (const auto& source : sources)
+        {
+            const auto width = source->Pixels.GetWidth();
+            const auto height = source->Pixels.GetHeight();
+            const auto size = std::size_t(width) * height;
+            if (size <= capacity - count)
+            {
+                regions.emplace(source.get(), std::array
+                {
+                    static_cast<uint32_t>(count) + 1u, width, height,
+                });
+                count += size;
+            }
+        }
+        ensure(regions.size() == sources.size());
+
+        auto texture = count == 0 ? GetBaseColorTexture(device, nullptr) : std::make_shared<RhiTexture>();
+        if (count != 0)
+        {
+            const auto width = std::bit_ceil(static_cast<uint32_t>(std::min<std::size_t>(dimension, count)));
+            const auto height = static_cast<uint32_t>((count + width - 1u) / width);
+            std::vector<std::byte> pixels(std::size_t(width) * height * 4);
+            for (const auto& source : sources)
+            {
+                if (const auto region = regions.find(source.get()); region != regions.end())
+                {
+                    std::ranges::copy(source->Pixels.GetPixels(), pixels.begin() + (region->second[0] - 1u) * 4u);
+                }
+            }
+            texture->Initialize(device, RhiTextureDesc
+            {
+                .Width = width,
+                .Height = height,
+                .Pixels = pixels,
+                .Format = RhiTextureFormat::Rgba8Srgb,
+            });
+        }
+
+        m_rayColorSources = std::move(sources);
+        m_rayColorRegions = std::move(regions);
+        m_rayColors = std::move(texture);
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
@@ -496,6 +581,13 @@ namespace libe
         {
             return !IsTranslucent(instance) && HasInvertibleScale(instance);
         });
+        const auto& reflection = m_effects[LightingEffectIndex(RhiLightingEffect::Reflection)];
+        const bool usesRayColors = useRayTracing && reflection && reflection->RequiresRayScene();
+        if (usesRayColors)
+        {
+            PrepareRayColors(device, instances);
+        }
+
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
@@ -557,6 +649,16 @@ namespace libe
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
                     .Mask = translucent ? kRhiTranslucentRayMask : kRhiOpaqueRayMask,
                 };
+                if (usesRayColors && surface && !translucent && surface->SamplesBaseColorTexture)
+                {
+                    if (const auto colorRegion = m_rayColorRegions.find(surface->BaseColorTexture.get());
+                        colorRegion != m_rayColorRegions.end())
+                    {
+                        ray.VertexUvs = mesh.VertexUvs;
+                        ray.BaseColorTexture = colorRegion->second;
+                    }
+                }
+
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
                 const auto rotation = instance.Transform.Rotation.Normalized();
@@ -690,6 +792,7 @@ namespace libe
             .Shadows = shadows,
             .AmbientOcclusion = ambient,
             .Constants = viewConstants,
+            .RayColors = usesRayColors ? m_rayColors : nullptr,
         };
         for (const auto& effect : m_effects)
         {
@@ -880,6 +983,9 @@ namespace libe
         m_meshes.clear();
         m_colorTextures.clear();
         m_whiteTexture.reset();
+        m_rayColorSources.clear();
+        m_rayColorRegions.clear();
+        m_rayColors.reset();
         m_lighting.reset();
         m_selectionOutline.reset();
         m_rayTransparency.reset();

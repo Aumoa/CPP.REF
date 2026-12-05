@@ -1,6 +1,7 @@
 #include "RhiFrame.h"
 #include "RhiTexture.h"
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -12,7 +13,7 @@ namespace libe
     {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr uint32_t kMaxRows = 1u << 24;
-        constexpr std::size_t kRowsPerInstance = 6;
+        constexpr std::size_t kRowsPerInstance = 7;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
@@ -25,23 +26,27 @@ namespace libe
             .RowCount = 0,
         };
         std::unordered_map<const std::vector<RhiRaySurfaceRow>*, uint32_t> staticOffsets;
-        for (const auto& instance : instances)
+        const auto addRows = [&](const std::shared_ptr<const std::vector<RhiRaySurfaceRow>>& rows)
         {
-            if (!instance.VertexNormals)
+            if (!rows)
             {
-                continue;
+                return;
             }
 
-            const auto& normals = *instance.VertexNormals;
-            const auto [offset, inserted] = staticOffsets.try_emplace(&normals, static_cast<uint32_t>(table.Rows.size()));
+            const bool inserted = staticOffsets.try_emplace(rows.get(), static_cast<uint32_t>(table.Rows.size())).second;
             if (inserted)
             {
-                if (normals.size() > kMaxRows - table.Rows.size())
+                if (rows->size() > kMaxRows - table.Rows.size())
                 {
                     throw std::length_error("Ray surface table exceeds its addressable size.");
                 }
-                table.Rows.insert(table.Rows.end(), normals.begin(), normals.end());
+                table.Rows.insert(table.Rows.end(), rows->begin(), rows->end());
             }
+        };
+        for (const auto& instance : instances)
+        {
+            addRows(instance.VertexNormals);
+            addRows(instance.VertexUvs);
         }
 
         table.RowCount = static_cast<uint32_t>(table.Rows.size());
@@ -84,6 +89,14 @@ namespace libe
             table.Rows[first + 1][3] = static_cast<float>(normalOffset);
             table.Rows[first + 4] = instance.SurfaceValues[0];
             table.Rows[first + 5] = instance.SurfaceValues[1];
+            const auto& texture = instance.BaseColorTexture;
+            table.Rows[first + 6] =
+            {
+                std::bit_cast<float>(texture[0]),
+                static_cast<float>(texture[1]),
+                static_cast<float>(texture[2]),
+                instance.VertexUvs ? static_cast<float>(staticOffsets.at(instance.VertexUvs.get())) : 0.0f,
+            };
         }
         return table;
     }
@@ -165,6 +178,7 @@ namespace libe
                 (draw.ColorPass == RhiColorPass::Slate ? m_framePasses.Slate : m_framePasses.SceneColor)));
         check(effect == RhiLightingEffect::None || commands.empty() ||
             commands.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays);
+        check(effect != RhiLightingEffect::Reflection || commands.empty() || commands.front().Texture == draw.Texture);
         commands.push_back(draw);
     }
 
@@ -240,6 +254,7 @@ namespace libe
         {
             throw std::logic_error("Ray queries require a mesh pipeline from this device.");
         }
+        check(!instance.VertexUvs || instance.VertexUvs->size() == (instance.Geometry->m_vertexCount + 1u) / 2u);
         m_framePasses.RayInstances.push_back(instance);
     }
 

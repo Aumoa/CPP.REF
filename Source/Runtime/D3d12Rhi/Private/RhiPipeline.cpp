@@ -47,6 +47,11 @@ namespace libe
                 .NumDescriptors = 1,
                 .OffsetInDescriptorsFromTableStart = 1,
             },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 0,
+            },
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -61,7 +66,7 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = static_cast<UINT>(std::size(ranges)),
+                    .NumDescriptorRanges = 2,
                     .pDescriptorRanges = ranges,
                 },
             },
@@ -77,6 +82,14 @@ namespace libe
                 .Descriptor =
                 {
                     .ShaderRegister = 3,
+                },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                .DescriptorTable =
+                {
+                    .NumDescriptorRanges = 1,
+                    .pDescriptorRanges = &ranges[2],
                 },
             },
         };
@@ -240,6 +253,7 @@ namespace libe
             return texture != nullptr;
         }));
         const auto sceneTextureCount = immutableTextureCount + static_cast<UINT>(desc.SamplesGBuffer);
+        const bool samplesRayColor = desc.SamplesRayScene && desc.SamplesTexture;
         const D3D12_DESCRIPTOR_RANGE ranges[]
         {
             {
@@ -265,6 +279,11 @@ namespace libe
                 .NumDescriptors = 1,
                 .BaseShaderRegister = 6,
                 .OffsetInDescriptorsFromTableStart = d3d12::kShadowMapSrv,
+            },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 0,
             },
         };
         const D3D12_ROOT_PARAMETER parameters[]
@@ -295,6 +314,15 @@ namespace libe
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
             },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                .DescriptorTable =
+                {
+                    .NumDescriptorRanges = 1,
+                    .pDescriptorRanges = &ranges[4],
+                },
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
+            },
         };
         const D3D12_STATIC_SAMPLER_DESC sampler
         {
@@ -308,7 +336,7 @@ namespace libe
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = desc.SamplesRayScene ? 4u : 2u,
+            .NumParameters = samplesRayColor ? 5u : (desc.SamplesRayScene ? 4u : 2u),
             .pParameters = parameters,
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,

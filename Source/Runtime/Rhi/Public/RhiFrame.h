@@ -53,6 +53,9 @@ namespace libe
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
         uint8_t Mask = kRhiOpaqueRayMask;
+        // Up to two triangle-list UVs per row. A missing UV channel uses (0, 0).
+        std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexUvs = nullptr;
+        std::array<uint32_t, 3> BaseColorTexture = {}; // First texel plus one, width, height.
 
         bool operator==(const RhiRayInstance&) const = default;
     };
@@ -71,7 +74,7 @@ namespace libe
         uint32_t RowCount;
     };
 
-    // Upload the headers and static normals. The frame encoder copies the remaining rows from skinned meshes.
+    // Upload the headers, UVs and static normals. The frame encoder copies skinned normals.
     RhiRaySurfaceTable BuildRaySurfaceTable(std::span<const RhiRayInstance> instances);
 
     struct RhiSkinningJob

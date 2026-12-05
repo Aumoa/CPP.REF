@@ -150,6 +150,7 @@ namespace libe
         void CreateGBuffer();
         ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags);
         D3D12_CPU_DESCRIPTOR_HANDLE GetFrameDescriptor(UINT index) const;
+        D3D12_GPU_DESCRIPTOR_HANDLE GetFrameGpuDescriptor(UINT index) const;
         void PrepareEffectTarget(std::size_t effect, bool dispatch);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws, const RayScene& rayScene);
         void RecordSkinning(std::span<const RhiSkinningJob> jobs);
@@ -566,6 +567,14 @@ namespace libe
         return handle;
     }
 
+    D3D12_GPU_DESCRIPTOR_HANDLE D3d12FrameTarget::GetFrameGpuDescriptor(UINT index) const
+    {
+        auto handle = GBufferSrv->GetGPUDescriptorHandleForHeapStart();
+        handle.ptr += static_cast<UINT64>(index) * Device->Device->GetDescriptorHandleIncrementSize(
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        return handle;
+    }
+
     void D3d12FrameTarget::PrepareEffectTarget(std::size_t effect, bool dispatch)
     {
         if (EffectOutputs[effect] && DispatchOutputs[effect] == dispatch)
@@ -601,14 +610,21 @@ namespace libe
 
         ComPtr<ID3D12GraphicsCommandList4> list;
         Check(Commands.As(&list), "Get DXR command list");
-        D3D12_RESOURCE_BARRIER barriers[]
+        std::array<D3D12_RESOURCE_BARRIER, 3> barrierStorage
         {
             Transition(GBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
             Transition(EffectOutputs[effect].Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
         };
-        list->ResourceBarrier(static_cast<UINT>(std::size(barriers)), barriers);
+        const auto& rayColors = draws.front().Texture;
+        if (rayColors)
+        {
+            barrierStorage[2] = Transition(rayColors->m_state->Texture.Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        const auto barriers = std::span(barrierStorage).first(rayColors ? 3u : 2u);
+        list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
 
         ID3D12DescriptorHeap* heaps[]
         {
@@ -621,12 +637,10 @@ namespace libe
             list->SetPipelineState1(pipeline.RayPipeline.Get());
             list->SetComputeRootSignature(pipeline.RootSignature.Get());
             list->SetComputeRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
-            auto tableHandle = GBufferSrv->GetGPUDescriptorHandleForHeapStart();
-            tableHandle.ptr += (d3d12::kDispatchTable + 2 * effect) *
-                Device->Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            list->SetComputeRootDescriptorTable(1, tableHandle);
+            list->SetComputeRootDescriptorTable(1, GetFrameGpuDescriptor(d3d12::kDispatchTable + 2 * static_cast<UINT>(effect)));
             list->SetComputeRootShaderResourceView(2, rayScene.Acceleration->GetGPUVirtualAddress());
             list->SetComputeRootShaderResourceView(3, rayScene.Surfaces->GetGPUVirtualAddress());
+            list->SetComputeRootDescriptorTable(4, GetFrameGpuDescriptor(rayColors ? d3d12::kRayBaseColorSrv : d3d12::kGeometrySrv));
 
             const auto table = pipeline.ShaderTable->GetGPUVirtualAddress();
             const D3D12_DISPATCH_RAYS_DESC dispatch
@@ -658,7 +672,7 @@ namespace libe
         {
             std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         }
-        list->ResourceBarrier(static_cast<UINT>(std::size(barriers)), barriers);
+        list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
     }
 
     void D3d12FrameTarget::RecordLightingEffect(std::span<const RhiDrawCommand> draws,
@@ -992,7 +1006,7 @@ namespace libe
             Commands->SetDescriptorHeaps(1, heaps);
             Commands->SetGraphicsRootDescriptorTable(1, heaps[0]->GetGPUDescriptorHandleForHeapStart());
         }
-        if (draw.Texture)
+        if (draw.Texture && !draw.Pipeline->m_samplesRayScene)
         {
             auto& texture = *draw.Texture->m_state;
             ID3D12DescriptorHeap* heaps[]
@@ -1041,6 +1055,10 @@ namespace libe
         {
             Commands->SetGraphicsRootShaderResourceView(2, rayScene->Acceleration->GetGPUVirtualAddress());
             Commands->SetGraphicsRootShaderResourceView(3, rayScene->Surfaces->GetGPUVirtualAddress());
+            if (draw.Texture)
+            {
+                Commands->SetGraphicsRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
+            }
         }
         Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
     }
@@ -1081,6 +1099,13 @@ namespace libe
         }
         if (scene.UsesGBuffer)
         {
+            const auto& reflections = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Reflection)];
+            if (!reflections.empty() && reflections.front().Texture)
+            {
+                auto* native = Device->Device.Get();
+                native->CreateShaderResourceView(reflections.front().Texture->m_state->Texture.Get(), nullptr,
+                    GetFrameDescriptor(d3d12::kRayBaseColorSrv));
+            }
             for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
             {
                 const auto& draws = scene.LightingEffects[effect];

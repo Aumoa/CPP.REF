@@ -629,7 +629,7 @@ namespace libe
             bool storage = false);
         void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout, std::size_t effect);
         void RecordLightingEffects(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap);
-        void UpdateRayDispatchDescriptors(std::size_t effect);
+        void UpdateRayDispatchDescriptors(std::size_t effect, const RhiTexture* rayColors);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
         void RecordSampledColor(std::span<const RhiDrawCommand> draws, const SampledColorState* target);
         void RecordRayScene(std::span<const RhiRayInstance> instances);
@@ -1156,7 +1156,7 @@ namespace libe
         const VkDescriptorPoolSize sizes[]
         {
             {
-                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+                VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2,
             },
             {
                 VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1,
@@ -1190,7 +1190,7 @@ namespace libe
         DispatchDescriptors[effect] = std::move(descriptors);
     }
 
-    void VulkanFrameTarget::UpdateRayDispatchDescriptors(std::size_t effect)
+    void VulkanFrameTarget::UpdateRayDispatchDescriptors(std::size_t effect, const RhiTexture* rayColors)
     {
         const VkDescriptorImageInfo geometry
         {
@@ -1203,6 +1203,12 @@ namespace libe
             .sampler = VK_NULL_HANDLE,
             .imageView = EffectOutputs[effect]->View,
             .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        };
+        const VkDescriptorImageInfo baseColor
+        {
+            .sampler = VK_NULL_HANDLE,
+            .imageView = rayColors ? rayColors->m_state->View : GBuffer->View,
+            .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         };
         const VkWriteDescriptorSetAccelerationStructureKHR acceleration
         {
@@ -1238,6 +1244,7 @@ namespace libe
         writes[1].pNext = &acceleration;
         writes[2].pBufferInfo = &surfaces;
         writes[3].pImageInfo = &visibility;
+        writes[4].pImageInfo = &baseColor;
         vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
@@ -1267,7 +1274,7 @@ namespace libe
     void VulkanFrameTarget::RecordRayDispatch(std::span<const RhiDrawCommand> draws)
     {
         const auto effect = LightingEffectIndex(draws.front().Pipeline->m_lightingEffect);
-        UpdateRayDispatchDescriptors(effect);
+        UpdateRayDispatchDescriptors(effect, draws.front().Texture.get());
         const auto makeBarrier = [](VkImage image)
         {
             return VkImageMemoryBarrier

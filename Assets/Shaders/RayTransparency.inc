@@ -24,7 +24,7 @@ float4 TraceTransparency(uint2 pixel)
             break;
         }
 
-        const uint header = hit.Instance * 6u;
+        const uint header = hit.Instance * kRaySurfaceHeaderRows;
         const uint id = uint(RaySurfaces[header].x);
         const SurfaceInput input = {ReadRaySurfaceNormal(hit, header)};
         const float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
