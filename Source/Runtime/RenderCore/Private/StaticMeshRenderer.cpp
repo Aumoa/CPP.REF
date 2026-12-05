@@ -11,6 +11,10 @@
 #include "Skinning.generated.h"
 #include "RayTransparencyPixel.generated.h"
 #include "TransparencyCompositePixel.generated.h"
+#if PLATFORM_WINDOWS
+#include "RayShadowRefinementPixel.generated.h"
+#include "AdaptiveCompositePixel.generated.h"
+#endif
 #if PLATFORM_MACOS
 #include "TransparencyCompute.generated.h"
 #else
@@ -460,12 +464,14 @@ namespace libe
         const auto& light = sourceLight;
         const float shadowConeScale = std::tan(settings.RayShadowAngularRadiusDegrees *
             (std::numbers::pi_v<float> / 180.0f));
+        const bool adaptiveShadow = settings.Shadows == ShadowMethod::Adaptive16 && m_shadowRefinement;
         RayVisibilityQuality shadows;
         RayVisibilityQuality ambient;
         if (settings.Shadows >= ShadowMethod::RayTraced8)
         {
             shadows.RayCount = settings.Shadows == ShadowMethod::RayTraced8 ? 8u : 16u;
-            shadows.HalfResolution = settings.Shadows == ShadowMethod::RayTraced16Upscaled;
+            shadows.HalfResolution = settings.Shadows == ShadowMethod::RayTraced16Upscaled ||
+                settings.Shadows == ShadowMethod::Adaptive16;
         }
         else
         {
@@ -677,7 +683,8 @@ namespace libe
             // Active bits make skipped outputs neutral and prevent stale-frame reads.
             constants[23] += static_cast<float>((m_effects[0] && (!m_effects[0]->RequiresRayScene() || useRayTracing) ? 4096u : 0u) |
                 (m_effects[1] && (!m_effects[1]->RequiresRayScene() || useRayTracing) ? 8192u : 0u) |
-                (m_effects[2] && (!m_effects[2]->RequiresRayScene() || useRayTracing) ? 16384u : 0u));
+                (m_effects[2] && (!m_effects[2]->RequiresRayScene() || useRayTracing) ? 16384u : 0u) |
+                (adaptiveShadow && useRayTracing ? 32768u : 0u));
             viewConstants.push_back(constants);
         }
         const LightingEffectContext context
@@ -701,9 +708,20 @@ namespace libe
         const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
         for (std::size_t index = 0; !draws.empty() && index < views.size(); ++index)
         {
+            if (adaptiveShadow && useRayTracing)
+            {
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = m_shadowRefinement,
+                    .Constants = viewConstants[index],
+                    .ConstantCount = 32,
+                    .VertexCount = 3,
+                    .Viewport = views[index].Viewport,
+                });
+            }
             target.Draw(RhiDrawCommand
             {
-                .Pipeline = m_lighting,
+                .Pipeline = adaptiveShadow && useRayTracing ? m_adaptiveLighting : m_lighting,
                 .Constants = viewConstants[index],
                 .ConstantCount = 32,
                 .VertexCount = 3,
@@ -858,6 +876,37 @@ namespace libe
             }
         }
         m_settings = settings;
+#if PLATFORM_WINDOWS
+        if (settings.Shadows == ShadowMethod::Adaptive16 && device.GetInfo().SupportsRayQuery && !m_shadowRefinement)
+        {
+            auto refinement = std::make_shared<RhiPipeline>();
+            refinement->Initialize(device, RhiPipelineDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kRayShadowRefinementPixel)),
+                .SamplesGBuffer = true,
+                .SamplesRayScene = true,
+                .LightingEffect = RhiLightingEffect::ShadowRefinement,
+                .SamplesVisibility = true,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = "RayShadowRefinementPixel",
+            });
+            auto composite = std::make_shared<RhiPipeline>();
+            composite->Initialize(device, RhiPipelineDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kAdaptiveCompositePixel)),
+                .SamplesGBuffer = true,
+                .SamplesVisibility = true,
+                .SamplesReflections = true,
+                .SamplesShadowRefinement = true,
+                .VertexEntryPoint = "LightingVertex",
+                .PixelEntryPoint = "AdaptiveCompositePixel",
+            });
+            m_shadowRefinement = std::move(refinement);
+            m_adaptiveLighting = std::move(composite);
+        }
+#endif
         if (!m_lighting)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
@@ -881,6 +930,8 @@ namespace libe
         m_colorTextures.clear();
         m_whiteTexture.reset();
         m_lighting.reset();
+        m_adaptiveLighting.reset();
+        m_shadowRefinement.reset();
         m_selectionOutline.reset();
         m_rayTransparency.reset();
         m_transparencyComposite.reset();

@@ -98,6 +98,8 @@ namespace libe
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
         std::shared_ptr<RhiPipeline> m_lighting;
+        std::shared_ptr<RhiPipeline> m_adaptiveLighting;
+        std::shared_ptr<RhiPipeline> m_shadowRefinement;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::shared_ptr<RhiPipeline> m_rayTransparency;
         std::shared_ptr<RhiPipeline> m_transparencyComposite;

@@ -98,6 +98,7 @@ namespace libe
     inline constexpr std::array kLightingGpuPasses
     {
         RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection, RhiGpuPass::Transparency,
+        RhiGpuPass::ShadowRefinement,
     };
 
     struct RhiDepthMapPass

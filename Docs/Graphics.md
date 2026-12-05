@@ -262,7 +262,20 @@ to the scene composition GPU interval.
 `RenderSettings.Shadows` selects the implementation and quality preset. The pass
 resolver derives private ray-count and resolution values from the captured
 settings; directional-light data contains only the light direction and radiance.
-The settings window offers 8-ray full, 16-ray upscaled and 16-ray full tracing.
+The settings window offers 8-ray full, 16-ray upscaled, 16-ray full and
+Adaptive x16 tracing. Adaptive starts with the existing half-resolution pattern.
+A full-resolution classification pass checks a neighborhood of coarse samples for
+visibility changes or missing samples, and traces 16 rays at the selected receivers.
+On uniformly lit or occluded neighborhoods, one center ray can detect a missed
+thin shadow or gap. The center ray only decides whether to refine. The deferred
+bilateral filter uses the full-resolution samples where available and blends back
+into reconstructed visibility at the boundary. AO and reflections keep their own
+settings.
+
+Adaptive refinement uses D3D12 inline ray queries. Other ray paths use 16-ray
+upscaling for this preset, and devices without ray tracing use the shadow map.
+The GPU Profiler reports the half pass as Shadow and classification and retracing
+as Shadow refinement. Reconstruction and filtering are included in scene composition.
 Settings persistence is not implemented.
 
 ### Ambient occlusion

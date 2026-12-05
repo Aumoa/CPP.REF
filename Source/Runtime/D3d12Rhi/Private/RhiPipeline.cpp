@@ -263,8 +263,9 @@ namespace libe
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                 .NumDescriptors = 1,
-                .BaseShaderRegister = 6,
-                .OffsetInDescriptorsFromTableStart = d3d12::kShadowMapSrv,
+                .BaseShaderRegister = desc.SamplesShadowRefinement ? 7u : 6u,
+                .OffsetInDescriptorsFromTableStart = desc.SamplesShadowRefinement
+                    ? d3d12::kShadowRefinementSrv : d3d12::kShadowMapSrv,
             },
         };
         const D3D12_ROOT_PARAMETER parameters[]
@@ -274,7 +275,8 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = desc.SamplesDepthMap ? 4u : (desc.SamplesVisibility ? 3u : 1u),
+                    .NumDescriptorRanges = (desc.SamplesDepthMap || desc.SamplesShadowRefinement)
+                        ? 4u : desc.SamplesVisibility ? 3u : 1u,
                     .pDescriptorRanges = ranges,
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
@@ -348,8 +350,8 @@ namespace libe
         };
         const auto colorFormat = desc.WritesTexture ? (desc.TextureFormat == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT :
             desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM) : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            (desc.LightingEffect >= RhiLightingEffect::Reflection ? DXGI_FORMAT_R16G16B16A16_FLOAT :
-                (desc.LightingEffect != RhiLightingEffect::None ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
+            (desc.LightingEffect != RhiLightingEffect::None
+                ? d3d12::LightingEffectFormat(desc.LightingEffect) : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
         {
             .pRootSignature = root.Get(),

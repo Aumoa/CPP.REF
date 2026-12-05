@@ -90,6 +90,11 @@ bool HalfAmbientResolution()
     return (uint(Pass.InverseScaleOrRadiance.w) & 2048u) != 0;
 }
 
+bool HasAdaptiveShadow()
+{
+    return (uint(Pass.InverseScaleOrRadiance.w) & 32768u) != 0;
+}
+
 uint2 VisibilityExtent()
 {
     return (uint2(Pass.Viewport.zw) + 1u) / 2u;
@@ -146,6 +151,10 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 
 #endif
 
+#if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
+LIBE_BINDING(0, 0) Texture2D<float2> Visibility : register(t0);
+#endif
+
 #if LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH
 #include "RayScene.inc"
 
@@ -159,13 +168,67 @@ float2 RayShadowPixel(LightingVertexOutput input) : SV_Target0
     const float4 surface = Geometry.Load(int3(pixel, 0));
     if (surface.w < 0.0 || IsUnlitSurface(surface))
     {
+        if (HasAdaptiveShadow())
+        {
+            return float2(1.0, 0.0);
+        }
         discard;
     }
     const float2 clipXY = HalfShadowResolution()
         ? ((float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw) * float2(2.0, -2.0) + float2(-1.0, 1.0)
         : input.ClipXY;
-    return TraceShadow(pixel, surface, float4(clipXY, surface.w, 1.0)).xx;
+    const float visibility = TraceShadow(pixel, surface, float4(clipXY, surface.w, 1.0));
+    return float2(visibility, HasAdaptiveShadow() ? 1.0 : visibility);
 }
+
+#if LIBE_SHADER_D3D12
+float RayShadowRefinementPixel(LightingVertexOutput input) : SV_Target0
+{
+    const int2 pixel = int2(input.Position.xy);
+    const float4 surface = Geometry.Load(int3(pixel, 0));
+    if (surface.w < 0.0 || IsUnlitSurface(surface) || IsToonFaceSurface(surface) ||
+        dot(UnpackNormal(surface.xy), Pass.RotationOrLight.xyz) <= 0.0 ||
+        !any(Pass.InverseScaleOrRadiance.xyz > 0.0))
+    {
+        return -1.0;
+    }
+
+    const int2 origin = int2(Pass.Viewport.xy);
+    const int2 extent = int2(VisibilityExtent());
+    const int2 center = int2((float2(pixel - origin) + 0.5) * float2(extent) / Pass.Viewport.zw);
+    float low = 1.0;
+    float high = 0.0;
+    bool missing = false;
+    // Include a two-full-pixel halo so the bilateral resolve can use nearby refined samples.
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 tap = clamp(center + int2(x, y), int2(0, 0), extent - 1);
+            const float2 sample = Visibility.Load(int3(origin + tap, 0));
+            low = min(low, sample.y > 0.0 ? sample.x : 1.0);
+            high = max(high, sample.y > 0.0 ? sample.x : 0.0);
+            missing = missing || sample.y == 0.0;
+        }
+    }
+    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
+    if (high > low || missing)
+    {
+        return TraceShadow(pixel, surface, clip);
+    }
+    if (low == 0.0 || high == 1.0)
+    {
+        const bool expectedVisible = high == 1.0;
+        if (TraceShadowCenter(surface, clip) != expectedVisible)
+        {
+            return TraceShadow(pixel, surface, clip);
+        }
+    }
+    return -1.0;
+}
+#endif
 
 float2 RayAmbientOcclusionPixel(LightingVertexOutput input) : SV_Target0
 {
@@ -186,14 +249,24 @@ float2 RayAmbientOcclusionPixel(LightingVertexOutput input) : SV_Target0
 #endif
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
-LIBE_BINDING(0, 0) Texture2D<float2> Visibility : register(t0);
 LIBE_BINDING(0, 3) Texture2D<float2> AmbientOcclusion : register(t5);
+#if LIBE_SHADER_D3D12
+Texture2D<float> ShadowRefinement : register(t7);
+#endif
 typedef Texture2D<float2> VisibilityTexture;
 typedef Texture2D<float4> GeometryTexture;
-float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel)
+float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel,
+    bool refineShadow, float halfShadow)
 {
-    return float2(!HasShadow() ? 1.0 : (HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x),
-        !HasAmbientOcclusion() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
+    float shadow = !HasShadow() || HalfShadowResolution() ? 1.0 : texture.Load(int3(pixel, 0)).x;
+#if LIBE_SHADER_D3D12
+    if (refineShadow)
+    {
+        const float refined = ShadowRefinement.Load(int3(pixel, 0));
+        shadow = refined >= 0.0 ? refined : halfShadow;
+    }
+#endif
+    return float2(shadow, !HasAmbientOcclusion() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
 }
 float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 {
@@ -308,7 +381,7 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
 }
 
 
-float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
+float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
 {
     const float3 normal = UnpackNormal(surface.xy);
     const float3 albedo = UnpackAlbedo(surface.z);
@@ -319,22 +392,28 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
 
     const float4 world = TransformPosition(clip, Pass.Rows);
     float2 visibility = float2(1.0, 1.0);
-    if ((HasShadow() && !HalfShadowResolution()) || (HasAmbientOcclusion() && !HalfAmbientResolution()))
-    {
-        visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
-            world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
-    }
+#if LIBE_SHADER_D3D12
+    const bool refineShadow = adaptive ? ShadowRefinement.Load(int3(pixel, 0)) >= 0.0 : false;
+#else
+    const bool refineShadow = false;
+#endif
+    float2 reconstructed = 1.0;
     if ((HasShadow() && HalfShadowResolution()) || (HasAmbientOcclusion() && HalfAmbientResolution()))
     {
-        const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
-        if (HalfShadowResolution())
-        {
-            visibility.x = reconstructed.x;
-        }
-        if (HalfAmbientResolution())
-        {
-            visibility.y = reconstructed.y;
-        }
+        reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
+    }
+    if (refineShadow || (HasShadow() && !HalfShadowResolution()) || (HasAmbientOcclusion() && !HalfAmbientResolution()))
+    {
+        visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
+            world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2], refineShadow, reconstructed.x);
+    }
+    if (HalfShadowResolution() && !refineShadow)
+    {
+        visibility.x = reconstructed.x;
+    }
+    if (HalfAmbientResolution())
+    {
+        visibility.y = reconstructed.y;
     }
     visibility.x = HasShadow() ? visibility.x : 1.0;
     visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
@@ -596,7 +675,7 @@ bool IsToonSilhouette(int2 pixel, float depth)
     return false;
 }
 
-float4 CompositePixel(LightingVertexOutput input) : SV_Target0
+float4 CompositeSurface(LightingVertexOutput input, bool adaptive)
 {
     const int2 pixel = int2(input.Position.xy);
     const float4 surface = ReadGeometry(Geometry, pixel);
@@ -610,7 +689,7 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
     }
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
-    const float3 base = ShadeLitSurface(pixel, surface, clip);
+    const float3 base = ShadeLitSurface(pixel, surface, clip, adaptive);
     if (IsToonSurface(surface))
     {
         const float3 color = IsToonSilhouette(pixel, surface.w) ? base * 0.38 : base;
@@ -619,6 +698,18 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
     const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);
 }
+
+float4 CompositePixel(LightingVertexOutput input) : SV_Target0
+{
+    return CompositeSurface(input, false);
+}
+
+#if LIBE_SHADER_D3D12
+float4 AdaptiveCompositePixel(LightingVertexOutput input) : SV_Target0
+{
+    return CompositeSurface(input, true);
+}
+#endif
 #endif
 
 #include "ScreenEffects.inc"
