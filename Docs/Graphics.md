@@ -267,10 +267,16 @@ Adaptive x16 tracing. Adaptive starts with the existing half-resolution pattern.
 A full-resolution classification pass checks a neighborhood of coarse samples for
 visibility changes or missing samples, and traces 16 rays at the selected receivers.
 On uniformly lit or occluded neighborhoods, one center ray can detect a missed
-thin shadow or gap. The center ray only decides whether to refine. The deferred
-bilateral filter uses the full-resolution samples where available and blends back
-into reconstructed visibility at the boundary. AO and reflections keep their own
-settings.
+thin shadow or gap. The center ray only decides whether to refine. When a selected
+receiver coincides with the full-resolution pixel that seeded its coarse texel,
+that texel already contains the same sixteen-ray sample.
+
+The deferred bilateral filter accumulates the weight of taps that still need
+coarse shadow visibility. It reconstructs that contribution only when the weight
+is nonzero or the center pixel uses the coarse result. Fully covered filter
+footprints therefore resolve with the full-resolution samples alone. Both filters
+reuse the center tangent plane expressed in pixel and depth offsets to evaluate
+neighbor distances. AO and reflections keep their own settings.
 
 Adaptive refinement uses D3D12 inline ray queries. Other ray paths use 16-ray
 upscaling for this preset, and devices without ray tracing use the shadow map.
