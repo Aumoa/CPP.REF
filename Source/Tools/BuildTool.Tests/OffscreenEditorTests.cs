@@ -264,12 +264,6 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var binary = Path.Combine(game.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug",
             "libe.EditorEngine", OperatingSystem.IsWindows() ? "libe.EditorEngine.exe" : "libe.EditorEngine");
 
-        foreach (var suffix in new[] { "", ".meta" })
-        {
-            File.Copy(Path.Combine(fixture.Root, "Assets", "Shaders", "RaySurface.shader.libeasset" + suffix),
-                Path.Combine(Path.GetDirectoryName(binary)!, "Assets", "RaySurface.shader.libeasset" + suffix));
-        }
-
         var runDirectory = Path.Combine(fixture.Root, "Artifacts", "OffscreenEditor");
         Directory.CreateDirectory(runDirectory);
         await File.WriteAllTextAsync(Path.Combine(runDirectory, "Game.libeproj"), """
@@ -411,14 +405,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         // The standalone editor opens an external asset root. It must resolve the source asset by GUID as well.
         await WriteAssetAsync(Path.Combine(assets, "TestSurface.shader.libeasset"), shader, "Shader", descriptor, jsonMetadata: true);
 
-        await File.WriteAllTextAsync(Path.Combine(shaders, "RaySurface.hlsl"), """
+        var builtInShaders = Path.Combine(engineDirectory, "Assets", "BuiltIn", "Shaders");
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {
                 const SurfaceOutput surface = { material.Tint.grb * material.Gain, input.WorldNormal };
                 return surface;
             }
             """);
-        await WriteAssetAsync(Path.Combine(shaders, "RaySurface.shader.libeasset"),
+        await WriteAssetAsync(Path.Combine(builtInShaders, "RaySurface.shader.libeasset"),
             "d9805022-4f22-4dd6-b52e-ef11a7a33d74", "Shader", """
             {
                 "version": 1,

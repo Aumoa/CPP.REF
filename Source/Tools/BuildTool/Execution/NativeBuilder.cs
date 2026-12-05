@@ -211,12 +211,49 @@ internal static class NativeBuilder
 
             var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
-            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") &&
-                !modules.Any(module => module.Definition.Role == ModuleRole.Editor))
+            var isEditor = modules.Any(module => module.Definition.Role == ModuleRole.Editor);
+            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
             {
                 gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
                 await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken);
             }
+
+            async Task StageRuntimeAssetAsync(string source, string relative)
+            {
+                if (!destinations.Add(relative))
+                {
+                    throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
+                }
+
+                if (gameContent?.IncludeRuntimeAsset(source) == true)
+                {
+                    return;
+                }
+
+                var destination = Path.Combine(executableDirectory, relative);
+                packageFiles?.Add(destination);
+                var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
+                if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
+                {
+                    deployments.Add(assetDeployment);
+                }
+            }
+
+            if (isEditor)
+            {
+                var engineRoot = project.EngineRoot ?? project.Root;
+                var builtInShaders = Path.Combine("Assets", "BuiltIn", "Shaders") + Path.DirectorySeparatorChar;
+                var sources = surfaceAssets
+                    .Where(shader => Path.GetRelativePath(engineRoot, shader.DescriptorPath)
+                        .StartsWith(builtInShaders, StringComparison.Ordinal))
+                    .SelectMany(shader => new[] { shader.DescriptorPath, shader.DescriptorPath + ".meta", shader.SourcePath })
+                    .Distinct(StringComparer.Ordinal);
+                foreach (var source in sources)
+                {
+                    await StageRuntimeAssetAsync(source, Path.GetRelativePath(engineRoot, source));
+                }
+            }
+
             foreach (var module in modules)
             {
                 foreach (var asset in module.Definition.RuntimeAssets)
@@ -233,23 +270,7 @@ internal static class NativeBuilder
                     {
                         throw new InvalidOperationException($"{module.Id}: expected an existing runtime file under Assets/: {source}");
                     }
-                    if (!destinations.Add(relative))
-                    {
-                        throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
-                    }
-
-                    if (gameContent?.IncludeRuntimeAsset(source) == true)
-                    {
-                        continue;
-                    }
-
-                    var destination = Path.Combine(executableDirectory, relative);
-                    packageFiles?.Add(destination);
-                    var state = Path.Combine(objectRoot, "RuntimeAssets", relative + ".state.json");
-                    if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
-                    {
-                        deployments.Add(assetDeployment);
-                    }
+                    await StageRuntimeAssetAsync(source, relative);
                 }
             }
             if (gameContent is not null && packageFiles is not null)

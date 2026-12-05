@@ -322,8 +322,10 @@ across materials. The current scene format accepts an optional `material` alongs
 component without a Material keeps the built-in surface appearance.
 
 Place a `*.shader.libeasset` descriptor and its HLSL source under the project's
-`Assets/` tree. Use JSON for the descriptor and its `.meta` file. The metadata uses
-the asset registry's usual version, GUID and type fields, for example
+`Assets/` tree. Use JSON for the descriptor and its `.meta` file. Editor builds
+automatically stage the descriptor, metadata and HLSL source for engine shaders
+under `Assets/BuiltIn/Shaders/` beside the executable's other assets. The
+metadata uses the asset registry's usual version, GUID and type fields, for example
 `{"version":1,"guid":"ef95cd40-4827-4931-ad26-bcb47c1a4a64","type":"Shader"}`.
 
 ```json
