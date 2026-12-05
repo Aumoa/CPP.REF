@@ -128,13 +128,13 @@ namespace libe
         return result;
     }
 
-    std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
-        VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,
+    std::shared_ptr<VulkanRayAcceleration> PrepareVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
+        VkPhysicalDevice physicalDevice, VkAccelerationStructureTypeKHR type,
         const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
-        std::unique_ptr<VulkanRayBuffer>& scratch, bool allowUpdate,
+        VkAccelerationStructureBuildGeometryInfoKHR& build, std::unique_ptr<VulkanRayBuffer>& scratch, bool allowUpdate,
         const std::shared_ptr<VulkanRayAcceleration>& previous)
     {
-        VkAccelerationStructureBuildGeometryInfoKHR build
+        build = VkAccelerationStructureBuildGeometryInfoKHR
         {
             .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR,
             .pNext = nullptr,
@@ -203,15 +203,6 @@ namespace libe
         }
 
         build.dstAccelerationStructure = result->Handle;
-        const VkAccelerationStructureBuildRangeInfoKHR range
-        {
-            .primitiveCount = primitiveCount,
-            .primitiveOffset = 0,
-            .firstVertex = 0,
-            .transformOffset = 0,
-        };
-        const auto* ranges = &range;
-        ray.Build(commands, 1, &build, &ranges);
         return result;
     }
 }

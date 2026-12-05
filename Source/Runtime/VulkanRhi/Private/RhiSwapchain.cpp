@@ -699,6 +699,14 @@ namespace libe
         auto result = std::make_shared<RaySceneState>(Device->Device);
         const auto device = Device->Device;
         const auto physicalDevice = Device->PhysicalDevice;
+        struct MeshBuildInput
+        {
+            VkAccelerationStructureGeometryKHR Geometry;
+            VkAccelerationStructureBuildRangeInfoKHR Range;
+        };
+        std::vector<MeshBuildInput> meshInputs;
+        std::vector<VkAccelerationStructureBuildGeometryInfoKHR> meshBuilds;
+        std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> meshRanges;
         std::vector<VkAccelerationStructureInstanceKHR> nativeInstances;
         nativeInstances.reserve(instances.size());
         for (const auto& instance : instances)
@@ -710,6 +718,11 @@ namespace libe
                 auto& pending = result->PendingMeshes[&mesh];
                 if (!pending)
                 {
+                    if (meshInputs.empty())
+                    {
+                        // A build keeps pointers to its input records until the batch is encoded.
+                        meshInputs.reserve(instances.size());
+                    }
                     const VkAccelerationStructureGeometryKHR geometry
                     {
                         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
@@ -739,12 +752,21 @@ namespace libe
                         },
                         .flags = VK_GEOMETRY_OPAQUE_BIT_KHR,
                     };
+                    const auto& input = meshInputs.emplace_back(MeshBuildInput
+                    {
+                        .Geometry = geometry,
+                        .Range =
+                        {
+                            .primitiveCount = instance.Geometry->m_vertexCount / 3u,
+                        },
+                    });
                     result->Temporary.emplace_back();
                     const bool allowUpdate = instance.Geometry->m_skinPaletteBytes != 0;
-                    pending = BuildVulkanAcceleration(Device->Ray, device, physicalDevice, Commands,
-                        VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, geometry,
-                        instance.Geometry->m_vertexCount / 3u, result->Temporary.back(),
+                    pending = PrepareVulkanAcceleration(Device->Ray, device, physicalDevice,
+                        VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, input.Geometry,
+                        input.Range.primitiveCount, meshBuilds.emplace_back(), result->Temporary.back(),
                         allowUpdate, allowUpdate ? acceleration : nullptr);
+                    meshRanges.push_back(&input.Range);
                 }
                 acceleration = pending;
             }
@@ -770,8 +792,10 @@ namespace libe
             .srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
             .dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR,
         };
-        if (!result->PendingMeshes.empty())
+        if (!meshBuilds.empty())
         {
+            // Each BLAS has its own storage and scratch. The TLAS consumes the batch after the barrier.
+            Device->Ray.Build(Commands, static_cast<uint32_t>(meshBuilds.size()), meshBuilds.data(), meshRanges.data());
             vkCmdPipelineBarrier(Commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                 VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &built, 0, nullptr, 0, nullptr);
         }
@@ -807,9 +831,15 @@ namespace libe
         };
         result->Temporary.push_back(std::move(upload));
         result->Temporary.emplace_back();
-        result->Acceleration = BuildVulkanAcceleration(Device->Ray, device, physicalDevice, Commands,
-            VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, geometry, static_cast<uint32_t>(instances.size()),
-            result->Temporary.back());
+        const VkAccelerationStructureBuildRangeInfoKHR range
+        {
+            .primitiveCount = static_cast<uint32_t>(instances.size()),
+        };
+        VkAccelerationStructureBuildGeometryInfoKHR build;
+        result->Acceleration = PrepareVulkanAcceleration(Device->Ray, device, physicalDevice,
+            VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, geometry, range.primitiveCount, build, result->Temporary.back());
+        const auto* ranges = &range;
+        Device->Ray.Build(Commands, 1, &build, &ranges);
         const VkPipelineStageFlags traceStages =
             (Device->SupportsRayQuery ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : 0u) |
             (Device->SupportsRayDispatch ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0u);

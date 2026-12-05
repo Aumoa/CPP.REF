@@ -40,9 +40,10 @@ namespace libe
     std::unique_ptr<VulkanRayBuffer> CreateVulkanRayBuffer(VkDevice device, VkPhysicalDevice physicalDevice,
         VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags properties, bool requiresAddress = true);
 
-    std::shared_ptr<VulkanRayAcceleration> BuildVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
-        VkPhysicalDevice physicalDevice, VkCommandBuffer commands, VkAccelerationStructureTypeKHR type,
+    std::shared_ptr<VulkanRayAcceleration> PrepareVulkanAcceleration(const VulkanRayFunctions& ray, VkDevice device,
+        VkPhysicalDevice physicalDevice, VkAccelerationStructureTypeKHR type,
         const VkAccelerationStructureGeometryKHR& geometry, uint32_t primitiveCount,
-        std::unique_ptr<VulkanRayBuffer>& scratch, bool allowUpdate = false,
+        VkAccelerationStructureBuildGeometryInfoKHR& build, std::unique_ptr<VulkanRayBuffer>& scratch,
+        bool allowUpdate = false,
         const std::shared_ptr<VulkanRayAcceleration>& previous = nullptr);
 }
