@@ -7,19 +7,19 @@ namespace libe
     template<std::floating_point T = float>
     struct Quaternion
     {
-        Vector3<T> Imaginary;
+        Vector3<T> Vector_;
         T W = T(1);
 
         constexpr Quaternion() noexcept = default;
 
         constexpr Quaternion(T x, T y, T z, T w) noexcept
-            : Imaginary(x, y, z)
+            : Vector_(x, y, z)
             , W(w)
         {
         }
 
         constexpr Quaternion(const Vector3<T>& vector, T w) noexcept
-            : Imaginary(vector)
+            : Vector_(vector)
             , W(w)
         {
         }
@@ -33,39 +33,39 @@ namespace libe
 
         constexpr Quaternion Conjugate() const noexcept
         {
-            return Quaternion(-Imaginary, W);
+            return Quaternion(-Vector_, W);
         }
 
         Quaternion Normalized() const
         {
-            const auto components = Vector4<T>(Imaginary[0], Imaginary[1], Imaginary[2], W).Normalized();
+            const auto components = Vector4<T>(Vector_[0], Vector_[1], Vector_[2], W).Normalized();
             return Quaternion(components[0], components[1], components[2], components[3]);
         }
 
         Quaternion Inverse() const
         {
-            const T length = Vector4<T>(Imaginary[0], Imaginary[1], Imaginary[2], W).Length();
+            const T length = Vector4<T>(Vector_[0], Vector_[1], Vector_[2], W).Length();
             if (!(length > T(0)) || !std::isfinite(length))
             {
                 throw std::domain_error("Cannot invert a zero or non-finite quaternion.");
             }
 
-            return Quaternion((-Imaginary / length) / length, (W / length) / length);
+            return Quaternion((-Vector_ / length) / length, (W / length) / length);
         }
 
         // Hamilton product: (left * right) applies right, then left.
         constexpr Quaternion operator*(const Quaternion& right) const noexcept
         {
             return Quaternion(
-                right.Imaginary * W + Imaginary * right.W + Vector3<T>::Cross(Imaginary, right.Imaginary),
-                W * right.W - Vector3<T>::Dot(Imaginary, right.Imaginary));
+                right.Vector_ * W + Vector_ * right.W + Vector3<T>::Cross(Vector_, right.Vector_),
+                W * right.W - Vector3<T>::Dot(Vector_, right.Vector_));
         }
 
         Vector3<T> RotateVector(const Vector3<T>& vector) const
         {
             const Quaternion rotation = Normalized();
-            const auto twiceCross = T(2) * Vector3<T>::Cross(rotation.Imaginary, vector);
-            return vector + rotation.W * twiceCross + Vector3<T>::Cross(rotation.Imaginary, twiceCross);
+            const auto twiceCross = T(2) * Vector3<T>::Cross(rotation.Vector_, vector);
+            return vector + rotation.W * twiceCross + Vector3<T>::Cross(rotation.Vector_, twiceCross);
         }
 
         static Quaternion FromAxisAngle(const Vector3<T>& axis, T angleRadians)

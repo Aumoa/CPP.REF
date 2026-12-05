@@ -24,9 +24,9 @@ namespace libe
         // Local Euler angles in X, Y, Z order (qZ * qY * qX). At gimbal lock, keep Z at zero.
         Vector3f GetRotationDegrees(const Quaternionf& rotation) noexcept
         {
-            const double x = rotation.Imaginary[0];
-            const double y = rotation.Imaginary[1];
-            const double z = rotation.Imaginary[2];
+            const double x = rotation.Vector_[0];
+            const double y = rotation.Vector_[1];
+            const double z = rotation.Vector_[2];
             const double w = rotation.W;
             const auto norm = x * x + y * y + z * z + w * w;
             const auto cosineY = std::hypot(norm - 2 * (y * y + z * z), 2 * (x * y + w * z));

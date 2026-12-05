@@ -177,7 +177,7 @@ namespace libe
 
     struct PlatformApplication::State
     {
-        Display* DisplayHandle = nullptr;
+        Display* Display_ = nullptr;
         Window WindowHandle = 0;
         Window DragPreview = 0;
         float DpiScale = 1;
@@ -185,14 +185,14 @@ namespace libe
 
         void UpdateDpi() noexcept
         {
-            const auto root = DefaultRootWindow(DisplayHandle);
-            const auto resource = XInternAtom(DisplayHandle, "RESOURCE_MANAGER", False);
+            const auto root = DefaultRootWindow(Display_);
+            const auto resource = XInternAtom(Display_, "RESOURCE_MANAGER", False);
             Atom actualType = 0;
             int format = 0;
             unsigned long count = 0;
             unsigned long remaining = 0;
             unsigned char* data = nullptr;
-            if (XGetWindowProperty(DisplayHandle, root, resource, 0, 16384, False, XA_STRING,
+            if (XGetWindowProperty(Display_, root, resource, 0, 16384, False, XA_STRING,
                 &actualType, &format, &count, &remaining, &data) == Success && data != nullptr)
             {
                 auto database = XrmGetStringDatabase(reinterpret_cast<const char*>(data));
@@ -224,13 +224,13 @@ namespace libe
             int x = 0;
             int y = 0;
             Window child = 0;
-            if (!XGetWindowAttributes(DisplayHandle, WindowHandle, &attributes) ||
-                !XTranslateCoordinates(DisplayHandle, WindowHandle, root, 0, 0, &x, &y, &child))
+            if (!XGetWindowAttributes(Display_, WindowHandle, &attributes) ||
+                !XTranslateCoordinates(Display_, WindowHandle, root, 0, 0, &x, &y, &child))
             {
                 return;
             }
             int monitorCount = 0;
-            auto* monitors = XRRGetMonitors(DisplayHandle, root, True, &monitorCount);
+            auto* monitors = XRRGetMonitors(Display_, root, True, &monitorCount);
             double largestArea = -1;
             for (int index = 0; index < monitorCount; ++index)
             {
@@ -290,20 +290,20 @@ namespace libe
             const auto cursor = MouseLookRoot != 0 ? HiddenCursor :
                 (DesiredMouseCursor == MouseCursor::ResizeHorizontal ? HorizontalCursor :
                     DesiredMouseCursor == MouseCursor::ResizeVertical ? VerticalCursor : 0);
-            XDefineCursor(DisplayHandle, WindowHandle, cursor);
-            XFlush(DisplayHandle);
+            XDefineCursor(Display_, WindowHandle, cursor);
+            XFlush(Display_);
         }
 
         void StopMouseLook() noexcept
         {
             if (MouseLookRoot != 0)
             {
-                XWarpPointer(DisplayHandle, 0, MouseLookRoot, 0, 0, 0, 0, RightButtonRootX, RightButtonRootY);
+                XWarpPointer(Display_, 0, MouseLookRoot, 0, 0, 0, 0, RightButtonRootX, RightButtonRootY);
                 MouseLookRoot = 0;
                 MouseLookMoved = false;
                 if (WindowHandle != 0)
                 {
-                    XChangeActivePointerGrab(DisplayHandle, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                    XChangeActivePointerGrab(Display_, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
                         0, CurrentTime);
                     ApplyMouseCursor();
                 }
@@ -319,7 +319,7 @@ namespace libe
             unsigned char* data = nullptr;
             bool horizontal = false;
             bool vertical = false;
-            if (XGetWindowProperty(DisplayHandle, WindowHandle, WindowState, 0, 64, False, XA_ATOM,
+            if (XGetWindowProperty(Display_, WindowHandle, WindowState, 0, 64, False, XA_ATOM,
                 &type, &format, &count, &remaining, &data) == Success && type == XA_ATOM && format == 32)
             {
                 const auto* atoms = reinterpret_cast<const Atom*>(data);
@@ -340,21 +340,21 @@ namespace libe
         {
             const auto x = static_cast<int>(position.X);
             const auto y = static_cast<int>(position.Y);
-            XMoveWindow(DisplayHandle, WindowHandle, x, y);
+            XMoveWindow(Display_, WindowHandle, x, y);
 
             XEvent request{};
             request.xclient.type = ClientMessage;
             request.xclient.window = WindowHandle;
-            request.xclient.message_type = XInternAtom(DisplayHandle, "_NET_MOVERESIZE_WINDOW", False);
+            request.xclient.message_type = XInternAtom(Display_, "_NET_MOVERESIZE_WINDOW", False);
             request.xclient.format = 32;
             constexpr long kHasPosition = (1L << 8) | (1L << 9);
             constexpr long kFromApplication = 1L << 12;
             request.xclient.data.l[0] = StaticGravity | kHasPosition | kFromApplication;
             request.xclient.data.l[1] = x;
             request.xclient.data.l[2] = y;
-            XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
+            XSendEvent(Display_, DefaultRootWindow(Display_), False,
                 SubstructureNotifyMask | SubstructureRedirectMask, &request);
-            XFlush(DisplayHandle);
+            XFlush(Display_);
         }
 
         void RequestMaximize()
@@ -368,14 +368,14 @@ namespace libe
             request.xclient.data.l[1] = static_cast<long>(MaximizedHorizontal);
             request.xclient.data.l[2] = static_cast<long>(MaximizedVertical);
             request.xclient.data.l[3] = 1; // Application request.
-            XSendEvent(DisplayHandle, DefaultRootWindow(DisplayHandle), False,
+            XSendEvent(Display_, DefaultRootWindow(Display_), False,
                 SubstructureNotifyMask | SubstructureRedirectMask, &request);
-            XFlush(DisplayHandle);
+            XFlush(Display_);
         }
 
         ~State() noexcept
         {
-            if (DisplayHandle != nullptr)
+            if (Display_ != nullptr)
             {
                 StopMouseLook();
                 MenuBar.reset();
@@ -391,10 +391,10 @@ namespace libe
 
                 if (WindowHandle != 0)
                 {
-                    XDestroyWindow(DisplayHandle, WindowHandle);
+                    XDestroyWindow(Display_, WindowHandle);
                 }
 
-                XCloseDisplay(DisplayHandle);
+                XCloseDisplay(Display_);
             }
         }
     };
@@ -423,19 +423,19 @@ namespace libe
         }
 
         auto state = std::make_unique<State>();
-        state->DisplayHandle = XOpenDisplay(nullptr);
-        if (state->DisplayHandle == nullptr)
+        state->Display_ = XOpenDisplay(nullptr);
+        if (state->Display_ == nullptr)
         {
             throw std::runtime_error("Cannot open X11 display. Check DISPLAY and WSLg/X11 availability.");
         }
 
-        const int screen = DefaultScreen(state->DisplayHandle);
-        const auto root = RootWindow(state->DisplayHandle, screen);
+        const int screen = DefaultScreen(state->Display_);
+        const auto root = RootWindow(state->Display_, screen);
         int randrError = 0;
         int major = 1;
         int minor = 5;
-        if (!XRRQueryExtension(state->DisplayHandle, &state->RandrEvent, &randrError) ||
-            !XRRQueryVersion(state->DisplayHandle, &major, &minor) || major < 1 || (major == 1 && minor < 5))
+        if (!XRRQueryExtension(state->Display_, &state->RandrEvent, &randrError) ||
+            !XRRQueryVersion(state->Display_, &major, &minor) || major < 1 || (major == 1 && minor < 5))
         {
             state->RandrEvent = 0;
         }
@@ -449,11 +449,11 @@ namespace libe
         {
             const auto display = desc.Placement->Display.value_or(desc.Placement->Normal.Position);
             int count = 0;
-            auto* monitors = state->RandrEvent != 0 ? XRRGetMonitors(state->DisplayHandle, root, True, &count) : nullptr;
+            auto* monitors = state->RandrEvent != 0 ? XRRGetMonitors(state->Display_, root, True, &count) : nullptr;
             int displayX = 0;
             int displayY = 0;
-            int displayWidth = DisplayWidth(state->DisplayHandle, screen);
-            int displayHeight = DisplayHeight(state->DisplayHandle, screen);
+            int displayWidth = DisplayWidth(state->Display_, screen);
+            int displayHeight = DisplayHeight(state->Display_, screen);
             auto distance = std::numeric_limits<double>::infinity();
             for (int index = 0; index < count; ++index)
             {
@@ -492,23 +492,23 @@ namespace libe
             .Width = width,
             .Height = height,
         };
-        state->WindowHandle = XCreateSimpleWindow(state->DisplayHandle, root,
-            x, y, width, height, 0, 0, WhitePixel(state->DisplayHandle, screen));
+        state->WindowHandle = XCreateSimpleWindow(state->Display_, root,
+            x, y, width, height, 0, 0, WhitePixel(state->Display_, screen));
         if (state->WindowHandle == 0)
         {
             throw std::runtime_error("XCreateSimpleWindow failed.");
         }
 
-        state->Protocols = XInternAtom(state->DisplayHandle, "WM_PROTOCOLS", False);
-        state->DeleteWindow = XInternAtom(state->DisplayHandle, "WM_DELETE_WINDOW", False);
-        if (XSetWMProtocols(state->DisplayHandle, state->WindowHandle, &state->DeleteWindow, 1) == 0)
+        state->Protocols = XInternAtom(state->Display_, "WM_PROTOCOLS", False);
+        state->DeleteWindow = XInternAtom(state->Display_, "WM_DELETE_WINDOW", False);
+        if (XSetWMProtocols(state->Display_, state->WindowHandle, &state->DeleteWindow, 1) == 0)
         {
             throw std::runtime_error("XSetWMProtocols failed.");
         }
 
         std::setlocale(LC_CTYPE, "");
         XSetLocaleModifiers("");
-        state->InputMethod = XOpenIM(state->DisplayHandle, nullptr, nullptr, nullptr);
+        state->InputMethod = XOpenIM(state->Display_, nullptr, nullptr, nullptr);
         if (state->InputMethod != nullptr)
         {
             state->InputContext = XCreateIC(state->InputMethod,
@@ -517,35 +517,35 @@ namespace libe
         }
 
         Bool detectableRepeat = False;
-        XkbSetDetectableAutoRepeat(state->DisplayHandle, True, &detectableRepeat);
+        XkbSetDetectableAutoRepeat(state->Display_, True, &detectableRepeat);
         long inputMask = 0;
         if (state->InputContext != nullptr)
         {
             XGetICValues(state->InputContext, XNFilterEvents, &inputMask, nullptr);
         }
-        XSelectInput(state->DisplayHandle, state->WindowHandle,
+        XSelectInput(state->Display_, state->WindowHandle,
             inputMask | StructureNotifyMask | ExposureMask | KeyPressMask | KeyReleaseMask | FocusChangeMask |
             PointerMotionMask | ButtonPressMask | ButtonReleaseMask | PropertyChangeMask);
         XrmInitialize();
         if (state->RandrEvent != 0)
         {
-            XRRSelectInput(state->DisplayHandle, root,
+            XRRSelectInput(state->Display_, root,
                 RRScreenChangeNotifyMask | RRCrtcChangeNotifyMask | RROutputChangeNotifyMask);
         }
-        XSelectInput(state->DisplayHandle, root, PropertyChangeMask);
+        XSelectInput(state->Display_, root, PropertyChangeMask);
         state->UpdateDpi();
-        XStoreName(state->DisplayHandle, state->WindowHandle, desc.Title.c_str());
-        const Atom utf8 = XInternAtom(state->DisplayHandle, "UTF8_STRING", False);
-        const Atom name = XInternAtom(state->DisplayHandle, "_NET_WM_NAME", False);
-        XChangeProperty(state->DisplayHandle, state->WindowHandle, name, utf8, 8, PropModeReplace,
+        XStoreName(state->Display_, state->WindowHandle, desc.Title.c_str());
+        const Atom utf8 = XInternAtom(state->Display_, "UTF8_STRING", False);
+        const Atom name = XInternAtom(state->Display_, "_NET_WM_NAME", False);
+        XChangeProperty(state->Display_, state->WindowHandle, name, utf8, 8, PropModeReplace,
             reinterpret_cast<const unsigned char*>(desc.Title.data()), static_cast<int>(desc.Title.size()));
         const auto processId = static_cast<unsigned long>(getpid());
-        const Atom pid = XInternAtom(state->DisplayHandle, "_NET_WM_PID", False);
-        XChangeProperty(state->DisplayHandle, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
+        const Atom pid = XInternAtom(state->Display_, "_NET_WM_PID", False);
+        XChangeProperty(state->Display_, state->WindowHandle, pid, XA_CARDINAL, 32, PropModeReplace,
             reinterpret_cast<const unsigned char*>(&processId), 1);
-        state->WindowState = XInternAtom(state->DisplayHandle, "_NET_WM_STATE", False);
-        state->MaximizedHorizontal = XInternAtom(state->DisplayHandle, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
-        state->MaximizedVertical = XInternAtom(state->DisplayHandle, "_NET_WM_STATE_MAXIMIZED_VERT", False);
+        state->WindowState = XInternAtom(state->Display_, "_NET_WM_STATE", False);
+        state->MaximizedHorizontal = XInternAtom(state->Display_, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
+        state->MaximizedVertical = XInternAtom(state->Display_, "_NET_WM_STATE_MAXIMIZED_VERT", False);
         state->MaximizeAfterPlacement = desc.Placement && desc.Placement->IsMaximized;
         if (position)
         {
@@ -554,18 +554,18 @@ namespace libe
             hints.win_gravity = StaticGravity;
             hints.x = x;
             hints.y = y;
-            XSetWMNormalHints(state->DisplayHandle, state->WindowHandle, &hints);
+            XSetWMNormalHints(state->Display_, state->WindowHandle, &hints);
             state->InitialPosition = state->NormalGeometry.Position;
         }
-        XMapWindow(state->DisplayHandle, state->WindowHandle);
-        XFlush(state->DisplayHandle);
+        XMapWindow(state->Display_, state->WindowHandle);
+        XFlush(state->Display_);
         m_state = std::move(state);
     }
 
     WindowGeometry PlatformApplication::GetWindowGeometry() const noexcept
     {
         XWindowAttributes attributes{};
-        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes) == 0)
+        if (XGetWindowAttributes(m_state->Display_, m_state->WindowHandle, &attributes) == 0)
         {
             return {};
         }
@@ -586,7 +586,7 @@ namespace libe
         }
         const bool maximized = m_state->IsMaximized();
         XWindowAttributes attributes{};
-        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes))
+        if (XGetWindowAttributes(m_state->Display_, m_state->WindowHandle, &attributes))
         {
             const auto position = ToScreen(WindowPoint());
             return WindowPlacement
@@ -609,7 +609,7 @@ namespace libe
         int x = 0;
         int y = 0;
         Window unused = 0;
-        XTranslateCoordinates(m_state->DisplayHandle, m_state->WindowHandle, DefaultRootWindow(m_state->DisplayHandle),
+        XTranslateCoordinates(m_state->Display_, m_state->WindowHandle, DefaultRootWindow(m_state->Display_),
             static_cast<int>(client.X), static_cast<int>(client.Y), &x, &y, &unused);
         return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
     }
@@ -619,7 +619,7 @@ namespace libe
         int x = 0;
         int y = 0;
         Window unused = 0;
-        XTranslateCoordinates(m_state->DisplayHandle, DefaultRootWindow(m_state->DisplayHandle), m_state->WindowHandle,
+        XTranslateCoordinates(m_state->Display_, DefaultRootWindow(m_state->Display_), m_state->WindowHandle,
             static_cast<int>(screen.X), static_cast<int>(screen.Y), &x, &y, &unused);
         return WindowPoint{static_cast<double>(x), static_cast<double>(y)};
     }
@@ -630,7 +630,7 @@ namespace libe
         constexpr int kHeight = 26;
         constexpr int kOffset = 14;
         constexpr char kTitle[] = "Move tab";
-        auto* display = m_state->DisplayHandle;
+        auto* display = m_state->Display_;
         const auto screenIndex = DefaultScreen(display);
         auto& preview = m_state->DragPreview;
         if (preview == 0)
@@ -671,8 +671,8 @@ namespace libe
     {
         if (m_state->DragPreview != 0)
         {
-            XUnmapWindow(m_state->DisplayHandle, m_state->DragPreview);
-            XFlush(m_state->DisplayHandle);
+            XUnmapWindow(m_state->Display_, m_state->DragPreview);
+            XFlush(m_state->Display_);
         }
     }
 
@@ -683,7 +683,7 @@ namespace libe
 
     void PlatformApplication::ActivateWindow() const noexcept
     {
-        const auto display = m_state->DisplayHandle;
+        const auto display = m_state->Display_;
         const auto window = m_state->WindowHandle;
         XEvent request{};
         request.xclient.type = ClientMessage;
@@ -699,7 +699,7 @@ namespace libe
 
     void PlatformApplication::SetMenuBar(std::span<const MenuBarItem> items) const
     {
-        m_state->MenuBar = std::make_unique<LinuxMenuBar>(m_state->DisplayHandle, m_state->WindowHandle,
+        m_state->MenuBar = std::make_unique<LinuxMenuBar>(m_state->Display_, m_state->WindowHandle,
             items, m_state->Events);
     }
 
@@ -741,7 +741,7 @@ namespace libe
             return;
         }
 
-        auto* display = m_state->DisplayHandle;
+        auto* display = m_state->Display_;
         m_state->DesiredMouseCursor = cursor;
         if (cursor != MouseCursor::Arrow)
         {
@@ -768,7 +768,7 @@ namespace libe
             return;
         }
 
-        auto* display = state.DisplayHandle;
+        auto* display = state.Display_;
         const auto window = state.WindowHandle;
         Window root, child;
         int rootX, rootY, x, y;
@@ -806,7 +806,7 @@ namespace libe
         }
 
         XWindowAttributes attributes;
-        if (XGetWindowAttributes(m_state->DisplayHandle, m_state->WindowHandle, &attributes) == 0)
+        if (XGetWindowAttributes(m_state->Display_, m_state->WindowHandle, &attributes) == 0)
         {
             throw std::runtime_error("XGetWindowAttributes failed.");
         }
@@ -815,7 +815,7 @@ namespace libe
         return WindowSurface
         {
             .System = WindowSystem::Xlib,
-            .DisplayHandle = m_state->DisplayHandle,
+            .DisplayHandle = m_state->Display_,
             .WindowHandle = static_cast<uintptr_t>(m_state->WindowHandle),
             .Width = visible ? static_cast<uint32_t>(attributes.width) : 0,
             .Height = visible ? static_cast<uint32_t>(attributes.height) : 0,
@@ -837,12 +837,12 @@ namespace libe
             Window root, child;
             int rootX, rootY, x, y;
             unsigned int buttons;
-            if (XQueryPointer(state.DisplayHandle, state.WindowHandle, &root, &child, &rootX, &rootY, &x, &y, &buttons) &&
+            if (XQueryPointer(state.Display_, state.WindowHandle, &root, &child, &rootX, &rootY, &x, &y, &buttons) &&
                 (x != state.MouseLookCenterX || y != state.MouseLookCenterY))
             {
-                XWarpPointer(state.DisplayHandle, 0, state.WindowHandle, 0, 0, 0, 0,
+                XWarpPointer(state.Display_, 0, state.WindowHandle, 0, 0, 0, 0,
                     state.MouseLookCenterX, state.MouseLookCenterY);
-                XFlush(state.DisplayHandle);
+                XFlush(state.Display_);
                 state.Events.emplace_back(MouseDeltaEvent
                 {
                     static_cast<float>(x - state.MouseLookCenterX), static_cast<float>(y - state.MouseLookCenterY),
@@ -866,10 +866,10 @@ namespace libe
             m_state->MenuBar->Poll();
         }
         bool placementChanged = false;
-        while (XPending(m_state->DisplayHandle) > 0)
+        while (XPending(m_state->Display_) > 0)
         {
             XEvent event;
-            XNextEvent(m_state->DisplayHandle, &event);
+            XNextEvent(m_state->Display_, &event);
             if (XFilterEvent(&event, 0) || event.xany.window != m_state->WindowHandle)
             {
                 continue;
@@ -914,10 +914,10 @@ namespace libe
             }
             else if (event.type == KeyPress || event.type == KeyRelease)
             {
-                if (event.type == KeyRelease && XPending(m_state->DisplayHandle) > 0)
+                if (event.type == KeyRelease && XPending(m_state->Display_) > 0)
                 {
                     XEvent next;
-                    XPeekEvent(m_state->DisplayHandle, &next);
+                    XPeekEvent(m_state->Display_, &next);
                     if (next.type == KeyPress && next.xkey.window == event.xkey.window &&
                         next.xkey.keycode == event.xkey.keycode && next.xkey.time == event.xkey.time)
                     {
@@ -1133,14 +1133,14 @@ namespace libe
             return false;
         }
 
-        if (XPending(m_state->DisplayHandle) > 0)
+        if (XPending(m_state->Display_) > 0)
         {
             return PollEvents();
         }
 
         pollfd descriptor
         {
-            .fd = ConnectionNumber(m_state->DisplayHandle),
+            .fd = ConnectionNumber(m_state->Display_),
             .events = POLLIN,
             .revents = 0,
         };

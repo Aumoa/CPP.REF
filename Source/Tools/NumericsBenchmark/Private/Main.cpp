@@ -143,7 +143,7 @@ namespace
             data.MatricesB.push_back(matrixB);
             data.DxA.emplace_back(a[0], a[1], a[2], a[3]);
             data.DxB.emplace_back(b[0], b[1], b[2], b[3]);
-            data.DxRotations.emplace_back(rotation.Imaginary[0], rotation.Imaginary[1], rotation.Imaginary[2], rotation.W);
+            data.DxRotations.emplace_back(rotation.Vector_[0], rotation.Vector_[1], rotation.Vector_[2], rotation.W);
             data.DxMatricesA.push_back(dxMatrixA);
             data.DxMatricesB.push_back(dxMatrixB);
         }
@@ -189,7 +189,7 @@ namespace
             {
                 const auto& b = data.B[index];
                 const auto result = data.Rotations[index] * libe::Quaternionf(b[0], b[1], b[2], b[3]);
-                output.Vectors[index] = XMFLOAT4(result.Imaginary[0], result.Imaginary[1], result.Imaginary[2], result.W);
+                output.Vectors[index] = XMFLOAT4(result.Vector_[0], result.Vector_[1], result.Vector_[2], result.W);
             }
             else if constexpr (Operation == Case::Length3 || Operation == Case::Length4)
             {

@@ -65,7 +65,7 @@ namespace
 
         const V position(3, -2, 5);
         const auto unit = Q::FromAxisAngle(V(1, 2, -1), T(0.7));
-        const Q rotation(unit.Imaginary * T(5), unit.W * T(5));
+        const Q rotation(unit.Vector_ * T(5), unit.W * T(5));
         const auto view = M::ViewFromPose(position, rotation);
         Require(view.TransformPoint(position).NearlyEquals(V()), "View maps the eye to the origin.");
         const V localPoint(T(0.5), T(-0.3), T(-4));

@@ -906,8 +906,8 @@ namespace
         (void)edit(Drag(MouseButton::Left, ring.X, ring.Y, 26, 11));
         const auto afterRotate = box.GetTransform().Rotation;
         const auto delta = afterRotate * beforeRotate.Conjugate();
-        Require(std::abs(delta.Imaginary[0]) > 0.01f &&
-            std::abs(delta.Imaginary[1]) < 1e-5f && std::abs(delta.Imaginary[2]) < 1e-5f &&
+        Require(std::abs(delta.Vector_[0]) > 0.01f &&
+            std::abs(delta.Vector_[1]) < 1e-5f && std::abs(delta.Vector_[2]) < 1e-5f &&
             box.GetTransform().Position == start && box.GetTransform().Scale == beforeScale,
             "The Scene View X ring did not rotate about world X.");
 

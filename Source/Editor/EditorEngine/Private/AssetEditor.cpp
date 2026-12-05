@@ -42,7 +42,7 @@ namespace libe
 
     bool MaterialAssetEditor::Snapshot::operator==(const Snapshot& other) const noexcept
     {
-        return ShaderValue.AsPtr() == other.ShaderValue.AsPtr() && Values == other.Values &&
+        return Shader_.AsPtr() == other.Shader_.AsPtr() && Values == other.Values &&
             Reflectance.Roughness == other.Reflectance.Roughness && Reflectance.Metallic == other.Reflectance.Metallic;
     }
 
@@ -56,8 +56,8 @@ namespace libe
 
     void MaterialAssetEditor::Apply(const Snapshot& snapshot)
     {
-        m_schemaChanged |= m_material->GetShader().AsPtr() != snapshot.ShaderValue.AsPtr();
-        m_material->SetSurface(snapshot.ShaderValue, snapshot.Values, snapshot.Reflectance);
+        m_schemaChanged |= m_material->GetShader().AsPtr() != snapshot.Shader_.AsPtr();
+        m_material->SetSurface(snapshot.Shader_, snapshot.Values, snapshot.Reflectance);
         m_status = String();
     }
 

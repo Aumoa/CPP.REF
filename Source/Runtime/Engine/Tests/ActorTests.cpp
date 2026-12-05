@@ -122,10 +122,10 @@ namespace
         Require(aroundZ.RotateVector(x).NearlyEquals(y), "Axis angle rotation.");
         Require((aroundZ * aroundX).RotateVector(y).NearlyEquals(z), "Quaternion product order.");
         Require((aroundX * aroundZ).RotateVector(y).NearlyEquals(-x), "Noncommuting rotations.");
-        const Q scaled(aroundZ.Imaginary * T(3), aroundZ.W * T(3));
+        const Q scaled(aroundZ.Vector_ * T(3), aroundZ.W * T(3));
         Require(scaled.RotateVector(x).NearlyEquals(y), "Nonunit quaternion rotation.");
         const Q identity = scaled * scaled.Inverse();
-        Require(identity.Imaginary.NearlyEquals(V()) && std::abs(identity.W - T(1)) < T(1e-5),
+        Require(identity.Vector_.NearlyEquals(V()) && std::abs(identity.W - T(1)) < T(1e-5),
             "Quaternion inverse.");
 
         Tr transform;

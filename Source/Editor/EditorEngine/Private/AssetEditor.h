@@ -52,7 +52,7 @@ namespace libe
     private:
         struct Snapshot
         {
-            SharedRef<Shader> ShaderValue;
+            SharedRef<Shader> Shader_;
             SurfacePropertyValues Values;
             SurfaceReflectance Reflectance;
 
