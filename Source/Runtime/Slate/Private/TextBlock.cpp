@@ -145,8 +145,9 @@ namespace libe
             {
                 scalar = 0x10000 + ((scalar - 0xd800) << 10) + (units[index++] - 0xdc00);
             }
+            const bool isLayoutControl = scalar == U'\r' || scalar == U'\n' || scalar == U'\t';
             const bool isPrintableAscii = scalar >= 0x20 && scalar <= 0x7e;
-            const bool replace = !isPrintableAscii && (scalar < 0xa0 ||
+            const bool replace = !isLayoutControl && !isPrintableAscii && (scalar < 0xa0 ||
                 (scalar >= 0xd800 && scalar <= 0xdfff) ||
                 (!font.HasGlyph(scalar) && std::ranges::none_of(fallbackFonts, [scalar](const auto& fallback)
                 {

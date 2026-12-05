@@ -143,7 +143,9 @@ void RunChecks()
     Require(Near(text->GetSize()[0], OriginX(draws[2], size) - 100 + g->AdvanceX * size));
     Require(Near(text->GetSize()[1], lineHeight));
 
-    const auto lines = libe::MakeShared<libe::TextBlock>(libe::String(u"A\r\ng\nA\rA\n"), sharedFont, 24, kWhite);
+    // Editor labels replace missing glyphs before passing the text to the widget.
+    const auto lineText = libe::TextBlock::ReplaceUnsupportedGlyphs(libe::String(u"A\r\ng\nA\rA\n"), font);
+    const auto lines = libe::MakeShared<libe::TextBlock>(lineText, sharedFont, 24, kWhite);
     const auto lineDraws = lines->Paint(10, 20);
     Require(lineDraws.size() == 4 && Near(lines->GetSize()[1], 5 * lineHeight));
     for (size_t index = 0; index < lineDraws.size(); ++index)
@@ -151,7 +153,22 @@ void RunChecks()
         Require(Near(OriginX(lineDraws[index], size), 10));
         Require(Near(Baseline(lineDraws[index], size), 20 + metrics.Ascender * size + index * lineHeight));
     }
-    const auto tabs = libe::MakeShared<libe::TextBlock>(libe::String(u"A\tA"), sharedFont, 24, kWhite);
+    lines->Arrange(libe::SlateRect
+    {
+        10, 20, 200, 200,
+    });
+    std::vector<libe::SlateColorRect> lineWidgetDraws;
+    libe::SlatePaintContext lineContext(lineWidgetDraws, lines->GetGeometry().ClipRect);
+    lines->Paint(lineContext);
+    Require(lineWidgetDraws.size() == lineDraws.size());
+    for (size_t index = 0; index < lineWidgetDraws.size(); ++index)
+    {
+        Require(Near(Baseline(lineWidgetDraws[index], size), Baseline(lineDraws[index], size)));
+    }
+
+    const auto tabText = libe::TextBlock::ReplaceUnsupportedGlyphs(libe::String(u"A\t\U0010ffff"), font);
+    Require(tabText.View() == u"A\t?");
+    const auto tabs = libe::MakeShared<libe::TextBlock>(tabText, sharedFont, 24, kWhite);
     const auto tabDraws = tabs->Paint(0, 0);
     const double tabWidth = space->AdvanceX * size * 4;
     Require(Near(OriginX(tabDraws[1], size), (std::floor(a->AdvanceX * size / tabWidth) + 1) * tabWidth));
@@ -196,7 +213,8 @@ void RunChecks()
     const auto editable = libe::MakeShared<libe::TextBlock>(libe::String(u"AA"), sharedFont, 16, kWhite);
     const libe::Object* identity = editable.Get();
     Require(identity->GetType() == libe::TextBlock::StaticType());
-    Require(identity->GetType()->GetBaseType() == libe::Widget::StaticType());
+    Require(identity->GetType()->GetBaseType() == libe::LeafWidget::StaticType());
+    Require(libe::LeafWidget::StaticType()->GetBaseType() == libe::Widget::StaticType());
     Require(libe::Widget::StaticType()->GetBaseType() == libe::Object::StaticType());
     const auto cached = editable->Paint(12, 16);
     const auto* cachedData = cached.data();
