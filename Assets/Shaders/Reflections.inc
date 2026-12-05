@@ -40,7 +40,7 @@ struct ReflectionSample
 ReflectionSample PrepareReflection(float4 surface, float4 clip)
 {
     ReflectionSample sample = (ReflectionSample)0;
-    if (surface.x < 0.0)
+    if (surface.x < 0.0 || IsToonSurface(surface))
     {
         return sample;
     }

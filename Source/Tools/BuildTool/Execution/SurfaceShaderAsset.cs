@@ -8,7 +8,7 @@ using BuildTool.Rules;
 namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
-    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, bool IsUnlit, int RayId, string Entry, string? ReflectionEntry,
+    BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
@@ -74,11 +74,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     {
                         throw new InvalidDataException("Expected a version 1 OpaqueSurface shader with up to two properties and a valid GUID.");
                     }
-                    if (descriptor.ShadingModel is not ("Lit" or "Unlit") ||
+                    if (descriptor.ShadingModel is not ("Lit" or "Unlit" or "Toon") ||
                         (descriptor.ReflectionEntry is not null &&
-                            (descriptor.ShadingModel == "Unlit" || !IsIdentifier(descriptor.ReflectionEntry))))
+                            (descriptor.ShadingModel != "Lit" || !IsIdentifier(descriptor.ReflectionEntry))))
                     {
-                        throw new InvalidDataException("Shading model must be Lit or Unlit. Only Lit shaders may declare a valid reflectionEntry.");
+                        throw new InvalidDataException("Shading model must be Lit, Unlit or Toon. Only Lit shaders may declare a valid reflectionEntry.");
                     }
 
                     if (!ids.Add(guid))
@@ -102,16 +102,15 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var directory = Path.Combine(objectRoot, "SurfaceShaders", guid.ToString("D"));
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
-                        var unlit = descriptor.ShadingModel == "Unlit";
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
-                            unlit, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture);
+                            descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
                         }
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
-                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, unlit,
+                        results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture));
                         continue;
                     }
@@ -142,13 +141,15 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties));
             text.AppendLine("}");
         }
-        text.AppendLine("SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out bool unlit)")
-            .AppendLine("{").AppendLine("    unlit = false;").AppendLine("    switch (id)").AppendLine("    {");
+        const string evaluateRaySurface =
+            "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out uint shadingModel)";
+        text.AppendLine(evaluateRaySurface)
+            .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    switch (id)").AppendLine("    {");
         foreach (var asset in assets)
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
             text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
-            text.AppendLine($"        unlit = {(asset.IsUnlit ? "true" : "false")};");
+            text.AppendLine($"        shadingModel = kSurface{asset.ShadingModel};");
             if (asset.ReflectionEntry is not null)
             {
                 text.AppendLine($"        reflectance = Surface{asset.RayId}::{asset.ReflectionEntry}(input, material, reflectance);");
@@ -163,7 +164,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         {
             (catalog, text.ToString()),
             (wrapperPath, Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")) + "\n" +
-                "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out bool unlit);\n" +
+                evaluateRaySurface + ";\n" +
                 Include(Path.Combine(engine, "Assets/Shaders/StaticMesh.hlsl")) + "\n" + Include(catalog) + "\n"),
         })
         {
@@ -188,7 +189,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
                 writer.Write(0x3353464c); // LFS3, little endian.
                 writer.Write(RayId);
-                writer.Write((IsUnlit ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0));
+                writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -291,13 +292,14 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
-        Property[] properties, bool unlit, string? reflectionEntry, bool samplesBaseColorTexture)
+        Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
         text.Append(MakeMaterialSource(directory, source, properties));
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
-        text.AppendLine($"#define LIBE_SURFACE_UNLIT {(unlit ? 1 : 0)}");
+        text.AppendLine($"#define LIBE_SURFACE_UNLIT {(shadingModel == "Unlit" ? 1 : 0)}");
+        text.AppendLine($"#define LIBE_SURFACE_TOON {(shadingModel == "Toon" ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_BASE_COLOR_TEXTURE {(samplesBaseColorTexture ? 1 : 0)}");
         if (reflectionEntry is not null)
         {

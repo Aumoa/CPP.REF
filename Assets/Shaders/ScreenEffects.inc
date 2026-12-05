@@ -279,7 +279,14 @@ float3 ScreenReflectedRadiance(float3 origin, float3 direction, int2 receiver)
     }
     const float4 surface = Geometry.Load(int3(pixel, 0));
     const float3 albedo = UnpackAlbedo(surface.z);
-    const float diffuse = saturate(dot(UnpackNormal(surface.xy), Pass.RotationOrLight.xyz));
+    const float3 normal = UnpackNormal(surface.xy);
+    if (IsToonSurface(surface))
+    {
+        const float3 toon = ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, -direction,
+            Pass.InverseScaleOrRadiance.xyz, 1.0);
+        return lerp(sky, toon, confidence);
+    }
+    const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     const float3 radiance = IsUnlitSurface(surface) ? albedo : albedo *
         (1.0 - UnpackReflectance(surface.xy).y) * (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
     return lerp(sky, radiance, confidence);

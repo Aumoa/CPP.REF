@@ -1,0 +1,17 @@
+// The two narrow transitions preserve the bands while easing changes during animation.
+float3 ShadeToon(float3 albedo, float3 normal, float3 towardLight, float3 towardViewer,
+    float3 radiance, float2 visibility)
+{
+    const float lightLevel = (dot(normal, towardLight) * 0.5 + 0.5) * visibility.x;
+    const float midBand = smoothstep(0.34, 0.39, lightLevel);
+    const float litBand = smoothstep(0.58, 0.63, lightLevel);
+    const float3 deepTone = float3(0.45, 0.45, 0.63);
+    const float3 midTone = float3(0.73, 0.70, 0.84);
+    const float3 ramp = lerp(lerp(deepTone, midTone, midBand), 1.0, litBand);
+    const float3 lighting = lerp(deepTone, ramp, saturate(radiance));
+    const float occlusion = lerp(0.83, 1.0, visibility.y);
+
+    const float facing = saturate(dot(normal, towardViewer));
+    const float rim = (1.0 - smoothstep(0.13, 0.28, facing)) * midBand;
+    return albedo * lighting * occlusion + float3(0.40, 0.57, 0.88) * radiance * (0.12 * rim);
+}

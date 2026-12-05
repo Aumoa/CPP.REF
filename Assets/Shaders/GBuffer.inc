@@ -1,4 +1,5 @@
-// Each positive X/Y stores 16 normal bits and 8 material bits as an exact float integer.
+// Each X/Y magnitude stores 16 normal bits and 8 material bits as an exact float integer.
+// A negative Y marks a toon surface, with a bias to preserve the tag at zero.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
 
@@ -27,18 +28,20 @@ float2 DecodeReflectance(uint packed)
 
 float2 UnpackReflectance(float2 encoded)
 {
+    encoded.y = encoded.y < 0.0 ? -encoded.y - 1.0 : encoded.y;
     return float2(uint2(max(encoded, 0.0)) >> 16) / 255.0;
 }
 
-float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected)
+float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected, bool toon = false)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
     const float2 oct = n.z < 0.0 ? (1.0 - abs(n.yx)) * OctSign(n.xy) : n.xy;
     const uint2 encodedNormal = uint2(round(saturate(oct * 0.5 + 0.5) * 65535.0));
     const uint2 encodedReflectance = uint2(round(saturate(reflectance) * 255.0));
-    const float2 encoded = float2(encodedNormal | (encodedReflectance << 16));
-    return float4(sum > 0.0 ? encoded : float2(kDegenerateSurface, 0.0), PackAlbedo(color, selected), depth);
+    float2 encoded = sum > 0.0 ? float2(encodedNormal | (encodedReflectance << 16)) : float2(kDegenerateSurface, 0.0);
+    encoded.y = toon ? -encoded.y - 1.0 : encoded.y;
+    return float4(encoded, PackAlbedo(color, selected), depth);
 }
 
 float4 PackUnlitSurface(float3 color, float depth, bool selected)
@@ -51,12 +54,18 @@ bool IsUnlitSurface(float4 surface)
     return surface.x == kUnlitSurface;
 }
 
+bool IsToonSurface(float4 surface)
+{
+    return surface.y < 0.0;
+}
+
 float3 UnpackNormal(float2 encoded)
 {
     if (encoded.x < 0.0)
     {
         return float3(0.0, 0.0, 0.0);
     }
+    encoded.y = encoded.y < 0.0 ? -encoded.y - 1.0 : encoded.y;
     const float2 oct = float2(uint2(encoded) & 65535u) * (2.0 / 65535.0) - 1.0;
     const float z = 1.0 - abs(oct.x) - abs(oct.y);
     const float2 xy = z < 0.0 ? (1.0 - abs(oct.yx)) * OctSign(oct) : oct;

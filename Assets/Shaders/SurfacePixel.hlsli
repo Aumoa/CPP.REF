@@ -34,6 +34,6 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #else
     const float2 reflectance = defaults;
 #endif
-    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected);
+    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected, LIBE_SURFACE_TOON != 0);
 #endif
 }

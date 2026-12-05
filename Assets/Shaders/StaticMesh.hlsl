@@ -64,6 +64,7 @@ LIBE_BINDING(0, 0) Texture2D<float4> Geometry : register(t1);
 LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
 #endif
 #include "Reflections.inc"
+#include "ToonLighting.inc"
 
 bool HasShadow()
 {
@@ -102,6 +103,11 @@ uint2 VisibilitySurfacePixel(uint2 localPixel)
 }
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
+float3 ToonViewDirection(float4 world)
+{
+    return IsPerspectiveView() ? normalize(Pass.CameraPosition.xyz - world.xyz / world.w) : -ReflectionViewForward();
+}
+
 float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 {
     const float4 surface = Geometry.Load(int3(int2(input.Position.xy), 0));
@@ -115,10 +121,18 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
         return float4(albedo, 1.0);
     }
 
-    const float diffuse = saturate(dot(UnpackNormal(surface.xy), Pass.RotationOrLight.xyz));
+    const float4 clip = float4(input.ClipXY, surface.w, 1.0);
+    const float3 normal = UnpackNormal(surface.xy);
+    if (IsToonSurface(surface))
+    {
+        const float3 towardViewer = ToonViewDirection(TransformPosition(clip, Pass.Rows));
+        return float4(ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, towardViewer,
+            Pass.InverseScaleOrRadiance.xyz, 1.0), 1.0);
+    }
+    const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     const float3 base = albedo * (1.0 - UnpackReflectance(surface.xy).y) *
         (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
-    const ReflectionSample reflection = PrepareReflection(surface, float4(input.ClipXY, surface.w, 1.0));
+    const ReflectionSample reflection = PrepareReflection(surface, clip);
     if (!any(reflection.Weight > 0.0))
     {
         return float4(base, 1.0);
@@ -291,7 +305,7 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
 }
 
 
-float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
+float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
     const float4 world = TransformPosition(clip, Pass.Rows);
@@ -315,8 +329,14 @@ float3 ShadeRayLitSurface(int2 pixel, float4 surface, float4 clip)
     }
     visibility.x = HasShadow() ? visibility.x : 1.0;
     visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
+    const float3 albedo = UnpackAlbedo(surface.z);
+    if (IsToonSurface(surface))
+    {
+        return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),
+            Pass.InverseScaleOrRadiance.xyz, visibility);
+    }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
-    return UnpackAlbedo(surface.z) * (1.0 - UnpackReflectance(surface.xy).y) *
+    return albedo * (1.0 - UnpackReflectance(surface.xy).y) *
         (0.25 * visibility.y + diffuse * visibility.x * Pass.InverseScaleOrRadiance.xyz);
 }
 #endif
@@ -455,7 +475,7 @@ float3 ResolveReflection(int2 pixel, float4 surface, float4 clip)
                 continue;
             }
             const float4 neighbor = Geometry.Load(int3(tap, 0));
-            if (neighbor.w < 0.0 || neighbor.x < 0.0)
+            if (neighbor.w < 0.0 || neighbor.x < 0.0 || IsToonSurface(neighbor))
             {
                 continue;
             }
@@ -516,6 +536,23 @@ float4 SelectionOutlinePixel(LightingVertexOutput input) : SV_Target0
     return float4(1.0, 0.45, 0.025, 1.0);
 }
 
+bool IsToonSilhouette(int2 pixel, float depth)
+{
+    const int2 first = int2(Pass.Viewport.xy);
+    const int2 last = first + int2(Pass.Viewport.zw) - 1;
+    const int2 offsets[] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
+    for (uint index = 0; index < 4; ++index)
+    {
+        const int2 tap = clamp(pixel + offsets[index], first, last);
+        const float4 neighbor = ReadGeometry(Geometry, tap);
+        if (neighbor.w < 0.0 || (!IsToonSurface(neighbor) && neighbor.w > depth + 4e-6))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 float4 CompositePixel(LightingVertexOutput input) : SV_Target0
 {
     const int2 pixel = int2(input.Position.xy);
@@ -530,7 +567,12 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
     }
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
-    const float3 base = ShadeRayLitSurface(pixel, surface, clip);
+    const float3 base = ShadeLitSurface(pixel, surface, clip);
+    if (IsToonSurface(surface))
+    {
+        const float3 color = IsToonSilhouette(pixel, surface.w) ? base * 0.38 : base;
+        return float4(color, 1.0);
+    }
     const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);
 }

@@ -310,7 +310,12 @@ the asset registry's usual version, GUID and type fields, for example
 }
 ```
 
-The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`.
+The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit` and `Toon`.
+The built-in `libe/Textured Toon` Shader uses the same Tint and base-color texture
+as `libe/Textured Lit`. The deferred pass shades Toon surfaces with three color
+bands, a view-dependent rim and a thin inner silhouette. Toon surfaces use the
+shared shadow and ambient occlusion results and can appear in other surfaces'
+reflections. Their own lighting uses the toon ramp in place of PBR reflections.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
 surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
 the opaque pass packs base color, world normal and reflectance into the G-buffer.

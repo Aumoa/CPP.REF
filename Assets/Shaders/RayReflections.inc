@@ -43,25 +43,32 @@ float3 SampleRayReflection(float3 origin, float3 direction)
     const float4 info = RaySurfaces[header];
     float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
     float2 reflectance = info.yz;
-    bool isUnlit;
+    uint shadingModel;
     const SurfaceInput surfaceInput = {normal};
-    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, isUnlit);
+    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel);
     const float3 albedo = saturate(surface.BaseColor);
     normal = NormalizeSurfaceNormal(surface.WorldNormal);
     const float metallic = saturate(reflectance.y);
     const float3 hit = origin + direction * intersection.Distance;
 
-    if (isUnlit)
+    if (shadingModel == kSurfaceUnlit)
     {
         return albedo;
     }
 
-    float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
-    if (HasShadow() && diffuse > 0.0 && any(Pass.InverseScaleOrRadiance.xyz > 0.0))
+    const float3 towardLight = Pass.RotationOrLight.xyz;
+    const float3 radiance = Pass.InverseScaleOrRadiance.xyz;
+    const float diffuse = dot(normal, towardLight);
+    float visibility = 1.0;
+    if (HasShadow() && diffuse > 0.0 && any(radiance > 0.0))
     {
-        diffuse *= RayIsVisible(hit + normal * kSurfaceRayBias, Pass.RotationOrLight.xyz, 1e20) ? 1.0 : 0.0;
+        visibility = RayIsVisible(hit + normal * kSurfaceRayBias, towardLight, 1e20) ? 1.0 : 0.0;
     }
-    return albedo * (1.0 - metallic) * (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
+    if (shadingModel == kSurfaceToon)
+    {
+        return ShadeToon(albedo, normal, towardLight, -direction, radiance, float2(visibility, 1.0));
+    }
+    return albedo * (1.0 - metallic) * (0.25 + saturate(diffuse) * visibility * radiance);
 }
 
 float3 TraceReflection(uint2 pixel, float4 surface, float4 clip)
