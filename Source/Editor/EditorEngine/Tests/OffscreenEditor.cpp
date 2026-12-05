@@ -201,6 +201,17 @@ namespace
         });
         Require(slider->GetValue() == 0.25f, "Routed capture loss did not restore the slider value.");
         viewport->RemoveWidget(slider);
+
+        const MouseButtonEvent beginLook{MouseButton::Right, true, 160, 50};
+        Require(!viewport->RouteInput(beginLook), "Game View captured the mouse without opting in.");
+        viewport->SetMouseLookEnabled(true);
+        Require(viewport->RouteInput(beginLook) && viewport->GetMouseLookAnchor().has_value(),
+            "An unhandled right press did not start mouse look.");
+        viewport->RouteInput(MouseDeltaEvent{20.0f, -10.0f});
+        viewport->RouteInput(MouseDeltaEvent{4.0f, 6.0f});
+        viewport->RouteInput(MouseButtonEvent{MouseButton::Right, false, 160, 50});
+        Require(!viewport->GetMouseLookAnchor() && viewport->ConsumeMouseLookDelta() == Vector2f(12.0f, -2.0f) &&
+            viewport->ConsumeMouseLookDelta() == Vector2f(), "Mouse look delta did not accumulate in logical pixels once.");
         scene->EndPlay();
         player.SetSimulationScene(nullptr);
         Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
@@ -1955,8 +1966,11 @@ namespace
             playScene->GetActorCount() == editorScene.GetActorCount() + 1,
             "The external game did not start with an independent scene.");
         const auto gameplay = playScene->GetGameViewport();
-        const std::array<PlatformEvent, 1> pressW
+        gameplay->SetMouseLookEnabled(true);
+        const std::array<PlatformEvent, 3> pressW
         {
+            MouseButtonEvent{MouseButton::Right, true, kViewX, kMiddleY},
+            MouseDeltaEvent{24.0f, -8.0f},
             KeyEvent
             {
                 .KeyCode = Key::W,
@@ -1965,6 +1979,8 @@ namespace
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, pressW);
         Require(gameplay->IsLetterKeyDown('W'), "A gameplay letter did not reach the active Game View.");
+        Require(gameplay->GetMouseLookAnchor() && gameplay->ConsumeMouseLookDelta() == Vector2f(24.0f, -8.0f),
+            "Play In Editor did not route relative Game View motion.");
         const std::array<PlatformEvent, 2> loseFocus
         {
             FocusEvent
@@ -1980,6 +1996,7 @@ namespace
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, loseFocus);
         Require(!gameplay->IsLetterKeyDown('W'), "Game View kept a held key after losing focus.");
+        Require(!gameplay->GetMouseLookAnchor(), "Game View kept mouse look after losing focus.");
 
         SharedPtr<Actor> playBox;
         SharedPtr<Actor> sessionActor;

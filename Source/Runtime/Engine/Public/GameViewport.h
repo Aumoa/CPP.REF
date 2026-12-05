@@ -3,6 +3,8 @@
 #include "Panel.h"
 #include "WeakPtr.h"
 #include "PlatformEvent.h"
+#include "Vector.h"
+#include <optional>
 #include "GameViewport.generated.h"
 
 namespace libe
@@ -26,6 +28,13 @@ namespace libe
         // Uppercase ASCII letters refer to logical gameplay keys.
         LIBEFUNCTION()
         bool IsLetterKeyDown(int letter) const noexcept;
+        // An unhandled right press in the viewport can begin relative mouse look.
+        LIBEFUNCTION(Property)
+        void SetMouseLookEnabled(bool enabled) noexcept;
+        // Return and clear motion accumulated since the last read, in logical pixels.
+        LIBEFUNCTION()
+        Vector2f ConsumeMouseLookDelta() noexcept;
+        std::optional<MouseMoveEvent> GetMouseLookAnchor() const noexcept;
         void SetGameplayKeyboard(const KeyboardState& keyboard) noexcept;
         void RouteGameplayKey(const KeyEvent& key, bool consumedByUi) noexcept;
         void ClearGameplayKeyboard() noexcept;
@@ -41,6 +50,8 @@ namespace libe
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
 
     private:
+        void CancelWidgetInput();
+
         struct Layer
         {
             WeakPtr<Widget> Content;
@@ -53,5 +64,8 @@ namespace libe
         MouseButton m_captureButton = MouseButton::Left;
         WeakPtr<Widget> m_focus;
         KeyboardState m_gameplayKeyboard;
+        std::optional<MouseMoveEvent> m_mouseLookAnchor;
+        Vector2f m_mouseLookDelta;
+        bool m_mouseLookEnabled = false;
     };
 }

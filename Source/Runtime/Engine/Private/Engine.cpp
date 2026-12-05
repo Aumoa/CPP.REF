@@ -454,7 +454,6 @@ namespace libe
         }
         if (windowed)
         {
-            m_application.SetMouseLook(width != 0 && height != 0 && m_overlay && m_overlay->WantsMouseLook());
             m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
         }
         if (m_inputHandler)
@@ -464,8 +463,10 @@ namespace libe
             capture.Mouse |= applicationCapture.Mouse;
         }
 
+        std::vector<MouseMoveEvent> gameplayPresses;
         if (!m_overlay && m_gameViewport)
         {
+            const bool applicationCapturesMouse = capture.Mouse;
             m_gameViewport->ArrangeViewport(SlateGeometry
             {
                 .LocalSize =
@@ -485,6 +486,15 @@ namespace libe
                     capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
                     capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
                 }
+                else if (const auto* button = std::get_if<MouseButtonEvent>(&event); !applicationCapturesMouse &&
+                    button && button->IsDown && button->Button == MouseButton::Left)
+                {
+                    gameplayPresses.push_back(m_gameViewport->GetMouseLookAnchor().value_or(MouseMoveEvent
+                    {
+                        .X = button->X,
+                        .Y = button->Y,
+                    }));
+                }
             }
         }
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
@@ -492,15 +502,13 @@ namespace libe
         {
             m_gameViewport->SetGameplayKeyboard(m_routedInput.Keyboard);
         }
-        if (!m_overlay && !capture.Mouse)
+        if (!gameplayPresses.empty())
         {
             const auto scene = m_simulationScene.Lock();
-            for (const auto& event : events)
+            for (const auto& press : gameplayPresses)
             {
-                const auto* button = std::get_if<MouseButtonEvent>(&event);
-                if (!scene || !button || !button->IsDown || button->Button != MouseButton::Left ||
-                    button->X < 0 || button->Y < 0 ||
-                    static_cast<uint32_t>(button->X) >= width || static_cast<uint32_t>(button->Y) >= height)
+                if (!scene || press.X < 0 || press.Y < 0 ||
+                    static_cast<uint32_t>(press.X) >= width || static_cast<uint32_t>(press.Y) >= height)
                 {
                     continue;
                 }
@@ -508,11 +516,16 @@ namespace libe
                 std::optional<OverlayView> gameView;
                 if (!GetFrameViews(*scene, width, height, 0.0f, gameView).empty())
                 {
-                    const auto ray = gameView->View.UnprojectPixel(static_cast<float>(button->X),
-                        static_cast<float>(button->Y));
+                    const auto ray = gameView->View.UnprojectPixel(static_cast<float>(press.X), static_cast<float>(press.Y));
                     scene->DispatchPointerPressed(ray.NearPoint, ray.FarPoint);
                 }
             }
+        }
+        if (windowed)
+        {
+            const bool wantsMouseLook = m_overlay ? m_overlay->WantsMouseLook() :
+                m_gameViewport && m_gameViewport->GetMouseLookAnchor().has_value();
+            m_application.SetMouseLook(width != 0 && height != 0 && wantsMouseLook);
         }
         return static_cast<bool>(m_scene);
     }

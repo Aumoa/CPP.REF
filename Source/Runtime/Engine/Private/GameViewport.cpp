@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace libe
 {
@@ -182,6 +183,26 @@ namespace libe
             m_gameplayKeyboard.IsDown(static_cast<Key>(static_cast<int>(Key::A) + letter - 'A'));
     }
 
+    void GameViewport::SetMouseLookEnabled(bool enabled) noexcept
+    {
+        m_mouseLookEnabled = enabled;
+        if (!enabled)
+        {
+            m_mouseLookAnchor.reset();
+            m_mouseLookDelta = Vector2f();
+        }
+    }
+
+    Vector2f GameViewport::ConsumeMouseLookDelta() noexcept
+    {
+        return std::exchange(m_mouseLookDelta, Vector2f());
+    }
+
+    std::optional<MouseMoveEvent> GameViewport::GetMouseLookAnchor() const noexcept
+    {
+        return m_mouseLookAnchor;
+    }
+
     void GameViewport::SetGameplayKeyboard(const KeyboardState& keyboard) noexcept
     {
         m_gameplayKeyboard = keyboard;
@@ -205,6 +226,13 @@ namespace libe
     }
 
     void GameViewport::CancelInput()
+    {
+        m_mouseLookAnchor.reset();
+        m_mouseLookDelta = Vector2f();
+        CancelWidgetInput();
+    }
+
+    void GameViewport::CancelWidgetInput()
     {
         auto capture = m_capture.Lock();
         auto focus = m_focus.Lock();
@@ -241,13 +269,43 @@ namespace libe
             CancelInput();
             return false;
         }
-        if (const auto* button = std::get_if<MouseButtonEvent>(&event))
+        const auto* button = std::get_if<MouseButtonEvent>(&event);
+        if (button && button->IsCanceled)
         {
-            if (button->IsCanceled)
+            CancelInput();
+            return true;
+        }
+        if (m_mouseLookAnchor)
+        {
+            if (const auto* delta = std::get_if<MouseDeltaEvent>(&event))
+            {
+                m_mouseLookDelta += Vector2f(delta->X, delta->Y) / GetGeometry().Scale;
+                return true;
+            }
+            if (button)
+            {
+                if (button->Button != MouseButton::Right)
+                {
+                    return false;
+                }
+                if (!button->IsDown)
+                {
+                    m_mouseLookAnchor.reset();
+                }
+                return true;
+            }
+            if (const auto* key = std::get_if<KeyEvent>(&event); key && key->IsDown && key->KeyCode == Key::Escape)
             {
                 CancelInput();
                 return true;
             }
+            if (std::holds_alternative<MouseMoveEvent>(event) || std::holds_alternative<MouseWheelEvent>(event))
+            {
+                return true;
+            }
+        }
+        if (button)
+        {
             if (auto captured = m_capture.Lock())
             {
                 const auto local = captured->GetGeometry().RootToLocal(SlatePoint
@@ -288,7 +346,12 @@ namespace libe
                     }
                 }
             }
-            CancelInput();
+            CancelWidgetInput();
+            if (m_mouseLookEnabled && button->Button == MouseButton::Right && button->IsDown)
+            {
+                m_mouseLookAnchor = MouseMoveEvent{button->X, button->Y};
+                return true;
+            }
         }
         if (const auto* move = std::get_if<MouseMoveEvent>(&event))
         {

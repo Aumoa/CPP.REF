@@ -934,7 +934,8 @@ namespace libe
                         if (press && press->IsDown)
                         {
                             m_gameViewKeyboardFocused = IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, *layout) &&
-                                m_gameView->ContainsPoint(static_cast<float>(press->X), static_cast<float>(press->Y));
+                                (m_gameView->ContainsPoint(static_cast<float>(press->X), static_cast<float>(press->Y)) ||
+                                    WantsGameMouseLook(*layout, application));
                         }
                         if ((focus && !focus->IsFocused) || (press && press->IsDown && !m_gameViewKeyboardFocused))
                         {
@@ -990,7 +991,7 @@ namespace libe
                         continue;
                     }
                     if (&application == m_mainApplication && button && button->IsDown &&
-                        !WantsMouseLook(*layout) && m_captured.IsExpired())
+                        !WantsMouseLook(*layout) && !WantsGameMouseLook(*layout, application) && m_captured.IsExpired())
                     {
                         const auto x = static_cast<float>(button->X);
                         const auto y = static_cast<float>(button->Y);
@@ -1340,12 +1341,24 @@ namespace libe
 
             virtual bool WantsMouseLook() const noexcept override
             {
-                return WantsMouseLook(*m_root);
+                return WantsMouseLook(*m_root) || WantsGameMouseLook(*m_root, *m_mainApplication);
             }
 
             bool WantsMouseLook(const Widget& root) const noexcept
             {
                 return m_sceneView->IsLooking() && IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root);
+            }
+
+            bool WantsGameMouseLook(const Widget& root, const PlatformApplication& application) const noexcept
+            {
+                if (!m_playScene || m_gameViewApplication != &application ||
+                    !IsActiveTab(*m_gameView) || !IsInLayout(*m_gameView, root))
+                {
+                    return false;
+                }
+
+                const auto viewport = m_playScene->GetGameViewport();
+                return viewport && viewport->GetMouseLookAnchor().has_value();
             }
 
             virtual std::span<const OverlayView> UpdateViews(const InputState& input, float deltaTime) override
@@ -1609,7 +1622,7 @@ namespace libe
                     window.Application.SetTextInputArea(GetTextInputArea(*window.Root));
                     CompactLayout(window.Root);
                     window.Application.SetMouseLook(surface.Width != 0 && surface.Height != 0 &&
-                        WantsMouseLook(*window.Root));
+                        (WantsMouseLook(*window.Root) || WantsGameMouseLook(*window.Root, window.Application)));
                     if (!window.IsUtility && !FindGroup(*window.Root, true))
                     {
                         window.IsClosing = true;
@@ -1778,6 +1791,10 @@ namespace libe
                     if (const auto* button = std::get_if<MouseButtonEvent>(&event))
                     {
                         m_pointer = MouseMoveEvent{button->X, button->Y};
+                        if (const auto viewport = m_playScene->GetGameViewport())
+                        {
+                            m_pointer = viewport->GetMouseLookAnchor().value_or(*m_pointer);
+                        }
                     }
                     else if (const auto* move = std::get_if<MouseMoveEvent>(&event))
                     {
