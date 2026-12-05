@@ -32,7 +32,14 @@ Project-local layouts under `Artifacts/Editor/<Project>.<Platform>.layout` retai
 
 `EditorStartup.cs` builds a pair of nested Splitters containing three dock windows. Outliner and Properties surround a central pane with Game View and Scene View tabs. The native editor retains the tree and paints the tabs, content and handles. Opening a game creates a new, unsaved scene with one Actor named Main Camera carrying a CameraComponent. Game View opens first and uses that camera. If no active scene camera is available, Game View shows a black background and the “No camera” label.
 
-Scene View uses an editor-owned camera pose outside the Scene and Outliner. Hold the right mouse button within the view to look around and move with WASD. Space and Left Control ascend and descend along world Y. Release the button, press Escape or leave window focus to stop navigating. Both views render a directional procedural sky. Scene View also shows a world-space ground grid at Y = 0. The red X axis and blue Z axis cross at a gold origin marker, making camera translation and altitude changes visible.
+Scene View uses an editor-owned camera pose outside the Scene and Outliner.
+Hold the right mouse button within the view to look around and move with WASD.
+Space and Q ascend and descend along world Y. Hold either Ctrl key to move at
+one third of the normal speed. Release the right mouse button, press Escape or
+leave window focus to stop navigating. Both views render a directional procedural
+sky. Scene View also shows a world-space ground grid at Y = 0. The red X axis
+and blue Z axis cross at a gold origin marker, making camera translation and
+altitude changes visible.
 
 With the pointer in Scene View, press **W** to move, **E** to rotate, or **R** to scale the selected Actor. Move uses world axes, XY/YZ/ZX plane handles, and a center handle for movement parallel to the screen. Rotate uses world-axis rings, an outer ring for screen-aligned rotation, and the interior for free rotation. Scale uses the Actor's local axes, paired-axis plane handles, and a center handle for uniform scaling. Properties follows drag previews. Release to apply the edit, or press Escape or lose focus to restore the original transform. Camera navigation and focused text fields retain their own keys.
 

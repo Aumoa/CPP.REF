@@ -943,6 +943,48 @@ namespace
 
     void VerifyViews(Engine& engine, Actor& box)
     {
+        const auto sceneView = MakeShared<SceneViewWindow>();
+        sceneView->Arrange(SlateRect
+        {
+            0, 0, 320, 180,
+        });
+        const auto rightButton = Button(MouseButton::Right, true, 160, 90);
+        Require(sceneView->BeginLook(rightButton), "Could not start the Scene View movement probe.");
+        InputState input;
+        const std::array<PlatformEvent, 1> startLook
+        {
+            rightButton,
+        };
+        input.Apply(startLook);
+        const auto step = [&](Key key, bool isDown)
+        {
+            const auto previous = sceneView->GetCameraPose().Position;
+            const std::array<PlatformEvent, 1> events
+            {
+                KeyEvent
+                {
+                    .KeyCode = key,
+                    .IsDown = isDown,
+                },
+            };
+            input.BeginFrame();
+            input.Apply(events);
+            bool paintDirty = false;
+            sceneView->UpdateView(input, 0.1f, nullptr, std::nullopt, paintDirty);
+            return sceneView->GetCameraPose().Position - previous;
+        };
+        const auto fullSpeed = step(Key::D, true);
+        const auto leftCtrl = step(Key::LeftControl, true);
+        const auto normalAgain = step(Key::LeftControl, false);
+        const auto rightCtrl = step(Key::RightControl, true);
+        const auto stationary = step(Key::D, false);
+        const auto descent = step(Key::Q, true);
+        Require(fullSpeed.Length() > 0.0f && (leftCtrl * 3.0f - fullSpeed).Length() < 1e-5f &&
+            (rightCtrl * 3.0f - fullSpeed).Length() < 1e-5f && (normalAgain - fullSpeed).Length() < 1e-5f,
+            "Scene View Ctrl did not reduce camera movement to one third and restore normal speed on release.");
+        Require(stationary.Length() == 0.0f && (descent - Vector3f(0.0f, -fullSpeed.Length() / 3.0f, 0.0f)).Length() < 1e-5f,
+            "Scene View did not reserve vertical movement for Q and Space.");
+
         Capture(engine, "before");
         std::vector<PlatformEvent> reopenSceneView;
         AppendClick(reopenSceneView, MouseButton::Middle, kViewLeft + 115, 14);

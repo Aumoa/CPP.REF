@@ -4990,12 +4990,14 @@ namespace libe
         };
         const auto horizontal = m_pose.Rotation.RotateVector(Vector3f(axis(Key::D, Key::A),
             0.0f, axis(Key::S, Key::W)));
-        const auto motion = horizontal + Vector3f(0.0f, axis(Key::Space, Key::LeftControl), 0.0f);
+        const auto motion = horizontal + Vector3f(0.0f, axis(Key::Space, Key::Q), 0.0f);
         const auto distance = motion.Length();
         if (distance > 0.0f)
         {
             constexpr float kUnitsPerSecond = 5.0f;
-            m_pose.Position += motion * (std::min(deltaTime, 0.1f) * kUnitsPerSecond / std::max(distance, 1.0f));
+            const bool usePrecisionSpeed = keyboard.IsDown(Key::LeftControl) || keyboard.IsDown(Key::RightControl);
+            const float speed = usePrecisionSpeed ? kUnitsPerSecond / 3.0f : kUnitsPerSecond;
+            m_pose.Position += motion * (std::min(deltaTime, 0.1f) * speed / std::max(distance, 1.0f));
         }
     }
 
