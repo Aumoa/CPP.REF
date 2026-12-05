@@ -1631,7 +1631,7 @@ namespace libe
         for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
         {
             const auto& draws = scene.LightingEffects[effect];
-            if (effect == LightingEffectIndex(RhiLightingEffect::Transparency) && draws.empty())
+            if (effect >= LightingEffectIndex(RhiLightingEffect::Transparency) && draws.empty())
             {
                 continue;
             }

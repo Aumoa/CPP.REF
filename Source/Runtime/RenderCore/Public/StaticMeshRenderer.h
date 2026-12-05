@@ -17,6 +17,9 @@
 
 namespace libe
 {
+    // The G-buffer stores a 15-bit face shadow group beside the first normal component.
+    inline constexpr uint32_t kMaxFaceShadowGroup = 32767;
+
     class LightingEffectPass;
     class RhiDevice;
     class RhiFrame;
@@ -44,6 +47,8 @@ namespace libe
         bool SamplesBaseColorTexture = false;
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
         bool IsTranslucent = false;
+        bool CastsFaceShadow = false;
+        bool ReceivesFaceShadow = false;
     };
 
     struct StaticMeshInstance
@@ -56,6 +61,7 @@ namespace libe
         std::shared_ptr<const MeshDeformation> Deformation = nullptr;
         // Index of the first instance sharing this transform and outline size in the frame.
         std::optional<std::size_t> ToonOutlineGroup = std::nullopt;
+        uint32_t FaceShadowGroup = 0;
     };
 
     class StaticMeshRenderer final : public Renderer
@@ -100,6 +106,8 @@ namespace libe
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
         std::shared_ptr<RhiPipeline> m_lighting;
+        std::shared_ptr<RhiPipeline> m_adaptiveLighting;
+        std::shared_ptr<RhiPipeline> m_shadowRefinement;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::shared_ptr<RhiPipeline> m_rayTransparency;
         std::shared_ptr<RhiPipeline> m_transparencyComposite;

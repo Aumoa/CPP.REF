@@ -1,14 +1,41 @@
-float2 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, GeometryTexture geometry, int2 pixel, float4 viewport,
-    float depth, float3 normal, float4 world, float4 rowX, float4 rowY, float4 rowZ)
+struct VisibilityPlane
 {
-    // Start with the center sample and never read outside the current view.
-    float2 visibility = ReadVisibility(rays, ambient, pixel) * 9.0;
-    float weightSum = 9.0;
-    const int2 lo = int2(viewport.xy);
-    const int2 hi = lo + int2(viewport.zw) - 1;
+    float3 DistanceStep;
+    float4 HomogeneousW;
+};
+
+VisibilityPlane MakeVisibilityPlane(float4 world, float3 normal, float4 viewport,
+    float4 rowX, float4 rowY, float4 rowZ)
+{
     const float3 position = world.xyz / world.w;
     const float4 stepX = rowX * (2.0 / viewport.z);
     const float4 stepY = rowY * (-2.0 / viewport.w);
+    const VisibilityPlane plane =
+    {
+        float3(dot(normal, stepX.xyz - position * stepX.w),
+            dot(normal, stepY.xyz - position * stepY.w),
+            dot(normal, rowZ.xyz - position * rowZ.w)),
+        float4(stepX.w, stepY.w, rowZ.w, world.w),
+    };
+    return plane;
+}
+
+float VisibilityPlaneGap(VisibilityPlane plane, float3 offset)
+{
+    // In homogeneous coordinates the tangent-plane distance is linear in the
+    // pixel and depth offset before the perspective divide.
+    const float neighborW = plane.HomogeneousW.w + dot(plane.HomogeneousW.xyz, offset);
+    return abs(dot(plane.DistanceStep, offset) / neighborW);
+}
+
+float3 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, GeometryTexture geometry, int2 pixel, float4 viewport,
+    float depth, float3 normal, VisibilityPlane plane, bool refineShadow, uint faceShadowGroup)
+{
+    // Start with the center sample and never read outside the current view.
+    float3 visibility = ReadVisibility(rays, ambient, pixel, refineShadow, faceShadowGroup) * 9.0;
+    float weightSum = 9.0;
+    const int2 lo = int2(viewport.xy);
+    const int2 hi = lo + int2(viewport.zw) - 1;
 
     for (int y = -2; y <= 2; ++y)
     {
@@ -21,7 +48,8 @@ float2 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, Ge
             }
 
             const float4 surface = ReadGeometry(geometry, tap);
-            if (surface.w < 0.0 || IsUnlitSurface(surface))
+            if (surface.w < 0.0 || IsUnlitSurface(surface) ||
+                (faceShadowGroup != 0 && FaceShadowGroup(surface) != faceShadowGroup))
             {
                 continue;
             }
@@ -32,13 +60,10 @@ float2 FilterRayVisibility(VisibilityTexture rays, VisibilityTexture ambient, Ge
                 continue;
             }
 
-            // Compare to the center tangent plane so a sloping surface can still be filtered.
-            const float4 neighbor = world + stepX * float(x) + stepY * float(y) + rowZ * (surface.w - depth);
-            const float3 delta = neighbor.xyz / neighbor.w - position;
-            const float planeGap = abs(dot(normal, delta));
+            const float planeGap = VisibilityPlaneGap(plane, float3(x, y, surface.w - depth));
             const float depthWeight = saturate(1.0 - planeGap * 25.0);
             const float weight = float((3 - abs(x)) * (3 - abs(y))) * normalWeight * depthWeight;
-            visibility += ReadVisibility(rays, ambient, tap) * weight;
+            visibility += ReadVisibility(rays, ambient, tap, refineShadow, faceShadowGroup) * weight;
             weightSum += weight;
         }
     }

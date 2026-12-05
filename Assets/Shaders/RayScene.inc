@@ -11,6 +11,8 @@ LIBE_BINDING(1, 2) StructuredBuffer<float4> RaySurfaces : register(t3);
 // Match the instance masks in RhiFrame.h.
 static const uint kOpaqueRayMask = 0x01;
 static const uint kTranslucentRayMask = 0x02;
+static const uint kFaceShadowRayMask = 0x04;
+static const uint kRaySurfaceRowsPerInstance = 6u;
 
 struct RayHit
 {
@@ -35,7 +37,40 @@ void RayClosestHit(inout RayHit hit, BuiltInTriangleIntersectionAttributes attri
     hit.Primitive = PrimitiveIndex();
     hit.Barycentrics = attributes.barycentrics;
 }
+
+[shader("anyhit")]
+void RayFaceShadowAnyHit(inout RayHit hit, BuiltInTriangleIntersectionAttributes attributes)
+{
+    if (uint(RaySurfaces[InstanceID() * kRaySurfaceRowsPerInstance].w) != hit.Instance)
+    {
+        IgnoreHit();
+    }
+}
 #endif
+
+bool FaceShadowRayIsVisible(float3 origin, float3 direction, float distance, uint faceShadowGroup)
+{
+    const RayDesc ray = {origin, 0.0, direction, distance};
+#if LIBE_SHADER_RAY_DISPATCH
+    RayHit hit = (RayHit)0;
+    hit.Instance = faceShadowGroup;
+    TraceRay(RayScene, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH |
+        RAY_FLAG_SKIP_CLOSEST_HIT_SHADER, kFaceShadowRayMask, 0, 0, 0, ray, hit);
+    return hit.Distance < 0.0;
+#else
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
+    query.TraceRayInline(RayScene, RAY_FLAG_NONE, kFaceShadowRayMask, ray);
+    while (query.Proceed())
+    {
+        if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
+            uint(RaySurfaces[query.CandidateInstanceIndex() * kRaySurfaceRowsPerInstance].w) == faceShadowGroup)
+        {
+            query.CommitNonOpaqueTriangleHit();
+        }
+    }
+    return query.CommittedStatus() == COMMITTED_NOTHING;
+#endif
+}
 
 bool RayIsVisible(float3 origin, float3 direction, float maxDistance)
 {

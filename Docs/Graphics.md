@@ -122,9 +122,11 @@ the other SMAA stages retain the normal configuration settings.
 
 Open **Window → Rendering Settings**. Shadow and AO offer disabled, raster,
 8-ray full resolution, 16-ray half width/height with bilateral upscaling, and
-16-ray full resolution. Reflection offers disabled, SSR and the existing ray
-method. Defaults remain 16-ray upscaled Shadow/AO and ray reflection. Settings
-last for the editor session, apply to Scene/Game View and detached views, and
+16-ray full resolution. Shadow also offers Adaptive x16, the Windows D3D12
+editor default. Other editors and standalone games default to 16-ray upscaled
+shadows. AO defaults to 16-ray upscaling, and Reflection defaults to ray tracing
+with disabled and SSR options available. Settings last for the editor session,
+apply to Scene/Game View and detached views, and
 do not write scene or project assets. Ray Shadow Radius sets the directional
 light's angular radius for ray-traced shadows. It defaults to 0.5 degrees and can
 be adjusted from 0 to 8 degrees in quarter-degree steps.
@@ -253,8 +255,8 @@ References: [D3D12 timing](https://learn.microsoft.com/en-us/windows/win32/direc
 
 ### Shadow quality
 
-The default is 16 rays per shaded sample at half width and half height. Shadow
-visibility is reconstructed against full-resolution depth and normals. If strict
+The upscaled pass traces 16 rays per shaded sample at half width and half height.
+Shadow visibility is reconstructed against full-resolution depth and normals. If strict
 interpolation rejects every sample, a wider geometry-ranked search supplies a
 fallback instead of assuming full illumination. This reconstruction work belongs
 to the scene composition GPU interval.
@@ -262,7 +264,26 @@ to the scene composition GPU interval.
 `RenderSettings.Shadows` selects the implementation and quality preset. The pass
 resolver derives private ray-count and resolution values from the captured
 settings; directional-light data contains only the light direction and radiance.
-The settings window offers 8-ray full, 16-ray upscaled and 16-ray full tracing.
+The settings window offers 8-ray full, 16-ray upscaled, 16-ray full and
+Adaptive x16 tracing. Adaptive starts with the existing half-resolution pattern.
+A full-resolution classification pass checks a neighborhood of coarse samples for
+visibility changes or missing samples, and traces 16 rays at the selected receivers.
+On uniformly lit or occluded neighborhoods, one center ray can detect a missed
+thin shadow or gap. The center ray only decides whether to refine. When a selected
+receiver coincides with the full-resolution pixel that seeded its coarse texel,
+that texel already contains the same sixteen-ray sample.
+
+The deferred bilateral filter accumulates the weight of taps that still need
+coarse shadow visibility. It reconstructs that contribution only when the weight
+is nonzero or the center pixel uses the coarse result. Fully covered filter
+footprints therefore resolve with the full-resolution samples alone. Both filters
+reuse the center tangent plane expressed in pixel and depth offsets to evaluate
+neighbor distances. AO and reflections keep their own settings.
+
+Adaptive refinement uses D3D12 inline ray queries. Other ray paths use 16-ray
+upscaling for this preset, and devices without ray tracing use the shadow map.
+The GPU Profiler reports the half pass as Shadow and classification and retracing
+as Shadow refinement. Reconstruction and filtering are included in scene composition.
 Settings persistence is not implemented.
 
 ### Ambient occlusion
@@ -403,9 +424,20 @@ Rebuild the target to regenerate older compiled Shader artifacts.
 `libe/Textured Toon Face` uses the opaque `ToonFace` shading model. Supply a smooth
 normal field in the face mesh (for example, normals transferred from a proxy).
 For a skinned mesh these normals animate with the vertices. The face uses one
-soft shadow band driven by that normal field and directional light, ignoring
-received shadow and ambient occlusion. Face geometry still occludes other
-surfaces. The ordinary `Toon` shading model retains its stepped lighting.
+soft shadow band driven by that normal field and directional light. Face
+geometry still occludes other surfaces. The ordinary `Toon` shading model
+retains its stepped lighting.
+
+For hair, use `libe/Textured Toon Hair` or set `castsFaceShadow: true` in an
+opaque surface Shader descriptor. Attach the hair and `ToonFace` meshes to the
+same Actor. The render snapshot assigns these surfaces a frame-local group.
+Directional ray shadows reuse the skinned hair geometry in the scene
+acceleration structure. An instance mask narrows traversal to tagged casters,
+and the ray only accepts hits with the receiver's group. The second shadow
+visibility channel stores these results, and its filter keeps groups separate
+across face boundaries. The short ray cone
+adds a soft skin tint to the lit portion of the face. With raster shadows or
+shadows disabled, the face uses its normal-driven band alone.
 
 **Window → Rendering Settings → Toon Outline** applies to both Scene and Game
 View. Off draws no line. Legacy darkens the inside edge of the original silhouette.

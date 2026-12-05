@@ -19,6 +19,7 @@ namespace libe
 
     inline constexpr uint8_t kRhiOpaqueRayMask = 0x01;
     inline constexpr uint8_t kRhiTranslucentRayMask = 0x02;
+    inline constexpr uint8_t kRhiFaceShadowRayMask = 0x04;
 
     enum class RhiColorPass
     {
@@ -49,7 +50,7 @@ namespace libe
         std::array<RhiRaySurfaceRow, 3> NormalToWorld;
 
         std::array<RhiRaySurfaceRow, 2> SurfaceValues = {};
-        RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, reserved.
+        RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, face shadow group.
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
         uint8_t Mask = kRhiOpaqueRayMask;
@@ -98,6 +99,7 @@ namespace libe
     inline constexpr std::array kLightingGpuPasses
     {
         RhiGpuPass::Shadow, RhiGpuPass::AmbientOcclusion, RhiGpuPass::Reflection, RhiGpuPass::Transparency,
+        RhiGpuPass::ShadowRefinement,
     };
 
     struct RhiDepthMapPass

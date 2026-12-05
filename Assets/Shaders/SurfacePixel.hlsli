@@ -56,7 +56,7 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #endif
     const uint outlineSizeDeficit = (drawFlags >> kOutlineSizeDeficitShift) & kOutlineSizeDeficitMask;
     return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected,
-        LIBE_SURFACE_MODEL, outlineSizeDeficit);
+        LIBE_SURFACE_MODEL, outlineSizeDeficit, drawFlags & kFaceShadowGroupMask);
 #endif
 }
 #endif
