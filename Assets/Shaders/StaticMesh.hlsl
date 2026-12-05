@@ -164,7 +164,7 @@ float2 RayShadowPixel(LightingVertexOutput input) : SV_Target0
     const float2 clipXY = HalfShadowResolution()
         ? ((float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw) * float2(2.0, -2.0) + float2(-1.0, 1.0)
         : input.ClipXY;
-    return TraceShadow(pixel, surface, float4(clipXY, surface.w, 1.0)).xx;
+    return TraceShadow(pixel, surface, float4(clipXY, surface.w, 1.0));
 }
 
 float2 RayAmbientOcclusionPixel(LightingVertexOutput input) : SV_Target0
@@ -190,10 +190,11 @@ LIBE_BINDING(0, 0) Texture2D<float2> Visibility : register(t0);
 LIBE_BINDING(0, 3) Texture2D<float2> AmbientOcclusion : register(t5);
 typedef Texture2D<float2> VisibilityTexture;
 typedef Texture2D<float4> GeometryTexture;
-float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel)
+float2 ReadVisibility(VisibilityTexture texture, VisibilityTexture ambient, int2 pixel, uint faceShadowGroup)
 {
-    return float2(!HasShadow() ? 1.0 : (HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0)).x),
-        !HasAmbientOcclusion() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
+    const uint shadowChannel = faceShadowGroup != 0 ? 1u : 0u;
+    return float2(!HasShadow() ? 1.0 : (HalfShadowResolution() ? 0.0 : texture.Load(int3(pixel, 0))[shadowChannel]),
+        faceShadowGroup != 0 || !HasAmbientOcclusion() || HalfAmbientResolution() ? 1.0 : ambient.Load(int3(pixel, 0)).x);
 }
 float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 {
@@ -202,18 +203,19 @@ float4 ReadGeometry(GeometryTexture texture, int2 pixel)
 
 #include "RayVisibilityFilter.inc"
 
-float2 ReadHalfVisibility(int2 tap)
+float2 ReadHalfVisibility(int2 tap, uint faceShadowGroup)
 {
     const int3 location = int3(int2(Pass.Viewport.xy) + tap, 0);
-    return float2(HasShadow() && HalfShadowResolution() ? Visibility.Load(location).x : 1.0,
-        HasAmbientOcclusion() && HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
+    const uint shadowChannel = faceShadowGroup != 0 ? 1u : 0u;
+    return float2(HasShadow() && HalfShadowResolution() ? Visibility.Load(location)[shadowChannel] : 1.0,
+        faceShadowGroup == 0 && HasAmbientOcclusion() && HalfAmbientResolution() ? AmbientOcclusion.Load(location).x : 1.0);
 }
 
 // Joint bilateral reconstruction: low-resolution visibility, full-resolution geometry.
 // Shadow and AO share geometry reconstruction, with independent spatial weights.
 // AO averages a wider neighborhood on the same surface to reduce sampling noise.
 // Keep a best geometry match independently of the strict interpolation thresholds.
-bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 position,
+bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 position, uint faceShadowGroup,
     out float2 sampleVisibility, out float normalAgreement, out float planeGap)
 {
     sampleVisibility = 0.0;
@@ -225,7 +227,7 @@ bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 positi
     }
     const uint2 source = VisibilitySurfacePixel(uint2(tap));
     const float4 surface = Geometry.Load(int3(source, 0));
-    if (surface.w < 0.0 || IsUnlitSurface(surface))
+    if (surface.w < 0.0 || IsUnlitSurface(surface) || (faceShadowGroup != 0 && FaceShadowGroup(surface) != faceShadowGroup))
     {
         return false;
     }
@@ -234,11 +236,11 @@ bool ReadVisibilityCandidate(int2 tap, int2 extent, float3 normal, float3 positi
         float2(2.0, -2.0) + float2(-1.0, 1.0);
     const float4 world = TransformPosition(float4(clipXY, surface.w, 1.0), Pass.Rows);
     planeGap = abs(dot(normal, world.xyz / world.w - position));
-    sampleVisibility = ReadHalfVisibility(tap);
+    sampleVisibility = ReadHalfVisibility(tap, faceShadowGroup);
     return true;
 }
 
-float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
+float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position, uint faceShadowGroup)
 {
     const int2 extent = int2(VisibilityExtent());
     const float2 samplePosition = (float2(pixel) + 0.5 - Pass.Viewport.xy) *
@@ -246,8 +248,9 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
     const int2 base = int2(floor(samplePosition));
     float2 visibility = 0.0;
     float2 weightSum = 0.0;
-    const int first = HalfAmbientResolution() ? -2 : -1;
-    const int last = HalfAmbientResolution() ? 3 : 2;
+    const bool sampleAmbient = faceShadowGroup == 0 && HalfAmbientResolution();
+    const int first = sampleAmbient ? -2 : -1;
+    const int last = sampleAmbient ? 3 : 2;
     for (int y = first; y <= last; ++y)
     {
         for (int x = first; x <= last; ++x)
@@ -263,7 +266,8 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
             float2 sampleVisibility;
             float agreement;
             float gap;
-            if (!ReadVisibilityCandidate(tap, extent, normal, position, sampleVisibility, agreement, gap))
+            if (!ReadVisibilityCandidate(tap, extent, normal, position, faceShadowGroup,
+                sampleVisibility, agreement, gap))
             {
                 continue;
             }
@@ -281,7 +285,7 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
     // interpreting a missing interpolation sample as fully lit. No new rays are traced.
     float bestScore = 1e30;
     const int2 nearest = clamp(int2(round(samplePosition)), int2(0, 0), extent - 1);
-    float2 bestVisibility = ReadHalfVisibility(nearest);
+    float2 bestVisibility = faceShadowGroup == 0 ? ReadHalfVisibility(nearest, 0) : float2(1.0, 1.0);
     for (int y = -3; y <= 3; ++y)
     {
         for (int x = -3; x <= 3; ++x)
@@ -290,7 +294,8 @@ float2 UpsampleVisibility(int2 pixel, float3 normal, float3 position)
             float2 sampleVisibility;
             float agreement;
             float gap;
-            if (!ReadVisibilityCandidate(tap, extent, normal, position, sampleVisibility, agreement, gap))
+            if (!ReadVisibilityCandidate(tap, extent, normal, position, faceShadowGroup,
+                sampleVisibility, agreement, gap))
             {
                 continue;
             }
@@ -312,21 +317,23 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
 {
     const float3 normal = UnpackNormal(surface.xy);
     const float3 albedo = UnpackAlbedo(surface.z);
-    if (IsToonFaceSurface(surface))
+    const bool isToonFace = IsToonFaceSurface(surface);
+    const uint faceShadowGroup = FaceShadowGroup(surface);
+    if (isToonFace && faceShadowGroup == 0)
     {
         return ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz);
     }
 
     const float4 world = TransformPosition(clip, Pass.Rows);
     float2 visibility = float2(1.0, 1.0);
-    if ((HasShadow() && !HalfShadowResolution()) || (HasAmbientOcclusion() && !HalfAmbientResolution()))
+    if ((HasShadow() && !HalfShadowResolution()) || (!isToonFace && HasAmbientOcclusion() && !HalfAmbientResolution()))
     {
         visibility = FilterRayVisibility(Visibility, AmbientOcclusion, Geometry, pixel, Pass.Viewport, surface.w, normal,
-            world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
+            world, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2], faceShadowGroup);
     }
-    if ((HasShadow() && HalfShadowResolution()) || (HasAmbientOcclusion() && HalfAmbientResolution()))
+    if ((HasShadow() && HalfShadowResolution()) || (!isToonFace && HasAmbientOcclusion() && HalfAmbientResolution()))
     {
-        const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w);
+        const float2 reconstructed = UpsampleVisibility(pixel, normal, world.xyz / world.w, faceShadowGroup);
         if (HalfShadowResolution())
         {
             visibility.x = reconstructed.x;
@@ -338,6 +345,10 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip)
     }
     visibility.x = HasShadow() ? visibility.x : 1.0;
     visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
+    if (isToonFace)
+    {
+        return ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz, visibility.x);
+    }
     if (IsToonSurface(surface))
     {
         return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),
@@ -397,7 +408,7 @@ void WriteRayEffect(uint2 localPixel, uint effect)
         const float4 clip = float4(clipXY, surface.w, 1.0);
         if (effect == 0)
         {
-            result.xy = TraceShadow(pixel, surface, clip).xx;
+            result.xy = TraceShadow(pixel, surface, clip);
         }
         else if (effect == 1)
         {

@@ -39,7 +39,7 @@ float2 UnpackReflectance(float2 encoded)
 }
 
 float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected,
-    uint shadingModel = kSurfaceLit)
+    uint shadingModel = kSurfaceLit, uint faceShadowGroup = 0u)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -51,6 +51,15 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     {
         const uint face = shadingModel == kSurfaceToonFace ? kToonFaceBit : 0u;
         encoded.y = -float(((uint(encoded.y) & 65535u) | face) + 1u);
+    }
+    if (shadingModel == kSurfaceToonFace)
+    {
+        // The upper bytes are unused for Toon reflectance. Both packed values are exactly representable.
+        if (sum > 0.0)
+        {
+            encoded.x = float(encodedNormal.x | ((faceShadowGroup & 255u) << 16));
+        }
+        encoded.y -= float((faceShadowGroup >> 8) << 17);
     }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
@@ -73,6 +82,15 @@ bool IsToonSurface(float4 surface)
 bool IsToonFaceSurface(float4 surface)
 {
     return surface.y < -float(kToonFaceBit);
+}
+
+uint FaceShadowGroup(float4 surface)
+{
+    if (!IsToonFaceSurface(surface) || surface.x < 0.0)
+    {
+        return 0u;
+    }
+    return (uint(surface.x) >> 16) | ((uint(-surface.y - 1.0) >> 17) << 8);
 }
 
 float3 UnpackNormal(float2 encoded)

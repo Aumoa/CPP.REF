@@ -1,0 +1,13 @@
+{
+    "version": 1,
+    "name": "libe/Textured Toon Hair",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Toon",
+    "samplesBaseColorTexture": true,
+    "castsFaceShadow": true,
+    "source": "SurfaceTint.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+    }
+}

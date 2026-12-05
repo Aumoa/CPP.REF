@@ -42,6 +42,7 @@ namespace libe
             uint32_t VertexCount;
             const StaticMeshSurface* Surface;
             bool IsSelected;
+            uint32_t FaceShadowGroup = 0;
         };
 
         struct TranslucentDraw
@@ -153,7 +154,9 @@ namespace libe
             const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
             const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
             const uint32_t selection = view.ShowsSelectionOutline && draw.IsSelected ? kGeometrySelectedBit : 0u;
-            constants[23] = static_cast<float>(roughness | (metallic << 8) | selection);
+            const auto surfaceFlags = draw.Surface && draw.Surface->ReceivesFaceShadow
+                ? draw.FaceShadowGroup : (roughness | (metallic << 8));
+            constants[23] = static_cast<float>(surfaceFlags | selection);
             if (draw.Surface)
             {
                 const auto& properties = draw.Surface->Values;
@@ -496,6 +499,12 @@ namespace libe
         {
             return !IsTranslucent(instance) && HasInvertibleScale(instance);
         });
+        const bool faceShadows = useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
+            std::ranges::any_of(instances, [](const auto& instance)
+            {
+                return instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
+                    HasInvertibleScale(instance);
+            });
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
@@ -535,6 +544,10 @@ namespace libe
             if (!overlay && (translucent ? rayTransparency : useRayTracing) && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
+                const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
+                    instance.FaceShadowGroup != 0;
+                const uint8_t mask = translucent ? kRhiTranslucentRayMask :
+                    (castsFaceShadow ? kRhiOpaqueRayMask | kRhiFaceShadowRayMask : kRhiOpaqueRayMask);
                 RhiRayInstance ray
                 {
                     .Geometry = mesh.Pipeline,
@@ -551,11 +564,11 @@ namespace libe
                         surface ? static_cast<float>(surface->RayId) : 0.0f,
                         surface ? surface->Reflectance.Roughness : 0.5f,
                         surface ? surface->Reflectance.Metallic : 0.0f,
-                        0.0f,
+                        castsFaceShadow ? static_cast<float>(instance.FaceShadowGroup) : 0.0f,
                     },
                     .SkinRevision = pose ? pose->Revision : 0,
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
-                    .Mask = translucent ? kRhiTranslucentRayMask : kRhiOpaqueRayMask,
+                    .Mask = mask,
                 };
                 const auto& scales = instance.Transform.Scale.Values;
                 const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
@@ -623,6 +636,7 @@ namespace libe
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
                 .IsSelected = instance.IsSelected,
+                .FaceShadowGroup = faceShadows ? instance.FaceShadowGroup : 0u,
             });
         }
 

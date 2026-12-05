@@ -17,6 +17,9 @@
 
 namespace libe
 {
+    // Two packed G-buffer normal channels leave 15 bits for a face shadow group.
+    inline constexpr uint32_t kMaxFaceShadowGroup = 32767;
+
     class LightingEffectPass;
     class RhiDevice;
     class RhiFrame;
@@ -44,6 +47,8 @@ namespace libe
         bool SamplesBaseColorTexture = false;
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
         bool IsTranslucent = false;
+        bool CastsFaceShadow = false;
+        bool ReceivesFaceShadow = false;
     };
 
     struct StaticMeshInstance
@@ -54,6 +59,7 @@ namespace libe
         bool IsSelected = false;
         std::shared_ptr<const MeshDeformationSource> DeformationSource = nullptr;
         std::shared_ptr<const MeshDeformation> Deformation = nullptr;
+        uint32_t FaceShadowGroup = 0;
     };
 
     class StaticMeshRenderer final : public Renderer
