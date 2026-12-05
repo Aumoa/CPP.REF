@@ -115,6 +115,12 @@ namespace libe
                     auto& built = pending[&mesh];
                     if (built == nil)
                     {
+                        const bool isRefit = acceleration != nil;
+                        if (isRefit && encoder != nil)
+                        {
+                            [encoder endEncoding];
+                            encoder = nil;
+                        }
                         if (encoder == nil)
                         {
                             encoder = [buffer accelerationStructureCommandEncoder];
@@ -132,6 +138,12 @@ namespace libe
                             primitive.usage = MTLAccelerationStructureUsageRefit;
                         }
                         built = BuildAcceleration(buffer, encoder, primitive, allowUpdate ? &mesh : nullptr);
+                        // Keep independent refits in separate passes. Initial builds still share an encoder.
+                        if (isRefit)
+                        {
+                            [encoder endEncoding];
+                            encoder = nil;
+                        }
                     }
                     acceleration = built;
                 }
