@@ -12,13 +12,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace libe
 {
     namespace
     {
-        constexpr float kDirectionalLightAngularRadiusRadians = 0.05235988f; // Three degrees.
+        constexpr float kDirectionalLightAngularRadiusRadians = 2.0f * std::numbers::pi_v<float> / 180.0f;
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
 
         constexpr std::array kDefaultMeshColor

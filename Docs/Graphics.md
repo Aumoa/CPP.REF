@@ -25,7 +25,7 @@ is used on devices that expose ray tracing through a pipeline or compute kernel.
 
 Both Vulkan paths require Vulkan 1.2, buffer device address, and acceleration
 structures. Instances with a zero scale component stay out of the acceleration
-structure. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 3-degree angular radius.
+structure. Each mesh caches its bottom-level acceleration structure. The frame target shares one top-level acceleration structure across its views and rebuilds it when mesh membership or transforms change. The shader reconstructs world position from depth, then traces 16 disk samples toward a directional light with a 2-degree angular radius.
 
 Ray shadows cover opaque static meshes and the first Directional Light.
 Docked views share one acceleration structure and use their own clip transforms.
