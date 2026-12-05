@@ -30,6 +30,9 @@ namespace libe
         SharedPtr<AnimationClip> GetClip() const noexcept;
         LIBEFUNCTION(Property)
         void SetClip(const SharedPtr<AnimationClip>& clip);
+        // True after the playback cursor reaches the end of a non-looping clip.
+        LIBEFUNCTION(Property)
+        bool IsClipFinished() const noexcept;
 
         LIBEFUNCTION()
         virtual void Tick(float deltaTime) override;

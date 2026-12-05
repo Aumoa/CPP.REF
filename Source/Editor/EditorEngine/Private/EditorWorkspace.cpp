@@ -931,10 +931,14 @@ namespace libe
                     {
                         const auto* focus = std::get_if<FocusEvent>(&event);
                         const auto* press = std::get_if<MouseButtonEvent>(&event);
-                        if ((focus && !focus->IsFocused) ||
-                            (press && press->IsDown && !m_gameView->GetBounds().Contains(
-                                static_cast<float>(press->X), static_cast<float>(press->Y))))
+                        if (press && press->IsDown)
                         {
+                            m_gameViewKeyboardFocused = IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, *layout) &&
+                                m_gameView->ContainsPoint(static_cast<float>(press->X), static_cast<float>(press->Y));
+                        }
+                        if ((focus && !focus->IsFocused) || (press && press->IsDown && !m_gameViewKeyboardFocused))
+                        {
+                            m_gameViewKeyboardFocused = false;
                             m_gameView->CancelUiInput();
                             HandleGameViewFailure();
                         }
@@ -1753,7 +1757,20 @@ namespace libe
 
                 try
                 {
-                    if (m_gameView->RouteUiInput(*m_playScene, event))
+                    const bool handledByUi = m_gameView->RouteUiInput(*m_playScene, event);
+                    if (const auto* key = std::get_if<KeyEvent>(&event);
+                        key && m_gameViewKeyboardFocused && key->KeyCode >= Key::A && key->KeyCode <= Key::Z)
+                    {
+                        if (auto viewport = m_playScene->GetGameViewport())
+                        {
+                            viewport->RouteGameplayKey(*key, handledByUi);
+                        }
+                        if (!handledByUi && !key->HasShortcutModifier)
+                        {
+                            return true;
+                        }
+                    }
+                    if (handledByUi)
                     {
                         m_paintDirty = true;
                         return true;
@@ -1894,6 +1911,7 @@ namespace libe
                     scene->BeginPlay();
                     m_gameView->ClearInputView();
                     m_playScene = std::move(scene);
+                    m_gameViewKeyboardFocused = true;
                     m_engine->SetSimulationScene(m_playScene);
                 }
                 catch (const std::exception& error)
@@ -4554,6 +4572,7 @@ namespace libe
             const PlatformApplication* m_inputApplication = nullptr;
             const PlatformApplication* m_pointerApplication = nullptr;
             const PlatformApplication* m_gameViewApplication = nullptr;
+            bool m_gameViewKeyboardFocused = false;
             WeakPtr<Scene> m_scene;
             SharedRef<OutlinerWindow> m_outlinerRegion;
             SharedRef<PropertiesWindow> m_properties;
@@ -4661,6 +4680,7 @@ namespace libe
         {
             try
             {
+                ui->ClearGameplayKeyboard();
                 ui->CancelInput();
             }
             catch (...)

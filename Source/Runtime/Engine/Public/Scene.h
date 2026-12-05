@@ -49,6 +49,9 @@ namespace libe
 
         LIBEFUNCTION()
         void AddActor(const SharedRef<Actor>& actor);
+        // First live actor with the exact, case-sensitive name, including inactive actors.
+        LIBEFUNCTION()
+        SharedPtr<Actor> FindActorByName(const ScriptText& name);
         void AddActorAt(const SharedRef<Actor>& actor, std::size_t position);
 
         template<class ActorType = Actor, class... Arguments>

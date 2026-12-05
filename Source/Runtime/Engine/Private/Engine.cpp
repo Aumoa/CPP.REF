@@ -488,6 +488,10 @@ namespace libe
             }
         }
         m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        if (!m_overlay && m_gameViewport)
+        {
+            m_gameViewport->SetGameplayKeyboard(m_routedInput.Keyboard);
+        }
         if (!m_overlay && !capture.Mouse)
         {
             const auto scene = m_simulationScene.Lock();

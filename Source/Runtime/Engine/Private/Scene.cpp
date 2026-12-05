@@ -267,6 +267,19 @@ namespace libe
         }
     }
 
+    SharedPtr<Actor> Scene::FindActorByName(const ScriptText& name)
+    {
+        SharedPtr<Actor> found;
+        ForEachActor([&](Actor& actor)
+        {
+            if (!found && actor.GetName() == name.Value)
+            {
+                found = actor.AsRef();
+            }
+        });
+        return found;
+    }
+
     SharedRef<Actor> Scene::CreateActor(const Type& type)
     {
         return CreateNativeActor(type);

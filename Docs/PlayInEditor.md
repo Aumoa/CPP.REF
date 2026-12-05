@@ -35,6 +35,12 @@ asset registry attached to the execution scene. C# APIs use `string`. Generated
 bindings pin UTF-16 inputs for the synchronous call and copy callback inputs
 into owning managed strings.
 
+Poll `GameViewport.IsLetterKeyDown('W')` from Tick for a held logical letter
+key. In PIE, starting Play or clicking inside Game View gives it gameplay
+keyboard focus, and clicking outside or losing window focus releases its keys.
+Game UI can consume an event before the simulation sees it. In the player,
+the same query uses the standalone window's routed keyboard state.
+
 For example, Chess includes the controller in its runtime Script assembly.
 The scene record is the gameplay entry. The editor starts its standard Script
 entrypoint, and the game requires no Editor module or static registration.

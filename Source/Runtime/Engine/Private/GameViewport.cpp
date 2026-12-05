@@ -175,6 +175,35 @@ namespace libe
         m_paintedChildCount = GetChildCount();
     }
 
+    bool GameViewport::IsLetterKeyDown(int letter) const noexcept
+    {
+        static_assert(static_cast<int>(Key::Z) - static_cast<int>(Key::A) == 'Z' - 'A');
+        return letter >= 'A' && letter <= 'Z' &&
+            m_gameplayKeyboard.IsDown(static_cast<Key>(static_cast<int>(Key::A) + letter - 'A'));
+    }
+
+    void GameViewport::SetGameplayKeyboard(const KeyboardState& keyboard) noexcept
+    {
+        m_gameplayKeyboard = keyboard;
+    }
+
+    void GameViewport::RouteGameplayKey(const KeyEvent& key, bool consumedByUi) noexcept
+    {
+        if (!key.IsDown || consumedByUi)
+        {
+            m_gameplayKeyboard.SetDown(key.KeyCode, false);
+        }
+        else if (!key.IsRepeat && !key.HasShortcutModifier)
+        {
+            m_gameplayKeyboard.SetDown(key.KeyCode, true);
+        }
+    }
+
+    void GameViewport::ClearGameplayKeyboard() noexcept
+    {
+        m_gameplayKeyboard.Clear();
+    }
+
     void GameViewport::CancelInput()
     {
         auto capture = m_capture.Lock();

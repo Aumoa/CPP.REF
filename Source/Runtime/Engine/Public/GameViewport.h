@@ -23,6 +23,12 @@ namespace libe
         }
         LIBEFUNCTION()
         void RemoveWidget(const SharedRef<Widget>& widget);
+        // Uppercase ASCII letters refer to logical gameplay keys.
+        LIBEFUNCTION()
+        bool IsLetterKeyDown(int letter) const noexcept;
+        void SetGameplayKeyboard(const KeyboardState& keyboard) noexcept;
+        void RouteGameplayKey(const KeyEvent& key, bool consumedByUi) noexcept;
+        void ClearGameplayKeyboard() noexcept;
         void AppendViewportDraws(std::vector<SlateColorRect>& draws);
         void AppendViewportDraws(SlatePaintContext& context);
         // Ends active input when the output transform or clipping changes.
@@ -46,5 +52,6 @@ namespace libe
         WeakPtr<Widget> m_capture;
         MouseButton m_captureButton = MouseButton::Left;
         WeakPtr<Widget> m_focus;
+        KeyboardState m_gameplayKeyboard;
     };
 }

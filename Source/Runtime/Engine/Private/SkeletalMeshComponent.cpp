@@ -44,6 +44,11 @@ namespace libe
         ResetPose();
     }
 
+    bool SkeletalMeshComponent::IsClipFinished() const noexcept
+    {
+        return m_clip && !m_clip->IsLooping() && m_time >= m_clip->GetDuration();
+    }
+
     void SkeletalMeshComponent::ResetPose() noexcept
     {
         m_time = 0.0;

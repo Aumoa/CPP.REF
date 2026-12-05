@@ -1912,6 +1912,33 @@ namespace
         Require(playScene && playScene.Get() != &editorScene &&
             playScene->GetActorCount() == editorScene.GetActorCount() + 1,
             "The external game did not start with an independent scene.");
+        const auto gameplay = playScene->GetGameViewport();
+        const std::array<PlatformEvent, 1> pressW
+        {
+            KeyEvent
+            {
+                .KeyCode = Key::W,
+                .IsDown = true,
+            },
+        };
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, pressW);
+        Require(gameplay->IsLetterKeyDown('W'), "A gameplay letter did not reach the active Game View.");
+        const std::array<PlatformEvent, 2> loseFocus
+        {
+            FocusEvent
+            {
+                .IsFocused = false,
+            },
+            KeyEvent
+            {
+                .KeyCode = Key::W,
+                .IsDown = true,
+                .IsRepeat = true,
+            },
+        };
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, loseFocus);
+        Require(!gameplay->IsLetterKeyDown('W'), "Game View kept a held key after losing focus.");
+
         SharedPtr<Actor> playBox;
         SharedPtr<Actor> sessionActor;
         playScene->ForEachActor([&](Actor& actor)
