@@ -42,6 +42,12 @@ namespace libe
         GBuffer,
     };
 
+    enum class ToonOutlineWidthMode
+    {
+        Fixed,
+        ScreenSize,
+    };
+
     struct ToonOutlineSettings
     {
         static constexpr uint32_t kMinWidthHalfPixels = 1;
@@ -50,6 +56,7 @@ namespace libe
         ToonOutlineMethod Method = ToonOutlineMethod::GBuffer;
         uint32_t WidthHalfPixels = 3;
         uint32_t ColorSrgb = 0x26202Cu;
+        ToonOutlineWidthMode WidthMode = ToonOutlineWidthMode::ScreenSize;
         bool operator==(const ToonOutlineSettings&) const = default;
     };
 

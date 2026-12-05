@@ -416,8 +416,13 @@ outlining ordinary changes in shading normals. ToonFace does not emit internal
 lines against other Toon surfaces, but a nearer hair surface can outline itself
 against the face. Eyelens overlays do not write into the G-buffer and are
 composited after the outline. The editor exposes color presets and widths from
-0.5 to 4 render pixels in half-pixel steps. The session settings are shared by all
-views and do not require ray tracing.
+0.5 to 4 render pixels in half-pixel steps. Fixed Width uses the chosen width
+at every distance. Scale by Screen Size is the default and treats the width as
+a maximum. It projects the combined opaque bind-space bounds of the Actor's
+meshes per view, without clamping to the viewport or using the visible pixel area.
+The longest projected dimension reaches the full width at 180 render pixels.
+Below 54 pixels the width stays at 0.5 pixels and opacity fades to zero at 18 pixels.
+The session settings are shared by all views and do not require ray tracing.
 
 The deferred lighting pass traces a single-bounce closest-hit reflection
 against the scene geometry, including meshes outside the view. Glossy SSR and

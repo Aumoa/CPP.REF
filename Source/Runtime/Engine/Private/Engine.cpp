@@ -65,6 +65,7 @@ namespace libe
                 return;
             }
 
+            const auto outlineGroup = frame.Meshes.size();
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> geometry;
@@ -119,6 +120,7 @@ namespace libe
                     .IsSelected = &actor == outlinedActor,
                     .DeformationSource = std::move(deformationSource),
                     .Deformation = std::move(deformation),
+                    .ToonOutlineGroup = outlineGroup,
                 });
             });
         });

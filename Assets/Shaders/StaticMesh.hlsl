@@ -702,10 +702,18 @@ float4 CompositePixel(LightingVertexOutput input) : SV_Target0
         const float width = float((flags >> 16u) & 15u) * 0.5;
         if (width > 0.0)
         {
-            const float coverage = ToonOutlineCoverage(pixel, surface, width);
-            if (coverage > 0.0)
+            // The group reaches full scale at 180 px, reaches its thinnest
+            // stroke at 54 px, and fades out over the last 36 px.
+            const float size = ToonOutlineProjectedSize(surface);
+            const float opacity = smoothstep(0.1, 0.3, size);
+            if (opacity > 0.0)
             {
-                return float4(lerp(base, ToonOutlineColor(), coverage), 1.0);
+                const float scaledWidth = lerp(0.5, width, smoothstep(0.3, 1.0, size));
+                const float coverage = ToonOutlineCoverage(pixel, surface, scaledWidth) * opacity;
+                if (coverage > 0.0)
+                {
+                    return float4(lerp(base, ToonOutlineColor(), coverage), 1.0);
+                }
             }
         }
         return float4(base, 1.0);

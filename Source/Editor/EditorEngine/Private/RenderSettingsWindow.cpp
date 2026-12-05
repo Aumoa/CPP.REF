@@ -25,7 +25,12 @@ namespace libe
         {
             u"Off", u"Legacy", u"G-buffer",
         };
-        constexpr std::size_t kOutlineWidthStart = kOutlineStart + kOutlineMethods.size();
+        constexpr std::size_t kOutlineWidthModeStart = kOutlineStart + kOutlineMethods.size();
+        constexpr std::array kOutlineWidthModes
+        {
+            u"Fixed Width", u"Scale by Screen Size",
+        };
+        constexpr std::size_t kOutlineWidthStart = kOutlineWidthModeStart + kOutlineWidthModes.size();
         constexpr std::size_t kOutlineColorStart = kOutlineWidthStart + 2;
 
         struct OutlineColor
@@ -121,9 +126,18 @@ namespace libe
                     index == static_cast<std::size_t>(outline.Method) ? u"[x]" : u"[ ]", kOutlineMethods[index]),
             });
         }
+        for (std::size_t index = 0; index < kOutlineWidthModes.size(); ++index)
+        {
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"G-buffer | {} {}",
+                    index == static_cast<std::size_t>(outline.WidthMode) ? u"[x]" : u"[ ]",
+                    kOutlineWidthModes[index]),
+            });
+        }
         rows.push_back(ListView::Row
         {
-            .Text = String::Format(u"[-] G-buffer Outline Width: {:.1f} px", outline.WidthHalfPixels * 0.5f),
+            .Text = String::Format(u"[-] G-buffer Max Outline Width: {:.1f} px", outline.WidthHalfPixels * 0.5f),
         });
         rows.push_back(ListView::Row
         {
@@ -172,9 +186,13 @@ namespace libe
             {
                 settings.Transparency = static_cast<TransparencyMethod>(index - kTransparencyStart);
             }
-            else if (index < kOutlineWidthStart)
+            else if (index < kOutlineWidthModeStart)
             {
                 settings.ToonOutline.Method = static_cast<ToonOutlineMethod>(index - kOutlineStart);
+            }
+            else if (index < kOutlineWidthStart)
+            {
+                settings.ToonOutline.WidthMode = static_cast<ToonOutlineWidthMode>(index - kOutlineWidthModeStart);
             }
             else if (index < kOutlineColorStart)
             {
