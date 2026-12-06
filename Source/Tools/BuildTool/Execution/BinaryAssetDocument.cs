@@ -10,6 +10,7 @@ internal static class BinaryAssetDocument
     internal const string SceneWire = "scene/2;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string]]";
     internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     internal const string SkeletalSceneWire = "scene/4;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
+    internal const string HierarchySceneWire = "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
     internal const string TexturedMaterialWire = "material/3;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32;baseColorTexture:string";
 
@@ -33,6 +34,52 @@ internal static class BinaryAssetDocument
     private static YamlNode Scalar(string value) => new YamlScalarNode(value);
     private static YamlNode Vector(YamlNode sequence) => new YamlMappingNode(
         ((YamlSequenceNode)sequence).Children.Select((value, index) => new KeyValuePair<YamlNode, YamlNode>(Scalar(index.ToString(CultureInfo.InvariantCulture)), value)));
+
+    private static uint[] ReadSceneParents(IList<YamlNode> actors, bool hasHierarchy)
+    {
+        var parents = new uint[actors.Count];
+        var children = new int[actors.Count];
+        for (var index = 0; index < actors.Count; ++index)
+        {
+            var parent = Find(actors[index], "parent");
+            if (parent is null)
+            {
+                parents[index] = uint.MaxValue;
+                continue;
+            }
+            if (!hasHierarchy || !uint.TryParse(Text(parent), NumberStyles.None, CultureInfo.InvariantCulture, out var parentIndex) ||
+                parentIndex >= actors.Count)
+            {
+                throw new InvalidDataException("Scene parent must be a valid zero-based actor index in a version 4 scene.");
+            }
+            parents[index] = parentIndex;
+            ++children[parentIndex];
+        }
+
+        var leaves = new Queue<int>();
+        for (var index = 0; index < actors.Count; ++index)
+        {
+            if (children[index] == 0)
+            {
+                leaves.Enqueue(index);
+            }
+        }
+        var visited = 0;
+        while (leaves.TryDequeue(out var leaf))
+        {
+            ++visited;
+            var parent = parents[leaf];
+            if (parent != uint.MaxValue && --children[parent] == 0)
+            {
+                leaves.Enqueue((int)parent);
+            }
+        }
+        if (visited != actors.Count)
+        {
+            throw new InvalidDataException("Scene actor hierarchy contains a cycle.");
+        }
+        return parents;
+    }
 
     private static string StringValue(YamlNode node)
     {
@@ -214,19 +261,27 @@ internal static class BinaryAssetDocument
         if (type == "Scene")
         {
             var version = Text(Required(root, "version"));
-            if (version is not ("1" or "2" or "3"))
+            if (version is not ("1" or "2" or "3" or "4"))
             {
                 throw new InvalidDataException("Unsupported scene version.");
             }
             var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
+            var hasHierarchy = version == "4";
+            var parents = ReadSceneParents(actors, hasHierarchy);
             var hasSkeletalMeshes = actors.SelectMany(actor => ((YamlSequenceNode)Required(actor, "components")).Children)
                 .Any(component => Text(Required(component, "type")) == "SkeletalMesh");
-            var hasScriptPayloads = version == "3";
-            writer.Write(hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
-            writer.Write(Hash(hasSkeletalMeshes ? SkeletalSceneWire : hasScriptPayloads ? ScriptSceneWire : SceneWire));
+            var hasScriptPayloads = version == "3" || hasHierarchy;
+            writer.Write(hasHierarchy ? "LSC5"u8 : hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
+            writer.Write(Hash(hasHierarchy ? HierarchySceneWire : hasSkeletalMeshes ? SkeletalSceneWire :
+                hasScriptPayloads ? ScriptSceneWire : SceneWire));
             writer.Write((uint)actors.Count);
-            foreach (var actor in actors)
+            for (var index = 0; index < actors.Count; ++index)
             {
+                var actor = actors[index];
+                if (hasHierarchy)
+                {
+                    writer.Write(parents[index]);
+                }
                 var script = Find(actor, "script") is { } scriptName ? StringValue(scriptName) : "";
                 WriteString(writer, script);
                 WriteObject(writer, schemas.Resolve("libe::Actor"), Find(actor, "properties") ?? LegacyActor(actor));

@@ -5,10 +5,42 @@
 `SetTransform()` replaces that value. Object identity remains noncopyable and
 nonmovable. Scene creates typed SharedRef actors with borrowed GetScene() metadata;
 detached actors use MakeShared returning SharedRef, with SharedPtr for nullable ownership. Keep WeakPtr for
-non-owning relationships. See [Scene.md](Scene.md) for ownership, invalidation and iteration rules. Generated type metadata is implemented;
-serialized properties, Actor parent/child relationships and gameplay lifecycle
-callbacks remain future work.
+non-owning relationships. See [Scene.md](Scene.md) for ownership, invalidation and iteration rules.
 Actor owns Components through SharedPtr; see [Components.md](Components.md).
+
+## Parent and child Actors
+
+```csharp
+var parent = scene.CreateActor();
+var child = scene.CreateActor();
+child.Transform = new Transformf
+{
+    Position = new Vector3f(1, 0, 0),
+};
+child.SetParent(parent);
+var worldPosition = child.WorldPosition;
+child.SetParent(null);
+```
+
+`Transform` in C# and `GetTransform()` in C++ describe the local pose. Assigning
+or clearing a parent keeps those local values. Both Actors must be live members
+of the same Scene. Parenting to self or a descendant throws before changing
+either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
+Outliner displays descendants under their parents and offers **Set Parent…** and
+**Scene Root** in the parent picker. Properties edits the local pose. Moving a
+child with the Scene View gizmo converts the world delta into parent space.
+
+`GetWorldMatrix()` / `WorldMatrix` composes `local * parentWorld` and retains
+shear from rotated, nonuniformly scaled ancestors. Meshes, ray instances, and
+mesh picking use that affine matrix. World position follows the full matrix.
+World rotation composes the ancestor quaternions and supplies the camera and
+directional light orientation. Queries read the current local transforms and
+walk the ancestor chain without a cache.
+
+`Active` is the Actor's local switch. `ActiveInHierarchy` is true when the
+Actor and its ancestors are active. Rendering, picking, and ticking use the
+effective state. The Scene owns all Actors. Destroying an Actor invalidates the
+whole subtree, and editor Undo restores all Actors and their links.
 
 ## Numerics
 

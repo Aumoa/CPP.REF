@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -25,7 +26,7 @@ namespace libe
 {
     class Scene;
 
-    // Spatial object, optionally owned by a Scene. Owns components; hierarchy is not implemented.
+    // Spatial object, optionally owned by a Scene. Its transform is relative to its parent.
     LIBECLASS()
     class Actor : public Object
     {
@@ -46,6 +47,8 @@ namespace libe
         bool IsActive() const noexcept;
         LIBEFUNCTION(Property)
         void SetActive(bool active) noexcept;
+        LIBEFUNCTION(Property)
+        bool IsActiveInHierarchy() const noexcept;
 
         // Invoked on the simulation instance after the full scene has been constructed.
         LIBEFUNCTION()
@@ -84,6 +87,25 @@ namespace libe
         }
         LIBEFUNCTION(Property)
         void SetTransform(const Transformf& transform) noexcept;
+
+        LIBEFUNCTION(Property)
+        SharedPtr<Actor> GetParent() noexcept;
+        SharedPtr<const Actor> GetParent() const noexcept;
+        // Actors must belong to the same scene. Reparenting preserves the local transform.
+        LIBEFUNCTION()
+        void SetParent(const SharedPtr<Actor>& parent);
+        LIBEFUNCTION(Property)
+        int GetChildCount() const noexcept;
+        LIBEFUNCTION()
+        SharedPtr<Actor> GetChild(int index) noexcept;
+        std::span<const WeakPtr<Actor>> GetChildren() const noexcept;
+
+        LIBEFUNCTION(Property)
+        Matrix4x4f GetWorldMatrix() const;
+        LIBEFUNCTION(Property)
+        Vector3f GetWorldPosition() const;
+        LIBEFUNCTION(Property)
+        Quaternionf GetWorldRotation() const;
 
         SharedRef<Component> AddComponent(const Type& type);
         SharedPtr<Component> GetComponent(const Type& type);
@@ -231,6 +253,7 @@ namespace libe
         void MarkAllComponents() const noexcept;
         void FlushComponents() const noexcept;
         void PrepareForDestroy() noexcept;
+        void DetachFromParent() noexcept;
 
         struct ComponentState;
         std::unique_ptr<ComponentState> m_components;
@@ -239,6 +262,8 @@ namespace libe
         bool m_isDestroying = false;
         Scene* m_scene = nullptr;
         uint32_t m_sceneIndex = 0;
+        WeakPtr<Actor> m_parent;
+        std::vector<WeakPtr<Actor>> m_children;
         LIBEPROPERTY()
         Transformf m_transform;
     };

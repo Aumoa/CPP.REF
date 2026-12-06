@@ -44,6 +44,7 @@
 #include <set>
 #include <numbers>
 #include <stdexcept>
+#include <ranges>
 #include <string>
 #include <utility>
 
@@ -116,6 +117,7 @@ namespace libe
             },
         };
         constexpr auto kDeleteMenuRow = std::size(kActorCreations);
+        constexpr auto kParentMenuRow = kDeleteMenuRow + 1;
         enum class MenuKind
         {
             Outliner,
@@ -123,6 +125,7 @@ namespace libe
             RemoveComponent,
             Property,
             Tab,
+            ActorParent,
         };
 
         enum class MenuCommand
@@ -734,6 +737,7 @@ namespace libe
                         font, 16.0f, kTextColor);
                 }
                 m_menuLabels[kDeleteMenuRow] = MakeShared<TextBlock>(String(u"Delete Actor"), font, 16.0f, kTextColor);
+                m_menuLabels[kParentMenuRow] = MakeShared<TextBlock>(String(u"Set Parent…"), font, 16.0f, kTextColor);
                 constexpr const char16_t* tabActions[]
                 {
                     u"Close", u"Close Other Tabs", u"Close Tabs to the Right",
@@ -1962,12 +1966,33 @@ namespace libe
                 const auto outliner = m_outlinerRegion;
                 outliner->ClearRows();
                 m_actors.clear();
+                std::vector<uint32_t> depths;
+                std::vector<std::pair<SharedPtr<Actor>, uint32_t>> pending;
                 scene.ForEachActor([&](Actor& actor)
                 {
-                    const auto row = m_actors.size();
-                    outliner->SetRow(row, GetOutlinerName(actor, row));
-                    m_actors.emplace_back(actor.AsRef());
+                    if (!actor.GetParent())
+                    {
+                        pending.emplace_back(actor.AsRef(), 0);
+                    }
                 });
+                std::ranges::reverse(pending);
+                while (!pending.empty())
+                {
+                    const auto [actor, depth] = std::move(pending.back());
+                    pending.pop_back();
+                    const auto row = m_actors.size();
+                    outliner->SetRow(row, GetOutlinerName(*actor, row));
+                    m_actors.emplace_back(actor);
+                    depths.push_back(depth);
+                    for (const auto& child : actor->GetChildren() | std::views::reverse)
+                    {
+                        if (auto live = child.Lock())
+                        {
+                            pending.emplace_back(std::move(live), depth + 1);
+                        }
+                    }
+                }
+                outliner->SetRowDepths(std::move(depths));
                 m_outlinerRegion->ScrollRows(0);
                 m_paintDirty = true;
             }
@@ -2073,7 +2098,7 @@ namespace libe
                 m_properties->GetEditor().FinishEdit(false);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
-                OpenMenu(button.X, button.Y, MenuKind::Outliner, kDeleteMenuRow + (m_selection.GetActor() ? 1 : 0));
+                OpenMenu(button.X, button.Y, MenuKind::Outliner, m_selection.GetActor() ? kParentMenuRow + 1 : kDeleteMenuRow);
                 return true;
             }
 
@@ -2234,6 +2259,11 @@ namespace libe
                     }
                     return;
                 }
+                if (row == kParentMenuRow)
+                {
+                    OpenActorParentMenu();
+                    return;
+                }
 
                 const auto& item = kActorCreations[row];
                 const auto actor = MakeShared<Actor>();
@@ -2255,6 +2285,38 @@ namespace libe
                 m_sceneEdits.AddActor(*scene, actor);
                 RebuildOutliner(*scene);
                 SelectActor(actor);
+            }
+
+            void OpenActorParentMenu()
+            {
+                const auto child = m_selection.GetActor();
+                if (!child || !m_pointer)
+                {
+                    return;
+                }
+                m_parentTarget = child;
+                m_parentChoices.clear();
+                m_parentLabels.clear();
+                const auto addChoice = [&](const SharedPtr<Actor>& actor, String label)
+                {
+                    m_parentChoices.emplace_back(actor);
+                    m_parentLabels.push_back(MakeShared<TextBlock>(std::move(label), GetEditorFont(), 16.0f, kTextColor));
+                };
+                addChoice(nullptr, String(u"Scene Root"));
+                for (std::size_t index = 0; index < m_actors.size(); ++index)
+                {
+                    const auto candidate = m_actors[index].Lock();
+                    auto ancestor = candidate;
+                    while (ancestor && ancestor != child)
+                    {
+                        ancestor = ancestor->GetParent();
+                    }
+                    if (candidate && !ancestor)
+                    {
+                        addChoice(candidate, GetOutlinerName(*candidate, index));
+                    }
+                }
+                OpenMenu(m_pointer->X, m_pointer->Y, MenuKind::ActorParent, m_parentChoices.size());
             }
 
         public:
@@ -2489,6 +2551,27 @@ namespace libe
                 {
                     RunMenuAction(row);
                 }
+                else if (kind == MenuKind::ActorParent)
+                {
+                    const auto child = m_parentTarget.Lock();
+                    const auto parent = m_parentChoices[row].Lock();
+                    const auto scene = m_gameScene.Lock();
+                    if (scene && child && (row == 0 || parent))
+                    {
+                        try
+                        {
+                            if (m_sceneEdits.SetActorParent(child.AsRef(), parent))
+                            {
+                                RebuildOutliner(*scene);
+                                SelectActor(child);
+                            }
+                        }
+                        catch (const std::exception& error)
+                        {
+                            ReportSceneError(u"Actor parent could not be changed. See the editor log.", error);
+                        }
+                    }
+                }
                 else if (kind == MenuKind::Property)
                 {
                     const auto select = m_propertyChoices[row].Select;
@@ -2548,6 +2631,7 @@ namespace libe
                     }
                     const auto& label = m_menu->Kind == MenuKind::Property ? m_propertyChoiceLabels[index] :
                         m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
+                        m_menu->Kind == MenuKind::ActorParent ? m_parentLabels[index] :
                         m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
                         (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
@@ -4631,7 +4715,10 @@ namespace libe
             std::unique_ptr<PlaySession> m_playSession;
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
-            std::array<SharedPtr<TextBlock>, kDeleteMenuRow + 1> m_menuLabels;
+            std::array<SharedPtr<TextBlock>, kParentMenuRow + 1> m_menuLabels;
+            WeakPtr<Actor> m_parentTarget;
+            std::vector<WeakPtr<Actor>> m_parentChoices;
+            std::vector<SharedRef<TextBlock>> m_parentLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
             SharedPtr<TextBlock> m_removeComponentLabel;
@@ -4901,7 +4988,12 @@ namespace libe
         }
 
         const auto view = m_camera.CreateRenderView(m_pose, viewport);
-        paintDirty |= selected ? m_gizmo.Update(view, selected->GetTransform(), GetGeometry().Scale, pointer) : m_gizmo.Hide();
+        paintDirty |= selected ? m_gizmo.Update(view, Transformf
+        {
+            .Position = selected->GetWorldPosition(),
+            .Rotation = selected->GetWorldRotation(),
+            .Scale = selected->GetTransform().Scale,
+        }, GetGeometry().Scale, pointer) : m_gizmo.Hide();
         return OverlayView
         {
             .View = view,
@@ -4925,7 +5017,12 @@ namespace libe
         if (selected)
         {
             const Vector2f pointer(x, y);
-            if (m_gizmo.Update(view, selected->GetTransform(), GetGeometry().Scale, pointer))
+            if (m_gizmo.Update(view, Transformf
+            {
+                .Position = selected->GetWorldPosition(),
+                .Rotation = selected->GetWorldRotation(),
+                .Scale = selected->GetTransform().Scale,
+            }, GetGeometry().Scale, pointer))
             {
                 InvalidatePaint();
             }
@@ -4962,7 +5059,7 @@ namespace libe
         {
             SharedPtr<const CameraComponent> camera = m_camera.Lock();
             const auto* owner = camera && camera->IsAttached() ? camera->GetOwner() : nullptr;
-            if (owner && owner->IsActive() && owner->GetScene() == scene.Get())
+            if (owner && owner->IsActiveInHierarchy() && owner->GetScene() == scene.Get())
             {
                 return camera;
             }
@@ -4970,7 +5067,7 @@ namespace libe
             camera.Reset();
             std::as_const(*scene).ForEachActor([&](const Actor& actor)
             {
-                if (!camera && actor.IsActive())
+                if (!camera && actor.IsActiveInHierarchy())
                 {
                     camera = actor.GetComponent<CameraComponent>();
                 }
@@ -6178,6 +6275,12 @@ namespace libe
         }
     }
 
+    void OutlinerWindow::SetRowDepths(std::vector<uint32_t> depths)
+    {
+        m_depths = std::move(depths);
+        InvalidatePaint();
+    }
+
     void OutlinerWindow::PaintContent(SlatePaintContext& draws) const
     {
         const auto& rows = GetRows();
@@ -6215,7 +6318,8 @@ namespace libe
                 }, kRowHighlight);
             }
 
-            PaintLabel(draws, *rows[index], bounds, top + 3, kInset + 16);
+            const auto depth = index < m_depths.size() ? std::min(m_depths[index], bounds.Width / 32) : 0;
+            PaintLabel(draws, *rows[index], bounds, top + 3, kInset + 16 + static_cast<int32_t>(depth) * 12);
         }
     }
 

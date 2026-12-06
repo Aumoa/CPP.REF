@@ -199,6 +199,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                         return;
                     }
 
+                    if (Parent is not { } parent || parent.Name != "Hierarchy Parent" || parent.ChildCount != 1 ||
+                        parent.GetChild(0) != this || WorldPosition != new Vector3f(2, 3, 4))
+                    {
+                        throw new InvalidOperationException("Managed scene hierarchy did not restore correctly.");
+                    }
                     if (!HasAuthoredPriority() || !Enabled || Label != "한글\0\ud800" ||
                         Settings.Gain != 1.375f || Settings.Mode != DriveMode.Active || Settings.RuntimeOnly != 7)
                     {
@@ -321,7 +326,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var managedScene = Path.Combine(runDirectory, "Persistence", "State.libeasset");
         Assert.Contains("scriptProperties:", await File.ReadAllTextAsync(managedScene, timeout.Token));
         var cookedManagedScene = BinaryAssetDocument.Compile(managedScene, "Scene", archiveSchemas, managedSchemas: managedSchemas);
-        Assert.Equal("LSC3"u8.ToArray(), cookedManagedScene[..4]);
+        Assert.Equal("LSC5"u8.ToArray(), cookedManagedScene[..4]);
         await File.WriteAllBytesAsync(managedScene, cookedManagedScene, timeout.Token);
         var scriptSceneResult = await Run(runDirectory, "Game.libeproj", "restore-script");
         Assert.Contains("Managed scene properties restored.", scriptSceneResult);

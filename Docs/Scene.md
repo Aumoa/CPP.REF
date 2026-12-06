@@ -1,8 +1,8 @@
 # Scene ownership and Actor references
 
 Scene derives from Object and strongly owns MakeShared-created Actors through SharedPtr.
-It is noncopyable/nonmovable and supports type metadata and ticking. Actor membership is flat.
-Scene file I/O uses a separate API.
+It is noncopyable/nonmovable and supports type metadata and ticking. Actor membership
+uses a flat registry with a separate parent graph. Scene file I/O uses a separate API.
 
 ## Creation and removal
 
@@ -40,8 +40,10 @@ DestroyActor accepts SharedPtr<Actor>, including implicitly converted derived re
 It returns false for empty, destroyed or other-Scene Actors. ContainsActor accepts a const
 Actor shared view and tests membership, independently of whether another detached Actor
 is alive. A SharedPtr converted from the result can be reset to release only that caller's ownership: the Scene still owns its Actor.
-DestroyActor, Clear, direct Object::Destroy and parent destruction invalidate retained
-references regardless of their strong count. Repeated removal is harmless.
+DestroyActor and direct Object::Destroy invalidate the Actor and its descendants
+regardless of their strong count. Clear invalidates the entire registry. The Scene
+walks subtrees using its registry links, then defers physical destruction through
+the existing iteration guards. Repeated removal is harmless.
 
 There is no ActorHandle, Scene ID or public slot/generation identity. Retained references
 share the ObjectReferencer identity, so slot or parent-address reuse cannot revive an old

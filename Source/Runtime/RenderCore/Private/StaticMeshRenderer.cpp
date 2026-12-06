@@ -58,6 +58,7 @@ namespace libe
             bool IsSelected;
             std::size_t OutlineGroup = 0;
             uint32_t FaceShadowGroup = 0;
+            std::optional<Matrix3x3f> NormalToWorld = std::nullopt;
         };
 
         struct ToonOutlineBounds
@@ -109,10 +110,48 @@ namespace libe
 
         bool HasInvertibleScale(const StaticMeshInstance& instance)
         {
+            if (instance.WorldMatrix)
+            {
+                const float determinant = instance.WorldMatrix->Determinant();
+                return std::isfinite(determinant) && determinant != 0.0f;
+            }
             return std::ranges::all_of(instance.Transform.Scale.Values, [](float scale)
             {
                 return scale != 0.0f;
             });
+        }
+
+        Matrix3x3f GetNormalToWorld(const Matrix4x4f& world)
+        {
+            const auto row = [&](std::size_t index)
+            {
+                return Vector3<double>(world[index][0], world[index][1], world[index][2]);
+            };
+            const auto a = row(0);
+            const auto b = row(1);
+            const auto c = row(2);
+            const auto x = Vector3<double>::Cross(b, c);
+            const auto y = Vector3<double>::Cross(c, a);
+            const auto z = Vector3<double>::Cross(a, b);
+            const double magnitude = std::max({std::abs(x[0]), std::abs(x[1]), std::abs(x[2]),
+                std::abs(y[0]), std::abs(y[1]), std::abs(y[2]), std::abs(z[0]), std::abs(z[1]), std::abs(z[2])});
+            if (!(magnitude > 0.0))
+            {
+                return Matrix3x3f();
+            }
+
+            const double factor = std::copysign(1.0 / magnitude, Vector3<double>::Dot(a, x));
+            return Matrix3x3f(static_cast<float>(x[0] * factor), static_cast<float>(x[1] * factor),
+                static_cast<float>(x[2] * factor), static_cast<float>(y[0] * factor), static_cast<float>(y[1] * factor),
+                static_cast<float>(y[2] * factor), static_cast<float>(z[0] * factor), static_cast<float>(z[1] * factor),
+                static_cast<float>(z[2] * factor));
+        }
+
+        float PackNormalPair(float first, float second) noexcept
+        {
+            const auto low = static_cast<uint32_t>(std::lround(first * 2047.0f)) & 4095u;
+            const auto high = static_cast<uint32_t>(std::lround(second * 2047.0f)) & 4095u;
+            return static_cast<float>(low | (high << 12));
         }
 
         RhiViewport GetOutlineBounds(const StaticMeshView& view, std::span<const MeshDraw> draws,
@@ -196,27 +235,42 @@ namespace libe
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw,
             uint32_t outlineSizeDeficit = 0)
         {
-            // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
-            float scaleFactor = 1.0f;
-            for (const auto scale : draw.Transform.Scale.Values)
-            {
-                if (scale != 0.0f)
-                {
-                    scaleFactor = std::min(scaleFactor, std::abs(scale));
-                }
-            }
-            const auto rotation = draw.Transform.Rotation.Normalized();
             RhiDrawConstants constants
             {
             };
             WriteMatrix(draw.LocalToWorld * view.WorldToClip, std::span(constants).first<16>());
-            for (std::size_t axis = 0; axis < 3; ++axis)
+            if (draw.NormalToWorld)
             {
-                constants[16 + axis] = rotation.Vector_[axis];
-                const auto scale = draw.Transform.Scale[axis];
-                constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
+                // Keep the affine normal matrix within the Vulkan push-constant budget.
+                const auto& normal = *draw.NormalToWorld;
+                constants[16] = normal[0][0];
+                constants[17] = normal[1][1];
+                constants[18] = normal[2][2];
+                constants[19] = 2.0f; // Outside the range of a unit quaternion.
+                constants[20] = PackNormalPair(normal[0][1], normal[0][2]);
+                constants[21] = PackNormalPair(normal[1][0], normal[1][2]);
+                constants[22] = PackNormalPair(normal[2][0], normal[2][1]);
             }
-            constants[19] = rotation.W;
+            else
+            {
+                // The shared factor keeps reciprocals finite for tiny scales and cancels when normalizing.
+                float scaleFactor = 1.0f;
+                for (const auto scale : draw.Transform.Scale.Values)
+                {
+                    if (scale != 0.0f)
+                    {
+                        scaleFactor = std::min(scaleFactor, std::abs(scale));
+                    }
+                }
+                const auto rotation = draw.Transform.Rotation.Normalized();
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    constants[16 + axis] = rotation.Vector_[axis];
+                    const auto scale = draw.Transform.Scale[axis];
+                    constants[20 + axis] = scale != 0.0f ? scaleFactor / scale : 0.0f;
+                }
+                constants[19] = rotation.W;
+            }
             constexpr uint32_t kGeometryConstants = 24;
             static_assert(kGeometryConstants + kSurfacePropertySlots * 4 == RhiDrawConstants().size());
             const auto reflectance = draw.Surface ? draw.Surface->Reflectance : SurfaceReflectance();
@@ -707,7 +761,8 @@ namespace libe
                     .Revision = pose->Revision,
                 });
             }
-            const auto localToWorld = instance.Transform.GetMatrix();
+            const auto localToWorld = instance.WorldMatrix ? *instance.WorldMatrix : instance.Transform.GetMatrix();
+            const auto normalToWorld = instance.WorldMatrix ? std::optional(GetNormalToWorld(localToWorld)) : std::nullopt;
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
             const bool overlay = IsSurfaceOverlay(instance);
@@ -748,17 +803,30 @@ namespace libe
                 };
                 const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
 
-                const auto& scales = instance.Transform.Scale.Values;
-                const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
-                const auto rotation = instance.Transform.Rotation.Normalized();
-                for (std::size_t axis = 0; axis < 3; ++axis)
+                if (normalToWorld)
                 {
-                    Vector3f basis;
-                    basis[axis] = minScale / scales[axis];
-                    const auto column = rotation.RotateVector(basis);
                     for (std::size_t row = 0; row < 3; ++row)
                     {
-                        ray.NormalToWorld[row][axis] = column[row];
+                        for (std::size_t axis = 0; axis < 3; ++axis)
+                        {
+                            ray.NormalToWorld[row][axis] = (*normalToWorld)[axis][row];
+                        }
+                    }
+                }
+                else
+                {
+                    const auto& scales = instance.Transform.Scale.Values;
+                    const float minScale = std::min({std::abs(scales[0]), std::abs(scales[1]), std::abs(scales[2])});
+                    const auto rotation = instance.Transform.Rotation.Normalized();
+                    for (std::size_t axis = 0; axis < 3; ++axis)
+                    {
+                        Vector3f basis;
+                        basis[axis] = minScale / scales[axis];
+                        const auto column = rotation.RotateVector(basis);
+                        for (std::size_t row = 0; row < 3; ++row)
+                        {
+                            ray.NormalToWorld[row][axis] = column[row];
+                        }
                     }
                 }
                 for (std::size_t row = 0; row < 3; ++row)
@@ -819,6 +887,7 @@ namespace libe
                             .VertexCount = mesh.VertexCount,
                             .Surface = surface,
                             .IsSelected = false,
+                            .NormalToWorld = normalToWorld,
                         },
                         .Center = Vector3f(world[0], world[1], world[2]),
                     });
@@ -857,6 +926,7 @@ namespace libe
                 .IsSelected = instance.IsSelected,
                 .OutlineGroup = outlineGroup,
                 .FaceShadowGroup = faceShadows ? instance.FaceShadowGroup : 0u,
+                .NormalToWorld = normalToWorld,
             });
         }
         for (const auto& overlay : rayOverlays)

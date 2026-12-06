@@ -40,6 +40,10 @@ namespace libe
             throw std::logic_error("A live attached CameraComponent is required to create a view.");
         }
 
-        return m_camera.CreateRenderView(owner->GetTransform(), viewport);
+        return m_camera.CreateRenderView(Transformf
+        {
+            .Position = owner->GetWorldPosition(),
+            .Rotation = owner->GetWorldRotation(),
+        }, viewport);
     }
 }

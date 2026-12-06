@@ -22,6 +22,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <random>
 #include <span>
@@ -36,6 +37,9 @@ namespace libe
         namespace fs = std::filesystem;
 
         constexpr std::size_t kMaxSceneBytes = 32 * 1024 * 1024;
+        constexpr uint32_t kNoParent = std::numeric_limits<uint32_t>::max();
+        constexpr std::string_view kHierarchySceneWire =
+            "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
 
         std::string_view Scalar(const YamlNode& node)
         {
@@ -479,13 +483,14 @@ namespace libe
             throw std::runtime_error(fmt::format("Unsupported scene component '{}'.", name));
         }
 
-        void ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
-            ScriptActorFactory* factory, SceneScriptProperties& scriptProperties, bool permitsScriptProperties)
+        SharedRef<Actor> ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
+            ScriptActorFactory* factory, SceneScriptProperties& scriptProperties, bool permitsScriptProperties,
+            bool hasParent)
         {
             const bool scripted = OptionalField(node, "script") != nullptr;
             const bool generated = OptionalField(node, "properties") != nullptr;
             const auto* scriptValues = OptionalField(node, "scriptProperties");
-            const Record entry(node, (generated ? 2 : 7) + (scripted ? 1 : 0) + (scriptValues ? 1 : 0));
+            const Record entry(node, (generated ? 2 : 7) + scripted + (scriptValues != nullptr) + hasParent);
             const auto name = generated ? std::string_view("serialized actor") : Scalar(entry.Get("name"));
             try
             {
@@ -528,6 +533,7 @@ namespace libe
                     }
                     scriptProperties.ReadYaml(*actor, *scriptValues);
                 }
+                return actor;
             }
             catch (const std::exception& error)
             {
@@ -535,20 +541,98 @@ namespace libe
             }
         }
 
+        uint32_t ReadParent(const YamlNode& node)
+        {
+            const auto text = Scalar(node);
+            uint32_t index;
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), index);
+            if (error != std::errc() || end != text.data() + text.size() || index == kNoParent)
+            {
+                throw std::runtime_error("Expected a zero-based scene parent index.");
+            }
+            return index;
+        }
+
+        void AttachParents(std::span<const SharedRef<Actor>> actors, std::span<const uint32_t> parents)
+        {
+            std::vector<std::size_t> childCounts(actors.size());
+            std::vector<uint32_t> firstChild(actors.size(), kNoParent);
+            std::vector<uint32_t> nextSibling(actors.size(), kNoParent);
+            for (auto index = parents.size(); index != 0; --index)
+            {
+                const auto child = static_cast<uint32_t>(index - 1);
+                const auto parent = parents[child];
+                if (parent == kNoParent)
+                {
+                    continue;
+                }
+                if (parent >= actors.size())
+                {
+                    throw std::runtime_error("Scene parent index is out of range.");
+                }
+                ++childCounts[parent];
+                nextSibling[child] = firstChild[parent];
+                firstChild[parent] = child;
+            }
+
+            std::vector<std::size_t> leaves;
+            leaves.reserve(actors.size());
+            for (std::size_t index = 0; index < actors.size(); ++index)
+            {
+                if (childCounts[index] == 0)
+                {
+                    leaves.push_back(index);
+                }
+            }
+            for (std::size_t index = 0; index < leaves.size(); ++index)
+            {
+                const auto parent = parents[leaves[index]];
+                if (parent != kNoParent && --childCounts[parent] == 0)
+                {
+                    leaves.push_back(parent);
+                }
+            }
+            if (leaves.size() != actors.size())
+            {
+                throw std::runtime_error("Scene actor hierarchy contains a cycle.");
+            }
+
+            // Link each sibling list in file order, before linking its parent to an ancestor.
+            for (const auto parent : leaves)
+            {
+                for (auto child = firstChild[parent]; child != kNoParent; child = nextSibling[child])
+                {
+                    actors[child]->SetParent(actors[parent]);
+                }
+            }
+        }
+
         SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
             ScriptActorFactory* factory)
         {
-            const bool hasSkeletalMeshes = contents.starts_with("LSC4");
+            const bool hasHierarchy = contents.starts_with("LSC5");
+            const bool hasSkeletalMeshes = hasHierarchy || contents.starts_with("LSC4");
             const bool hasScriptPayloads = hasSkeletalMeshes || contents.starts_with("LSC3");
-            CookedAssetReader input(contents, hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
-                CookedWireIdentity(hasSkeletalMeshes ? kSkeletalSceneWire : hasScriptPayloads ? kScriptSceneWire : kSceneWire));
+            CookedAssetReader input(contents, hasHierarchy ? "LSC5" : hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
+                CookedWireIdentity(hasHierarchy ? kHierarchySceneWire : hasSkeletalMeshes ? kSkeletalSceneWire :
+                    hasScriptPayloads ? kScriptSceneWire : kSceneWire));
             const auto result = MakeShared<Scene>();
             SceneScriptProperties scriptProperties(factory);
             const auto actors = input.Count(16);
+            std::vector<SharedRef<Actor>> loadedActors;
+            std::vector<uint32_t> parents;
             for (uint32_t index = 0; index < actors; ++index)
             {
+                if (hasHierarchy)
+                {
+                    parents.push_back(input.Value<uint32_t>());
+                }
                 const auto script = input.Text();
                 const auto actor = ConstructSceneActor(*result, script, factory);
+                if (hasHierarchy)
+                {
+                    loadedActors.push_back(actor);
+                }
                 input.ObjectValues(*actor);
                 const auto& transform = actor->GetTransform();
                 (void)transform.Rotation.Normalized();
@@ -641,6 +725,10 @@ namespace libe
                 }
             }
             input.Finish();
+            if (hasHierarchy)
+            {
+                AttachParents(loadedActors, parents);
+            }
             return result;
         }
 
@@ -674,6 +762,12 @@ namespace libe
         SceneScriptProperties scriptProperties(factory);
         bool hasScriptPayloads = false;
         bool hasActors = false;
+        bool hasHierarchy = false;
+        std::map<const Actor*, std::size_t> indices;
+        scene.ForEachActor([&](const Actor& actor)
+        {
+            indices.emplace(&actor, indices.size());
+        });
         scene.ForEachActor([&](const Actor& actor)
         {
             try
@@ -689,6 +783,11 @@ namespace libe
                 (void)VectorText(transform.Position);
                 (void)VectorText(transform.Scale);
                 result += "\n  - properties: " + WriteProperties(actor);
+                if (const auto parent = actor.GetParent())
+                {
+                    result += fmt::format("\n    parent: {}", indices.at(parent.Get()));
+                    hasHierarchy = true;
+                }
 
                 if (managedType != nullptr)
                 {
@@ -737,7 +836,7 @@ namespace libe
         {
             result += " []";
         }
-        result.insert(0, hasScriptPayloads ? "version: 3" : "version: 2");
+        result.insert(0, hasHierarchy ? "version: 4" : hasScriptPayloads ? "version: 3" : "version: 2");
         result += '\n';
         if (result.size() > kMaxSceneBytes)
         {
@@ -836,14 +935,16 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
-        if (contents.starts_with("LSC2") || contents.starts_with("LSC3") || contents.starts_with("LSC4"))
+        if (contents.starts_with("LSC2") || contents.starts_with("LSC3") ||
+            contents.starts_with("LSC4") || contents.starts_with("LSC5"))
         {
             return ReadCookedScene(contents, assets, factory);
         }
         const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
         const auto version = Scalar(root.Get("version"));
-        if (version != "1" && version != "2" && version != "3")
+        const bool hasHierarchy = version == "4";
+        if (version != "1" && version != "2" && version != "3" && !hasHierarchy)
         {
             throw std::runtime_error("Unsupported scene version.");
         }
@@ -856,9 +957,22 @@ namespace libe
             .Meshes = {},
             .Materials = {},
         };
+        std::vector<SharedRef<Actor>> loadedActors;
+        std::vector<uint32_t> parents;
         for (const auto& actor : Sequence(root.Get("actors")))
         {
-            ReadActor(*scene, context, actor, factory, scriptProperties, version == "3");
+            const auto* parent = hasHierarchy ? OptionalField(actor, "parent") : nullptr;
+            const auto loaded = ReadActor(*scene, context, actor, factory, scriptProperties,
+                version == "3" || hasHierarchy, parent != nullptr);
+            if (hasHierarchy)
+            {
+                loadedActors.push_back(loaded);
+                parents.push_back(parent ? ReadParent(*parent) : kNoParent);
+            }
+        }
+        if (hasHierarchy)
+        {
+            AttachParents(loadedActors, parents);
         }
         return scene;
     }

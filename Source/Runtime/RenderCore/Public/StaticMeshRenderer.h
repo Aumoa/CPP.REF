@@ -62,6 +62,7 @@ namespace libe
         // Index of the first instance sharing this transform and outline size in the frame.
         std::optional<std::size_t> ToonOutlineGroup = std::nullopt;
         uint32_t FaceShadowGroup = 0;
+        std::optional<Matrix4x4f> WorldMatrix = std::nullopt;
     };
 
     class StaticMeshRenderer final : public Renderer

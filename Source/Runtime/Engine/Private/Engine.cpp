@@ -20,7 +20,7 @@ namespace libe
             std::optional<DirectionalLight> light;
             scene.ForEachActor([&](const Actor& actor)
             {
-                if (light || !actor.IsActive())
+                if (light || !actor.IsActiveInHierarchy())
                 {
                     return;
                 }
@@ -29,7 +29,7 @@ namespace libe
                     // The light shines along local -Z. Shading uses the direction toward its source.
                     light = DirectionalLight
                     {
-                        .TowardLight = actor.GetTransform().Rotation.RotateVector(Vector3f(0.0f, 0.0f, 1.0f)),
+                        .TowardLight = actor.GetWorldRotation().RotateVector(Vector3f(0.0f, 0.0f, 1.0f)),
                         .Radiance = component->GetColor() * component->GetIntensity(),
                     };
                 }
@@ -61,12 +61,13 @@ namespace libe
         uint32_t nextFaceShadowGroup = 0;
         scene.ForEachActor([&](const Actor& actor)
         {
-            if (!actor.IsActive())
+            if (!actor.IsActiveInHierarchy())
             {
                 return;
             }
 
             const auto outlineGroup = frame.Meshes.size();
+            std::optional<Matrix4x4f> worldMatrix;
             uint32_t faceShadowGroup = 0;
             actor.ForEachComponent([&](const Component& component)
             {
@@ -95,6 +96,10 @@ namespace libe
                 if (!geometry)
                 {
                     return;
+                }
+                if (frame.Meshes.size() == outlineGroup && actor.GetParent())
+                {
+                    worldMatrix = actor.GetWorldMatrix();
                 }
 
                 std::optional<StaticMeshSurface> surface;
@@ -131,6 +136,7 @@ namespace libe
                     .Deformation = std::move(deformation),
                     .ToonOutlineGroup = outlineGroup,
                     .FaceShadowGroup = faceShadowGroup,
+                    .WorldMatrix = worldMatrix,
                 });
             });
         });
@@ -327,12 +333,12 @@ namespace libe
 
         auto camera = m_gameCamera.Lock();
         const auto* owner = camera && camera->IsAttached() ? camera->GetOwner() : nullptr;
-        if (!owner || owner->GetScene() != &scene || !owner->IsActive())
+        if (!owner || owner->GetScene() != &scene || !owner->IsActiveInHierarchy())
         {
             camera.Reset();
             std::as_const(scene).ForEachActor([&](const Actor& actor)
             {
-                if (!camera && actor.IsActive())
+                if (!camera && actor.IsActiveInHierarchy())
                 {
                     camera = actor.GetComponent<CameraComponent>();
                 }

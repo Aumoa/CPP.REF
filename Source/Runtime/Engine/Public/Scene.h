@@ -132,6 +132,8 @@ namespace libe
 
         friend class Actor;
         bool InvalidateActor(Actor& actor) noexcept;
+        void MarkSubtreeForDestroy(uint32_t index) noexcept;
+        void MarkAllRootsForDestroy() noexcept;
         bool TryBeginActorBorrow(const Actor& actor) const noexcept;
         void EndActorBorrow() const noexcept;
 

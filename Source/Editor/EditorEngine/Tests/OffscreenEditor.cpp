@@ -228,6 +228,10 @@ namespace
             const auto actor = factory.Construct(TEXT("ScenePropertyProbe.PersistenceActor, test.Persistence"));
             actor->SetName(TEXT("Authoring"));
             scene->AddActor(actor);
+            const auto parent = scene->CreateActor();
+            parent->SetName(TEXT("Hierarchy Parent"));
+            parent->GetTransform().Position = Vector3f(2, 3, 4);
+            actor->SetParent(parent);
             scene->BeginPlay();
             scene->EndPlay();
             SaveScene(path, *scene, &factory);
@@ -1875,6 +1879,13 @@ namespace
     void VerifyOutliner(Engine& engine, const SharedPtr<Scene>& scene,
         const SharedPtr<Actor>& camera, const SharedPtr<Actor>& box)
     {
+        auto parent = MenuAction(92, 240);
+        AppendClick(parent, MouseButton::Left, 44, 130);
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, parent);
+        Require(box->GetParent() == camera, "Outliner Set Parent did not attach the selected Actor.");
+        ReplayEdit(engine, Key::Z);
+        Require(!box->GetParent(), "Undo Set Parent did not restore the scene root.");
+
         Capture(engine, "menu", Click(MouseButton::Right, 24, 92));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
         Capture(engine, "after", Click(MouseButton::Left, 44, 216));
@@ -1908,6 +1919,104 @@ namespace
         Require(!camera && scene->ContainsActor(replacement) && scene->GetActorCount() == 1, "Camera replacement failed.");
         Capture(engine, "no-camera", MenuAction(68, 192));
         Require(!replacement && scene->GetActorCount() == 0, "The final camera was not removed.");
+    }
+
+    void VerifyActorHierarchy()
+    {
+        const auto scene = MakeShared<Scene>();
+        const auto child = scene->CreateActor();
+        const auto root = scene->CreateActor();
+        child->SetName(String(u"Child"));
+        root->SetName(String(u"Root"));
+        root->SetTransform(Transformf
+        {
+            .Position = Vector3f(0.5f, 0, -5),
+            .Scale = Vector3f(2, 1, 1),
+        });
+        child->SetTransform(Transformf
+        {
+            .Position = Vector3f(0.4f, 0, 0),
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 0, 1), 0.5f),
+        });
+        child->SetParent(root);
+
+        const auto folder = std::filesystem::current_path() / "Assets";
+        std::filesystem::create_directories(folder);
+        const auto path = folder / "HierarchyProbe.libeasset";
+        AssetRegistry assets({folder});
+        SaveScene(path, *scene);
+        const auto restored = LoadScene(path, assets);
+        std::filesystem::remove(path);
+        std::filesystem::remove(GetAssetMetadataPath(path));
+        const auto restoredChild = restored->FindActorByName(ScriptText{String(u"Child")});
+        Require(restoredChild && restoredChild->GetParent() && restoredChild->GetWorldMatrix() == child->GetWorldMatrix(),
+            "Save/load lost a forward parent link or its world transform.");
+
+        const Vector3f normal = Vector3f(0.5f, 0.5f, 1).Normalized();
+        StaticMeshData triangle
+        {
+            .Positions = {Vector3f(-0.6f, -0.6f, 0), Vector3f(0.6f, -0.6f, 0), Vector3f(0, 0.6f, 0)},
+            .Indices = {0, 1, 2},
+            .Normals = {normal, normal, normal},
+        };
+        const auto mesh = restoredChild->AddComponent<StaticMeshComponent>();
+        mesh->SetMesh(MakeShared<StaticMesh>(triangle));
+        const auto world = restoredChild->GetWorldMatrix();
+        const auto inverseTranspose = world.Inverse().Transposed();
+        for (auto& position : triangle.Positions)
+        {
+            position = world.TransformPoint(position);
+        }
+        for (auto& direction : triangle.Normals)
+        {
+            direction = inverseTranspose.TransformDirection(direction).Normalized();
+        }
+
+        const auto center = world.TransformPoint(Vector3f());
+        Require(restored->PickMesh(center + Vector3f(0, 0, 1), center - Vector3f(0, 0, 1)) == restoredChild,
+            "Mesh picking used the local pose of a child.");
+        WindowRenderer renderer;
+        renderer.InitializeOffscreen();
+        constexpr uint32_t kSize = 160;
+        const std::array views
+        {
+            OverlayView{Camera().CreateRenderView(Transformf(), RhiViewport{0, 0, kSize, kSize})},
+        };
+        const RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+        };
+        const auto hierarchical = renderer.RenderOffscreen(CaptureRenderFrame(kSize, kSize, *restored, views, {}, nullptr, settings));
+        const auto reference = MakeShared<Scene>();
+        reference->CreateActor()->AddComponent<StaticMeshComponent>()->SetMesh(MakeShared<StaticMesh>(std::move(triangle)));
+        const auto baked = renderer.RenderOffscreen(CaptureRenderFrame(kSize, kSize, *reference, views, {}, nullptr, settings));
+        Require(hierarchical.size() == baked.size(), "Invalid hierarchy render readback.");
+        std::size_t different = 0;
+        for (std::size_t i = 0; i < baked.size(); ++i)
+        {
+            different += std::abs(hierarchical[i] - baked[i]) > 2;
+        }
+        Require(different < 12, "Hierarchical rasterization did not match the baked affine mesh.");
+
+        String unsupported;
+        const auto play = CreatePlayScene(*scene, unsupported, nullptr);
+        const auto playChild = play->FindActorByName(ScriptText{String(u"Child")});
+        Require(playChild->GetParent()->GetScene() == play.Get() && playChild->GetWorldMatrix() == child->GetWorldMatrix(),
+            "Play In Editor did not recreate the hierarchy within its scene.");
+
+        EditHistory history;
+        SceneEdits edits(history, nullptr, nullptr);
+        Require(edits.RemoveActor(*scene, root) && !root && !child && scene->GetActorCount() == 0,
+            "Editor Delete did not remove the subtree.");
+        history.Undo();
+        const auto undoChild = scene->FindActorByName(ScriptText{String(u"Child")});
+        Require(undoChild && undoChild->GetParent() && undoChild->GetWorldMatrix() == restoredChild->GetWorldMatrix(),
+            "Undo Delete did not restore the entire subtree.");
+        history.Redo();
+        Require(!undoChild && scene->GetActorCount() == 0, "Redo Delete did not remove the restored subtree.");
     }
 
     class UnsupportedPlayActor final : public Actor
@@ -3244,6 +3353,7 @@ namespace
             Require(!light, "Delete Actor did not remove the default Directional Light.");
             VerifyOutliner(engine, scene, camera, box);
             VerifySplitters(engine);
+            VerifyActorHierarchy();
             VerifySceneFiles(engine);
 
             const auto editorScene = engine.GetScene();

@@ -27,6 +27,7 @@ namespace libe
         void TrackObjectEdits(PropertiesEditor& view, std::size_t firstRow, const SharedRef<Object>& target);
         void AddActor(Scene& scene, const SharedRef<Actor>& actor);
         bool RemoveActor(Scene& scene, const SharedPtr<Actor>& actor);
+        bool SetActorParent(const SharedRef<Actor>& actor, const SharedPtr<Actor>& parent);
         void AddComponent(Actor& actor, const Type& type);
         void RemoveComponent(Actor& actor, const SharedPtr<Component>& component);
         bool AssignMaterial(const SharedRef<StaticMeshComponent>& target, const SharedPtr<Material>& material);
@@ -49,7 +50,7 @@ namespace libe
         ActorState CaptureActor(Actor& actor);
         SharedRef<Component> ConstructComponent(const ComponentState& state);
         void RestoreComponent(Component& component, const ComponentState& state);
-        void RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition);
+        void RecordActorPresence(Scene& scene, ObjectId root, std::vector<ActorState> states, bool isAddition);
         void RecordComponentPresence(Actor& actor, ComponentState state, std::size_t position, bool isAddition);
 
         EditHistory& m_history;

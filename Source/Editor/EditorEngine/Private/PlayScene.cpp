@@ -8,6 +8,7 @@
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include <typeinfo>
+#include <unordered_map>
 
 namespace libe
 {
@@ -72,6 +73,7 @@ namespace libe
         ScriptActorFactory* factory)
     {
         const auto target = MakeShared<Scene>();
+        std::unordered_map<const Actor*, SharedRef<Actor>> copies;
         bool copied = true;
         source.ForEachActor([&](const Actor& actor)
         {
@@ -89,6 +91,7 @@ namespace libe
 
             const auto copy = ConstructSceneActor(*target,
                 managedType == nullptr ? String() : managedType->GetQualifiedName(), factory);
+            copies.emplace(&actor, copy);
             copy->SetName(actor.GetName());
             copy->SetTransform(actor.GetTransform());
             copy->SetActive(actor.IsActive());
@@ -118,6 +121,17 @@ namespace libe
                 }
             }
         });
-        return copied ? target.AsPtr() : nullptr;
+        if (!copied)
+        {
+            return nullptr;
+        }
+        source.ForEachActor([&](const Actor& actor)
+        {
+            if (const auto parent = actor.GetParent())
+            {
+                copies.at(&actor)->SetParent(copies.at(parent.Get()));
+            }
+        });
+        return target.AsPtr();
     }
 }

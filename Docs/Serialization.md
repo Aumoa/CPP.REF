@@ -150,14 +150,17 @@ integrals are recommended for persistent schemas; long/size_t are platform sized
 
 ## Scene assets and packages
 
-The editor writes YAML scene version 2 or 3. Actor state and Component Tick, Camera
+The editor writes YAML scene version 2, 3, or 4. Actor state and Component Tick, Camera
 optics and Directional Light state use generated field payloads. Type/script
 construction, ordered component ownership and mesh/material/clip GUID links
 remain scene-envelope responsibilities. The version 1 reader remains available;
 opening an old scene does not rewrite it until Save. Native derived Actor and
 arbitrary component construction remain limited to the existing scene codecs;
 a generated payload alone does not register a graph factory. Version 3 is used
-when a scene has [Script Actor properties](#script-actor-properties).
+when a scene has [Script Actor properties](#script-actor-properties). Version 4
+supports both Script Actor properties and hierarchy. A child carries `parent`,
+the zero-based index of its parent in the `actors` list. The loader resolves links
+after creating all actors and rejects cycles and out-of-range indices.
 
 BuildTool package cooks Scene and Material into typed positional formats in
 its package staging directory. Sources and ordinary build staging remain YAML;
@@ -179,6 +182,8 @@ metadata representation. Failure preserves the previous installed package.
   Actor ends with the optional LRA2 Script Actor payload, as in LSC3. Skeleton,
   skeletal mesh and animation clip payloads are already binary and are copied
   with their metadata.
+- `LSC5` adds an unsigned 32-bit parent index before each `LSC4` actor record.
+  `UINT32_MAX` represents a root actor. This envelope is used for version 4 YAML.
 - `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
   parameter-layout fingerprint. The cooker reads the actual compiled Shader
   metadata and applies defaults/overrides to fixed numeric slots. Loading reads

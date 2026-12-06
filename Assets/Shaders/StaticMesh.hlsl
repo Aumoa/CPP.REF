@@ -18,15 +18,37 @@ float4 TransformPosition(float4 position, float4 rows[4])
 }
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
+float2 UnpackNormalPair(float packed)
+{
+    const uint bits = uint(packed);
+    const uint2 lanes = uint2(bits & 4095u, bits >> 12);
+    return float2(int2(lanes ^ 2048u) - 2048) / 2047.0;
+}
+
+float3 TransformGeometryNormal(float3 normal)
+{
+    if (Pass.RotationOrLight.w == 2.0)
+    {
+        const float3 diagonal = Pass.RotationOrLight.xyz;
+        const float2 first = UnpackNormalPair(Pass.InverseScaleOrRadiance.x);
+        const float2 second = UnpackNormalPair(Pass.InverseScaleOrRadiance.y);
+        const float2 third = UnpackNormalPair(Pass.InverseScaleOrRadiance.z);
+        return normal.x * float3(diagonal.x, first) + normal.y * float3(second.x, diagonal.y, second.y) +
+            normal.z * float3(third, diagonal.z);
+    }
+
+    const float3 scaled = normal * Pass.InverseScaleOrRadiance.xyz;
+    const float3 twiceCross = 2.0 * cross(Pass.RotationOrLight.xyz, scaled);
+    return scaled + Pass.RotationOrLight.w * twiceCross + cross(Pass.RotationOrLight.xyz, twiceCross);
+}
+
 VertexOutput VertexMain(float3 position : POSITION, float3 uv : COLOR, float3 normal : NORMAL)
 {
-    const float3 scaledNormal = normal * Pass.InverseScaleOrRadiance.xyz;
-    const float3 twiceCross = 2.0 * cross(Pass.RotationOrLight.xyz, scaledNormal);
     VertexOutput output =
     {
         TransformPosition(float4(position, 1.0), Pass.Rows),
         uv.xy,
-        scaledNormal + Pass.RotationOrLight.w * twiceCross + cross(Pass.RotationOrLight.xyz, twiceCross),
+        TransformGeometryNormal(normal),
     };
     return output;
 }

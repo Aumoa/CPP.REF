@@ -4,8 +4,10 @@
 #include "WeakPtr.h"
 
 #include <array>
+#include <cmath>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <stdexcept>
 #include <type_traits>
 
@@ -39,6 +41,76 @@ namespace
         auto component = actor->AddComponent(*CameraComponent::StaticType());
         Require(scene->DestroyActor(actor) && !actor && !component,
             "Runtime-created Actors retain normal child invalidation.");
+    }
+
+    void CheckHierarchy()
+    {
+        using namespace libe;
+        const auto scene = MakeShared<Scene>();
+        const auto child = scene->CreateActor();
+        const auto root = scene->CreateActor();
+        const auto leaf = scene->CreateActor();
+        const auto unrelated = scene->CreateActor();
+        const Quaternionf rotation = Quaternionf::FromAxisAngle(Vector3f(0, 0, 1), std::numbers::pi_v<float> / 4);
+        root->SetTransform(Transformf
+        {
+            .Position = Vector3f(3, 5, 7),
+            .Scale = Vector3f(2, 3, 4),
+        });
+        child->SetTransform(Transformf
+        {
+            .Position = Vector3f(1, 2, 3),
+            .Rotation = rotation,
+        });
+        leaf->GetTransform().Position = Vector3f(2, 0, 0);
+        child->SetParent(root);
+        leaf->SetParent(child);
+        const auto local = leaf->GetTransform();
+        const auto expected = local.GetMatrix() * child->GetTransform().GetMatrix() * root->GetTransform().GetMatrix();
+        Require(leaf->GetWorldMatrix() == expected && (leaf->GetWorldPosition() - expected.TransformPoint(Vector3f())).Length() < 1e-5f,
+            "World pose must include the complete affine hierarchy.");
+        root->GetTransform().Position[0] += 2.0f;
+        Require(std::abs((leaf->GetWorldPosition() - expected.TransformPoint(Vector3f()))[0] - 2.0f) < 1e-5f,
+            "Existing mutable Transform access must update descendants.");
+        Require(root->GetChildCount() == 1 && root->GetChild(0) == child && !root->GetChild(-1), "Invalid hierarchy enumeration.");
+        root->SetActive(false);
+        Require(leaf->IsActive() && !leaf->IsActiveInHierarchy(), "An inactive parent did not suppress its descendants.");
+        root->SetActive(true);
+
+        const auto otherScene = MakeShared<Scene>();
+        const auto otherActor = otherScene->CreateActor();
+        for (const auto& invalid : {leaf, otherActor, root})
+        {
+            bool rejected = false;
+            try
+            {
+                root->SetParent(invalid);
+            }
+            catch (const std::invalid_argument&)
+            {
+                rejected = true;
+            }
+            Require(rejected && !root->GetParent(), "Invalid parenting must leave the original hierarchy intact.");
+        }
+        leaf->SetParent(nullptr);
+        Require(child->GetChildCount() == 0 && leaf->GetWorldMatrix() == local.GetMatrix(), "Unparenting must preserve local values.");
+        leaf->SetParent(child);
+        scene->ForEachActor([&](Actor& actor)
+        {
+            if (&actor == root.Get())
+            {
+                root.Destroy();
+                Require(!root && !child && !leaf && unrelated && scene->GetActorCount() == 1,
+                    "Parent destruction must invalidate the subtree before returning to the caller.");
+            }
+        });
+        const auto clearing = MakeShared<Scene>();
+        const auto earlyChild = clearing->CreateActor();
+        const auto lateParent = clearing->CreateActor();
+        earlyChild->SetParent(lateParent);
+        clearing->Clear();
+        Require(!earlyChild && !lateParent && clearing->GetActorCount() == 0,
+            "Clearing a scene must remove children registered before their parents.");
     }
 
     struct Counters
@@ -520,6 +592,7 @@ int main()
     {
         CheckDestructionDuringCleanup();
         CheckRuntimeCreation();
+        CheckHierarchy();
         CheckEngineOwnership();
         CheckSharedOwnership();
         CheckOwnershipAndIdentity();

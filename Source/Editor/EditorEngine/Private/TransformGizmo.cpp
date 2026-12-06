@@ -426,6 +426,26 @@ namespace libe
         const auto tangent = handle.Outline == Handle::Shape::Ring
             ? (handle.Points[hit->Segment + 1] - handle.Points[hit->Segment]) * (kRingSegments / kTurn)
             : Vector2f();
+        std::optional<Matrix4x4f> worldToParent;
+        Quaternionf parentRotationInverse;
+        if (const auto parent = actor->GetParent())
+        {
+            try
+            {
+                if (m_mode == Mode::Move)
+                {
+                    worldToParent = parent->GetWorldMatrix().Inverse();
+                }
+                else if (m_mode == Mode::Rotate)
+                {
+                    parentRotationInverse = parent->GetWorldRotation().Conjugate();
+                }
+            }
+            catch (const std::domain_error&)
+            {
+                return false;
+            }
+        }
         m_drag = Drag
         {
             .Target = actor,
@@ -435,6 +455,8 @@ namespace libe
             .Shape = handle.Outline,
             .AxisIndex = handle.AxisIndex,
             .RingTangent = tangent,
+            .WorldToParent = worldToParent,
+            .ParentRotationInverse = parentRotationInverse,
         };
         return true;
     }
@@ -483,7 +505,7 @@ namespace libe
             z += a.ClipZ * distance[0] + b.ClipZ * distance[1];
             w += a.ClipW * distance[0] + b.ClipW * distance[1];
         }
-        const auto position = drag.Start.Position + delta;
+        const auto position = drag.Start.Position + (drag.WorldToParent ? drag.WorldToParent->TransformDirection(delta) : delta);
         if (w > 0.0f && z >= 0.0f && z < w && std::isfinite(position.LengthSquared()))
         {
             transform.Position = position;
@@ -543,7 +565,8 @@ namespace libe
         if (std::isfinite(angle))
         {
             transform.Rotation = axis.LengthSquared() > 1e-10f
-                ? Quaternionf::FromAxisAngle(axis, angle) * drag.Start.Rotation : drag.Start.Rotation;
+                ? Quaternionf::FromAxisAngle(drag.ParentRotationInverse.RotateVector(axis), angle) * drag.Start.Rotation
+                : drag.Start.Rotation;
         }
     }
 

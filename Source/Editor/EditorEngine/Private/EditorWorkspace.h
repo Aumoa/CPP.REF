@@ -59,6 +59,7 @@ namespace libe
 
     public:
         void SetSceneName(String name);
+        void SetRowDepths(std::vector<uint32_t> depths);
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
         bool ScrollRows(int rows) noexcept;
         bool RevealRow(std::size_t row) noexcept;
@@ -71,6 +72,7 @@ namespace libe
         SharedPtr<TextBlock> m_sceneLabel;
         std::size_t m_firstVisibleRow = 0;
         std::optional<std::size_t> m_highlighted;
+        std::vector<uint32_t> m_depths;
     };
 
     LIBECLASS()

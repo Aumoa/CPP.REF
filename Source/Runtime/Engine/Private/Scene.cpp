@@ -67,14 +67,13 @@ namespace libe
         bool IsClosing = false;
         bool IsTicking = false;
 
-        void MarkForDestroy(uint32_t index) noexcept
+        void QueueForDestroy(uint32_t index, uint32_t& head) noexcept
         {
             auto& slot = Slots[index];
             slot.IsPendingDestroy = true;
-            slot.Next = FirstPending;
-            FirstPending = index;
+            slot.Next = head;
+            head = index;
             --ActorCount;
-            slot.Value.Destroy();
         }
     };
 
@@ -92,18 +91,23 @@ namespace libe
     void Scene::OnDestroy() noexcept
     {
         m_state->IsClosing = true;
-        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
-        {
-            const auto& slot = m_state->Slots[index];
-            if (slot.Value && !slot.IsPendingDestroy)
-            {
-                m_state->MarkForDestroy(static_cast<uint32_t>(index));
-            }
-        }
+        MarkAllRootsForDestroy();
 
         if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
         {
             FlushPending();
+        }
+    }
+
+    void Scene::MarkAllRootsForDestroy() noexcept
+    {
+        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
+        {
+            const auto& slot = m_state->Slots[index];
+            if (const auto* actor = slot.Value.Get(); actor && !slot.IsPendingDestroy && actor->m_parent.IsExpired())
+            {
+                MarkSubtreeForDestroy(static_cast<uint32_t>(index));
+            }
         }
     }
 
@@ -116,7 +120,7 @@ namespace libe
     {
         ForEachActor([&](Actor& actor)
         {
-            if (actor.IsActive())
+            if (actor.IsActiveInHierarchy())
             {
                 auto& begun = m_state->PlayingActors.emplace_back(actor.AsRef());
                 begun->BeginPlay();
@@ -151,7 +155,7 @@ namespace libe
     {
         for (const auto& actor : m_state->PlayingActors)
         {
-            if (actor && actor->IsActive())
+            if (actor && actor->IsActiveInHierarchy())
             {
                 actor->OnPointerPressed(nearPoint, farPoint);
             }
@@ -169,13 +173,13 @@ namespace libe
         SharedPtr<Actor> selected;
         ForEachActor([&](Actor& actor)
         {
-            if (!actor.IsActive())
+            if (!actor.IsActiveInHierarchy())
             {
                 return;
             }
 
             const float previousNearest = nearest;
-            const auto model = actor.GetTransform().GetMatrix();
+            const auto model = actor.GetWorldMatrix();
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> mesh;
@@ -389,13 +393,47 @@ namespace libe
             return false;
         }
 
-        m_state->MarkForDestroy(index);
+        MarkSubtreeForDestroy(index);
         if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
         {
             FlushPending();
         }
 
         return true;
+    }
+
+    void Scene::MarkSubtreeForDestroy(uint32_t index) noexcept
+    {
+        // Reuse the registry links to walk deep trees without allocating or recursing.
+        uint32_t work = kInvalidIndex;
+        const auto previousPending = m_state->FirstPending;
+        m_state->QueueForDestroy(index, work);
+        while (work != kInvalidIndex)
+        {
+            auto& slot = m_state->Slots[work];
+            auto& actor = **slot.Lifetime;
+            const auto current = work;
+            work = slot.Next;
+            for (const auto& link : actor.m_children)
+            {
+                if (const auto child = link.Lock())
+                {
+                    child->m_parent.Reset();
+                    if (!m_state->Slots[child->m_sceneIndex].IsPendingDestroy)
+                    {
+                        m_state->QueueForDestroy(child->m_sceneIndex, work);
+                    }
+                }
+            }
+            actor.m_children.clear();
+            actor.DetachFromParent();
+            slot.Next = m_state->FirstPending;
+            m_state->FirstPending = current;
+        }
+        for (auto pending = m_state->FirstPending; pending != previousPending; pending = m_state->Slots[pending].Next)
+        {
+            m_state->Slots[pending].Value.Destroy();
+        }
     }
 
     void Scene::Clear() noexcept
@@ -406,14 +444,7 @@ namespace libe
             return;
         }
 
-        for (std::size_t index = 0; index < m_state->Slots.size(); ++index)
-        {
-            const auto& slot = m_state->Slots[index];
-            if (slot.Value && !slot.IsPendingDestroy)
-            {
-                m_state->MarkForDestroy(static_cast<uint32_t>(index));
-            }
-        }
+        MarkAllRootsForDestroy();
 
         if (m_state->IterationDepth == 0)
         {
@@ -426,7 +457,7 @@ namespace libe
         bool enabled = false;
         ForEachActor([&](const Actor& actor)
         {
-            if (enabled || !actor.IsActive())
+            if (enabled || !actor.IsActiveInHierarchy())
             {
                 return;
             }
@@ -487,7 +518,7 @@ namespace libe
         for (const auto& entry : entries)
         {
             auto* actor = entry.Reference.Get();
-            if (actor == nullptr || !actor->IsActive())
+            if (actor == nullptr || !actor->IsActiveInHierarchy())
             {
                 continue;
             }
@@ -505,7 +536,7 @@ namespace libe
 
             for (const auto& reference : entry.Components)
             {
-                if (!actor->IsActive())
+                if (!actor->IsActiveInHierarchy())
                 {
                     break;
                 }

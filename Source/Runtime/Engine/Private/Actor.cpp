@@ -117,6 +117,23 @@ namespace libe
         m_isActive = active;
     }
 
+    bool Actor::IsActiveInHierarchy() const noexcept
+    {
+        if (!IsActive())
+        {
+            return false;
+        }
+
+        for (auto parent = GetParent(); parent; parent = std::as_const(*parent).GetParent())
+        {
+            if (!parent->IsActive())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     void Actor::Tick(float deltaTime)
     {
         (void)deltaTime;
@@ -155,6 +172,97 @@ namespace libe
     void Actor::SetTransform(const Transformf& transform) noexcept
     {
         m_transform = transform;
+    }
+
+    SharedPtr<Actor> Actor::GetParent() noexcept
+    {
+        return m_parent.Lock();
+    }
+
+    SharedPtr<const Actor> Actor::GetParent() const noexcept
+    {
+        return m_parent.Lock();
+    }
+
+    void Actor::SetParent(const SharedPtr<Actor>& parent)
+    {
+        if (parent == GetParent())
+        {
+            return;
+        }
+        if (parent)
+        {
+            if (!m_scene || !m_scene->ContainsActor(parent) || m_isDestroying)
+            {
+                throw std::invalid_argument("A parent and child must be live actors in the same scene.");
+            }
+            for (auto ancestor = parent; ancestor; ancestor = ancestor->GetParent())
+            {
+                if (ancestor.Get() == this)
+                {
+                    throw std::invalid_argument("An Actor cannot be parented to itself or a descendant.");
+                }
+            }
+            parent->m_children.emplace_back(AsRef());
+        }
+
+        DetachFromParent();
+        m_parent = parent;
+    }
+
+    void Actor::DetachFromParent() noexcept
+    {
+        if (const auto parent = m_parent.Lock())
+        {
+            std::erase_if(parent->m_children, [this](const WeakPtr<Actor>& child)
+            {
+                const auto actor = child.Lock();
+                return !actor || actor.Get() == this;
+            });
+        }
+        m_parent.Reset();
+    }
+
+    int Actor::GetChildCount() const noexcept
+    {
+        return static_cast<int>(m_children.size());
+    }
+
+    SharedPtr<Actor> Actor::GetChild(int index) noexcept
+    {
+        return index < 0 || std::cmp_greater_equal(index, m_children.size())
+            ? nullptr : m_children[index].Lock();
+    }
+
+    std::span<const WeakPtr<Actor>> Actor::GetChildren() const noexcept
+    {
+        return m_children;
+    }
+
+    Matrix4x4f Actor::GetWorldMatrix() const
+    {
+        auto world = m_transform.GetMatrix();
+        for (auto parent = GetParent(); parent; parent = std::as_const(*parent).GetParent())
+        {
+            world = world * parent->m_transform.GetMatrix();
+        }
+        return world;
+    }
+
+    Vector3f Actor::GetWorldPosition() const
+    {
+        const auto parent = GetParent();
+        return parent ? parent->GetWorldMatrix().TransformPoint(m_transform.Position) : m_transform.Position;
+    }
+
+    Quaternionf Actor::GetWorldRotation() const
+    {
+        auto world = m_transform.Rotation.Normalized();
+        for (auto parent = GetParent(); parent; parent = std::as_const(*parent).GetParent())
+        {
+            world = parent->m_transform.Rotation.Normalized() * world;
+        }
+        return world;
     }
 
     Actor::ComponentScope::ComponentScope(const Actor& owner) noexcept

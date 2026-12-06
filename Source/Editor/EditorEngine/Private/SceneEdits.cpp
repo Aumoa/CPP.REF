@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <stdexcept>
 #include <typeindex>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace libe
 {
@@ -83,6 +85,8 @@ namespace libe
         String ManagedType;
         ObjectState Value;
         std::vector<ComponentState> Components;
+        std::optional<ObjectId> Parent;
+        std::size_t Position = 0;
     };
 
     namespace
@@ -190,6 +194,10 @@ namespace libe
         {
             state.Components.push_back(CaptureComponent(component));
         }, Actor::ComponentOrder::Attachment);
+        if (const auto parent = actor.GetParent())
+        {
+            state.Parent = GetId(parent.AsRef());
+        }
         return state;
     }
 
@@ -222,57 +230,76 @@ namespace libe
         }
     }
 
-    void SceneEdits::RecordActorPresence(Scene& scene, ActorState state, std::size_t position, bool isAddition)
+    void SceneEdits::RecordActorPresence(Scene& scene, ObjectId root, std::vector<ActorState> states, bool isAddition)
     {
         const WeakPtr<Scene> owner(scene.AsRef());
         m_history.Record(EditHistory::Scope::Scene, [owner]
         {
             return !owner.IsExpired();
-        }, [this, owner, state = std::move(state), position, isAddition](bool redo)
+        }, [this, owner, root, states = std::move(states), isAddition](bool redo)
         {
             const auto scene = owner.Lock();
             if (redo != isAddition)
             {
-                scene->DestroyActor(static_pointer_cast<Actor>(Resolve(state.Id)));
+                scene->DestroyActor(static_pointer_cast<Actor>(Resolve(root)));
                 return;
             }
 
-            const auto actor = state.ManagedType.IsEmpty() ?
-                dynamic_pointer_cast<Actor>(state.NativeType->CreateInstance()).AsRef() :
-                m_factory->Construct(state.ManagedType);
-            std::vector<SharedRef<Component>> components;
-            components.reserve(state.Components.size());
+            std::unordered_map<ObjectId, SharedRef<Actor>> actors;
+            std::vector<std::pair<ObjectId, SharedRef<Component>>> components;
             try
             {
-                if (typeid(*actor) != state.RuntimeType)
+                for (const auto& state : states)
                 {
-                    throw std::runtime_error("The Actor factory returned a different native type.");
+                    const auto actor = state.ManagedType.IsEmpty() ?
+                        dynamic_pointer_cast<Actor>(state.NativeType->CreateInstance()).AsRef() : m_factory->Construct(state.ManagedType);
+                    actors.emplace(state.Id, actor);
+                    if (typeid(*actor) != state.RuntimeType)
+                    {
+                        throw std::runtime_error("The Actor factory returned a different native type.");
+                    }
+                    // Script constructors can attach default components. The snapshot owns the final list.
+                    actor->ClearComponents();
+                    const auto firstComponent = components.size();
+                    for (const auto& componentState : state.Components)
+                    {
+                        const auto component = ConstructComponent(componentState);
+                        actor->AttachComponent(component);
+                        components.emplace_back(componentState.Id, component);
+                    }
+                    for (std::size_t index = 0; index < state.Components.size(); ++index)
+                    {
+                        RestoreComponent(*components[firstComponent + index].second, state.Components[index]);
+                    }
+                    Restore(*actor, state.Value);
+                    scene->AddActorAt(actor, state.Position);
                 }
-                // Script constructors can attach default components. The snapshot owns the final list.
-                actor->ClearComponents();
-                for (const auto& componentState : state.Components)
+                for (const auto& state : states)
                 {
-                    const auto component = ConstructComponent(componentState);
-                    actor->AttachComponent(component);
-                    components.push_back(component);
+                    if (state.Parent)
+                    {
+                        const auto parent = actors.find(*state.Parent);
+                        actors.at(state.Id)->SetParent(parent == actors.end() ?
+                            static_pointer_cast<Actor>(Resolve(*state.Parent)) : parent->second.AsPtr());
+                    }
                 }
-                for (std::size_t index = 0; index < components.size(); ++index)
-                {
-                    RestoreComponent(*components[index], state.Components[index]);
-                }
-                Restore(*actor, state.Value);
-                scene->AddActorAt(actor, position);
             }
             catch (...)
             {
-                actor.Destroy();
+                for (const auto& [id, actor] : actors)
+                {
+                    actor.Destroy();
+                }
                 throw;
             }
 
-            m_targets[state.Id] = WeakPtr<Object>(actor);
-            for (std::size_t index = 0; index < components.size(); ++index)
+            for (const auto& [id, actor] : actors)
             {
-                m_targets[state.Components[index].Id] = WeakPtr<Object>(components[index]);
+                m_targets[id] = WeakPtr<Object>(actor);
+            }
+            for (const auto& [id, component] : components)
+            {
+                m_targets[id] = WeakPtr<Object>(component);
             }
         });
     }
@@ -311,7 +338,11 @@ namespace libe
     {
         auto state = CaptureActor(*actor);
         scene.AddActor(actor);
-        RecordActorPresence(scene, std::move(state), GetActorPosition(scene, *actor), true);
+        state.Position = GetActorPosition(scene, *actor);
+        const auto id = state.Id;
+        std::vector<ActorState> states;
+        states.push_back(std::move(state));
+        RecordActorPresence(scene, id, std::move(states), true);
     }
 
     bool SceneEdits::RemoveActor(Scene& scene, const SharedPtr<Actor>& actor)
@@ -320,13 +351,61 @@ namespace libe
         {
             return false;
         }
-        auto state = CaptureActor(*actor);
-        const auto position = GetActorPosition(scene, *actor);
+        const auto id = GetId(actor.AsRef());
+        std::vector<SharedPtr<Actor>> subtree{actor};
+        std::unordered_set<const Actor*> members;
+        for (std::size_t index = 0; index < subtree.size(); ++index)
+        {
+            const auto current = subtree[index];
+            members.insert(current.Get());
+            for (const auto& child : current->GetChildren())
+            {
+                if (auto live = child.Lock())
+                {
+                    subtree.push_back(std::move(live));
+                }
+            }
+        }
+        std::vector<ActorState> states;
+        states.reserve(subtree.size());
+        std::size_t position = 0;
+        scene.ForEachActor([&](Actor& candidate)
+        {
+            if (members.contains(&candidate))
+            {
+                auto state = CaptureActor(candidate);
+                state.Position = position;
+                states.push_back(std::move(state));
+            }
+            ++position;
+        });
         if (!scene.DestroyActor(actor))
         {
             return false;
         }
-        RecordActorPresence(scene, std::move(state), position, false);
+        RecordActorPresence(scene, id, std::move(states), false);
+        return true;
+    }
+
+    bool SceneEdits::SetActorParent(const SharedRef<Actor>& actor, const SharedPtr<Actor>& parent)
+    {
+        const auto previous = actor->GetParent();
+        if (parent == previous)
+        {
+            return false;
+        }
+        const auto id = GetId(actor);
+        const auto from = previous ? std::optional(GetId(previous.AsRef())) : std::nullopt;
+        const auto to = parent ? std::optional(GetId(parent.AsRef())) : std::nullopt;
+        actor->SetParent(parent);
+        m_history.Record(EditHistory::Scope::Scene, [this, id, from, to]
+        {
+            return Resolve(id) && (!from || Resolve(*from)) && (!to || Resolve(*to));
+        }, [this, id, from, to](bool redo)
+        {
+            const auto parentId = redo ? to : from;
+            static_pointer_cast<Actor>(Resolve(id))->SetParent(parentId ? static_pointer_cast<Actor>(Resolve(*parentId)) : nullptr);
+        });
         return true;
     }
 
