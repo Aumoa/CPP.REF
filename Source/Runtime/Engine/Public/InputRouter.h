@@ -21,7 +21,7 @@ namespace libe
     class InputRouter final
     {
     public:
-        RoutedInput Route(const InputState& state, InputCapture capture) noexcept
+        RoutedInput Route(const InputState& state, InputCapture capture, Key consumedKey = Key::Count) noexcept
         {
             RoutedInput result;
             for (std::size_t index = 0; index < m_blockedKeys.size(); ++index)
@@ -32,12 +32,13 @@ namespace libe
                 {
                     m_blockedKeys[index] = false;
                 }
-                if (down && capture.Keyboard)
+                const bool captured = capture.Keyboard || key == consumedKey;
+                if (down && captured)
                 {
                     m_blockedKeys[index] = true;
                 }
 
-                result.Keyboard.SetDown(key, down && !capture.Keyboard && !m_blockedKeys[index]);
+                result.Keyboard.SetDown(key, down && !captured && !m_blockedKeys[index]);
             }
 
             bool mouseBlocked = false;

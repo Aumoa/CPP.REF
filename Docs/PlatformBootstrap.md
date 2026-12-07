@@ -15,6 +15,14 @@ EditorEngine (or a runtime product)
 
 `MacOSPlatform` supplies the same contracts using Cocoa and can be linked independently. Its borrowed Cocoa surface handle is the content NSView, and its extent and mouse coordinates use backing pixels. The backend handles window, keyboard, committed text, mouse, focus, resize and close events; marked IME composition is not exposed by the current event contract. Engine selects MacOSPlatform and RenderCore selects MetalRhi on macOS arm64. The editor uses the same Script workspace with a resizable viewport. The native executable is not yet packaged as an app bundle.
 
+Games can opt into `GameViewport.MouseLookMode = MouseLookMode.ClickToCapture`.
+An unhandled left press hides the cursor and begins relative motion without
+dispatching that press to gameplay. Further left presses reach gameplay, and the
+game reads vertical scroll with `ConsumeMouseLookWheelDelta()`. Escape releases
+the pointer while preserving held movement keys. Losing window focus also
+releases the pointer and clears pressed keys. Editor Scene View and games using
+`MouseLookEnabled` retain the right-button drag behavior.
+
 On a Mac with a logged-in graphical session, opt into the Cocoa platform smoke test with `LIBE_MACOS_GUI_TEST=1 dotnet test Source/Tools/BuildTool.Tests/BuildTool.Tests.csproj --filter FullyQualifiedName~MacOSPlatformOpensWindowAndProcessesEvents`. The test opens a real window, injects a key, observes committed text and resize, waits for a native close request and checks process exit. Without macOS or the opt-in it reports Skipped. It is not a graphics or Metal test. Platform event enqueueing wakes a blocked Cocoa wait when native callbacks produce events, including timer-driven close requests; test callers do not inject an extra wake event.
 
 This uses static link-time implementation selection, rather than a virtual interface, runtime platform switch, plugin registry, or factory. `PlatformApplication` owns one opaque state allocation per open window; calls are ordinary nonvirtual function calls. OS state stays in the backend source files. Do not claim every abstraction has literally zero overhead: inline small pure helpers where useful, and measure hot paths before introducing more elaborate dispatch. The window/message APIs already cross an OS boundary.

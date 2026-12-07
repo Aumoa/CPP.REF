@@ -1348,6 +1348,12 @@ namespace libe
                 return WantsMouseLook(*m_root) || WantsGameMouseLook(*m_root, *m_mainApplication);
             }
 
+            virtual std::optional<MouseMoveEvent> GetMouseLookCapturePoint() const noexcept override
+            {
+                const auto viewport = GetGameMouseLookViewport(*m_root, *m_mainApplication);
+                return viewport ? viewport->GetMouseLookCapturePoint() : std::nullopt;
+            }
+
             bool WantsMouseLook(const Widget& root) const noexcept
             {
                 return m_sceneView->IsLooking() && IsActiveTab(*m_sceneView) && IsInLayout(*m_sceneView, root);
@@ -1355,14 +1361,19 @@ namespace libe
 
             bool WantsGameMouseLook(const Widget& root, const PlatformApplication& application) const noexcept
             {
+                const auto viewport = GetGameMouseLookViewport(root, application);
+                return viewport && viewport->GetMouseLookAnchor().has_value();
+            }
+
+            SharedPtr<GameViewport> GetGameMouseLookViewport(const Widget& root, const PlatformApplication& application) const noexcept
+            {
                 if (!m_playScene || m_gameViewApplication != &application ||
                     !IsActiveTab(*m_gameView) || !IsInLayout(*m_gameView, root))
                 {
-                    return false;
+                    return nullptr;
                 }
 
-                const auto viewport = m_playScene->GetGameViewport();
-                return viewport && viewport->GetMouseLookAnchor().has_value();
+                return m_playScene->GetGameViewport();
             }
 
             virtual std::span<const OverlayView> UpdateViews(const InputState& input, float deltaTime) override
@@ -1625,8 +1636,10 @@ namespace libe
                     }
                     window.Application.SetTextInputArea(GetTextInputArea(*window.Root));
                     CompactLayout(window.Root);
+                    const auto viewport = GetGameMouseLookViewport(*window.Root, window.Application);
                     window.Application.SetMouseLook(surface.Width != 0 && surface.Height != 0 &&
-                        (WantsMouseLook(*window.Root) || WantsGameMouseLook(*window.Root, window.Application)));
+                        (WantsMouseLook(*window.Root) || (viewport && viewport->GetMouseLookAnchor())),
+                        viewport ? viewport->GetMouseLookCapturePoint() : std::nullopt);
                     if (!window.IsUtility && !FindGroup(*window.Root, true))
                     {
                         window.IsClosing = true;

@@ -272,9 +272,12 @@ namespace libe
         Window MouseLookRoot = 0;
         int RightButtonRootX = 0;
         int RightButtonRootY = 0;
+        int MouseLookOriginX = 0;
+        int MouseLookOriginY = 0;
         int MouseLookCenterX = 0;
         int MouseLookCenterY = 0;
         bool MouseLookMoved = false;
+        bool MouseLookOwnsGrab = false;
         Atom Protocols = 0;
         Atom DeleteWindow = 0;
         bool IsClosing = false;
@@ -298,13 +301,20 @@ namespace libe
         {
             if (MouseLookRoot != 0)
             {
-                XWarpPointer(Display_, 0, MouseLookRoot, 0, 0, 0, 0, RightButtonRootX, RightButtonRootY);
+                XWarpPointer(Display_, 0, MouseLookRoot, 0, 0, 0, 0, MouseLookOriginX, MouseLookOriginY);
                 MouseLookRoot = 0;
                 MouseLookMoved = false;
-                if (WindowHandle != 0)
+                if (std::exchange(MouseLookOwnsGrab, false))
+                {
+                    XUngrabPointer(Display_, CurrentTime);
+                }
+                else if (WindowHandle != 0)
                 {
                     XChangeActivePointerGrab(Display_, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
                         0, CurrentTime);
+                }
+                if (WindowHandle != 0)
+                {
                     ApplyMouseCursor();
                 }
             }
@@ -755,7 +765,7 @@ namespace libe
         m_state->ApplyMouseCursor();
     }
 
-    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    void PlatformApplication::SetMouseLook(bool enabled, std::optional<MouseMoveEvent> capturePoint) noexcept
     {
         if (!m_state || m_state->WindowHandle == 0 || enabled == (m_state->MouseLookRoot != 0))
         {
@@ -776,7 +786,7 @@ namespace libe
         XWindowAttributes bounds;
         if (!XGetWindowAttributes(display, window, &bounds) ||
             !XQueryPointer(display, window, &root, &child, &rootX, &rootY, &x, &y, &buttons) ||
-            (buttons & Button3Mask) == 0)
+            (!capturePoint && (buttons & Button3Mask) == 0))
         {
             return;
         }
@@ -789,12 +799,34 @@ namespace libe
             state.HiddenCursor = XCreatePixmapCursor(display, bitmap, bitmap, &color, &color, 0, 0);
             XFreePixmap(display, bitmap);
         }
+
+        constexpr auto kPointerEvents = ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
+        int originX = state.RightButtonRootX;
+        int originY = state.RightButtonRootY;
+        if (capturePoint)
+        {
+            Window focused, translated;
+            int revert;
+            XGetInputFocus(display, &focused, &revert);
+            if (focused != window || !XTranslateCoordinates(display, window, root, capturePoint->X, capturePoint->Y,
+                &originX, &originY, &translated) ||
+                XGrabPointer(display, window, False, kPointerEvents, GrabModeAsync, GrabModeAsync,
+                    window, state.HiddenCursor, CurrentTime) != GrabSuccess)
+            {
+                return;
+            }
+            state.MouseLookOwnsGrab = true;
+        }
+        else
+        {
+            XChangeActivePointerGrab(display, kPointerEvents, state.HiddenCursor, CurrentTime);
+        }
         state.MouseLookRoot = root;
+        state.MouseLookOriginX = originX;
+        state.MouseLookOriginY = originY;
         state.MouseLookCenterX = bounds.width / 2;
         state.MouseLookCenterY = bounds.height / 2;
         XWarpPointer(display, 0, window, 0, 0, 0, 0, state.MouseLookCenterX, state.MouseLookCenterY);
-        XChangeActivePointerGrab(display, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-            state.HiddenCursor, CurrentTime);
         state.ApplyMouseCursor();
     }
 

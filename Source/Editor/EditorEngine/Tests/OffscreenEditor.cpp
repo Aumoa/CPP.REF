@@ -212,6 +212,22 @@ namespace
         viewport->RouteInput(MouseButtonEvent{MouseButton::Right, false, 160, 50});
         Require(!viewport->GetMouseLookAnchor() && viewport->ConsumeMouseLookDelta() == Vector2f(12.0f, -2.0f) &&
             viewport->ConsumeMouseLookDelta() == Vector2f(), "Mouse look delta did not accumulate in logical pixels once.");
+
+        viewport->SetMouseLookMode(MouseLookMode::ClickToCapture);
+        Require(!viewport->RouteInput(beginLook) && !viewport->RouteInput(MouseWheelEvent{0, 2}),
+            "Unfocused click-to-capture accepted right press or scrolling.");
+        Require(viewport->RouteInput(MouseButtonEvent{MouseButton::Left, true, 160, 50}),
+            "The focus click reached gameplay.");
+        viewport->RouteInput(MouseButtonEvent{MouseButton::Left, false, 160, 50});
+        viewport->RouteInput(MouseDeltaEvent{8, -4});
+        viewport->RouteInput(MouseWheelEvent{1, 2});
+        viewport->RouteInput(MouseWheelEvent{0, -0.5f});
+        Require(viewport->GetMouseLookCapturePoint().has_value() &&
+            viewport->ConsumeMouseLookDelta() == Vector2f(4, -2) &&
+            viewport->ConsumeMouseLookWheelDelta() == 1.5f && viewport->ConsumeMouseLookWheelDelta() == 0,
+            "Click-to-capture did not keep motion and wheel input after release.");
+        Require(!viewport->RouteInput(MouseButtonEvent{MouseButton::Left, true, 160, 50}),
+            "The focused viewport consumed an attack click.");
         scene->EndPlay();
         player.SetSimulationScene(nullptr);
         Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
@@ -2075,21 +2091,35 @@ namespace
             playScene->GetActorCount() == editorScene.GetActorCount() + 1,
             "The external game did not start with an independent scene.");
         const auto gameplay = playScene->GetGameViewport();
-        gameplay->SetMouseLookEnabled(true);
-        const std::array<PlatformEvent, 3> pressW
+        gameplay->SetMouseLookMode(MouseLookMode::ClickToCapture);
+        const std::array<PlatformEvent, 5> pressW
         {
-            MouseButtonEvent{MouseButton::Right, true, kViewX, kMiddleY},
-            MouseDeltaEvent{24.0f, -8.0f},
             KeyEvent
             {
                 .KeyCode = Key::W,
                 .IsDown = true,
             },
+            MouseButtonEvent{MouseButton::Left, true, kViewX, kMiddleY},
+            MouseButtonEvent{MouseButton::Left, false, kViewX, kMiddleY},
+            MouseDeltaEvent{24.0f, -8.0f},
+            MouseWheelEvent{0.0f, 1.0f},
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, pressW);
         Require(gameplay->IsLetterKeyDown('W'), "A gameplay letter did not reach the active Game View.");
-        Require(gameplay->GetMouseLookAnchor() && gameplay->ConsumeMouseLookDelta() == Vector2f(24.0f, -8.0f),
-            "Play In Editor did not route relative Game View motion.");
+        Require(gameplay->GetMouseLookCapturePoint() && gameplay->ConsumeMouseLookDelta() == Vector2f(24.0f, -8.0f) &&
+            gameplay->ConsumeMouseLookWheelDelta() == 1.0f, "Play In Editor did not route captured motion and wheel input.");
+        const std::array<PlatformEvent, 3> escape
+        {
+            KeyEvent{Key::Escape, true},
+            MouseDeltaEvent{12.0f, 3.0f},
+            MouseWheelEvent{0.0f, -2.0f},
+        };
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, escape);
+        Require(!gameplay->GetMouseLookAnchor() && gameplay->IsLetterKeyDown('W') &&
+            gameplay->ConsumeMouseLookDelta() == Vector2f() && gameplay->ConsumeMouseLookWheelDelta() == 0.0f,
+            "Escape did not release camera control independently of movement.");
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, Click(MouseButton::Left, kViewX, kMiddleY));
+        Require(gameplay->GetMouseLookCapturePoint().has_value(), "Game View could not capture again after Escape.");
         const std::array<PlatformEvent, 2> loseFocus
         {
             FocusEvent
@@ -2106,6 +2136,7 @@ namespace
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, loseFocus);
         Require(!gameplay->IsLetterKeyDown('W'), "Game View kept a held key after losing focus.");
         Require(!gameplay->GetMouseLookAnchor(), "Game View kept mouse look after losing focus.");
+        gameplay->SetMouseLookMode(MouseLookMode::Disabled);
 
         SharedPtr<Actor> playBox;
         SharedPtr<Actor> sessionActor;

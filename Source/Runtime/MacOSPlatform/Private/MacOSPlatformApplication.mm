@@ -513,8 +513,10 @@ namespace
 }
 - (void)scrollWheel:(NSEvent*)event
 {
-    State->Push(libe::MouseWheelEvent{static_cast<float>([event scrollingDeltaX]),
-        static_cast<float>([event scrollingDeltaY])});
+    // Report small fractional steps for trackpad motion while the camera owns the pointer.
+    const float scale = State->MouseLook && [event hasPreciseScrollingDeltas] ? 0.1f : 1.0f;
+    State->Push(libe::MouseWheelEvent{static_cast<float>([event scrollingDeltaX]) * scale,
+        static_cast<float>([event scrollingDeltaY]) * scale});
 }
 @end
 
@@ -893,7 +895,7 @@ namespace libe
         }
     }
 
-    void PlatformApplication::SetMouseLook(bool enabled) noexcept
+    void PlatformApplication::SetMouseLook(bool enabled, std::optional<MouseMoveEvent> capturePoint) noexcept
     {
         if (!m_state || m_state->MouseLook == enabled)
         {
@@ -904,7 +906,7 @@ namespace libe
             m_state->StopMouseLook();
             return;
         }
-        if ([m_state->Window isKeyWindow] && ([NSEvent pressedMouseButtons] & 2) != 0 &&
+        if ([m_state->Window isKeyWindow] && (capturePoint || ([NSEvent pressedMouseButtons] & 2) != 0) &&
             CGAssociateMouseAndMouseCursorPosition(false) == kCGErrorSuccess)
         {
             [NSCursor hide];

@@ -59,6 +59,10 @@ namespace libe
         {
             return false;
         }
+        virtual std::optional<MouseMoveEvent> GetMouseLookCapturePoint() const noexcept
+        {
+            return std::nullopt;
+        }
         virtual std::optional<TextInputArea> GetTextInputArea() const noexcept
         {
             return std::nullopt;

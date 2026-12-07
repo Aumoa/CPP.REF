@@ -117,6 +117,16 @@ int main()
         Require(routed.Keyboard.IsDown(Key::A) && routed.MouseAvailable, "Inputs work again after release and re-press.");
 
         input.BeginFrame();
+        const std::array<PlatformEvent, 1> escape
+        {
+            KeyEvent{Key::Escape, true},
+        };
+        input.Apply(escape);
+        routed = router.Route(input, InputCapture(), Key::Escape);
+        Require(routed.Keyboard.IsDown(Key::A) && !routed.Keyboard.IsDown(Key::Escape),
+            "Consuming Escape must preserve other held keys.");
+
+        input.BeginFrame();
         const std::array<PlatformEvent, 1> focusLost
         {
             FocusEvent

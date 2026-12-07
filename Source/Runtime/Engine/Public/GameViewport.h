@@ -9,6 +9,14 @@
 
 namespace libe
 {
+    LIBEENUM()
+    enum class MouseLookMode : int32_t
+    {
+        Disabled,
+        RightButtonDrag,
+        ClickToCapture,
+    };
+
     // One runtime UI tree shared by the editor game surface and the standalone screen.
     LIBECLASS()
     class GameViewport final : public Panel
@@ -31,10 +39,16 @@ namespace libe
         // An unhandled right press in the viewport can begin relative mouse look.
         LIBEFUNCTION(Property)
         void SetMouseLookEnabled(bool enabled) noexcept;
+        // ClickToCapture locks on an unhandled left press and releases on Escape.
+        LIBEFUNCTION(Property)
+        void SetMouseLookMode(MouseLookMode mode) noexcept;
         // Return and clear motion accumulated since the last read, in logical pixels.
         LIBEFUNCTION()
         Vector2f ConsumeMouseLookDelta() noexcept;
+        LIBEFUNCTION()
+        float ConsumeMouseLookWheelDelta() noexcept;
         std::optional<MouseMoveEvent> GetMouseLookAnchor() const noexcept;
+        std::optional<MouseMoveEvent> GetMouseLookCapturePoint() const noexcept;
         void SetGameplayKeyboard(const KeyboardState& keyboard) noexcept;
         void RouteGameplayKey(const KeyEvent& key, bool consumedByUi) noexcept;
         void ClearGameplayKeyboard() noexcept;
@@ -50,6 +64,7 @@ namespace libe
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
 
     private:
+        void CancelMouseLook() noexcept;
         void CancelWidgetInput();
 
         struct Layer
@@ -66,6 +81,7 @@ namespace libe
         KeyboardState m_gameplayKeyboard;
         std::optional<MouseMoveEvent> m_mouseLookAnchor;
         Vector2f m_mouseLookDelta;
-        bool m_mouseLookEnabled = false;
+        float m_mouseLookWheelDelta = 0;
+        MouseLookMode m_mouseLookMode = MouseLookMode::Disabled;
     };
 }

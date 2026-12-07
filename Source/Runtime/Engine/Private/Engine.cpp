@@ -470,6 +470,7 @@ namespace libe
         }
 
         std::vector<MouseMoveEvent> gameplayPresses;
+        Key consumedKey = Key::Count;
         if (!m_overlay && m_gameViewport)
         {
             const bool applicationCapturesMouse = capture.Mouse;
@@ -487,10 +488,22 @@ namespace libe
             });
             for (const auto& event : events)
             {
+                const auto* key = std::get_if<KeyEvent>(&event);
+                const bool releasesMouseLook = key && key->KeyCode == Key::Escape && key->IsDown &&
+                    m_gameViewport->GetMouseLookAnchor().has_value();
                 if (m_gameViewport->RouteInput(event))
                 {
-                    capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
-                    capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
+                    capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) ||
+                        std::holds_alternative<MouseMoveEvent>(event) || std::holds_alternative<MouseDeltaEvent>(event) ||
+                        std::holds_alternative<MouseWheelEvent>(event);
+                    if (releasesMouseLook)
+                    {
+                        consumedKey = Key::Escape;
+                    }
+                    else
+                    {
+                        capture.Keyboard |= key || std::holds_alternative<TextInputEvent>(event);
+                    }
                 }
                 else if (const auto* button = std::get_if<MouseButtonEvent>(&event); !applicationCapturesMouse &&
                     button && button->IsDown && button->Button == MouseButton::Left)
@@ -503,7 +516,7 @@ namespace libe
                 }
             }
         }
-        m_routedInput = m_inputRouter.Route(m_inputState, capture);
+        m_routedInput = m_inputRouter.Route(m_inputState, capture, consumedKey);
         if (!m_overlay && m_gameViewport)
         {
             m_gameViewport->SetGameplayKeyboard(m_routedInput.Keyboard);
@@ -531,7 +544,9 @@ namespace libe
         {
             const bool wantsMouseLook = m_overlay ? m_overlay->WantsMouseLook() :
                 m_gameViewport && m_gameViewport->GetMouseLookAnchor().has_value();
-            m_application.SetMouseLook(width != 0 && height != 0 && wantsMouseLook);
+            const auto capturePoint = m_overlay ? m_overlay->GetMouseLookCapturePoint() :
+                (m_gameViewport ? m_gameViewport->GetMouseLookCapturePoint() : std::nullopt);
+            m_application.SetMouseLook(width != 0 && height != 0 && wantsMouseLook, capturePoint);
         }
         return static_cast<bool>(m_scene);
     }

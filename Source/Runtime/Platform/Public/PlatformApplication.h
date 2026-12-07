@@ -59,8 +59,9 @@ namespace libe
         }
 
         void SetMouseCursor(MouseCursor cursor) noexcept;
-        // While a right-button drag is held, hide the cursor and report relative motion.
-        void SetMouseLook(bool enabled) noexcept;
+        // Hide the cursor and report relative motion. A client capture point keeps
+        // the lock after button release and is where the cursor is restored.
+        void SetMouseLook(bool enabled, std::optional<MouseMoveEvent> capturePoint = std::nullopt) noexcept;
         void SetTextInputArea(std::optional<TextInputArea> area) noexcept;
         // Items in a top-level menu are contiguous. Selection arrives as a MenuCommandEvent.
         void SetMenuBar(std::span<const MenuBarItem> items) const;

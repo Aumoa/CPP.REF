@@ -185,11 +185,15 @@ namespace libe
 
     void GameViewport::SetMouseLookEnabled(bool enabled) noexcept
     {
-        m_mouseLookEnabled = enabled;
-        if (!enabled)
+        SetMouseLookMode(enabled ? MouseLookMode::RightButtonDrag : MouseLookMode::Disabled);
+    }
+
+    void GameViewport::SetMouseLookMode(MouseLookMode mode) noexcept
+    {
+        if (m_mouseLookMode != mode)
         {
-            m_mouseLookAnchor.reset();
-            m_mouseLookDelta = Vector2f();
+            CancelMouseLook();
+            m_mouseLookMode = mode;
         }
     }
 
@@ -198,9 +202,19 @@ namespace libe
         return std::exchange(m_mouseLookDelta, Vector2f());
     }
 
+    float GameViewport::ConsumeMouseLookWheelDelta() noexcept
+    {
+        return std::exchange(m_mouseLookWheelDelta, 0.0f);
+    }
+
     std::optional<MouseMoveEvent> GameViewport::GetMouseLookAnchor() const noexcept
     {
         return m_mouseLookAnchor;
+    }
+
+    std::optional<MouseMoveEvent> GameViewport::GetMouseLookCapturePoint() const noexcept
+    {
+        return m_mouseLookMode == MouseLookMode::ClickToCapture ? m_mouseLookAnchor : std::nullopt;
     }
 
     void GameViewport::SetGameplayKeyboard(const KeyboardState& keyboard) noexcept
@@ -227,9 +241,15 @@ namespace libe
 
     void GameViewport::CancelInput()
     {
+        CancelMouseLook();
+        CancelWidgetInput();
+    }
+
+    void GameViewport::CancelMouseLook() noexcept
+    {
         m_mouseLookAnchor.reset();
         m_mouseLookDelta = Vector2f();
-        CancelWidgetInput();
+        m_mouseLookWheelDelta = 0.0f;
     }
 
     void GameViewport::CancelWidgetInput()
@@ -288,7 +308,7 @@ namespace libe
                 {
                     return false;
                 }
-                if (!button->IsDown)
+                if (!button->IsDown && m_mouseLookMode == MouseLookMode::RightButtonDrag)
                 {
                     m_mouseLookAnchor.reset();
                 }
@@ -299,7 +319,15 @@ namespace libe
                 CancelInput();
                 return true;
             }
-            if (std::holds_alternative<MouseMoveEvent>(event) || std::holds_alternative<MouseWheelEvent>(event))
+            if (const auto* wheel = std::get_if<MouseWheelEvent>(&event))
+            {
+                if (m_mouseLookMode == MouseLookMode::ClickToCapture)
+                {
+                    m_mouseLookWheelDelta += wheel->Vertical;
+                }
+                return true;
+            }
+            if (std::holds_alternative<MouseMoveEvent>(event))
             {
                 return true;
             }
@@ -347,7 +375,9 @@ namespace libe
                 }
             }
             CancelWidgetInput();
-            if (m_mouseLookEnabled && button->Button == MouseButton::Right && button->IsDown)
+            if (button->IsDown &&
+                ((m_mouseLookMode == MouseLookMode::RightButtonDrag && button->Button == MouseButton::Right) ||
+                    (m_mouseLookMode == MouseLookMode::ClickToCapture && button->Button == MouseButton::Left)))
             {
                 m_mouseLookAnchor = MouseMoveEvent{button->X, button->Y};
                 return true;
