@@ -442,9 +442,11 @@ Directional ray shadows reuse the skinned hair geometry in the scene
 acceleration structure. An instance mask narrows traversal to tagged casters,
 and the ray only accepts hits with the receiver's group. The second shadow
 visibility channel stores these results, and its filter keeps groups separate
-across face boundaries. The short ray cone
-adds a soft skin tint to the lit portion of the face. With raster shadows or
-shadows disabled, the face uses its normal-driven band alone.
+across face boundaries. The short ray cone follows the directional light on
+front-lit skin and blends toward an above-face fill direction derived from the
+smooth face normals at grazing and backlit angles. The resulting soft hair tint
+also blends over the shaded side of the face, at reduced strength. With raster
+shadows or shadows disabled, the face uses its normal-driven band alone.
 
 **Window → Rendering Settings → Toon Outline** applies to both Scene and Game
 View. Off draws no line. Legacy darkens the inside edge of the original silhouette.

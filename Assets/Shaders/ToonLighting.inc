@@ -21,6 +21,9 @@ float3 ShadeToonFace(float3 albedo, float3 normal, float3 towardLight, float3 ra
 {
     const float lit = smoothstep(0.00, 0.18, dot(normal, towardLight));
     const float3 shadowTint = float3(0.83, 0.70, 0.72);
-    const float3 hairTint = lerp(float3(0.94, 0.87, 0.89), 1.0, hairVisibility);
-    return albedo * lerp(shadowTint, hairTint, lit * saturate(radiance));
+    const float3 light = saturate(radiance);
+    const float3 formShade = lerp(shadowTint, 1.0, lit * light);
+    const float3 hairCoverage = (1.0 - hairVisibility) * lerp(0.65, 1.0, lit) * light;
+    const float3 hairShade = lerp(1.0, float3(0.82, 0.75, 0.79), hairCoverage);
+    return albedo * formShade * hairShade;
 }
