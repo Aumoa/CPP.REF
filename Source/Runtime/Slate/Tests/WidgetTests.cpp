@@ -5,6 +5,8 @@
 #include "ColorBlock.h"
 #include "GlyphWidget.h"
 #include "HorizontalBox.h"
+#include "IntSlider.h"
+#include "KeyboardState.h"
 #include "Overlay.h"
 #include "Panel.h"
 #include "Splitter.h"
@@ -13,6 +15,7 @@
 #include <cmath>
 #include <iostream>
 #include <format>
+#include <limits>
 #include <source_location>
 #include <stdexcept>
 #include <type_traits>
@@ -319,6 +322,17 @@ namespace
         }
     };
 
+    class IntSliderProbe final : public libe::IntSlider
+    {
+    public:
+        int Changes = 0;
+
+        virtual void OnValueChanged(int) override
+        {
+            ++Changes;
+        }
+    };
+
     void TestControls()
     {
         using namespace libe;
@@ -390,6 +404,33 @@ namespace
         Require(!slider->HasPendingPaint());
         slider->SetValue(0.75f);
         Require(slider->HasPendingPaint());
+        slider->SetEnabled(true);
+        slider->SetRange(-1, 1, 0.25f);
+        slider->SetValue(-0.61f);
+        Require(slider->GetValue() == -0.5f);
+        slider->OnKey(static_cast<int>(Key::Right), true);
+        Require(slider->GetValue() == -0.25f);
+        slider->SetRange(0.1f, 0.3f, 0.2f);
+        slider->OnKey(static_cast<int>(Key::End), true);
+        slider->OnKey(static_cast<int>(Key::Left), true);
+        Require(slider->GetValue() == 0.1f);
+
+        const auto intSlider = MakeShared<IntSliderProbe>();
+        intSlider->ArrangeGeometry(geometry);
+        intSlider->SetRange(0, 10, 3);
+        intSlider->SetValue(3);
+        Require(intSlider->BeginDrag(120, 20) && intSlider->GetValue() == 6 && intSlider->Changes == 1);
+        Require(intSlider->DragTo(123, 20) && intSlider->Changes == 1);
+        intSlider->CancelDrag();
+        Require(intSlider->GetValue() == 3 && intSlider->Changes == 2);
+        intSlider->OnKey(static_cast<int>(Key::End), true);
+        Require(intSlider->GetValue() == 10);
+        intSlider->OnKey(static_cast<int>(Key::Left), true);
+        Require(intSlider->GetValue() == 9);
+        intSlider->SetRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max(), 1);
+        intSlider->SetValue(std::numeric_limits<int>::max());
+        intSlider->OnKey(static_cast<int>(Key::Left), true);
+        Require(intSlider->GetValue() == std::numeric_limits<int>::max() - 1);
 
         const auto border = MakeShared<Border>();
         border->SetPadding(5, 6);

@@ -334,6 +334,13 @@ internal static class ManagedComponentFixture
                 using var slider = new Slider();
                 slider.Value = 0.75f;
                 Require(slider.Value == 0.75f, "Slider values must cross generated bindings.");
+                slider.SetRange(-1f, 1f, 0.25f);
+                slider.Value = -0.6f;
+                Require(slider.Value == -0.5f, "Slider must snap managed real values to its configured step.");
+                using var intSlider = new IntSlider();
+                intSlider.SetRange(int.MinValue, int.MaxValue, 1);
+                intSlider.Value = int.MaxValue - 1;
+                Require(intSlider.Value == int.MaxValue - 1, "IntSlider must preserve the entire signed integer range.");
 
                 using var column = new VerticalBox
                 {
