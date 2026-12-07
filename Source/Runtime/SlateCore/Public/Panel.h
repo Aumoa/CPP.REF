@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Widget.h"
+#include <any>
 #include <cstddef>
 #include <vector>
 #include "Panel.generated.h"
@@ -34,19 +35,38 @@ namespace libe
 
     protected:
         explicit Panel(std::size_t childLimit) noexcept;
-        SharedRef<Widget> AttachChild(const SharedRef<Widget>& child, float layoutWeight);
-        float GetChildLayoutWeight(std::size_t index) const noexcept;
+        SharedRef<Widget> AttachChild(const SharedRef<Widget>& child, std::any layout);
+
+        template<class T>
+        const T* GetChildLayout(std::size_t index) const noexcept
+        {
+            return std::any_cast<T>(&m_children[index].Layout);
+        }
+
+        template<class T>
+        void SetChildLayout(Widget& child, const T& layout)
+        {
+            auto& stored = GetChildLayout(child);
+            const auto* previous = std::any_cast<T>(&stored);
+            if (previous == nullptr || *previous != layout)
+            {
+                stored = layout;
+                InvalidateLayout();
+            }
+        }
+
         virtual void OnChildrenChanged() noexcept;
 
     private:
         void ValidateChild(const Widget* child, bool adding) const;
+        std::any& GetChildLayout(Widget& child);
         virtual void DestroyChildren() noexcept final;
 
         struct Child
         {
             SharedPtr<Widget> Value;
             Widget* Pointer;
-            float LayoutWeight;
+            std::any Layout;
         };
 
         std::vector<Child> m_children;

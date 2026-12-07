@@ -1,0 +1,38 @@
+#pragma once
+
+#include "Panel.h"
+#include "ScrollBox.generated.h"
+
+namespace libe
+{
+    // Stacks content along one axis and clips it to the allocated viewport.
+    LIBECLASS()
+    class ScrollBox final : public Panel
+    {
+        GENERATED_BODY()
+
+    public:
+        LIBEFUNCTION(Property)
+        bool IsHorizontal() const noexcept;
+        LIBEFUNCTION(Property)
+        void SetHorizontal(bool horizontal) noexcept;
+        LIBEFUNCTION(Property)
+        float GetScrollOffset() const noexcept;
+        LIBEFUNCTION(Property)
+        void SetScrollOffset(float offset);
+        // Host scroll input in logical units. Returns false if the offset cannot move.
+        LIBEFUNCTION()
+        bool ScrollBy(float delta);
+
+    protected:
+        virtual SlateSize MeasureContent() noexcept override;
+        virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
+
+    private:
+        bool UpdateScrollOffset(double offset) noexcept;
+        float GetMaximumScrollOffset() noexcept;
+
+        float m_scrollOffset = 0;
+        bool m_horizontal = false;
+    };
+}

@@ -354,6 +354,13 @@ internal static class ManagedComponentFixture
                     Ratio = 0.25f,
                 };
                 splitter.SetMinimumSizes(16, 24);
+                using var grid = new UniformGridPanel();
+                using var box = new SizeBox();
+                box.SetSizeOverride(50, -1);
+                grid.AddChild(box);
+                grid.SetSlot(box, 1, 0, 2, 1);
+                overlay.AddChild(grid);
+                overlay.SetSlot(grid, SlateAlignment.Center, SlateAlignment.Fill, 2, 0);
                 column.AddStretchChild(row, 1);
                 row.AddChild(overlay);
                 if (!ReferenceEquals(row.DetachChild(overlay), overlay) ||

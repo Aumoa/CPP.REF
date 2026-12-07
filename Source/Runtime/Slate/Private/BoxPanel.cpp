@@ -73,10 +73,10 @@ namespace libe
         double weights = 0;
         for (std::size_t index = 0; index < count; ++index)
         {
-            const float weight = GetChildLayoutWeight(index);
-            if (weight > 0)
+            const auto* weight = GetChildLayout<float>(index);
+            if (weight)
             {
-                weights += weight;
+                weights += *weight;
             }
             else
             {
@@ -91,9 +91,9 @@ namespace libe
         for (std::size_t index = 0; index < count; ++index)
         {
             auto* child = GetChild(index);
-            const float weight = GetChildLayoutWeight(index);
-            const double requested = weight > 0
-                ? weight * stretchUnit
+            const auto* weight = GetChildLayout<float>(index);
+            const double requested = weight
+                ? *weight * stretchUnit
                 : axis.Main(child->GetDesiredSize()) * contentScale;
             const float length = std::min(static_cast<float>(requested), extent - offset);
             child->Arrange(axis.Slice(bounds, offset, length));

@@ -24,10 +24,10 @@ namespace libe
 
     SharedRef<Widget> Panel::AddChild(const SharedRef<Widget>& child)
     {
-        return AttachChild(child, 0);
+        return AttachChild(child, std::any());
     }
 
-    SharedRef<Widget> Panel::AttachChild(const SharedRef<Widget>& child, float layoutWeight)
+    SharedRef<Widget> Panel::AttachChild(const SharedRef<Widget>& child, std::any layout)
     {
         const auto lifetime = BorrowLifetime();
         ValidateChild(child.Get(), true);
@@ -35,7 +35,7 @@ namespace libe
         auto* result = child.Get();
         m_children.push_back(Child
         {
-            child, result, layoutWeight,
+            child, result, std::move(layout),
         });
         result->m_parent = this;
         InvalidateLayout();
@@ -165,9 +165,14 @@ namespace libe
         return index < m_children.size() ? m_children[index].Value.Get() : nullptr;
     }
 
-    float Panel::GetChildLayoutWeight(std::size_t index) const noexcept
+    std::any& Panel::GetChildLayout(Widget& child)
     {
-        return m_children[index].LayoutWeight;
+        const auto found = std::ranges::find(m_children, &child, &Child::Pointer);
+        if (found == m_children.end())
+        {
+            throw std::invalid_argument("The widget is not a child of this Panel.");
+        }
+        return found->Layout;
     }
 
     void Panel::OnChildrenChanged() noexcept

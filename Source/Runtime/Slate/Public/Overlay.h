@@ -5,11 +5,25 @@
 
 namespace libe
 {
-    // Fills the same rectangle for every child, in insertion order.
+    LIBEENUM()
+    enum class SlateAlignment
+    {
+        Fill,
+        Start,
+        Center,
+        End,
+    };
+
+    // Layers children in insertion order. Slots fill by default.
     LIBECLASS()
     class Overlay final : public Panel
     {
         GENERATED_BODY()
+
+    public:
+        LIBEFUNCTION()
+        void SetSlot(const SharedRef<Widget>& child, SlateAlignment horizontal, SlateAlignment vertical,
+            float horizontalPadding, float verticalPadding);
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;

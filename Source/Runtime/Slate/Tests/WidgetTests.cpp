@@ -1,4 +1,5 @@
 #include "Button.h"
+#include "CanvasPanel.h"
 #include "CheckBox.h"
 #include "Slider.h"
 #include "Spacer.h"
@@ -9,9 +10,13 @@
 #include "KeyboardState.h"
 #include "Overlay.h"
 #include "Panel.h"
+#include "ScrollBox.h"
+#include "SizeBox.h"
 #include "Splitter.h"
+#include "UniformGridPanel.h"
 #include "VerticalBox.h"
 #include "WeakPtr.h"
+#include "WrapBox.h"
 #include <cmath>
 #include <iostream>
 #include <format>
@@ -446,6 +451,85 @@ namespace
         Require(border->HasPendingLayout() && border->Measure() == SlateSize(70, 32));
     }
 
+    void TestPanelSlots()
+    {
+        using namespace libe;
+        const auto makeSpacer = [](float width, float height)
+        {
+            const auto widget = MakeShared<Spacer>();
+            widget->SetSize(width, height);
+            return widget;
+        };
+
+        const auto overlay = MakeShared<Overlay>();
+        const auto canvas = MakeShared<CanvasPanel>();
+        const auto box = MakeShared<SizeBox>();
+        const auto content = makeSpacer(5, 8);
+        overlay->AddChild(canvas);
+        canvas->AddChild(box);
+        box->AddChild(content);
+        box->SetSizeOverride(20, -1);
+        canvas->SetSlot(box, -4, 6, -1, -1);
+        overlay->SetSlot(canvas, SlateAlignment::End, SlateAlignment::Center, 2, 0);
+        overlay->Arrange(SlateRect(10, 20, 80, 60));
+        Require(canvas->GetBounds() == SlateRect(72, 43, 16, 14));
+        Require(content->GetBounds() == SlateRect(68, 49, 20, 8));
+        Require(content->GetGeometry().GetVisibleBounds() == SlateRect(72, 49, 16, 8));
+
+        const auto grid = MakeShared<GridPanel>();
+        const auto left = makeSpacer(20, 10);
+        const auto right = makeSpacer(40, 20);
+        const auto spanning = makeSpacer(90, 10);
+        grid->AddChild(left);
+        grid->AddChild(right);
+        grid->AddChild(spanning);
+        grid->SetSpacing(4, 2);
+        grid->SetSlot(right, 1, 0, 1, 1);
+        grid->SetSlot(spanning, 0, 1, 2, 1);
+        Require(grid->Measure() == SlateSize(90, 32));
+        grid->Arrange(SlateRect(0, 0, 110, 32));
+        Require(right->GetBounds() == SlateRect(47, 0, 63, 20));
+        Require(spanning->GetBounds() == SlateRect(0, 22, 110, 10));
+        const auto replacement = makeSpacer(40, 20);
+        Require(grid->ReplaceChild(*right, replacement) == right.AsPtr());
+        grid->Arrange(SlateRect(0, 0, 110, 32));
+        Require(replacement->GetBounds() == SlateRect(47, 0, 63, 20));
+
+        const auto uniform = MakeShared<UniformGridPanel>();
+        grid->RemoveChild(*left);
+        uniform->AddChild(left);
+        uniform->AddChild(right);
+        uniform->SetSlot(right, 1, 0, 1, 1);
+        Require(uniform->Measure() == SlateSize(80, 20));
+        uniform->Arrange(SlateRect(0, 0, 50, 20));
+        Require(right->GetBounds() == SlateRect(25, 0, 25, 20));
+
+        const auto wrap = MakeShared<WrapBox>();
+        const auto third = makeSpacer(20, 10);
+        wrap->AddChild(makeSpacer(20, 10));
+        wrap->AddChild(makeSpacer(20, 10));
+        wrap->AddChild(third);
+        wrap->SetSpacing(4, 3);
+        wrap->SetPreferredWrapExtent(44);
+        Require(wrap->Measure() == SlateSize(44, 23));
+        wrap->Arrange(SlateRect(0, 0, 43, 40));
+        Require(third->GetBounds() == SlateRect(0, 26, 20, 10));
+
+        const auto scroll = MakeShared<ScrollBox>();
+        const auto firstRow = makeSpacer(40, 30);
+        const auto secondRow = makeSpacer(40, 30);
+        scroll->AddChild(firstRow);
+        scroll->AddChild(secondRow);
+        scroll->Arrange(SlateRect(10, 10, 40, 25));
+        Require(scroll->ScrollBy(100) && scroll->GetScrollOffset() == 35);
+        scroll->Arrange(SlateRect(10, 10, 40, 25));
+        Require(firstRow->GetGeometry().GetVisibleBounds().Height == 0);
+        Require(secondRow->GetGeometry().GetVisibleBounds() == SlateRect(10, 10, 40, 25));
+        scroll->RemoveChild(*secondRow);
+        scroll->Arrange(SlateRect(10, 10, 40, 25));
+        Require(scroll->GetScrollOffset() == 5);
+    }
+
     void TestLayout()
     {
         using namespace libe;
@@ -453,6 +537,7 @@ namespace
         TestControls();
         TestPaintCache();
         TestGeometry();
+        TestPanelSlots();
 
         const auto cached = MakeShared<Overlay>();
         const auto probe = MakeShared<LayoutProbe>();
