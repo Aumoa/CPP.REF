@@ -450,7 +450,7 @@ namespace libe
                         state->RightButtonPosition = POINT{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
                         ClientToScreen(window, &state->RightButtonPosition);
                     }
-                    if (down)
+                    if (down && GetCapture() != window)
                     {
                         SetCapture(window);
                     }
@@ -470,6 +470,11 @@ namespace libe
                 }
                 else if (message == WM_CAPTURECHANGED)
                 {
+                    if (reinterpret_cast<HWND>(lParam) == window)
+                    {
+                        // An existing button capture can be retained for mouse look.
+                        return 0;
+                    }
                     const bool lostMouseLook = std::exchange(state->MouseLookOwnsCapture, false);
                     state->StopMouseLook();
                     bool notified = false;
@@ -901,11 +906,14 @@ namespace libe
         {
             if (capturePoint)
             {
-                SetCapture(window);
                 if (GetCapture() != window)
                 {
-                    SetCursorPos(origin.x, origin.y);
-                    return;
+                    SetCapture(window);
+                    if (GetCapture() != window)
+                    {
+                        SetCursorPos(origin.x, origin.y);
+                        return;
+                    }
                 }
                 m_state->MouseLookOwnsCapture = true;
             }
