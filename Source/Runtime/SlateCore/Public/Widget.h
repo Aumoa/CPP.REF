@@ -64,12 +64,19 @@ namespace libe
         virtual bool OnPointerButton(int button, float x, float y, bool isDown);
         LIBEFUNCTION()
         virtual bool OnPointerMove(float x, float y);
+        // Returns true when the widget consumes the wheel event.
+        LIBEFUNCTION()
+        virtual bool OnPointerWheel(float x, float y, float horizontal, float vertical, bool isPrecise);
         LIBEFUNCTION()
         virtual bool OnKey(int key, bool isDown);
         LIBEFUNCTION()
         virtual bool OnText(int codePoint);
         LIBEFUNCTION()
         virtual void OnInputCanceled();
+
+        // Routes an output-pixel position through the clipped subtree, front to back and children first.
+        static bool RoutePointerWheel(const SharedRef<Widget>& root, SlatePoint position,
+            float horizontal, float vertical, bool isPrecise);
 
     protected:
         virtual void PaintOverlay(SlatePaintContext& context) const;

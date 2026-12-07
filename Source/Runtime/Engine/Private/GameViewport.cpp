@@ -241,6 +241,7 @@ namespace libe
 
     void GameViewport::CancelInput()
     {
+        m_pointerPosition.reset();
         CancelMouseLook();
         CancelWidgetInput();
     }
@@ -290,6 +291,8 @@ namespace libe
             return false;
         }
         const auto* button = std::get_if<MouseButtonEvent>(&event);
+        const auto* move = std::get_if<MouseMoveEvent>(&event);
+        const auto* wheel = std::get_if<MouseWheelEvent>(&event);
         if (button && button->IsCanceled)
         {
             CancelInput();
@@ -319,7 +322,7 @@ namespace libe
                 CancelInput();
                 return true;
             }
-            if (const auto* wheel = std::get_if<MouseWheelEvent>(&event))
+            if (wheel)
             {
                 if (m_mouseLookMode == MouseLookMode::ClickToCapture)
                 {
@@ -327,13 +330,21 @@ namespace libe
                 }
                 return true;
             }
-            if (std::holds_alternative<MouseMoveEvent>(event))
+            if (move)
             {
                 return true;
             }
         }
+        if ((button || move || wheel) && HasPendingLayout())
+        {
+            Arrange(GetBounds());
+        }
         if (button)
         {
+            m_pointerPosition = MouseMoveEvent
+            {
+                button->X, button->Y,
+            };
             if (auto captured = m_capture.Lock())
             {
                 const auto local = captured->GetGeometry().RootToLocal(SlatePoint
@@ -383,8 +394,9 @@ namespace libe
                 return true;
             }
         }
-        if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+        if (move)
         {
+            m_pointerPosition = *move;
             if (auto captured = m_capture.Lock())
             {
                 const auto local = captured->GetGeometry().RootToLocal(SlatePoint
@@ -414,6 +426,38 @@ namespace libe
                 previous->OnInputCanceled();
             }
             return static_cast<bool>(hovered);
+        }
+        if (wheel)
+        {
+            if (wheel->Position)
+            {
+                m_pointerPosition = wheel->Position;
+            }
+            if (!m_pointerPosition)
+            {
+                return false;
+            }
+
+            const SlatePoint position
+            {
+                static_cast<float>(m_pointerPosition->X), static_cast<float>(m_pointerPosition->Y),
+            };
+            if (!ContainsPoint(position.X, position.Y))
+            {
+                return false;
+            }
+
+            const auto layers = m_layers;
+            for (auto it = layers.rbegin(); it != layers.rend(); ++it)
+            {
+                auto widget = it->Content.Lock();
+                if (widget && widget->GetParent() == this &&
+                    Widget::RoutePointerWheel(widget.AsRef(), position, wheel->Horizontal, wheel->Vertical, wheel->IsPrecise))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
         if (auto focus = m_focus.Lock())
         {

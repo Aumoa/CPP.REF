@@ -917,6 +917,11 @@ namespace libe
                 for (const auto& event : events)
                 {
                     HandleGameViewFailure();
+                    const auto* wheel = std::get_if<MouseWheelEvent>(&event);
+                    if (wheel && wheel->Position)
+                    {
+                        m_pointer = wheel->Position;
+                    }
                     if (IsPackageModalOpen())
                     {
                         m_editorClick = false;
@@ -1013,7 +1018,7 @@ namespace libe
                     }
                     if (playRequested != false && RouteGameViewPointer(event, *layout, application))
                     {
-                        capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) || std::holds_alternative<MouseMoveEvent>(event);
+                        capture.Mouse |= button || wheel || std::holds_alternative<MouseMoveEvent>(event);
                         capture.Keyboard |= std::holds_alternative<KeyEvent>(event) || std::holds_alternative<TextInputEvent>(event);
                         continue;
                     }
@@ -1131,10 +1136,28 @@ namespace libe
                             m_properties->GetEditor().DragTo(move->X);
                         }
                     }
-                    else if (const auto* wheel = std::get_if<MouseWheelEvent>(&event); wheel && m_pointer)
+                    else if (wheel && m_pointer)
                     {
                         const auto x = static_cast<float>(m_pointer->X);
                         const auto y = static_cast<float>(m_pointer->Y);
+                        if (!WantsMouseLook(*layout))
+                        {
+                            const SlatePoint position
+                            {
+                                x, y,
+                            };
+                            if (layout->HasPendingLayout())
+                            {
+                                layout->Arrange(layout->GetBounds());
+                            }
+                            if (Widget::RoutePointerWheel(layout.AsRef(), position,
+                                wheel->Horizontal, wheel->Vertical, wheel->IsPrecise))
+                            {
+                                capture.Mouse = true;
+                                m_paintDirty = true;
+                                continue;
+                            }
+                        }
                         if (m_renderSettingsWindow && IsActiveTab(*m_renderSettingsWindow) &&
                             IsInLayout(*m_renderSettingsWindow, *layout) && m_renderSettingsWindow->ContainsPoint(x, y))
                         {

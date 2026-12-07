@@ -227,7 +227,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     var rememberedContent = new ColorBlock();
                     rememberedContent.SetSize(64, 48);
                     rememberedContent.SetColor(1, 0, 1, 1);
-                    outliner.RegisterWindow("test.remembered", "Remembered", new LayoutRestoreProbe(), rememberedContent);
+                    var overflow = new ColorBlock();
+                    overflow.SetSize(64, 1200);
+                    overflow.SetColor(0, 0, 1, 1);
+                    var rememberedScroll = new ScrollBox();
+                    rememberedScroll.AddChild(rememberedContent);
+                    rememberedScroll.AddChild(overflow);
+                    outliner.RegisterWindow("test.remembered", "Remembered", new LayoutRestoreProbe(), rememberedScroll);
                     workspace.Install(
             """,
             StringComparison.Ordinal));

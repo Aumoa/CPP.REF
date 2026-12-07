@@ -1031,8 +1031,12 @@ namespace libe
                         const auto button = event.xbutton.button;
                         m_state->Events.emplace_back(MouseWheelEvent
                         {
-                            button == 6 ? -1.0f : button == 7 ? 1.0f : 0.0f,
-                            button == 4 ? 1.0f : button == 5 ? -1.0f : 0.0f,
+                            .Horizontal = button == 6 ? -1.0f : button == 7 ? 1.0f : 0.0f,
+                            .Vertical = button == 4 ? 1.0f : button == 5 ? -1.0f : 0.0f,
+                            .Position = MouseMoveEvent
+                            {
+                                event.xbutton.x, event.xbutton.y,
+                            },
                         });
                     }
                 }

@@ -2,6 +2,7 @@
 
 #include "KeyboardState.h"
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -61,8 +62,12 @@ namespace libe
 
     struct MouseWheelEvent
     {
+        // Positive horizontal moves right; positive vertical moves up.
         float Horizontal = 0.0f;
         float Vertical = 0.0f;
+        std::optional<MouseMoveEvent> Position = std::nullopt;
+        // A precise delta is a logical distance. Other deltas are fractions of a wheel step.
+        bool IsPrecise = false;
     };
 
     struct FocusEvent

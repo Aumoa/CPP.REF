@@ -503,11 +503,23 @@ namespace libe
                 else if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL)
                 {
                     const float amount = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wParam)) / WHEEL_DELTA;
-                    state->Push(MouseWheelEvent
+                    POINT point
                     {
-                        message == WM_MOUSEHWHEEL ? amount : 0.0f,
-                        message == WM_MOUSEWHEEL ? amount : 0.0f,
-                    });
+                        GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam),
+                    };
+                    MouseWheelEvent wheel
+                    {
+                        .Horizontal = message == WM_MOUSEHWHEEL ? amount : 0.0f,
+                        .Vertical = message == WM_MOUSEWHEEL ? amount : 0.0f,
+                    };
+                    if (ScreenToClient(window, &point))
+                    {
+                        wheel.Position = MouseMoveEvent
+                        {
+                            point.x, point.y,
+                        };
+                    }
+                    state->Push(wheel);
                 }
                 else if (message == WM_DPICHANGED)
                 {

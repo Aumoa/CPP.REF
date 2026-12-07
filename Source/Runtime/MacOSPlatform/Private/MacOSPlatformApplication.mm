@@ -513,10 +513,21 @@ namespace
 }
 - (void)scrollWheel:(NSEvent*)event
 {
+    const bool precise = [event hasPreciseScrollingDeltas];
     // Report small fractional steps for trackpad motion while the camera owns the pointer.
-    const float scale = State->MouseLook && [event hasPreciseScrollingDeltas] ? 0.1f : 1.0f;
-    State->Push(libe::MouseWheelEvent{static_cast<float>([event scrollingDeltaX]) * scale,
-        static_cast<float>([event scrollingDeltaY]) * scale});
+    const float scale = State->MouseLook && precise ? 0.1f : 1.0f;
+    const NSPoint point = [self convertPoint:[event locationInWindow] fromView:nil];
+    const auto backingScale = self.window.backingScaleFactor;
+    State->Push(libe::MouseWheelEvent
+    {
+        .Horizontal = -static_cast<float>([event scrollingDeltaX]) * scale,
+        .Vertical = static_cast<float>([event scrollingDeltaY]) * scale,
+        .Position = libe::MouseMoveEvent
+        {
+            static_cast<int32_t>(point.x * backingScale), static_cast<int32_t>(point.y * backingScale),
+        },
+        .IsPrecise = precise && !State->MouseLook,
+    });
 }
 @end
 

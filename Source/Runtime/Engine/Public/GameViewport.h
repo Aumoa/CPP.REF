@@ -79,6 +79,7 @@ namespace libe
         MouseButton m_captureButton = MouseButton::Left;
         WeakPtr<Widget> m_focus;
         KeyboardState m_gameplayKeyboard;
+        std::optional<MouseMoveEvent> m_pointerPosition;
         std::optional<MouseMoveEvent> m_mouseLookAnchor;
         Vector2f m_mouseLookDelta;
         float m_mouseLookWheelDelta = 0;

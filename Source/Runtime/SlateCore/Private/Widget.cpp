@@ -18,6 +18,49 @@ namespace libe
         return false;
     }
 
+    bool Widget::OnPointerWheel(float, float, float, float, bool)
+    {
+        return false;
+    }
+
+    bool Widget::RoutePointerWheel(const SharedRef<Widget>& root, SlatePoint position,
+        float horizontal, float vertical, bool isPrecise)
+    {
+        if (!root || !root->ContainsPoint(position.X, position.Y))
+        {
+            return false;
+        }
+
+        if (auto* panel = dynamic_cast<Panel*>(root.Get()))
+        {
+            // A handler may detach or destroy a widget before declining the event.
+            std::vector<SharedPtr<Widget>> candidates;
+            for (auto index = panel->GetChildCount(); index > 0; --index)
+            {
+                auto* child = panel->GetChild(index - 1);
+                if (child->ContainsPoint(position.X, position.Y))
+                {
+                    candidates.push_back(child->AsRef());
+                }
+            }
+            for (const auto& child : candidates)
+            {
+                if (child && child->GetParent() == panel &&
+                    RoutePointerWheel(child.AsRef(), position, horizontal, vertical, isPrecise))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (!root)
+        {
+            return false;
+        }
+        const auto local = root->GetGeometry().RootToLocal(position);
+        return root->OnPointerWheel(local.X, local.Y, horizontal, vertical, isPrecise);
+    }
+
     bool Widget::OnKey(int, bool)
     {
         return false;

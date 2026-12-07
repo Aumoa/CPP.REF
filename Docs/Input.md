@@ -1,6 +1,6 @@
 # Platform events and frame input
 
-`PlatformApplication` converts Win32 messages and X11 events into ordered
+`PlatformApplication` converts Win32, X11 and AppKit input into ordered
 `PlatformEvent` values. `TakeEvents()` transfers the accumulated queue and
 clears it; events are not discarded between OS event pumps. Window creation can
 also generate events. On Windows, callback allocation failures are recorded and
@@ -22,7 +22,10 @@ events in order. Held keys/buttons persist. A press and release in one frame
 set both edge flags even though the final state is up. The first pointer position
 establishes a baseline; subsequent motion and wheel deltas accumulate. Focus loss
 clears held inputs and records releases, and invalidates the pointer baseline.
-Raw events preserve order and text separately from the derived frame state.
+Raw events preserve order and text separately from the derived frame state. Native
+wheel events carry the pointer position in client backing pixels at the time of
+the event. Precise scrolling carries logical distance, while a regular wheel
+reports steps and their fractions. Slate uses the event position for hit testing.
 
 Engine pumps the OS, takes the queue, updates its input state, then invokes the
 optional `Engine::InputHandler` synchronously before routing input and ticking the

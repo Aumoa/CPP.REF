@@ -20,7 +20,7 @@ The host calls `Measure()` at the root to collect intrinsic sizes bottom-up, the
 - `CanvasPanel` positions children in logical units relative to the panel. `SetSlot` assigns x, y, width and height, with `-1` selecting the child's desired size on either axis. The panel clips anything outside its allocation.
 - `GridPanel` measures content-sized columns and rows and supports slots that span several cells. `UniformGridPanel` gives all columns the same width and all rows the same height. Both support spacing and cap slot indices and spans at 4096 tracks per axis. When space is tight, tracks shrink proportionally.
 - `WrapBox` places children into rows or columns and wraps at the allocated extent. Set `PreferredWrapExtent` to measure against a preferred row width or column height. Zero measures a single line. Item and line spacing can differ.
-- `ScrollBox` stacks children along its scroll axis and clips them to the viewport. Set `ScrollOffset` directly or forward host input through `ScrollBy` in logical units. The offset clamps as content or the viewport changes. The host supplies scroll input.
+- `ScrollBox` stacks children along its scroll axis and clips them to the viewport. A wheel over the box scrolls 48 logical units per step, with fractional steps supported. Precise trackpad events use their logical distance. Horizontal boxes also accept a vertical wheel when the event has no horizontal delta. Set `ScrollOffset` or call `ScrollBy` for programmatic scrolling. The offset clamps as content or the viewport changes.
 - `Splitter` accepts up to two children. A lone child fills its bounds. For two children, it reserves an eight-pixel handle and divides the remaining space by ratio, constrained by the pane minima. When the minima cannot both fit, the panes share the available space in proportion to their minima. On a successful `BeginDrag`, the host captures the pointer and forwards movement, release and capture loss. Cancel restores the starting ratio. A change to the splitter's own bounds ends the drag and retains the last ratio.
 
 C# modules that reference `libe.Slate` and `libe.SlateCore` can construct and configure the panels through generated bindings. Attach the child with `AddChild` before setting its slot. Replacing a native child with `ReplaceChild` keeps that slot's settings. Detaching or destroying a child removes its slot. The native host runs layout.
@@ -187,11 +187,15 @@ game surface. Editor Game View uses its content rectangle, including detached wi
 and standalone uses the client screen. UI remains available without a camera.
 
 Widget supplies cached `Paint(SlatePaintContext&)` drawing, a compatibility `AppendDraws` hook and reflected scalar virtual input hooks
-`OnPointerButton`, `OnPointerMove`, `OnKey`, `OnText` and `OnInputCanceled`.
+`OnPointerButton`, `OnPointerMove`, `OnPointerWheel`, `OnKey`, `OnText` and `OnInputCanceled`.
 C# subclasses can override the input hooks through existing proxy bindings. Pointer
 coordinates are logical units local to the receiving widget, using its Geometry. Buttons and keys use
 native MouseButton/Key ordinal values. A handled press captures pointer movement and
 release, and gives keyboard focus. Returning false lets unhandled input reach gameplay.
+Game View, standalone HUDs, and editor panels route wheel input through `Widget::RoutePointerWheel`.
+The event's client position selects candidates with clip-aware hit testing. The router visits front layers
+and descendants first. A ScrollBox at its limit yields the event to the next candidate or its enclosing
+ScrollBox. The wheel event leaves focus and pointer capture alone.
 Cancel input on focus loss, deactivation and removal. Text hooks receive Unicode scalars;
 IME composition and a complete game TextBox integration are future work.
 

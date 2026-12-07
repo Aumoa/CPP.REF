@@ -3,7 +3,10 @@
 #include "ScriptActorFactory.h"
 #include "ColorBlock.h"
 #include "CheckBox.h"
+#include "ScrollBox.h"
+#include "SizeBox.h"
 #include "Slider.h"
+#include "Spacer.h"
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
 #include "GlyphOutline.h"
@@ -201,6 +204,63 @@ namespace
         });
         Require(slider->GetValue() == 0.25f, "Routed capture loss did not restore the slider value.");
         viewport->RemoveWidget(slider);
+
+        const auto outerScroll = MakeShared<ScrollBox>();
+        const auto innerScroll = MakeShared<ScrollBox>();
+        const auto innerFrame = MakeShared<SizeBox>();
+        const auto innerContent = MakeShared<Spacer>();
+        const auto outerContent = MakeShared<Spacer>();
+        innerFrame->SetSizeOverride(-1, 60);
+        innerContent->SetSize(20, 130);
+        outerContent->SetSize(20, 210);
+        innerScroll->AddChild(innerContent);
+        innerFrame->AddChild(innerScroll);
+        outerScroll->AddChild(innerFrame);
+        outerScroll->AddChild(outerContent);
+        viewport->AddWidgetAtOrder(outerScroll, 2);
+
+        const std::array<PlatformEvent, 1> wheel
+        {
+            MouseWheelEvent
+            {
+                .Vertical = -0.5f,
+                .Position = MouseMoveEvent
+                {
+                    200, 30,
+                },
+            },
+        };
+        player.TickOffscreen(320, 180, kDeltaTime, wheel, 2);
+        Require(innerScroll->GetScrollOffset() == 24 && outerScroll->GetScrollOffset() == 0 &&
+            !player.GetRoutedInput().MouseAvailable,
+            "The inner ScrollBox did not consume a positioned wheel event on the DPI-scaled HUD.");
+        innerScroll->SetScrollOffset(70);
+        player.TickOffscreen(320, 180, kDeltaTime, wheel, 2);
+        Require(innerScroll->GetScrollOffset() == 70 && outerScroll->GetScrollOffset() == 24,
+            "An exhausted ScrollBox did not yield the wheel event to its parent.");
+
+        innerScroll->SetScrollOffset(0);
+        outerScroll->SetScrollOffset(0);
+        Require(!gameView->RouteUiInput(*scene, MouseWheelEvent
+        {
+            .Vertical = -1,
+            .Position = MouseMoveEvent
+            {
+                25, 25,
+            },
+        }) && innerScroll->GetScrollOffset() == 0, "Game View consumed a wheel event outside its clipped content.");
+        Require(gameView->RouteUiInput(*scene, MouseWheelEvent
+        {
+            .Vertical = -3.5f,
+            .Position = MouseMoveEvent
+            {
+                35, 25,
+            },
+            .IsPrecise = true,
+        }) && innerScroll->GetScrollOffset() == 3.5f,
+            "The editor Game View did not route precise scroll input in logical units.");
+        viewport->RemoveWidget(outerScroll);
+        player.TickOffscreen(320, 180, kDeltaTime, {}, 2);
 
         const MouseButtonEvent beginLook{MouseButton::Right, true, 160, 50};
         Require(!viewport->RouteInput(beginLook), "Game View captured the mouse without opting in.");
@@ -571,6 +631,10 @@ namespace
             else if (auto* move = std::get_if<MouseMoveEvent>(&event))
             {
                 move->Y += kToolbarHeight;
+            }
+            else if (auto* wheel = std::get_if<MouseWheelEvent>(&event); wheel && wheel->Position)
+            {
+                wheel->Position->Y += kToolbarHeight;
             }
         }
 
@@ -3250,6 +3314,20 @@ namespace
                 const auto returnedPixel = (40 * kWidth + 12) * 4;
                 Require(returned[returnedPixel] == 255 && returned[returnedPixel + 1] == 0 && returned[returnedPixel + 2] == 255,
                     "Returning a managed editor window to its original group lost its content.");
+                const std::array<PlatformEvent, 1> wheel
+                {
+                    MouseWheelEvent
+                    {
+                        .Vertical = -1,
+                        .Position = MouseMoveEvent
+                        {
+                            12, 40,
+                        },
+                    },
+                };
+                const auto scrolled = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, wheel);
+                Require(scrolled[returnedPixel] == 0 && scrolled[returnedPixel + 1] == 0 && scrolled[returnedPixel + 2] == 255,
+                    "A docked editor ScrollBox did not scroll under the wheel's pointer.");
                 // Keep the restored custom tab, close its right siblings, then close the final tab.
                 (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 69));
                 (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(10, 25));

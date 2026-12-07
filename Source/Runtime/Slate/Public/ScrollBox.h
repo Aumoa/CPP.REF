@@ -20,9 +20,11 @@ namespace libe
         float GetScrollOffset() const noexcept;
         LIBEFUNCTION(Property)
         void SetScrollOffset(float offset);
-        // Host scroll input in logical units. Returns false if the offset cannot move.
+        // Programmatic scroll in logical units. Returns false if the offset cannot move.
         LIBEFUNCTION()
         bool ScrollBy(float delta);
+        LIBEFUNCTION()
+        virtual bool OnPointerWheel(float x, float y, float horizontal, float vertical, bool isPrecise) override;
 
     protected:
         virtual SlateSize MeasureContent() noexcept override;

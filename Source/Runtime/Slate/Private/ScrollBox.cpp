@@ -44,6 +44,13 @@ namespace libe
         return UpdateScrollOffset(static_cast<double>(m_scrollOffset) + delta);
     }
 
+    bool ScrollBox::OnPointerWheel(float, float, float horizontal, float vertical, bool isPrecise)
+    {
+        constexpr float kWheelStep = 48;
+        const float delta = m_horizontal && horizontal != 0 ? horizontal : -vertical;
+        return delta != 0 && ScrollBy(delta * (isPrecise ? 1 : kWheelStep));
+    }
+
     bool ScrollBox::UpdateScrollOffset(double offset) noexcept
     {
         const auto value = static_cast<float>(std::clamp(offset, 0.0, static_cast<double>(GetMaximumScrollOffset())));
