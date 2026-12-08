@@ -16,6 +16,7 @@ namespace libe
         Rgba32Float,
         R16Float,
         Rgba16Float,
+        R32Float,
     };
 
     constexpr uint32_t TexturePixelBytes(RhiTextureFormat format) noexcept
@@ -24,6 +25,7 @@ namespace libe
         {
         case RhiTextureFormat::Rgba8Unorm:
         case RhiTextureFormat::Rgba8Srgb:
+        case RhiTextureFormat::R32Float:
             return 4;
         case RhiTextureFormat::Rgba32Float:
             return 16;

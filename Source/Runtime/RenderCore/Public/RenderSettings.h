@@ -72,12 +72,19 @@ namespace libe
         Neutral,
     };
 
+    enum class ExposureMode
+    {
+        Manual,
+        Automatic,
+    };
+
     struct ToneMappingSettings
     {
         static constexpr float kMinExposureStops = -8.0f;
         static constexpr float kMaxExposureStops = 8.0f;
 
         ToneMappingMethod Method = ToneMappingMethod::Neutral;
+        ExposureMode Exposure = ExposureMode::Manual;
         float ExposureStops = 0.0f;
         bool operator==(const ToneMappingSettings&) const = default;
     };

@@ -63,7 +63,12 @@ namespace libe
         {
             u"Clamp", u"Neutral",
         };
-        constexpr std::size_t kExposureStart = kToneMappingStart + kToneMappingMethods.size();
+        constexpr std::size_t kExposureModeStart = kToneMappingStart + kToneMappingMethods.size();
+        constexpr std::array kExposureModes
+        {
+            u"Manual", u"Auto",
+        };
+        constexpr std::size_t kExposureStart = kExposureModeStart + kExposureModes.size();
         constexpr float kExposureStepStops = 0.25f;
     }
 
@@ -172,14 +177,25 @@ namespace libe
                     index == static_cast<std::size_t>(toneMapping.Method) ? u"[x]" : u"[ ]", kToneMappingMethods[index]),
             });
         }
-        rows.push_back(ListView::Row
+        for (std::size_t index = 0; index < kExposureModes.size(); ++index)
         {
-            .Text = String::Format(u"[-] Exposure: {:+.2f} stops", toneMapping.ExposureStops),
-        });
-        rows.push_back(ListView::Row
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"Exposure | {} {}",
+                    index == static_cast<std::size_t>(toneMapping.Exposure) ? u"[x]" : u"[ ]", kExposureModes[index]),
+            });
+        }
+        if (toneMapping.Exposure == ExposureMode::Manual)
         {
-            .Text = TEXT("[+] Increase Exposure"),
-        });
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"[-] Exposure: {:+.2f} stops", toneMapping.ExposureStops),
+            });
+            rows.push_back(ListView::Row
+            {
+                .Text = TEXT("[+] Increase Exposure"),
+            });
+        }
         m_options->SetRows(std::move(rows));
     }
 
@@ -235,9 +251,13 @@ namespace libe
             {
                 settings.ToonOutline.ColorSrgb = kOutlineColors[index - kOutlineColorStart].Srgb;
             }
-            else if (index < kExposureStart)
+            else if (index < kExposureModeStart)
             {
                 settings.ToneMapping.Method = static_cast<ToneMappingMethod>(index - kToneMappingStart);
+            }
+            else if (index < kExposureStart)
+            {
+                settings.ToneMapping.Exposure = static_cast<ExposureMode>(index - kExposureModeStart);
             }
             else
             {

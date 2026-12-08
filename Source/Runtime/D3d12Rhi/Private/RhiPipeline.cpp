@@ -378,6 +378,7 @@ namespace libe
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
         const auto textureFormat = desc.TextureFormat == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT
+            : desc.TextureFormat == RhiTextureFormat::R32Float ? DXGI_FORMAT_R32_FLOAT
             : desc.TextureFormat == RhiTextureFormat::Rgba16Float ? DXGI_FORMAT_R16G16B16A16_FLOAT
             : desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
             : DXGI_FORMAT_R8G8B8A8_UNORM;

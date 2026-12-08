@@ -64,6 +64,7 @@ namespace libe
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? VK_FORMAT_R8G8B8A8_UNORM
             : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB
+                : desc.Format == RhiTextureFormat::R32Float ? VK_FORMAT_R32_SFLOAT
                 : desc.Format == RhiTextureFormat::R16Float ? VK_FORMAT_R16_SFLOAT
                 : desc.Format == RhiTextureFormat::Rgba16Float ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT;
         VkFormatProperties properties;

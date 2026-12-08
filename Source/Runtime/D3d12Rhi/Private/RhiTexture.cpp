@@ -53,6 +53,7 @@ namespace libe
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? DXGI_FORMAT_R8G8B8A8_UNORM
             : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+                : desc.Format == RhiTextureFormat::R32Float ? DXGI_FORMAT_R32_FLOAT
                 : desc.Format == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT
                 : desc.Format == RhiTextureFormat::Rgba16Float ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         const D3D12_HEAP_PROPERTIES defaultHeap

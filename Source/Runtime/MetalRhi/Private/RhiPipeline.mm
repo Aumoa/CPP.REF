@@ -101,6 +101,7 @@ namespace libe
             }
             auto* color = pipeline.colorAttachments[0];
             const auto textureFormat = desc.TextureFormat == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float
+                : desc.TextureFormat == RhiTextureFormat::R32Float ? MTLPixelFormatR32Float
                 : desc.TextureFormat == RhiTextureFormat::Rgba16Float ? MTLPixelFormatRGBA16Float
                 : desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatBGRA8Unorm_sRGB
                 : MTLPixelFormatRGBA8Unorm;

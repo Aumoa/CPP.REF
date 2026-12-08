@@ -1694,7 +1694,7 @@ namespace libe
                         {
                             const auto outlinedActor = GetOutlinedActor();
                             m_engine->SubmitWindowFrame(window.Renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene,
-                                views, window.Draws, outlinedActor.Get()));
+                                views, window.Draws, outlinedActor.Get(), m_engine->GetRenderSettings(), deltaTime));
                             presented = true;
                         }
                     }
@@ -5029,6 +5029,7 @@ namespace libe
         return OverlayView
         {
             .View = std::move(view),
+            .ExposureSlot = uint8_t(0),
         };
     }
 
@@ -5119,6 +5120,7 @@ namespace libe
             .View = view,
             .ShowsGroundGrid = true,
             .ShowsSelectionOutline = true,
+            .ExposureSlot = uint8_t(1),
         };
     }
 

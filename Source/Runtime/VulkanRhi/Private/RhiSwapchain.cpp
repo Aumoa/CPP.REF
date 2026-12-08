@@ -1682,8 +1682,9 @@ namespace libe
             PrepareDraws(commands, texture.Format, texture.Pass, Extent);
             for (const auto& post : scene.PostProcess)
             {
-                PrepareDraws(post.Commands, post.Target ? post.Target->m_state->Format : Format,
-                    post.Target ? post.Target->m_state->Pass : RenderPass, Extent);
+                const auto* output = post.Target ? post.Target->m_state.get() : nullptr;
+                PrepareDraws(post.Commands, output ? output->Format : Format,
+                    output ? output->Pass : RenderPass, output ? VkExtent2D(output->Width, output->Height) : Extent);
             }
         }
         else
@@ -1757,7 +1758,7 @@ namespace libe
                 .offset =
                 {
                 },
-                .extent = Extent,
+                .extent = output ? VkExtent2D(output->m_state->Width, output->m_state->Height) : Extent,
             },
             .clearValueCount = 2,
             .pClearValues = clears,

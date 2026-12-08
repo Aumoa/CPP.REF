@@ -104,16 +104,29 @@ scales scene RGB by `2^ExposureStops`. Neutral keeps exposed colors whose
 largest channel is at or below 0.65 and uses a smooth shoulder above that,
 scaling RGB together to preserve channel ratios. Clamp applies the same
 exposure and clips each channel for comparison. Alpha passes through.
-Window → Rendering Settings applies method and exposure to Scene View and Game
-View for the current session. The exposure controls step by 0.25 stops from
-−8 to +8. The GPU Profiler reports Tone Mapping separately from SMAA.
+Window → Rendering Settings applies the tone mapper and Exposure mode to Scene
+View and Game View for the current session. Manual is the default and its
+controls step by 0.25 stops from −8 to +8. Auto starts from the manual value
+and moves toward an exposure that maps measured scene luminance to 0.18.
+Bright-scene adaptation uses a rate of 3 per second, while dark-scene adaptation
+uses 1 per second. The exponential step uses frame delta time, capped at 0.25
+seconds to limit jumps after a stall.
+
+Auto meters a 16 × 16 grid of linear HDR pixels from each active view and
+averages log luminance on the GPU to reduce the influence of highlights. Small
+R32Float attachments hold the intermediate averages and temporal history.
+History advances in the submitted graphics commands and is independent for
+each view in a window. It survives surface resize and resets when a view stops
+rendering or Manual is selected. Auto adds no per-frame CPU readback or queue
+submission. GPU Profiler includes the automatic metering and adaptation passes
+in Tone Mapping, separately from SMAA.
 
 The resolve writes linear SDR to an sRGB attachment, which handles RGB
 encoding. With SMAA disabled, it writes straight to the window or readback
 target. Each view is resolved within its own bounds. Viewless regions keep the
 frame clear color. Slate, including in-game HUD, and the editor's selection
 outline compose afterward at their authored colors. Desktop swapchains and offscreen readback remain SDR
-sRGB. HDR display output and automatic exposure are separate features.
+sRGB. HDR display output is separate from the scene's exposure.
 
 ### Spatial anti-aliasing
 

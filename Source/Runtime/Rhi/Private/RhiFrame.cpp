@@ -241,11 +241,12 @@ namespace libe
         check(sceneColor->m_width == m_width && sceneColor->m_height == m_height);
         for (const auto& pass : passes)
         {
-            check(!pass.Target || (pass.Target->m_renderTarget && pass.Target->m_deviceIdentity == m_deviceIdentity &&
-                pass.Target->m_width == m_width && pass.Target->m_height == m_height));
+            check(!pass.Target || (pass.Target->m_renderTarget && pass.Target->m_deviceIdentity == m_deviceIdentity));
+            const auto width = pass.Target ? pass.Target->m_width : m_width;
+            const auto height = pass.Target ? pass.Target->m_height : m_height;
             for (const auto& draw : pass.Commands)
             {
-                ValidateDraw(draw, m_width, m_height, pass.Target != nullptr);
+                ValidateDraw(draw, width, height, pass.Target != nullptr);
 #if DO_CHECK
                 for (const auto& input : draw.Pipeline->m_textures)
                 {

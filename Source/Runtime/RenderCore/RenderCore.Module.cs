@@ -16,6 +16,10 @@ public sealed class RenderCore : ModuleRules
         [
             new("../../../Assets/Shaders/ToneMap.hlsl", "VertexMain", "vs_6_0", "FullscreenVertex"),
             new("../../../Assets/Shaders/ToneMap.hlsl", "PixelMain", "ps_6_0", "ToneMapPixel"),
+            new("../../../Assets/Shaders/ToneMap.hlsl", "AutomaticPixel", "ps_6_0", "ToneMapAutomatic"),
+            new("../../../Assets/Shaders/AutoExposure.hlsl", "MeterPixel", "ps_6_0", "ExposureMeter"),
+            new("../../../Assets/Shaders/AutoExposure.hlsl", "AdaptPixel", "ps_6_0", "ExposureAdapt"),
+            new("../../../Assets/Shaders/AutoExposure.hlsl", "StorePixel", "ps_6_0", "ExposureStore"),
             new("../../../Assets/Shaders/SmaaEdges.hlsl", "PixelMain", "ps_6_0", "SmaaEdges")
             {
                 // The unoptimized Metal edge kernel faults on the validated Apple GPU.

@@ -1488,8 +1488,17 @@ namespace
             Click(MouseButton::Left, kRightHandle + 24, 75 + 24 * 22));
         Require(engine.GetRenderSettings().ToonOutline.WidthMode == ToonOutlineWidthMode::ScreenSize,
             "Rendering Settings did not restore screen-size Toon outline scaling.");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
-            Click(MouseButton::Middle, kRightHandle + 140, 14));
+        constexpr auto kExposureSettingsHeight = kHeight + 300;
+        (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime,
+            Click(MouseButton::Left, kRightHandle + 24, 75 + 34 * 22));
+        Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Automatic,
+            "Rendering Settings did not enable auto exposure.");
+        std::vector<PlatformEvent> restoreExposure;
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 33 * 22);
+        AppendClick(restoreExposure, MouseButton::Middle, kRightHandle + 140, 14);
+        (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, restoreExposure);
+        Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Manual,
+            "Rendering Settings did not restore manual exposure.");
         engine.SetRenderSettings(originalSettings);
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
@@ -2775,6 +2784,110 @@ namespace
         }
     }
 
+    void VerifyAutomaticExposure(WindowRenderer& renderer, const AssetRegistry& assets, const SharedRef<StaticMesh>& quad)
+    {
+        const auto scene = MakeShared<Scene>();
+        const auto shader = assets.LoadMaterial("bd7dfc69-0839-4626-9bc9-11704ed4ad74")->GetShader();
+        constexpr float kDark = 8.0f / 255.0f;
+        constexpr float kBright = 128.0f / 255.0f;
+        const auto values = [](float tint) -> SurfacePropertyValues
+        {
+            return SurfacePropertyValues
+            {
+                std::array{tint, tint, tint, 1.0f},
+                std::array<float, 4>(),
+            };
+        };
+        const auto createSurface = [&](float x, float tint)
+        {
+            const auto actor = scene->CreateActor();
+            actor->GetTransform().Position = Vector3f(x, 0.0f, -3.0f);
+            const auto mesh = actor->AddComponent<StaticMeshComponent>();
+            mesh->SetMesh(quad);
+            const auto material = MakeShared<Material>(std::string(), String(u"Exposure fixture"), shader, values(tint));
+            mesh->SetMaterial(material);
+            return material;
+        };
+        const auto left = createSurface(-3.0f, kDark);
+        const auto right = createSurface(3.0f, kBright);
+
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 1.5f,
+        };
+        const auto createView = [&](float x, uint32_t leftEdge, uint8_t slot)
+        {
+            Transformf pose;
+            pose.Position = Vector3f(x, 0.0f, 0.0f);
+            return OverlayView
+            {
+                .View = camera.CreateRenderView(pose, RhiViewport(leftEdge, 4, 32, 32)),
+                .ExposureSlot = slot,
+            };
+        };
+        std::array views
+        {
+            createView(-3.0f, 3, 0), createView(3.0f, 39, 1),
+        };
+        RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+            .ToneMapping =
+            {
+                .Method = ToneMappingMethod::Clamp,
+                .ExposureStops = 0.5f,
+            },
+        };
+        const auto render = [&](float seconds, uint32_t width = 72)
+        {
+            const auto frame = CaptureRenderFrame(width, 40, *scene, views, {}, nullptr, settings, seconds);
+            const auto pixels = renderer.RenderOffscreen(frame);
+            return std::array<int, 2>
+            {
+                pixels[(20 * width + 19) * 4], pixels[(20 * width + 55) * 4],
+            };
+        };
+
+        const auto manual = render(0.0f);
+        settings.ToneMapping.Exposure = ExposureMode::Automatic;
+        Require(render(0.0f) == manual, "Auto exposure must start from the manual exposure.");
+        const auto first = render(0.25f);
+        const auto adapted = render(0.25f);
+        Require(first[0] > manual[0] && adapted[0] > first[0] && adapted[0] < 118 &&
+                first[1] < manual[1] && adapted[1] < first[1] && adapted[1] > 118,
+            "Bright and dark views must adapt independently without jumping to the target.");
+
+        settings.SmaaEnabled = true;
+        std::swap(views[0], views[1]);
+        const auto resized = render(0.0f, 88);
+        Require(std::abs(resized[0] - adapted[0]) <= 1 && std::abs(resized[1] - adapted[1]) <= 1,
+            "Resizing or reordering views lost their exposure history.");
+        settings.SmaaEnabled = false;
+        left->SetSurface(shader, values(kBright), {});
+        right->SetSurface(shader, values(kDark), {});
+        const auto switched = render(0.0f);
+        const auto settling = render(0.25f);
+        Require(switched[0] > manual[1] && switched[1] < manual[0] &&
+                settling[0] < switched[0] && settling[1] > switched[1],
+            "Auto exposure did not retain and then adapt from the previous illumination.");
+        std::cout << "Auto exposure pixel levels (dark/bright): "
+            << manual[0] << '/' << manual[1] << " -> " << first[0] << '/' << first[1]
+            << " -> " << adapted[0] << '/' << adapted[1] << '\n';
+
+        settings.ToneMapping.Exposure = ExposureMode::Manual;
+        const std::array reversed
+        {
+            manual[1], manual[0],
+        };
+        Require(render(0.0f) == reversed, "Manual mode did not restore the configured exposure.");
+        settings.ToneMapping.Exposure = ExposureMode::Automatic;
+        Require(render(0.0f) == reversed, "Re-enabling auto exposure reused stale history.");
+    }
+
     void VerifyTransparency()
     {
         static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
@@ -2931,6 +3044,7 @@ namespace
         }
         Require(sample(neutralHigh, 12, 12) == sample(recovered, 12, 12),
             "Scene exposure altered Slate colors.");
+        VerifyAutomaticExposure(renderer, assets, quad);
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

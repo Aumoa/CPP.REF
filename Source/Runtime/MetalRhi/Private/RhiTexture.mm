@@ -46,6 +46,7 @@ namespace libe
 
             const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm ? MTLPixelFormatRGBA8Unorm
                 : desc.Format == RhiTextureFormat::Rgba8Srgb ? (desc.RenderTarget ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm_sRGB)
+                    : desc.Format == RhiTextureFormat::R32Float ? MTLPixelFormatR32Float
                     : desc.Format == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float
                     : desc.Format == RhiTextureFormat::Rgba16Float ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA32Float;
             MTLTextureDescriptor* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format

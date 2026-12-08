@@ -40,7 +40,7 @@ namespace libe
 
     RenderFrameData CaptureRenderFrame(uint32_t width, uint32_t height, const Scene& scene,
         std::span<const OverlayView> views, std::span<const SlateColorRect> draws,
-        const Actor* outlinedActor, const RenderSettings& settings)
+        const Actor* outlinedActor, const RenderSettings& settings, float deltaTime)
     {
         RenderFrameData frame
         {
@@ -51,6 +51,7 @@ namespace libe
             .Meshes = {},
             .Light = {},
             .Settings = settings,
+            .DeltaTime = deltaTime,
         };
         if (views.empty())
         {
@@ -231,7 +232,7 @@ namespace libe
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
         const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
         return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws,
-            outlinedActor.Get(), m_renderSettings));
+            outlinedActor.Get(), m_renderSettings, deltaTime));
     }
 
     bool Engine::Tick()
@@ -315,7 +316,7 @@ namespace libe
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
         const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
         m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws,
-            outlinedActor.Get(), m_renderSettings));
+            outlinedActor.Get(), m_renderSettings, deltaTime));
         return true;
     }
 
@@ -562,12 +563,18 @@ namespace libe
             auto& device = m_renderContext.GetDevice();
             std::vector<StaticMeshView> meshViews;
             meshViews.reserve(frame.Views.size());
-            std::vector<RhiViewport> viewports;
-            viewports.reserve(frame.Views.size());
+            std::vector<PostProcessView> postProcessViews;
+            postProcessViews.reserve(frame.Views.size());
             for (const auto& overlayView : frame.Views)
             {
                 const auto& view = overlayView.View;
-                viewports.push_back(view.GetViewport());
+                const auto slot = overlayView.ExposureSlot ? static_cast<uint32_t>(*overlayView.ExposureSlot)
+                    : static_cast<uint32_t>(postProcessViews.size());
+                postProcessViews.push_back(PostProcessView
+                {
+                    .Viewport = view.GetViewport(),
+                    .ExposureSlot = slot,
+                });
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
                     light.TowardLight, light.Radiance);
                 if (overlayView.ShowsGroundGrid)
@@ -585,7 +592,12 @@ namespace libe
             }
 
             m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
-            m_postProcessRenderer.Record(device, target, frame.Width, frame.Height, viewports, frame.Settings);
+            m_postProcessRenderer.Record(device, target, frame.Width, frame.Height, postProcessViews, frame.Settings,
+                frame.DeltaTime);
+        }
+        else
+        {
+            m_postProcessRenderer.ResetExposure();
         }
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }

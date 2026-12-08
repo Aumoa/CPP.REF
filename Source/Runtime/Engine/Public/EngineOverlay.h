@@ -6,6 +6,7 @@
 #include "SharedPtr.h"
 #include "SlateDrawData.h"
 #include <exception>
+#include <optional>
 #include <span>
 
 namespace libe
@@ -18,6 +19,8 @@ namespace libe
         RenderView View;
         bool ShowsGroundGrid = false;
         bool ShowsSelectionOutline = false;
+        // Defaults to this view's position in the window's view list.
+        std::optional<uint8_t> ExposureSlot = std::nullopt;
     };
 
     // Optional application UI composed by Engine over the frame clear.
