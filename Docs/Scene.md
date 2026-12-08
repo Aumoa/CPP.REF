@@ -195,15 +195,17 @@ SceneEdits owns scene editing IDs, scene object snapshots and Material assignmen
 ## Scene files
 
 The Outliner shows the scene name above its Actors. A new scene appears as **Untitled** until
-its first save. Use **Ctrl+S** (**⌘S** on macOS) or **Save** in the Project panel. The first
+its first save. Use **Ctrl+S** (**⌘S** on macOS) or **File → Save Scene**. The first
 save opens the platform file picker in the current project folder. Later saves write to
-the active scene file. **Save As** or **Ctrl+Shift+S** (**⌘⇧S** on macOS) opens the picker for
+the active scene file. **File → Save Scene As** or **Ctrl+Shift+S** (**⌘⇧S** on macOS) opens the picker for
 a new file. Choose a new path beneath the game's Assets directory. Linux loads the GTK 3 file picker on demand.
 After saving, the Project panel opens the containing folder and selects the scene.
 
-**Open** loads the scene selected in the Project panel. **New** starts an untitled scene
+**File → Open Scene** lists Scene assets recursively below the project's `Assets`
+folder by relative path. **File → Open Selected Scene** loads the scene selected
+in the Project panel. **File → New Scene** starts an untitled scene
 with a Main Camera and a Directional Light. Stop Play In Editor before saving or changing scenes.
-If there are unsaved changes, repeat **New** or **Open** to confirm
+If there are unsaved changes, repeat the command for the same scene to confirm
 discarding them, or press Escape to cancel.
 
 The editor reopens the last successfully opened or saved scene for the project on startup.

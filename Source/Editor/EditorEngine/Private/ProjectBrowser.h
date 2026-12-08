@@ -2,7 +2,6 @@
 
 #include "ListView.h"
 #include "TextBox.h"
-#include <array>
 #include <filesystem>
 #include <set>
 
@@ -19,7 +18,6 @@ namespace libe
             SlateRect Refresh;
             SlateRect Search;
             SlateRect Path;
-            std::array<SlateRect, 4> SceneCommands;
             SlateRect Tree;
             SlateRect Contents;
             SlateRect SceneStatus;
@@ -30,10 +28,6 @@ namespace libe
             Handled,
             Refresh,
             File,
-            NewScene,
-            OpenScene,
-            SaveScene,
-            SaveSceneAs,
         };
 
         ProjectBrowser(const std::filesystem::path& projectRoot, std::filesystem::path builtInRoot);
@@ -64,7 +58,6 @@ namespace libe
         const TextBlock& GetInputLabel();
         const TextBlock& GetPathLabel() const noexcept;
         const TextBlock& GetStatusLabel() const noexcept;
-        const TextBlock& GetSceneCommandLabel(std::size_t command) const noexcept;
         const TextBlock& GetSceneStatusLabel() const noexcept;
 
     private:
@@ -113,7 +106,6 @@ namespace libe
         SharedPtr<TextBlock> m_refreshLabel;
         SharedPtr<TextBlock> m_pathLabel;
         SharedPtr<TextBlock> m_statusLabel;
-        std::array<SharedPtr<TextBlock>, 4> m_sceneCommandLabels;
         SharedPtr<TextBlock> m_sceneStatusLabel;
         bool m_paintChanged = true;
         bool m_filterFocused = false;

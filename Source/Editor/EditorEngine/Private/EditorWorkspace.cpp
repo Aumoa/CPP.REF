@@ -126,12 +126,22 @@ namespace libe
             Property,
             Tab,
             ActorParent,
+            OpenScene,
+        };
+
+        enum class SceneCommand
+        {
+            New,
+            Open,
+            Save,
+            SaveAs,
         };
 
         enum class MenuCommand
         {
             NewScene,
             OpenScene,
+            OpenSelectedScene,
             SaveScene,
             SaveSceneAs,
             RefreshAssets,
@@ -166,7 +176,10 @@ namespace libe
                 "New Scene", MenuCommand::NewScene,
             },
             {
-                "Open Selected Scene", MenuCommand::OpenScene,
+                "Open Scene", MenuCommand::OpenScene,
+            },
+            {
+                "Open Selected Scene", MenuCommand::OpenSelectedScene,
             },
             {
                 "Save Scene", MenuCommand::SaveScene,
@@ -271,6 +284,12 @@ namespace libe
             WeakPtr<EditorWindow> WindowTarget;
             std::size_t RowCount = 0;
             std::size_t FirstRow = 0;
+        };
+
+        struct SceneChoice
+        {
+            std::filesystem::path Path;
+            SharedRef<TextBlock> Label;
         };
 
         constexpr std::array<float, 4> kTextColor
@@ -1245,8 +1264,7 @@ namespace libe
                             }
                             else
                             {
-                                HandleSceneCommand(saveAs ? ProjectBrowser::ClickResult::SaveSceneAs :
-                                    ProjectBrowser::ClickResult::SaveScene);
+                                HandleSceneCommand(saveAs ? SceneCommand::SaveAs : SceneCommand::Save);
                             }
                             capture.Keyboard = true;
                         }
@@ -2151,14 +2169,15 @@ namespace libe
                 }
                 const auto visible = std::min(rowCount, static_cast<std::size_t>((root.Height - 2 * kMenuPadding) / kRowHeight));
                 const uint32_t height = static_cast<uint32_t>(visible) * kRowHeight + 2 * kMenuPadding;
+                const auto width = kind == MenuKind::OpenScene ? std::min(480u, root.Width) : kMenuWidth;
 
                 m_menu = WorkspaceMenu
                 {
                     .Bounds =
                     {
-                        .X = std::clamp(static_cast<uint32_t>(std::max(0.0f, point.X)), root.X, root.X + root.Width - kMenuWidth),
+                        .X = std::clamp(static_cast<uint32_t>(std::max(0.0f, point.X)), root.X, root.X + root.Width - width),
                         .Y = std::clamp(static_cast<uint32_t>(std::max(0.0f, point.Y)), root.Y, root.Y + root.Height - height),
-                        .Width = kMenuWidth,
+                        .Width = width,
                         .Height = height,
                     },
                     .Kind = kind,
@@ -2264,6 +2283,11 @@ namespace libe
                 {
                     if (key->IsDown && key->KeyCode == Key::Escape)
                     {
+                        if (m_menu->Kind == MenuKind::OpenScene && m_pendingSceneChange)
+                        {
+                            m_pendingSceneChange.reset();
+                            SetSceneStatus(String());
+                        }
                         CloseMenu();
                     }
                     return true;
@@ -2454,7 +2478,7 @@ namespace libe
                 case MenuCommand::RenameActor:
                 case MenuCommand::DeleteActor:
                     return static_cast<bool>(m_selection.GetActor());
-                case MenuCommand::OpenScene:
+                case MenuCommand::OpenSelectedScene:
                     return m_project->GetBrowser().GetSelectedFile().extension() == ".libeasset";
                 case MenuCommand::Undo:
                     return m_editHistory.CanUndo();
@@ -2534,7 +2558,6 @@ namespace libe
                     return;
                 }
 
-                using SceneCommand = ProjectBrowser::ClickResult;
                 switch (item.Command)
                 {
                 case MenuCommand::Undo:
@@ -2544,16 +2567,19 @@ namespace libe
                     ApplyHistory(true);
                     break;
                 case MenuCommand::NewScene:
-                    HandleSceneCommand(SceneCommand::NewScene);
+                    HandleSceneCommand(SceneCommand::New);
                     break;
                 case MenuCommand::OpenScene:
-                    HandleSceneCommand(SceneCommand::OpenScene);
+                    ShowScenePicker();
+                    break;
+                case MenuCommand::OpenSelectedScene:
+                    HandleSceneCommand(SceneCommand::Open, m_project->GetBrowser().GetSelectedFile());
                     break;
                 case MenuCommand::SaveScene:
-                    HandleSceneCommand(SceneCommand::SaveScene);
+                    HandleSceneCommand(SceneCommand::Save);
                     break;
                 case MenuCommand::SaveSceneAs:
-                    HandleSceneCommand(SceneCommand::SaveSceneAs);
+                    HandleSceneCommand(SceneCommand::SaveAs);
                     break;
                 case MenuCommand::RefreshAssets:
                     m_project->GetBrowser().Refresh();
@@ -2586,6 +2612,14 @@ namespace libe
                 if (kind == MenuKind::Outliner)
                 {
                     RunMenuAction(row);
+                }
+                else if (kind == MenuKind::OpenScene)
+                {
+                    const auto& path = m_sceneChoices[row].Path;
+                    if (!path.empty())
+                    {
+                        HandleSceneCommand(SceneCommand::Open, path);
+                    }
                 }
                 else if (kind == MenuKind::ActorParent)
                 {
@@ -2665,11 +2699,12 @@ namespace libe
                     {
                         Fill(draws, row, kRowHighlight);
                     }
-                    const auto& label = m_menu->Kind == MenuKind::Property ? m_propertyChoiceLabels[index] :
-                        m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index] :
-                        m_menu->Kind == MenuKind::ActorParent ? m_parentLabels[index] :
-                        m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index] :
-                        (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index] : m_removeComponentLabel);
+                    const auto* label = m_menu->Kind == MenuKind::Property ? m_propertyChoiceLabels[index].Get() :
+                        m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index].Get() :
+                        m_menu->Kind == MenuKind::OpenScene ? m_sceneChoices[index].Label.Get() :
+                        m_menu->Kind == MenuKind::ActorParent ? m_parentLabels[index].Get() :
+                        m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index].Get() :
+                        (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index].Get() : m_removeComponentLabel.Get());
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
                 }
             }
@@ -2860,9 +2895,65 @@ namespace libe
                 InstallEditorScene(scene, {}, SerializeScene(*scene, m_scriptActorFactory.Get()));
             }
 
-            void OpenEditorScene()
+            void ShowScenePicker()
             {
-                const auto path = m_project->GetBrowser().GetSelectedFile();
+                namespace fs = std::filesystem;
+                try
+                {
+                    RefreshAssets();
+                    const auto root = fs::weakly_canonical(m_project->GetBrowser().GetRoot());
+                    std::vector<fs::path> paths;
+                    for (const auto& guid : m_assets->FindAssets(kSceneAssetType))
+                    {
+                        const auto path = m_assets->FindPath(guid);
+                        if (path)
+                        {
+                            const auto relative = path->lexically_relative(root);
+                            if (!relative.empty() && *relative.begin() != "..")
+                            {
+                                paths.push_back(relative);
+                            }
+                        }
+                    }
+                    std::ranges::sort(paths);
+
+                    m_sceneChoices.clear();
+                    const auto& font = GetEditorFont();
+                    for (const auto& path : paths)
+                    {
+                        auto label = path;
+                        label.replace_extension();
+                        m_sceneChoices.push_back(SceneChoice
+                        {
+                            .Path = root / path,
+                            .Label = MakeShared<TextBlock>(String(label.generic_u16string()),
+                                font, 15.0f, kTextColor, GetEditorFallbackFonts()),
+                        });
+                    }
+                    if (m_sceneChoices.empty())
+                    {
+                        m_sceneChoices.push_back(SceneChoice
+                        {
+                            .Path = {},
+                            .Label = MakeShared<TextBlock>(String(u"No scenes in Assets"), font, 15.0f, kTextColor),
+                        });
+                    }
+
+                    const auto point = (*m_inputLayout)->GetGeometry().LocalToRoot(SlatePoint
+                    {
+                        8, 8,
+                    });
+                    OpenMenu(static_cast<int32_t>(point.X), static_cast<int32_t>(point.Y),
+                        MenuKind::OpenScene, m_sceneChoices.size());
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Could not list the project's scenes. See the editor log.", error);
+                }
+            }
+
+            void OpenEditorScene(const std::filesystem::path& path)
+            {
                 if (path.extension() != ".libeasset")
                 {
                     throw std::runtime_error("Select a scene asset to open.");
@@ -2962,7 +3053,7 @@ namespace libe
                 SetSceneStatus(String(status), true);
             }
 
-            void HandleSceneCommand(ProjectBrowser::ClickResult action)
+            void HandleSceneCommand(SceneCommand action, std::filesystem::path path = {})
             {
                 if (m_playScene)
                 {
@@ -2971,18 +3062,17 @@ namespace libe
                     return;
                 }
 
-                using Command = ProjectBrowser::ClickResult;
                 try
                 {
-                    if (action == Command::NewScene)
+                    if (action == SceneCommand::New)
                     {
                         NewEditorScene();
                     }
-                    else if (action == Command::OpenScene)
+                    else if (action == SceneCommand::Open)
                     {
-                        OpenEditorScene();
+                        OpenEditorScene(path);
                     }
-                    else if (action == Command::SaveScene && !m_scenePath.empty())
+                    else if (action == SceneCommand::Save && !m_scenePath.empty())
                     {
                         SaveEditorScene(m_scenePath, false);
                     }
@@ -2994,7 +3084,7 @@ namespace libe
                 catch (const std::exception& error)
                 {
                     m_pendingSceneChange.reset();
-                    ReportSceneError(action == Command::OpenScene ? u"Open failed. Current scene kept." :
+                    ReportSceneError(action == SceneCommand::Open ? u"Open failed. Current scene kept." :
                         u"Scene command failed. See the editor log.", error);
                 }
             }
@@ -3084,10 +3174,7 @@ namespace libe
 
                 auto& browser = m_project->GetBrowser();
                 const auto action = browser.Click(x, y);
-                if (action != ProjectBrowser::ClickResult::NewScene && action != ProjectBrowser::ClickResult::OpenScene)
-                {
-                    m_pendingSceneChange.reset();
-                }
+                m_pendingSceneChange.reset();
                 if (action == ProjectBrowser::ClickResult::Refresh)
                 {
                     RefreshAssets();
@@ -3126,10 +3213,6 @@ namespace libe
                             PlatformProcess::WriteError(error.what());
                         }
                     }
-                }
-                else if (action != ProjectBrowser::ClickResult::Handled && action != ProjectBrowser::ClickResult::File)
-                {
-                    HandleSceneCommand(action);
                 }
 
                 m_paintDirty = true;
@@ -4754,6 +4837,7 @@ namespace libe
             std::array<SharedPtr<TextBlock>, kParentMenuRow + 1> m_menuLabels;
             WeakPtr<Actor> m_parentTarget;
             std::vector<WeakPtr<Actor>> m_parentChoices;
+            std::vector<SceneChoice> m_sceneChoices;
             std::vector<SharedRef<TextBlock>> m_parentLabels;
             std::vector<const Type*> m_addComponentTypes;
             std::vector<SharedPtr<TextBlock>> m_addComponentLabels;
@@ -5456,11 +5540,7 @@ namespace libe
 
         const auto path = ToPixels(layout.Path);
         PaintLabel(draws, m_browser.GetPathLabel(), path, path.Y + 1, 3);
-        for (std::size_t command = 0; command < layout.SceneCommands.size(); ++command)
-        {
-            paintField(layout.SceneCommands[command], m_browser.GetSceneCommandLabel(command), kTabColor);
-        }
-        if (bounds.Height >= 101)
+        if (layout.SceneStatus.Y + layout.SceneStatus.Height <= bounds.Y + bounds.Height)
         {
             const auto status = ToPixels(layout.SceneStatus);
             PaintLabel(draws, m_browser.GetSceneStatusLabel(), status, status.Y + 1, 3);

@@ -49,14 +49,6 @@ namespace libe
         m_pathLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor, fallbackFonts);
         m_statusLabel = MakeShared<TextBlock>(String(), font, 15.0f, kLabelColor);
         m_sceneStatusLabel = MakeShared<TextBlock>(String(), font, 14.0f, kLabelColor, fallbackFonts);
-        constexpr std::array names
-        {
-            u"New", u"Open", u"Save", u"Save As",
-        };
-        for (std::size_t command = 0; command < names.size(); ++command)
-        {
-            m_sceneCommandLabels[command] = MakeShared<TextBlock>(String(names[command]), font, 15.0f, kLabelColor);
-        }
         Refresh();
     }
 
@@ -335,7 +327,7 @@ namespace libe
         const float x = bounds.X + 6;
         const float y = bounds.Y + 6;
         const float width = std::max(0.0f, bounds.Width - 12);
-        const float height = std::max(0.0f, bounds.Height - 101);
+        const float height = std::max(0.0f, bounds.Height - 77);
         const float treeWidth = width >= 230 ? std::clamp(width * 0.4f, 90.0f, 240.0f) : 0;
         const float divider = treeWidth > 0 ? 4.0f : 0;
         const float refreshWidth = std::clamp(width - 35, 0.0f, 57.0f);
@@ -357,28 +349,19 @@ namespace libe
             {
                 x, y + 25, width, 20,
             },
-            .SceneCommands = {},
             .Tree =
             {
-                x, y + 69, treeWidth, height,
+                x, y + 45, treeWidth, height,
             },
             .Contents =
             {
-                x + treeWidth + divider, y + 69, width - treeWidth - divider, height,
+                x + treeWidth + divider, y + 45, width - treeWidth - divider, height,
             },
             .SceneStatus =
             {
-                x, y + 71 + height, width, 20,
+                x, y + 47 + height, width, 20,
             },
         };
-        const float commandWidth = width / m_layout.SceneCommands.size();
-        for (std::size_t command = 0; command < m_layout.SceneCommands.size(); ++command)
-        {
-            m_layout.SceneCommands[command] = SlateRect
-            {
-                x + commandWidth * command, y + 45, std::max(0.0f, commandWidth - 3.0f), 21,
-            };
-        }
         m_tree->ArrangeGeometry(geometry.MakeChild(SlateRect
         {
             m_layout.Tree.X - bounds.X, m_layout.Tree.Y - bounds.Y,
@@ -414,17 +397,6 @@ namespace libe
             return ClickResult::Handled;
         }
 
-        constexpr std::array commands
-        {
-            ClickResult::NewScene, ClickResult::OpenScene, ClickResult::SaveScene, ClickResult::SaveSceneAs,
-        };
-        for (std::size_t command = 0; command < commands.size(); ++command)
-        {
-            if (ContainsRect(m_layout.SceneCommands[command], x, y))
-            {
-                return commands[command];
-            }
-        }
         if (ContainsRect(m_layout.Up, x, y) && CanGoUp())
         {
             Open(m_directory == m_builtInRoot ? m_root : m_directory.parent_path());
@@ -622,11 +594,6 @@ namespace libe
     const TextBlock& ProjectBrowser::GetStatusLabel() const noexcept
     {
         return *m_statusLabel;
-    }
-
-    const TextBlock& ProjectBrowser::GetSceneCommandLabel(std::size_t command) const noexcept
-    {
-        return *m_sceneCommandLabels[command];
     }
 
     const TextBlock& ProjectBrowser::GetSceneStatusLabel() const noexcept

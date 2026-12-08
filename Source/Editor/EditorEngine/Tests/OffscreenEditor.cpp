@@ -2387,9 +2387,8 @@ namespace
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         constexpr int32_t kProjectY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 30;
         constexpr int32_t kProjectWidth = kLeftHandle + 64;
-        constexpr int32_t kCommandY = kProjectY + 60;
         constexpr int32_t kSearchY = kProjectY + 17;
-        constexpr int32_t kFirstFileY = kProjectY + 83;
+        constexpr int32_t kFirstFileY = kProjectY + 59;
         constexpr int32_t kContentsX = kProjectWidth - 19;
         const auto click = [&](int32_t x, int32_t y)
         {
@@ -2431,21 +2430,23 @@ namespace
         click(55, kSearchY);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
         Require(engine.GetScene() == initial, "File > New Scene discarded unsaved changes on the first request.");
-        click(kProjectWidth / 8, kCommandY);
-        const auto open = [&]
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
+        const auto openSelected = [&]
         {
-            click(kProjectWidth * 3 / 8, kCommandY);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 2));
+        };
+        const auto openFirstListedScene = [&]
+        {
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 1));
+            click(24, 20);
         };
         const auto fresh = engine.GetScene();
         Require(!initial && !actor && fresh->GetActorCount() == 2, "Confirmed New did not replace the dirty scene.");
 
-        click(kContentsX, kFirstFileY);
-        click(kContentsX, kSearchY);
-        enter(U"RoundTrip");
-        click(kContentsX, kFirstFileY);
-        open();
+        openFirstListedScene();
         const auto loaded = engine.GetScene();
-        Require(!fresh && SerializeScene(*loaded) == expected, "Project Browser did not round-trip the saved scene.");
+        Require(!fresh && SerializeScene(*loaded) == expected,
+            "File > Open Scene did not find a nested scene without a Project selection.");
         SharedPtr<Actor> restored;
         loaded->ForEachActor([&](Actor& candidate)
         {
@@ -2461,6 +2462,9 @@ namespace
         const auto editedPosition = Vector3f(-4.f, 5.f, 6.f);
         restored->GetTransform().Position = editedPosition;
         const auto edited = SerializeScene(*loaded);
+        openFirstListedScene();
+        Require(engine.GetScene() == loaded && SerializeScene(*loaded) == edited,
+            "File > Open Scene discarded unsaved edits on the first request.");
         const auto badScenePath = scenes / "RoundTripBad.libeasset";
         {
             std::ofstream payload(badScenePath);
@@ -2469,8 +2473,9 @@ namespace
             metadata << "version: 1\nguid: faf91112-148d-463c-8783-69a954034516\ntype: Scene\n";
         }
         click(55, kSearchY);
+        click(kContentsX, kFirstFileY);
         click(kContentsX, kFirstFileY + 22);
-        open();
+        openSelected();
         Require(engine.GetScene() == loaded && restored && SerializeScene(*loaded) == edited,
             "Opening a malformed scene changed the active scene or discarded its edits.");
 
@@ -2478,13 +2483,13 @@ namespace
         click(16, kSearchY);
         click(kContentsX, kSearchY);
         enter(U"hidden");
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 2));
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 3));
         Require(LoadAssetMetadata(scenePath).Guid == savedGuid, "Saving again changed the scene GUID.");
         Require(assets.Refresh().empty() && SerializeScene(*LoadScene(scenePath, assets)) == edited,
             "Saving again did not write the edited scene.");
-        open();
+        openSelected();
         Require(!loaded && SerializeScene(*engine.GetScene()) == edited,
-            "Saving should reveal and select the scene in its folder so Open can load it again.");
+            "Saving should reveal and select the scene in its folder so Open Selected Scene can load it again.");
 
         const auto secondScene = scenes / "000-Second.libeasset";
         SaveScene(secondScene, *engine.GetScene());
@@ -2936,12 +2941,13 @@ namespace
         Require(SerializeScene(*reloaded) == SerializeScene(scene), "Saving and reopening changed the Material references.");
 
         // Drive the real Project -> Selection -> Properties path, using a detached schema only for hit positions.
-        constexpr int32_t kAssetRowY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
+        constexpr int32_t kBrowserY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 30;
+        constexpr int32_t kAssetRowY = kBrowserY + 59;
         std::size_t filterLength = 0;
         const auto filterAsset = [&](std::u32string_view query)
         {
             std::vector<PlatformEvent> events;
-            AppendClick(events, MouseButton::Left, 175, kAssetRowY - 69);
+            AppendClick(events, MouseButton::Left, 175, kBrowserY + 14);
             for (std::size_t index = 0; index < filterLength; ++index)
             {
                 events.emplace_back(KeyEvent
@@ -3173,7 +3179,7 @@ namespace
         {
             return g > r + 35 && g > b + 40;
         });
-        constexpr int32_t kFirstAssetY = static_cast<int32_t>((kHeight - kHandleWidth) * 0.6f) + kHandleWidth + 113;
+        constexpr int32_t kFirstAssetY = kAssetRowY;
         constexpr int32_t kSecondAssetY = kFirstAssetY + 22;
         constexpr int32_t kAssetX = 170;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, 67, kSecondAssetY));
