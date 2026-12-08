@@ -224,7 +224,7 @@ namespace libe
         for (const auto& draw : commands)
         {
             ValidateDraw(draw, texture->m_width, texture->m_height, true);
-            check(draw.Texture != texture);
+            check(draw.Texture != texture && !draw.Pipeline->m_samplesGBuffer);
         }
         m_framePasses.TexturePasses.push_back(RhiTexturePass
         {
@@ -247,6 +247,7 @@ namespace libe
             for (const auto& draw : pass.Commands)
             {
                 ValidateDraw(draw, width, height, pass.Target != nullptr);
+                m_framePasses.UsesGBuffer |= draw.Pipeline->m_samplesGBuffer;
 #if DO_CHECK
                 for (const auto& input : draw.Pipeline->m_textures)
                 {

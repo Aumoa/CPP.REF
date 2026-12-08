@@ -1488,17 +1488,31 @@ namespace
             Click(MouseButton::Left, kRightHandle + 24, 75 + 24 * 22));
         Require(engine.GetRenderSettings().ToonOutline.WidthMode == ToonOutlineWidthMode::ScreenSize,
             "Rendering Settings did not restore screen-size Toon outline scaling.");
-        constexpr auto kExposureSettingsHeight = kHeight + 300;
+        constexpr auto kExposureSettingsHeight = kHeight + 410;
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75 + 34 * 22));
         Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Automatic,
             "Rendering Settings did not enable auto exposure.");
+        Require(engine.GetRenderSettings().LensFlare.Enabled && engine.GetRenderSettings().LensFlare.Intensity == 1.0f,
+            "Lens flare should start enabled at its default intensity.");
+        std::vector<PlatformEvent> adjustLensFlare;
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 35 * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
+        (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, adjustLensFlare);
+        Require(!engine.GetRenderSettings().LensFlare.Enabled &&
+            std::abs(engine.GetRenderSettings().LensFlare.Intensity - 1.1f) < 0.001f,
+            "Rendering Settings did not toggle and adjust lens flare while using auto exposure.");
         std::vector<PlatformEvent> restoreExposure;
         AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 33 * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 38 * 22);
         AppendClick(restoreExposure, MouseButton::Middle, kRightHandle + 140, 14);
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, restoreExposure);
         Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Manual,
             "Rendering Settings did not restore manual exposure.");
+        Require(engine.GetRenderSettings().LensFlare.Enabled &&
+            std::abs(engine.GetRenderSettings().LensFlare.Intensity - 1.0f) < 0.001f,
+            "Rendering Settings did not restore lens flare while using manual exposure.");
         engine.SetRenderSettings(originalSettings);
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
@@ -2888,6 +2902,78 @@ namespace
         Require(render(0.0f) == reversed, "Re-enabling auto exposure reused stale history.");
     }
 
+    void VerifyLensFlare(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
+    {
+        constexpr uint32_t kSize = 96;
+        const auto scene = MakeShared<Scene>();
+        const auto blocker = scene->CreateActor();
+        auto& transform = blocker->GetTransform();
+        transform.Scale = Vector3f(0.20f, 0.16f, 1.0f);
+        blocker->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 3.0f,
+        };
+        const std::array views
+        {
+            OverlayView{.View = camera.CreateRenderView(Transformf(), RhiViewport{0, 0, kSize, kSize})},
+            OverlayView
+            {
+                .View = camera.CreateRenderView(Transformf{.Position = Vector3f(4.0f, 0.0f, 0.0f)},
+                    RhiViewport{kSize, 0, kSize, kSize}),
+            },
+        };
+        RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+        };
+        const DirectionalLight light
+        {
+            .TowardLight = Vector3f(0.25f, 0.20f, -1.0f).Normalized(),
+            .Radiance = Vector3f(1.0f),
+        };
+        const auto render = [&](bool enabled)
+        {
+            settings.LensFlare.Enabled = enabled;
+            auto frame = CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+            frame.Light = light;
+            const auto pixels = renderer.RenderOffscreen(frame);
+            // Sample the primary halo below the sun, outside the blocker in both views.
+            constexpr auto kSample = (39 * kSize * 2 + 69) * 4;
+            return std::array<int, 2>{pixels[kSample], pixels[kSample + kSize * 4]};
+        };
+
+        blocker->SetActive(false);
+        const auto off = render(false);
+        const auto visible = render(true);
+        settings.LensFlare.Intensity = 2.0f;
+        const auto stronger = render(true);
+        settings.LensFlare.Intensity = 1.0f;
+
+        blocker->SetActive(true);
+        transform.Position = Vector3f(0.85f, 0.52f, -2.0f);
+        const auto partial = render(true);
+        transform.Position[0] = 0.65f;
+        const auto blocked = render(true);
+        std::cout << "Lens flare pixel levels (off/blocked/partial/visible/strong): " << off[0] << '/'
+            << blocked[0] << '/' << partial[0] << '/' << visible[0] << '/' << stronger[0] << '\n';
+        Require(visible[0] > partial[0] && partial[0] > blocked[0] && blocked[0] == off[0] && stronger[0] > visible[0],
+            "Lens flare must scale with intensity and fade through partial to full sun occlusion.");
+        Require(visible[1] > off[1] && partial[1] == visible[1] && blocked[1] == visible[1],
+            "Occlusion in one view must not affect another view's lens flare.");
+
+        settings.SmaaEnabled = true;
+        const auto manual = render(true);
+        settings.ToneMapping.Exposure = ExposureMode::Automatic;
+        const auto automatic = render(true);
+        Require(manual == automatic, "Lens flare must use the same exposure as the scene before SMAA.");
+    }
+
     void VerifyTransparency()
     {
         static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
@@ -3045,6 +3131,7 @@ namespace
         Require(sample(neutralHigh, 12, 12) == sample(recovered, 12, 12),
             "Scene exposure altered Slate colors.");
         VerifyAutomaticExposure(renderer, assets, quad);
+        VerifyLensFlare(renderer, quad);
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

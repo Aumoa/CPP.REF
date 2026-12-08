@@ -573,6 +573,8 @@ namespace libe
                 postProcessViews.push_back(PostProcessView
                 {
                     .Viewport = view.GetViewport(),
+                    .View = view.GetViewMatrix(),
+                    .Projection = view.GetProjectionMatrix(),
                     .ExposureSlot = slot,
                 });
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
@@ -593,7 +595,7 @@ namespace libe
 
             m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
             m_postProcessRenderer.Record(device, target, frame.Width, frame.Height, postProcessViews, frame.Settings,
-                frame.DeltaTime);
+                frame.DeltaTime, light.TowardLight, light.Radiance);
         }
         else
         {

@@ -89,6 +89,15 @@ namespace libe
         bool operator==(const ToneMappingSettings&) const = default;
     };
 
+    struct LensFlareSettings
+    {
+        static constexpr float kMaxIntensity = 2.0f;
+
+        bool Enabled = true;
+        float Intensity = 1.0f;
+        bool operator==(const LensFlareSettings&) const = default;
+    };
+
     // Owner-thread settings, copied into each immutable render submission.
     struct RenderSettings
     {
@@ -100,6 +109,7 @@ namespace libe
         TransparencyMethod Transparency = TransparencyMethod::RayTraced;
         ToonOutlineSettings ToonOutline;
         ToneMappingSettings ToneMapping = {};
+        LensFlareSettings LensFlare = {};
         bool operator==(const RenderSettings&) const = default;
     };
 }

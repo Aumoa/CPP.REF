@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Matrix.h"
 #include "Renderer.h"
 #include "RenderSettings.h"
 #include "RhiFrame.h"
@@ -10,6 +11,8 @@ namespace libe
     struct PostProcessView
     {
         RhiViewport Viewport;
+        const Matrix4x4f& View;
+        const Matrix4x4f& Projection;
         // Unique among active views in the same window. Keep the slot stable when views move.
         uint32_t ExposureSlot;
     };
@@ -19,7 +22,8 @@ namespace libe
     {
     public:
         void Record(RhiDevice& device, RhiFrame& frame, uint32_t width, uint32_t height,
-            std::span<const PostProcessView> views, const RenderSettings& settings, float deltaTime);
+            std::span<const PostProcessView> views, const RenderSettings& settings, float deltaTime,
+            const Vector3f& towardSun, const Vector3f& sunRadiance);
         void ResetExposure() noexcept;
         virtual void Shutdown() noexcept override;
 
@@ -37,11 +41,20 @@ namespace libe
             std::shared_ptr<RhiPipeline> ToneMapToSdr;
         };
 
+        struct LensFlareResources
+        {
+            uint32_t SlotCount = 0;
+            std::shared_ptr<RhiTexture> Visibility;
+            std::shared_ptr<RhiPipeline> VisibilityPipeline;
+            std::array<std::shared_ptr<RhiPipeline>, 2> ToneMaps = {};
+        };
+
         void PrepareScene(RhiDevice& device, uint32_t width, uint32_t height);
         void PrepareSmaa(RhiDevice& device);
         void PrepareExposure(RhiDevice& device, std::span<const PostProcessView> views);
         void RecordExposure(std::span<RhiTexturePass, 3> passes, std::span<const PostProcessView> views,
             float manualStops, float deltaTime) const;
+        void PrepareLensFlare(RhiDevice& device, uint32_t slots, bool automatic, bool intermediate);
 
         uint32_t m_width = 0;
         uint32_t m_height = 0;
@@ -55,5 +68,6 @@ namespace libe
         std::shared_ptr<RhiTexture> m_weights;
         std::array<std::shared_ptr<RhiPipeline>, 3> m_smaaPipelines{};
         ExposureResources m_exposure;
+        LensFlareResources m_lensFlare;
     };
 }

@@ -60,7 +60,7 @@ namespace libe
         std::span<const std::byte> PixelShader = {};
         bool AlphaBlend = false;
         bool SamplesTexture = false;
-        bool WritesTexture = false; // Color-only attachment, no depth or scene inputs.
+        bool WritesTexture = false; // Color-only attachment, with optional G-buffer sampling in postprocess.
         RhiTextureFormat TextureFormat = RhiTextureFormat::R16Float;
         // Immutable, contiguous t0..t2 inputs with a linear sampler at s0.
         // A scene color pipeline sampling the G-buffer may also bind one immutable texture at t0.

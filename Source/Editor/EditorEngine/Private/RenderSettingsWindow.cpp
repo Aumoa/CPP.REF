@@ -70,6 +70,7 @@ namespace libe
         };
         constexpr std::size_t kExposureStart = kExposureModeStart + kExposureModes.size();
         constexpr float kExposureStepStops = 0.25f;
+        constexpr float kLensFlareIntensityStep = 0.1f;
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -196,6 +197,19 @@ namespace libe
                 .Text = TEXT("[+] Increase Exposure"),
             });
         }
+        const auto& lensFlare = settings.LensFlare;
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"Lens Flare | {} Enabled", lensFlare.Enabled ? u"[x]" : u"[ ]"),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"[-] Lens Flare Intensity: {:.1f}", lensFlare.Intensity),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = TEXT("[+] Increase Lens Flare Intensity"),
+        });
         m_options->SetRows(std::move(rows));
     }
 
@@ -205,6 +219,7 @@ namespace libe
         {
             const auto index = *row;
             auto settings = m_engine.GetRenderSettings();
+            const auto lensFlareStart = kExposureStart + (settings.ToneMapping.Exposure == ExposureMode::Manual ? 2 : 0);
             if (index < kAmbientStart)
             {
                 settings.Shadows = static_cast<ShadowMethod>(index);
@@ -259,11 +274,21 @@ namespace libe
             {
                 settings.ToneMapping.Exposure = static_cast<ExposureMode>(index - kExposureModeStart);
             }
-            else
+            else if (index < lensFlareStart)
             {
                 const float step = index == kExposureStart ? -kExposureStepStops : kExposureStepStops;
                 settings.ToneMapping.ExposureStops = std::clamp(settings.ToneMapping.ExposureStops + step,
                     ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops);
+            }
+            else if (index == lensFlareStart)
+            {
+                settings.LensFlare.Enabled = !settings.LensFlare.Enabled;
+            }
+            else
+            {
+                const float step = index == lensFlareStart + 1 ? -kLensFlareIntensityStep : kLensFlareIntensityStep;
+                settings.LensFlare.Intensity = std::clamp(settings.LensFlare.Intensity + step,
+                    0.0f, LensFlareSettings::kMaxIntensity);
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

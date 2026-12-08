@@ -1,8 +1,11 @@
 #include "PostProcessRenderer.h"
 #include "RhiDevice.h"
+#include "ViewRayConstants.h"
 #include "FullscreenVertex.generated.h"
 #include "ToneMapPixel.generated.h"
 #include "ToneMapAutomatic.generated.h"
+#include "ToneMapLensFlare.generated.h"
+#include "LensFlareVisibility.generated.h"
 #include "ExposureMeter.generated.h"
 #include "ExposureAdapt.generated.h"
 #include "ExposureStore.generated.h"
@@ -23,6 +26,45 @@ namespace libe
         constexpr float kBrightAdaptationRate = 3.0f;
         constexpr float kDarkAdaptationRate = 1.0f;
         constexpr float kMaxAdaptationFrameSeconds = 0.25f;
+
+        struct SunProjection
+        {
+            Vector2f Position;
+            Vector2f PixelsPerTangent;
+            float EdgeFade;
+        };
+
+        std::optional<SunProjection> ProjectSun(const PostProcessView& view, const Vector3f& towardSun)
+        {
+            const auto& port = view.Viewport;
+            const auto rays = MakeViewRayConstants(port, view.View, view.Projection);
+            const Vector3f right(rays[0], rays[1], rays[2]);
+            const Vector3f up(rays[4], rays[5], rays[6]);
+            const Vector3f forward(rays[8], rays[9], rays[10]);
+            const float depth = Vector3f::Dot(towardSun, forward);
+            if (depth <= 0.0f)
+            {
+                return std::nullopt;
+            }
+
+            const float x = Vector3f::Dot(towardSun, right) / (depth * Vector3f::Dot(right, right));
+            const float y = Vector3f::Dot(towardSun, up) / (depth * Vector3f::Dot(up, up));
+            const float edge = std::max(std::abs(x), std::abs(y));
+            if (edge >= 1.0f)
+            {
+                return std::nullopt;
+            }
+
+            const float fade = std::min((1.0f - edge) * 10.0f, 1.0f);
+            const float halfWidth = port.Width * 0.5f;
+            const float halfHeight = port.Height * 0.5f;
+            return SunProjection
+            {
+                .Position = Vector2f(port.X + (1.0f + x) * halfWidth, port.Y + (1.0f - y) * halfHeight),
+                .PixelsPerTangent = Vector2f(halfWidth / (depth * right.Length()), halfHeight / (depth * up.Length())),
+                .EdgeFade = fade * fade * (3.0f - 2.0f * fade),
+            };
+        }
 
         std::shared_ptr<RhiTexture> CreateTexture(RhiDevice& device, uint32_t width, uint32_t height,
             RhiTextureFormat format, std::span<const std::byte> pixels = {}, bool renderTarget = true)
@@ -54,10 +96,12 @@ namespace libe
         }
 
         std::shared_ptr<RhiPipeline> CreateToneMapPipeline(RhiDevice& device, const std::shared_ptr<RhiTexture>& hdr,
-            bool intermediate, const std::shared_ptr<RhiTexture>& exposure = nullptr)
+            bool intermediate, const std::shared_ptr<RhiTexture>& exposure = nullptr,
+            const std::shared_ptr<RhiTexture>& flare = nullptr)
         {
-            const auto shader = exposure ? std::span<const unsigned char>(shaders::kToneMapAutomatic)
-                : std::span<const unsigned char>(shaders::kToneMapPixel);
+            const auto shader = flare ? std::span<const unsigned char>(shaders::kToneMapLensFlare) :
+                (exposure ? std::span<const unsigned char>(shaders::kToneMapAutomatic) :
+                    std::span<const unsigned char>(shaders::kToneMapPixel));
             auto pipeline = std::make_shared<RhiPipeline>();
             pipeline->Initialize(device, RhiPipelineDesc
             {
@@ -67,9 +111,9 @@ namespace libe
                 .TextureFormat = RhiTextureFormat::Rgba8Srgb,
                 .Textures =
                 {
-                    hdr, exposure,
+                    hdr, exposure ? exposure : flare, flare,
                 },
-                .PixelEntryPoint = exposure ? "AutomaticPixel" : "PixelMain",
+                .PixelEntryPoint = flare ? "LensFlarePixel" : (exposure ? "AutomaticPixel" : "PixelMain"),
             });
             return pipeline;
         }
@@ -113,6 +157,7 @@ namespace libe
         m_exposure.MeterPipeline.reset();
         m_exposure.ToneMapToOutput.reset();
         m_exposure.ToneMapToSdr.reset();
+        m_lensFlare.ToneMaps = {};
         m_toneMapToOutput = std::move(pipeline);
         m_hdrScene = std::move(hdr);
         m_width = width;
@@ -199,6 +244,7 @@ namespace libe
                 exposure.History);
             exposure.StorePipeline = CreateExposurePipeline(device, shaders::kExposureStore, "StorePixel", exposure.Next);
             m_exposure = std::move(exposure);
+            m_lensFlare.ToneMaps = {};
         }
         if (!m_exposure.MeterPipeline)
         {
@@ -265,8 +311,40 @@ namespace libe
         });
     }
 
+    void PostProcessRenderer::PrepareLensFlare(RhiDevice& device, uint32_t slots, bool automatic, bool intermediate)
+    {
+        if (slots > m_lensFlare.SlotCount)
+        {
+            auto visibility = CreateTexture(device, slots, 1, RhiTextureFormat::Rgba16Float);
+            auto pipeline = std::make_shared<RhiPipeline>();
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kFullscreenVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kLensFlareVisibility)),
+                .WritesTexture = true,
+                .TextureFormat = RhiTextureFormat::Rgba16Float,
+                .SamplesGBuffer = true,
+                .PixelEntryPoint = "VisibilityPixel",
+            });
+            m_lensFlare = LensFlareResources
+            {
+                .SlotCount = slots,
+                .Visibility = std::move(visibility),
+                .VisibilityPipeline = std::move(pipeline),
+            };
+        }
+
+        auto& toneMap = m_lensFlare.ToneMaps[intermediate];
+        if (!toneMap)
+        {
+            toneMap = CreateToneMapPipeline(device, m_hdrScene, intermediate, automatic ? m_exposure.History : nullptr,
+                m_lensFlare.Visibility);
+        }
+    }
+
     void PostProcessRenderer::Record(RhiDevice& device, RhiFrame& frame, uint32_t width, uint32_t height,
-        std::span<const PostProcessView> views, const RenderSettings& settings, float deltaTime)
+        std::span<const PostProcessView> views, const RenderSettings& settings, float deltaTime,
+        const Vector3f& towardSun, const Vector3f& sunRadiance)
     {
         check(!views.empty() && width != 0 && height != 0);
         PrepareScene(device, width, height);
@@ -275,24 +353,32 @@ namespace libe
             PrepareSmaa(device);
         }
 
-        constexpr std::size_t kTonePass = 3;
+        constexpr std::size_t kExposurePassCount = 3;
         const auto& toneMapping = settings.ToneMapping;
         const bool automatic = toneMapping.Exposure == ExposureMode::Automatic;
-        std::array<RhiTexturePass, kTonePass + 4> passes;
+        std::array<RhiTexturePass, kExposurePassCount + 5> passes;
+        std::size_t passCount = 0;
         if (automatic)
         {
             PrepareExposure(device, views);
-            RecordExposure(std::span(passes).first<kTonePass>(), views, toneMapping.ExposureStops, deltaTime);
+            RecordExposure(std::span(passes).first<kExposurePassCount>(), views, toneMapping.ExposureStops, deltaTime);
+            passCount += kExposurePassCount;
         }
         else if (m_exposure.History)
         {
             ResetExposure();
         }
 
-        auto& tonePass = passes[kTonePass];
-        tonePass.Target = settings.SmaaEnabled ? m_sdrScene : nullptr;
-        tonePass.Timing = RhiGpuPass::ToneMapping;
-        auto smaa = std::span(passes).subspan<kTonePass + 1, 3>();
+        RhiTexturePass visibilityPass
+        {
+            .Timing = RhiGpuPass::ToneMapping,
+        };
+        RhiTexturePass tonePass
+        {
+            .Target = settings.SmaaEnabled ? m_sdrScene : nullptr,
+            .Timing = RhiGpuPass::ToneMapping,
+        };
+        std::array<RhiTexturePass, 3> smaa;
         if (settings.SmaaEnabled)
         {
             smaa[0].Target = m_edges;
@@ -307,11 +393,15 @@ namespace libe
         const auto& intermediate = automatic ? m_exposure.ToneMapToSdr : m_toneMapToSdr;
         const auto& toneMap = settings.SmaaEnabled ? intermediate : output;
         const float shoulder = toneMapping.Method == ToneMappingMethod::Neutral ? 1.0f : 0.0f;
-        const float manualScale = automatic ? 1.0f : std::exp2(toneMapping.ExposureStops);
-        for (const auto& postView : views)
+        const float manualScale = automatic ? 0.0f : std::exp2(toneMapping.ExposureStops);
+        const float flareIntensity = settings.LensFlare.Enabled ? settings.LensFlare.Intensity : 0.0f;
+        const bool hasFlareSource = flareIntensity > 0.0f &&
+            std::max({sunRadiance[0], sunRadiance[1], sunRadiance[2]}) > 0.0f;
+        for (uint32_t slot = 0; slot < views.size(); ++slot)
         {
+            const auto& postView = views[slot];
             const auto& view = postView.Viewport;
-            tonePass.Commands.push_back(RhiDrawCommand
+            RhiDrawCommand draw
             {
                 .Pipeline = toneMap,
                 .Constants =
@@ -321,7 +411,37 @@ namespace libe
                 .ConstantCount = automatic ? 3u : 2u,
                 .VertexCount = 3,
                 .Viewport = view,
-            });
+            };
+            const auto sun = hasFlareSource ? ProjectSun(postView, towardSun) : std::nullopt;
+            if (sun)
+            {
+                PrepareLensFlare(device, static_cast<uint32_t>(views.size()), automatic, settings.SmaaEnabled);
+                visibilityPass.Target = m_lensFlare.Visibility;
+                visibilityPass.Commands.push_back(RhiDrawCommand
+                {
+                    .Pipeline = m_lensFlare.VisibilityPipeline,
+                    .Constants =
+                    {
+                        static_cast<float>(view.X), static_cast<float>(view.Y),
+                        static_cast<float>(view.Width), static_cast<float>(view.Height),
+                        sun->Position[0], sun->Position[1], sun->PixelsPerTangent[0], sun->PixelsPerTangent[1],
+                        sunRadiance[0], sunRadiance[1], sunRadiance[2], towardSun[1],
+                        flareIntensity * sun->EdgeFade,
+                    },
+                    .ConstantCount = 13,
+                    .VertexCount = 3,
+                    .Viewport = RhiViewport(slot, 0, 1, 1),
+                });
+                draw.Pipeline = m_lensFlare.ToneMaps[settings.SmaaEnabled];
+                draw.Constants[3] = static_cast<float>(slot);
+                draw.Constants[4] = view.X + view.Width * 0.5f;
+                draw.Constants[5] = view.Y + view.Height * 0.5f;
+                draw.Constants[6] = 1.0f / view.Height;
+                draw.Constants[8] = sun->Position[0];
+                draw.Constants[9] = sun->Position[1];
+                draw.ConstantCount = 10;
+            }
+            tonePass.Commands.push_back(std::move(draw));
             if (!settings.SmaaEnabled)
             {
                 continue;
@@ -345,19 +465,31 @@ namespace libe
                 });
             }
         }
-        const std::size_t firstPass = automatic ? 0 : kTonePass;
-        const std::size_t endPass = settings.SmaaEnabled ? passes.size() : kTonePass + 1;
-        frame.SetPostProcess(m_hdrScene, std::span(passes).subspan(firstPass, endPass - firstPass));
+        if (visibilityPass.Target)
+        {
+            passes[passCount++] = std::move(visibilityPass);
+        }
+        passes[passCount++] = std::move(tonePass);
+        if (settings.SmaaEnabled)
+        {
+            for (auto& pass : smaa)
+            {
+                passes[passCount++] = std::move(pass);
+            }
+        }
+        frame.SetPostProcess(m_hdrScene, std::span(passes).first(passCount));
     }
 
     void PostProcessRenderer::ResetExposure() noexcept
     {
         m_exposure = {};
+        m_lensFlare.ToneMaps = {};
     }
 
     void PostProcessRenderer::Shutdown() noexcept
     {
         ResetExposure();
+        m_lensFlare = {};
         m_smaaPipelines = {};
         m_weights.reset();
         m_edges.reset();

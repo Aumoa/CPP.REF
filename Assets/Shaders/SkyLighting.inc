@@ -1,3 +1,5 @@
+#include "SkySun.hlsli"
+
 float GetSkyStars(float3 direction)
 {
     // Stereographic projection of the upper hemisphere keeps stars fixed in world space.
@@ -30,7 +32,7 @@ float3 GetSkyRadiance(float3 ray, float3 towardSun, float3 sunRadiance)
     }
 
     const float sunHeight = towardSun.y;
-    const float day = smoothstep(0.02, 0.30, sunHeight);
+    const float day = GetSkyDaylight(sunHeight);
     const float night = 1.0 - smoothstep(-0.36, -0.10, sunHeight);
     const float3 tint = 0.45 + 0.70 * (1.0 - exp(-1.6 * radiance));
     const float sunsetGlow = pow(sunAngle, 5.0) * (1.0 - smoothstep(0.0, 0.45, elevation));
@@ -46,8 +48,7 @@ float3 GetSkyRadiance(float3 ray, float3 towardSun, float3 sunRadiance)
     }
 
     const float3 terrain = ground * (0.45 + 0.55 * day) * (1.0 - 0.89 * night);
-    const float sun = 0.20 * pow(sunAngle, 24.0) + 0.7 * smoothstep(0.9995, 0.9998, sunAngle);
-    const float sunVisibility = smoothstep(-0.06, 0.02, sunHeight);
-    const float3 sunColor = LIBE_SKY_MIX(float3(1.0, 0.43, 0.17), float3(1.0, 0.79, 0.51), day);
-    return LIBE_SKY_MIX(terrain, sky, terrainBlend) + sun * sunVisibility * radiance * sunColor;
+    const float sun = 0.20 * pow(sunAngle, 24.0) + 0.7 * smoothstep(kSunDiskEdgeCosine, kSunDiskCoreCosine, sunAngle);
+    return LIBE_SKY_MIX(terrain, sky, terrainBlend) +
+        sun * GetSkySunVisibility(sunHeight) * GetSkySunColor(radiance, day);
 }

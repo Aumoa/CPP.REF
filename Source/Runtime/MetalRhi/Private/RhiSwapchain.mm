@@ -421,7 +421,7 @@ namespace libe
                     {
                         timer.Attach(postPass, *post.Timing, startsTiming, endsTiming);
                     }
-                    EncodeDraws(buffer, postPass, post.Commands, nil);
+                    EncodeDraws(buffer, postPass, post.Commands, gBuffer);
                 }
                 pass.colorAttachments[0].texture = target;
             }

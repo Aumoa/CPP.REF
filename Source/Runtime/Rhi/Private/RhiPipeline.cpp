@@ -35,7 +35,7 @@ namespace libe
                 throw std::invalid_argument("Invalid immutable pipeline texture bindings.");
             }
         }
-        if (desc.SamplesGBuffer && desc.Textures[0] && (desc.Textures[1] || desc.SamplesDepthMap ||
+        if (desc.SamplesGBuffer && desc.Textures[0] && (desc.WritesTexture || desc.Textures[1] || desc.SamplesDepthMap ||
             desc.SamplesVisibility || desc.LightingEffect != RhiLightingEffect::None))
         {
             throw std::invalid_argument("G-buffer sampling supports one immutable texture in a scene color pipeline.");
@@ -47,7 +47,7 @@ namespace libe
             throw std::invalid_argument("Invalid source for shared pipeline geometry.");
         }
         if (desc.WritesTexture && (desc.DepthTest || desc.DepthOnly || desc.WritesGBuffer ||
-            desc.SamplesGBuffer || desc.SamplesDepthMap || desc.SamplesRayScene ||
+            desc.SamplesDepthMap || desc.SamplesRayScene || desc.SamplesVisibility ||
             desc.LightingEffect != RhiLightingEffect::None || !desc.RayTracingLibrary.empty()))
         {
             throw std::invalid_argument("Texture passes require a color-only graphics pipeline.");

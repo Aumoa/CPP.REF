@@ -6,11 +6,17 @@ struct ToneMapConstants
     float ExposureScale;
     float ShoulderEnabled;
     float ExposureSlot;
+    float FlareSlot;
+    float2 ViewCenter;
+    float InverseViewHeight;
+    float Padding;
+    float2 SunCenter;
 };
 
 LIBE_PUSH_CONSTANT(ToneMapConstants, Pass, 0);
 LIBE_BINDING(0, 0) Texture2D<float4> SceneColor : register(t0);
 LIBE_BINDING(2, 0) Texture2D<float> Exposure : register(t1);
+LIBE_BINDING(3, 0) Texture2D<float4> Flare : register(t2);
 
 float4 VertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
@@ -41,4 +47,37 @@ float4 AutomaticPixel(float4 position : SV_Position) : SV_Target0
 {
     const float encoded = Exposure.Load(int3(int(Pass.ExposureSlot), 0, 0));
     return ToneMap(SceneColor.Load(int3(int2(position.xy), 0)), exp2(encoded - kExposureEncodingOffset));
+}
+
+float SoftDisk(float2 offset, float inner, float outer)
+{
+    return 1.0 - smoothstep(inner * inner, outer * outer, dot(offset, offset));
+}
+
+float3 GetLensFlare(float2 pixel)
+{
+    const float3 light = Flare.Load(int3(int(Pass.FlareSlot), 0, 0)).rgb;
+    if (all(light == 0.0))
+    {
+        return 0.0;
+    }
+
+    const float2 fromCenter = (pixel - Pass.ViewCenter) * Pass.InverseViewHeight;
+    const float2 axis = (Pass.SunCenter - Pass.ViewCenter) * Pass.InverseViewHeight;
+    const float halo = SoftDisk(fromCenter - axis, 0.015, 0.13);
+    const float ghost = SoftDisk(fromCenter - 0.40 * axis, 0.006, 0.027);
+    const float2 ringOffset = fromCenter + 0.90 * axis;
+    const float ring = SoftDisk(ringOffset, 0.043, 0.058) - SoftDisk(ringOffset, 0.028, 0.043);
+    const float stray = SoftDisk(fromCenter + 0.46 * axis, 0.008, 0.036);
+    return light * (0.19 * halo + 0.09 * ghost * float3(0.90, 1.0, 1.35) +
+        0.07 * ring * float3(0.75, 1.0, 1.60) + 0.05 * stray);
+}
+
+float4 LensFlarePixel(float4 position : SV_Position) : SV_Target0
+{
+    float4 scene = SceneColor.Load(int3(int2(position.xy), 0));
+    scene.rgb += GetLensFlare(position.xy);
+    const float exposureScale = Pass.ExposureScale > 0.0 ? Pass.ExposureScale :
+        exp2(Exposure.Load(int3(int(Pass.ExposureSlot), 0, 0)) - kExposureEncodingOffset);
+    return ToneMap(scene, exposureScale);
 }

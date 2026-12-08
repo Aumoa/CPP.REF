@@ -53,7 +53,7 @@ Window and offscreen targets execute the same ordered phases:
 3. **AO** records ambient visibility into a second dedicated texture.
 4. **Reflection** records screen-space or single-bounce ray reflections into a radiance texture.
 5. **Scene composition** draws the background, resolves lighting, and blends translucent surfaces in linear HDR.
-6. **Tone Mapping** applies exposure and resolves HDR scene color to SDR.
+6. **Tone Mapping** meters HDR scene color for auto exposure, composites lens flare, and resolves exposed color to SDR.
 7. **Anti-aliasing**, when enabled, processes the tone-mapped scene with SMAA.
 8. **Overlays / Slate** draws the editor's selection outline and UI over the resolved scene.
 
@@ -120,6 +120,16 @@ each view in a window. It survives surface resize and resets when a view stops
 rendering or Manual is selected. Auto adds no per-frame CPU readback or queue
 submission. GPU Profiler includes the automatic metering and adaptation passes
 in Tone Mapping, separately from SMAA.
+
+Window → Rendering Settings enables **Lens Flare** by default at intensity 1.0
+and adjusts it from 0.0 to 2.0. RenderCore projects the Skybox sun independently
+into each view. A small GPU pass samples opaque G-buffer depth around the sun
+disk and stores one visibility-weighted color per view. Bilinear coverage
+smooths partial occlusion, and the flare fades at the viewport edge and with the
+setting sun. The tone mapping draw adds a halo and ghost shapes along the axis
+from the sun to the view center. The flare is added after automatic metering and
+scaled by the same exposure as the rest of the scene. Active flares are included
+in the **Tone Mapping** GPU timing.
 
 The resolve writes linear SDR to an sRGB attachment, which handles RGB
 encoding. With SMAA disabled, it writes straight to the window or readback
