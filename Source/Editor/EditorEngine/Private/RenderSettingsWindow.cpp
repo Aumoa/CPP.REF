@@ -58,6 +58,13 @@ namespace libe
                 u"Indigo", 0x283A62u,
             },
         };
+        constexpr std::size_t kToneMappingStart = kOutlineColorStart + std::size(kOutlineColors);
+        constexpr std::array kToneMappingMethods
+        {
+            u"Clamp", u"Neutral",
+        };
+        constexpr std::size_t kExposureStart = kToneMappingStart + kToneMappingMethods.size();
+        constexpr float kExposureStepStops = 0.25f;
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -156,6 +163,23 @@ namespace libe
                     color.Srgb == outline.ColorSrgb ? u"[x]" : u"[ ]", color.Name),
             });
         }
+        const auto& toneMapping = settings.ToneMapping;
+        for (std::size_t index = 0; index < kToneMappingMethods.size(); ++index)
+        {
+            rows.push_back(ListView::Row
+            {
+                .Text = String::Format(u"Tone Mapping | {} {}",
+                    index == static_cast<std::size_t>(toneMapping.Method) ? u"[x]" : u"[ ]", kToneMappingMethods[index]),
+            });
+        }
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"[-] Exposure: {:+.2f} stops", toneMapping.ExposureStops),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = TEXT("[+] Increase Exposure"),
+        });
         m_options->SetRows(std::move(rows));
     }
 
@@ -207,9 +231,19 @@ namespace libe
                     static_cast<int>(ToonOutlineSettings::kMinWidthHalfPixels),
                     static_cast<int>(ToonOutlineSettings::kMaxWidthHalfPixels)));
             }
-            else
+            else if (index < kToneMappingStart)
             {
                 settings.ToonOutline.ColorSrgb = kOutlineColors[index - kOutlineColorStart].Srgb;
+            }
+            else if (index < kExposureStart)
+            {
+                settings.ToneMapping.Method = static_cast<ToneMappingMethod>(index - kToneMappingStart);
+            }
+            else
+            {
+                const float step = index == kExposureStart ? -kExposureStepStops : kExposureStepStops;
+                settings.ToneMapping.ExposureStops = std::clamp(settings.ToneMapping.ExposureStops + step,
+                    ToneMappingSettings::kMinExposureStops, ToneMappingSettings::kMaxExposureStops);
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

@@ -377,10 +377,15 @@ namespace libe
             .BlendOpAlpha = D3D12_BLEND_OP_ADD,
             .RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL,
         };
-        const auto colorFormat = desc.WritesTexture ? (desc.TextureFormat == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT :
-            desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM) : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT :
-            (desc.LightingEffect != RhiLightingEffect::None
-                ? d3d12::LightingEffectFormat(desc.LightingEffect) : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+        const auto textureFormat = desc.TextureFormat == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT
+            : desc.TextureFormat == RhiTextureFormat::Rgba16Float ? DXGI_FORMAT_R16G16B16A16_FLOAT
+            : desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+            : DXGI_FORMAT_R8G8B8A8_UNORM;
+        const auto colorFormat = desc.WritesTexture ? textureFormat
+            : desc.DepthOnly ? DXGI_FORMAT_UNKNOWN
+            : desc.WritesGBuffer ? DXGI_FORMAT_R32G32B32A32_FLOAT
+            : desc.LightingEffect != RhiLightingEffect::None ? d3d12::LightingEffectFormat(desc.LightingEffect)
+            : desc.WritesHdrSceneColor ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC pipelineDesc
         {
             .pRootSignature = root.Get(),

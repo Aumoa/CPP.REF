@@ -25,7 +25,7 @@ namespace libe
     enum class RhiColorPass
     {
         Scene,
-        Slate,
+        Overlay,
     };
 
     struct RhiDrawCommand
@@ -125,8 +125,9 @@ namespace libe
 
     struct RhiTexturePass
     {
-        std::shared_ptr<class RhiTexture> Target;
-        std::vector<RhiDrawCommand> Commands;
+        std::shared_ptr<class RhiTexture> Target = nullptr;
+        std::vector<RhiDrawCommand> Commands = {};
+        std::optional<RhiGpuPass> Timing = std::nullopt;
     };
 
     struct RhiFramePasses
@@ -142,11 +143,24 @@ namespace libe
         std::shared_ptr<class RhiTexture> SceneColorTarget;
         // A null output means the final window/offscreen color attachment.
         std::vector<RhiTexturePass> PostProcess;
-        std::vector<RhiDrawCommand> Slate;
+        std::vector<RhiDrawCommand> Overlay;
         std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
         std::vector<RhiSkinningJob> Skinning;
         std::shared_ptr<RhiGpuProfiler> Profiler;
+
+        // Adjacent passes with the same label share a GPU interval.
+        bool StartsPostProcessTiming(std::size_t index) const noexcept
+        {
+            const auto timing = PostProcess[index].Timing;
+            return timing && (index == 0 || PostProcess[index - 1].Timing != timing);
+        }
+
+        bool EndsPostProcessTiming(std::size_t index) const noexcept
+        {
+            const auto timing = PostProcess[index].Timing;
+            return timing && (index + 1 == PostProcess.size() || PostProcess[index + 1].Timing != timing);
+        }
     };
 
     // CPU command recording shared by window and offscreen targets.
@@ -154,7 +168,7 @@ namespace libe
     class RhiFrame
     {
     public:
-        // Redirect scene color and execute ordered color-only passes before Slate.
+        // Redirect scene color and execute ordered color-only passes before display overlays.
         void SetPostProcess(const std::shared_ptr<class RhiTexture>& sceneColor,
             std::span<const RhiTexturePass> passes);
         void AddRayInstance(const RhiRayInstance& instance);
@@ -164,7 +178,7 @@ namespace libe
         // Requires an active frame; diagnosed when DO_CHECK is enabled.
         void Draw(const RhiDrawCommand& draw);
         // Clear a color attachment to transparent, draw, then make it sampleable.
-        // Executed before Slate, in recording order, and included in Slate GPU timing.
+        // Executed before display overlays, in recording order, and included in overlay GPU timing.
         void DrawToTexture(const std::shared_ptr<class RhiTexture>& texture,
             std::span<const RhiDrawCommand> commands);
 

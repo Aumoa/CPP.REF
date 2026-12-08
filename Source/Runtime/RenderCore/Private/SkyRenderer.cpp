@@ -15,6 +15,7 @@ namespace libe
             .Vertices = {},
             .VertexShader = std::as_bytes(std::span(shaders::kSkyVertex)),
             .PixelShader = std::as_bytes(std::span(shaders::kSkyPixel)),
+            .WritesHdrSceneColor = true,
         });
         m_pipeline = std::move(pipeline);
     }

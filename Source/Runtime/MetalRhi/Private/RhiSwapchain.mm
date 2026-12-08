@@ -411,12 +411,15 @@ namespace libe
                     postPass.colorAttachments[0].storeAction = MTLStoreActionStore;
                     if (!post.Target)
                     {
+                        postPass.colorAttachments[0].clearColor = pass.colorAttachments[0].clearColor;
                         postPass.depthAttachment.texture = depth;
                         postPass.depthAttachment.loadAction = MTLLoadActionDontCare;
                     }
-                    if (index == 0 || index + 1 == scene.PostProcess.size())
+                    const bool startsTiming = scene.StartsPostProcessTiming(index);
+                    const bool endsTiming = scene.EndsPostProcessTiming(index);
+                    if (startsTiming || endsTiming)
                     {
-                        timer.Attach(postPass, RhiGpuPass::AntiAliasing, index == 0, index + 1 == scene.PostProcess.size());
+                        timer.Attach(postPass, *post.Timing, startsTiming, endsTiming);
                     }
                     EncodeDraws(buffer, postPass, post.Commands, nil);
                 }
@@ -432,17 +435,17 @@ namespace libe
                 textureDesc.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
                 if (firstTexturePass)
                 {
-                    timer.Attach(textureDesc, RhiGpuPass::Slate, true, false);
+                    timer.Attach(textureDesc, RhiGpuPass::Overlay, true, false);
                     firstTexturePass = false;
                 }
                 EncodeDraws(buffer, textureDesc, texturePass.Commands, nil);
             }
-            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
+            if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
             {
                 pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-                // UI does not test depth; start an independent encoder without clearing scene color.
-                timer.Attach(pass, RhiGpuPass::Slate, firstTexturePass, true);
-                EncodeDraws(buffer, pass, scene.Slate, nil);
+                // Display overlays do not test depth; start an independent encoder without clearing scene color.
+                timer.Attach(pass, RhiGpuPass::Overlay, firstTexturePass, true);
+                EncodeDraws(buffer, pass, scene.Overlay, gBuffer);
             }
             return buffer;
         }

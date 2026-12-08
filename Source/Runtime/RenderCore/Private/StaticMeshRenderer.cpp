@@ -648,6 +648,7 @@ namespace libe
             .UsesVertexNormal = true,
             .WritesGBuffer = !surface.IsTranslucent,
             .SamplesGBuffer = surface.IsTranslucent,
+            .WritesHdrSceneColor = surface.IsTranslucent,
             .PixelEntryPoint = surface.IsTranslucent ? "TranslucentPixel" : "GBufferPixel",
             .GeometrySource = mesh.Pipeline,
         });
@@ -1088,6 +1089,7 @@ namespace libe
                     .ConstantCount = 28,
                     .VertexCount = 3,
                     .Viewport = bounds,
+                    .ColorPass = RhiColorPass::Overlay,
                 });
             }
         }
@@ -1166,6 +1168,7 @@ namespace libe
             .PixelShader = std::as_bytes(std::span(shaders::kTransparencyCompositePixel)),
             .AlphaBlend = true,
             .ColorSource = RhiLightingEffect::Transparency,
+            .WritesHdrSceneColor = true,
             .VertexEntryPoint = "LightingVertex",
             .PixelEntryPoint = "TransparencyCompositePixel",
         });
@@ -1234,6 +1237,7 @@ namespace libe
                 .SamplesVisibility = true,
                 .SamplesReflections = true,
                 .SamplesShadowRefinement = true,
+                .WritesHdrSceneColor = true,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = "AdaptiveCompositePixel",
             });
@@ -1251,6 +1255,7 @@ namespace libe
                 .SamplesGBuffer = true,
                 .SamplesVisibility = true,
                 .SamplesReflections = true,
+                .WritesHdrSceneColor = true,
                 .VertexEntryPoint = "LightingVertex",
                 .PixelEntryPoint = "CompositePixel",
             });

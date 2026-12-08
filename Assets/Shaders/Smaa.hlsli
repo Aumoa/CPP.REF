@@ -63,18 +63,3 @@ struct SmaaVertexOutput
 {
     float4 Position : SV_Position;
 };
-
-SmaaVertexOutput VertexMain(uint vertexId : SV_VertexID)
-{
-    const float2 position = float2(vertexId == 1 ? 3.0 : -1.0, vertexId == 2 ? 3.0 : -1.0);
-    SmaaVertexOutput output =
-    {
-        float4(position, 0.0, 1.0),
-    };
-    return output;
-}
-
-float4 CopyPixel(SmaaVertexOutput input) : SV_Target0
-{
-    return Input0.Load(int3(int2(input.Position.xy), 0));
-}

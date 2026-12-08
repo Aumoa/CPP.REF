@@ -14,7 +14,8 @@ public sealed class RenderCore : ModuleRules
         PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi"],
         Shaders =
         [
-            new("../../../Assets/Shaders/SmaaBlend.hlsl", "VertexMain", "vs_6_0", "SmaaVertex"),
+            new("../../../Assets/Shaders/ToneMap.hlsl", "VertexMain", "vs_6_0", "FullscreenVertex"),
+            new("../../../Assets/Shaders/ToneMap.hlsl", "PixelMain", "ps_6_0", "ToneMapPixel"),
             new("../../../Assets/Shaders/SmaaEdges.hlsl", "PixelMain", "ps_6_0", "SmaaEdges")
             {
                 // The unoptimized Metal edge kernel faults on the validated Apple GPU.
@@ -22,7 +23,6 @@ public sealed class RenderCore : ModuleRules
             },
             new("../../../Assets/Shaders/SmaaWeights.hlsl", "PixelMain", "ps_6_0", "SmaaWeights"),
             new("../../../Assets/Shaders/SmaaBlend.hlsl", "PixelMain", "ps_6_0", "SmaaBlend"),
-            new("../../../Assets/Shaders/SmaaBlend.hlsl", "CopyPixel", "ps_6_0", "SmaaCopy"),
             new("../../../Assets/Shaders/Sky.hlsl", "VertexMain", "vs_6_0", "SkyVertex"),
             new("../../../Assets/Shaders/Sky.hlsl", "PixelMain", "ps_6_0", "SkyPixel"),
             new("../../../Assets/Shaders/GroundGrid.hlsl", "VertexMain", "vs_6_0", "GroundGridVertex"),

@@ -198,13 +198,15 @@ namespace libe
         ValidateDraw(draw, m_width, m_height, false);
         const auto effect = draw.Pipeline->m_lightingEffect;
         m_framePasses.UsesGBuffer |= draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_writesGBuffer;
-        check(draw.ColorPass != RhiColorPass::Slate ||
-            (!draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_samplesGBuffer && !draw.Pipeline->m_colorSource &&
+        check(draw.ColorPass != RhiColorPass::Overlay ||
+            (!draw.Pipeline->m_depthOnly && !draw.Pipeline->m_writesGBuffer && !draw.Pipeline->m_writesHdrSceneColor &&
+                !draw.Pipeline->m_samplesDepthMap && !draw.Pipeline->m_samplesRayScene &&
+                !draw.Pipeline->m_samplesVisibility && !draw.Pipeline->m_colorSource &&
                 effect == RhiLightingEffect::None));
         auto& commands = draw.Pipeline->m_depthOnly ? m_framePasses.DepthMap.Commands :
             (draw.Pipeline->m_writesGBuffer ? m_framePasses.GBuffer :
             (effect != RhiLightingEffect::None ? m_framePasses.LightingEffects[LightingEffectIndex(effect)] :
-                (draw.ColorPass == RhiColorPass::Slate ? m_framePasses.Slate : m_framePasses.SceneColor)));
+                (draw.ColorPass == RhiColorPass::Overlay ? m_framePasses.Overlay : m_framePasses.SceneColor)));
         check(effect == RhiLightingEffect::None || commands.empty() ||
             commands.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays);
         check(effect != RhiLightingEffect::Reflection || commands.empty() || commands.front().Texture == draw.Texture);
@@ -269,6 +271,14 @@ namespace libe
         {
             throw std::logic_error("Submission requires an active frame.");
         }
+#if DO_CHECK
+        const bool hdr = m_framePasses.SceneColorTarget &&
+            m_framePasses.SceneColorTarget->m_format == RhiTextureFormat::Rgba16Float;
+        for (const auto& draw : m_framePasses.SceneColor)
+        {
+            check(draw.Pipeline->m_writesHdrSceneColor == hdr);
+        }
+#endif
 
         m_recording = false;
     }
@@ -306,7 +316,7 @@ namespace libe
         m_framePasses.PostProcess.clear();
         m_framePasses.GBuffer.clear();
         m_framePasses.UsesGBuffer = false;
-        m_framePasses.Slate.clear();
+        m_framePasses.Overlay.clear();
         m_framePasses.TexturePasses.clear();
         m_framePasses.Profiler.reset();
         for (auto& effect : m_framePasses.LightingEffects)

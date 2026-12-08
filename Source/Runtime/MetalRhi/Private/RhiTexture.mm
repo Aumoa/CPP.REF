@@ -15,8 +15,8 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
+        const uint32_t pixelBytes = TexturePixelBytes(desc.Format);
+        if (pixelBytes == 0)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
@@ -24,8 +24,6 @@ namespace libe
         {
             throw std::invalid_argument("Unsupported texture color attachment.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
-            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
             (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
@@ -48,7 +46,8 @@ namespace libe
 
             const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm ? MTLPixelFormatRGBA8Unorm
                 : desc.Format == RhiTextureFormat::Rgba8Srgb ? (desc.RenderTarget ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm_sRGB)
-                    : (desc.Format == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float : MTLPixelFormatRGBA32Float);
+                    : desc.Format == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float
+                    : desc.Format == RhiTextureFormat::Rgba16Float ? MTLPixelFormatRGBA16Float : MTLPixelFormatRGBA32Float;
             MTLTextureDescriptor* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                 width:desc.Width height:desc.Height mipmapped:NO];
             texture.storageMode = MTLStorageModeShared;
@@ -79,6 +78,7 @@ namespace libe
             }
 
             m_width = desc.Width;
+            m_format = desc.Format;
             m_height = desc.Height;
             m_renderTarget = desc.RenderTarget;
             m_deviceIdentity = device.m_state.get();

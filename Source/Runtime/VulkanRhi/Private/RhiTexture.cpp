@@ -41,8 +41,8 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
+        const uint32_t pixelBytes = TexturePixelBytes(desc.Format);
+        if (pixelBytes == 0)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
@@ -50,8 +50,6 @@ namespace libe
         {
             throw std::invalid_argument("Unsupported texture color attachment.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
-            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
             (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
@@ -66,11 +64,13 @@ namespace libe
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? VK_FORMAT_R8G8B8A8_UNORM
             : desc.Format == RhiTextureFormat::Rgba8Srgb ? VK_FORMAT_R8G8B8A8_SRGB
-                : (desc.Format == RhiTextureFormat::R16Float ? VK_FORMAT_R16_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT);
+                : desc.Format == RhiTextureFormat::R16Float ? VK_FORMAT_R16_SFLOAT
+                : desc.Format == RhiTextureFormat::Rgba16Float ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R32G32B32A32_SFLOAT;
         VkFormatProperties properties;
         vkGetPhysicalDeviceFormatProperties(result->Device->PhysicalDevice, format, &properties);
         const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
-            (desc.RenderTarget ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0u);
+            (desc.RenderTarget ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT : 0u) |
+            (desc.RenderTarget && desc.Format == RhiTextureFormat::Rgba16Float ? VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT : 0u);
         if ((properties.optimalTilingFeatures & required) != required)
         {
             throw std::runtime_error("The device cannot use this sampled texture format.");
@@ -305,6 +305,7 @@ namespace libe
         };
         vkUpdateDescriptorSets(native, 2, writes, 0, nullptr);
         m_width = desc.Width;
+        m_format = desc.Format;
         m_height = desc.Height;
         m_renderTarget = desc.RenderTarget;
         m_deviceIdentity = device.m_state.get();

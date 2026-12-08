@@ -52,24 +52,25 @@ Window and offscreen targets execute the same ordered phases:
 2. **Shadow** records directional visibility; Shadow Map first rasterizes shared light-space depth.
 3. **AO** records ambient visibility into a second dedicated texture.
 4. **Reflection** records screen-space or single-bounce ray reflections into a radiance texture.
-5. **Scene composition** draws the background and resolves lighting.
-6. **Anti-aliasing**, when enabled, processes the composed scene with SMAA.
-7. **Slate** draws UI over the final scene color.
+5. **Scene composition** draws the background, resolves lighting, and blends translucent surfaces in linear HDR.
+6. **Tone Mapping** applies exposure and resolves HDR scene color to SDR.
+7. **Anti-aliasing**, when enabled, processes the tone-mapped scene with SMAA.
+8. **Overlays / Slate** draws the editor's selection outline and UI over the resolved scene.
 
-Scene View can outline the editor selection during scene composition. Its G-buffer
+Scene View can outline the editor selection over the resolved scene. Its G-buffer
 marks visible pixels of the selected Actor's meshes in the packed albedo value.
 The outline reads neighboring pixels and their depth within the view to avoid
 drawing through foreground geometry. It is evaluated inside the projected mesh
-bounds, before SMAA and Slate, and skipped when the view has no selected meshes.
+bounds, after SMAA and before Slate, and skipped when the view has no selected meshes.
 
 Scene composition draws the background and resolves deferred lighting. It filters Shadow and AO using the same 5 × 5
 geometry-aware weights and combines their results with Reflection. Composition
 performs no ray tracing. Disabled effects skip their queues and composition reads;
 Shadow/AO become neutral visibility, and No Reflection adds no surface or sky reflection.
 
-`RhiFramePasses` owns the G-buffer, ordered lighting-effect, scene-color, postprocess and Slate
+`RhiFramePasses` owns the G-buffer, ordered lighting-effect, scene-color, postprocess and overlay
 command queues plus shared ray instances. `RhiLightingEffect` identifies the output
-of each effect pipeline; `RhiColorPass` selects scene-color or Slate commands.
+of each effect pipeline; `RhiColorPass` selects scene-color or display overlay commands.
 All views of a target use the same settings, while different effects may mix
 graphics and ray dispatch. Each effect retains its own
 renderer-owned pipeline and target-owned output; no effects share output channels.
@@ -91,11 +92,34 @@ reuse the camera-visible Shadow texture or evaluate hit-point AO. Reflection
 sample counts and the single-bounce shading model are unchanged. Temporal
 reflection filtering and secondary hit buffers remain future work.
 
+### HDR scene color and tone mapping
+
+Each window or offscreen target with a rendered view composes the sky, grid,
+opaque lighting, reflections, toon material outlines and transparency in a linear RGBA16F
+attachment. The pass can retain RGB above 1.0, including values blended by
+either transparency path. The G-buffer still encodes material albedo in RGB8.
+
+`RenderSettings.ToneMapping` defaults to Neutral at zero stops. Exposure
+scales scene RGB by `2^ExposureStops`. Neutral keeps exposed colors whose
+largest channel is at or below 0.65 and uses a smooth shoulder above that,
+scaling RGB together to preserve channel ratios. Clamp applies the same
+exposure and clips each channel for comparison. Alpha passes through.
+Window → Rendering Settings applies method and exposure to Scene View and Game
+View for the current session. The exposure controls step by 0.25 stops from
+−8 to +8. The GPU Profiler reports Tone Mapping separately from SMAA.
+
+The resolve writes linear SDR to an sRGB attachment, which handles RGB
+encoding. With SMAA disabled, it writes straight to the window or readback
+target. Each view is resolved within its own bounds. Viewless regions keep the
+frame clear color. Slate, including in-game HUD, and the editor's selection
+outline compose afterward at their authored colors. Desktop swapchains and offscreen readback remain SDR
+sRGB. HDR display output and automatic exposure are separate features.
+
 ### Spatial anti-aliasing
 
 `RenderSettings.SmaaEnabled` enables SMAA 1x / High; it defaults to on
 and is selectable as Off / SMAA 1x in Window → Rendering Settings. RenderCore's
-`SmaaRenderer` owns the official SMAA lookup data, pipelines and reusable color,
+`PostProcessRenderer` owns the official SMAA lookup data, pipelines and reusable SDR color,
 edge and weight attachments. Resources are allocated on first use and replaced
 transactionally when the output extent changes. Each Scene/Game viewport is
 processed separately; lookup/search borders and neighborhood color samples do
@@ -108,8 +132,8 @@ window/offscreen color attachment; intermediate color attachments become
 sampleable before the next pass. Pipelines retain immutable, contiguous texture
 bindings with linear sampling; resize currently recreates those bindings and
 pipelines together. Commands retain all inputs and outputs until submission or
-cancellation. Off bypasses the intermediate scene target and all AA passes.
-GPU Profiler reports the complete three-stage operation and output copy under
+cancellation. Off bypasses the SDR intermediate and all AA passes.
+GPU Profiler reports the three-stage operation under
 Anti-aliasing, separately from Scene composition and Slate. No additional per-frame
 submit or CPU/GPU wait is introduced for AA.
 
@@ -611,7 +635,7 @@ triangle lists, top-left pixel viewports/scissors, and depth [0,1]. Straight-alp
 uses source-alpha/inverse-source-alpha RGB and one/inverse-source-alpha alpha.
 Bufferless shaders use vertex_id. Each draw explicitly binds its own state, including
 clearing a previous vertex buffer; constants beyond ConstantCount are zero-filled.
-Metal RhiTexture provides single-mip RGBA8Unorm, RGBA8Unorm_sRGB and RGBA32Float shared-storage textures.
+Metal RhiTexture provides single-mip RGBA8Unorm, RGBA8Unorm_sRGB, R16Float, RGBA16Float and RGBA32Float shared-storage textures.
 replaceRegion synchronously copies tightly packed top-to-bottom caller pixels before
 Initialize returns. The Apple-silicon backend rejects zero/oversized dimensions and
 incorrect byte counts before allocation, commits state only after texture and sampler
@@ -871,6 +895,6 @@ Validated on 2026-11-15:
   spaces/non-ASCII characters and an include filename containing a space.
 - Unchanged Windows and Linux Release builds reported zero pending tasks.
 
-The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
+The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR display output, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
 
 References: [Direct3D 12 swapchains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [Khronos present semaphore lifetime](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).

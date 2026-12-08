@@ -100,10 +100,15 @@ namespace libe
                 pipeline.fragmentFunction = FindFunction(pixelLibrary, desc.PixelEntryPoint, MTLFunctionTypeFragment);
             }
             auto* color = pipeline.colorAttachments[0];
-            color.pixelFormat = desc.WritesTexture ? (desc.TextureFormat == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float :
-                desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatRGBA8Unorm) : desc.DepthOnly ? MTLPixelFormatInvalid : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float :
-                (desc.LightingEffect >= RhiLightingEffect::Reflection ? MTLPixelFormatRGBA16Float :
-                    (desc.LightingEffect != RhiLightingEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB));
+            const auto textureFormat = desc.TextureFormat == RhiTextureFormat::R16Float ? MTLPixelFormatR16Float
+                : desc.TextureFormat == RhiTextureFormat::Rgba16Float ? MTLPixelFormatRGBA16Float
+                : desc.TextureFormat == RhiTextureFormat::Rgba8Srgb ? MTLPixelFormatBGRA8Unorm_sRGB
+                : MTLPixelFormatRGBA8Unorm;
+            color.pixelFormat = desc.WritesTexture ? textureFormat
+                : desc.DepthOnly ? MTLPixelFormatInvalid
+                : desc.WritesGBuffer ? MTLPixelFormatRGBA32Float
+                : desc.LightingEffect >= RhiLightingEffect::Reflection || desc.WritesHdrSceneColor ? MTLPixelFormatRGBA16Float
+                : desc.LightingEffect != RhiLightingEffect::None ? MTLPixelFormatRG16Float : MTLPixelFormatBGRA8Unorm_sRGB;
             color.blendingEnabled = desc.AlphaBlend;
             color.sourceRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
             color.destinationRGBBlendFactor = desc.AlphaBlend ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorZero;

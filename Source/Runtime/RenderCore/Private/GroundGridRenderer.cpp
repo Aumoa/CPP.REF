@@ -19,6 +19,7 @@ namespace libe
                 .VertexShader = std::as_bytes(std::span(shaders::kGroundGridVertex)),
                 .PixelShader = std::as_bytes(std::span(shaders::kGroundGridPixel)),
                 .AlphaBlend = true,
+                .WritesHdrSceneColor = true,
             });
             m_pipeline = std::move(pipeline);
         }

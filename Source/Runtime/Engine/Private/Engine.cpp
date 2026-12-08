@@ -562,9 +562,12 @@ namespace libe
             auto& device = m_renderContext.GetDevice();
             std::vector<StaticMeshView> meshViews;
             meshViews.reserve(frame.Views.size());
+            std::vector<RhiViewport> viewports;
+            viewports.reserve(frame.Views.size());
             for (const auto& overlayView : frame.Views)
             {
                 const auto& view = overlayView.View;
+                viewports.push_back(view.GetViewport());
                 m_skyRenderer.Record(target, view.GetViewport(), view.GetViewMatrix(), view.GetProjectionMatrix(),
                     light.TowardLight, light.Radiance);
                 if (overlayView.ShowsGroundGrid)
@@ -582,17 +585,7 @@ namespace libe
             }
 
             m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
-        }
-
-        if (frame.Settings.SmaaEnabled)
-        {
-            std::vector<RhiViewport> views;
-            views.reserve(frame.Views.size());
-            for (const auto& view : frame.Views)
-            {
-                views.push_back(view.View.GetViewport());
-            }
-            m_smaaRenderer.Record(m_renderContext.GetDevice(), target, frame.Width, frame.Height, views);
+            m_postProcessRenderer.Record(device, target, frame.Width, frame.Height, viewports, frame.Settings);
         }
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }
@@ -761,7 +754,7 @@ namespace libe
         auto& target = m_renderContext.GetSwapchain();
         target.CancelFrame();
         m_renderContext.GetOffscreenTarget().CancelFrame();
-        m_smaaRenderer.Shutdown();
+        m_postProcessRenderer.Shutdown();
         m_staticMeshRenderer.Shutdown();
         m_slateRenderer.Shutdown();
         m_groundGridRenderer.Shutdown();

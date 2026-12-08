@@ -48,7 +48,7 @@ namespace libe
         VkBuffer Readback = VK_NULL_HANDLE;
         VkDeviceMemory ReadbackMemory = VK_NULL_HANDLE;
         VkRenderPass RenderPass = VK_NULL_HANDLE;
-        VkRenderPass SlatePass = VK_NULL_HANDLE;
+        VkRenderPass OverlayPass = VK_NULL_HANDLE;
         VulkanGpuTimer GpuTimer;
         VkFormat Format = VK_FORMAT_UNDEFINED;
         VkImage DepthImage = VK_NULL_HANDLE;
@@ -341,7 +341,7 @@ namespace libe
             CreateDepthAttachment(depthFormat, Extent, 0, DepthImage, DepthMemory, DepthView);
 
             RenderPass = CreateColorPass(format, depthFormat, false);
-            SlatePass = CreateColorPass(format, depthFormat, false, true);
+            OverlayPass = CreateColorPass(format, depthFormat, false, true);
             Views.reserve(Images.size());
             Framebuffers.reserve(Images.size());
             for (auto image : Images)
@@ -416,8 +416,8 @@ namespace libe
             vkDestroyImageView(Device->Device, std::exchange(DepthView, VK_NULL_HANDLE), nullptr);
             vkDestroyImage(Device->Device, std::exchange(DepthImage, VK_NULL_HANDLE), nullptr);
             vkFreeMemory(Device->Device, std::exchange(DepthMemory, VK_NULL_HANDLE), nullptr);
-            vkDestroyRenderPass(Device->Device, SlatePass, nullptr);
-            SlatePass = VK_NULL_HANDLE;
+            vkDestroyRenderPass(Device->Device, OverlayPass, nullptr);
+            OverlayPass = VK_NULL_HANDLE;
             vkDestroyRenderPass(Device->Device, RenderPass, nullptr);
             RenderPass = VK_NULL_HANDLE;
             for (auto semaphore : Finished)
@@ -638,6 +638,7 @@ namespace libe
         void PublishRayScene();
         void PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format, VkRenderPass pass, VkExtent2D extent);
         void EncodeDraws(std::span<const RhiDrawCommand> commands);
+        void RecordPostProcess(uint32_t index, const std::array<float, 4>& clearColor, const RhiFramePasses& scene);
         void RecordTexturePasses(const RhiFramePasses& scene);
         void BeginCommands();
         void Record(uint32_t index, const std::array<float, 4>& clearColor, std::span<const RhiDrawCommand> commands,
@@ -1689,7 +1690,7 @@ namespace libe
         {
             PrepareDraws(commands, Format, RenderPass, Extent);
         }
-        PrepareDraws(scene.Slate, Format, SlatePass, Extent);
+        PrepareDraws(scene.Overlay, Format, OverlayPass, Extent);
     }
 
     void VulkanFrameTarget::PrepareDraws(std::span<const RhiDrawCommand> commands, VkFormat format,
@@ -1721,7 +1722,7 @@ namespace libe
     void VulkanFrameTarget::Record(uint32_t index, const std::array<float, 4>& clearColor,
         std::span<const RhiDrawCommand> commands, bool loadColor, RhiTexture* output, bool profile)
     {
-        const auto pass = loadColor ? RhiGpuPass::Slate : RhiGpuPass::SceneColor;
+        const auto pass = loadColor ? RhiGpuPass::Overlay : RhiGpuPass::SceneColor;
         if (profile && !loadColor)
         {
             GpuTimer.Start(Commands, pass);
@@ -1749,7 +1750,7 @@ namespace libe
         {
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = output ? output->m_state->Pass : (loadColor ? SlatePass : RenderPass),
+            .renderPass = output ? output->m_state->Pass : (loadColor ? OverlayPass : RenderPass),
             .framebuffer = output ? output->m_state->Framebuffer : Framebuffers[index],
             .renderArea =
             {
@@ -1770,9 +1771,29 @@ namespace libe
         }
     }
 
+    void VulkanFrameTarget::RecordPostProcess(uint32_t index, const std::array<float, 4>& clearColor, const RhiFramePasses& scene)
+    {
+        constexpr std::array<float, 4> transparent
+        {
+        };
+        for (std::size_t passIndex = 0; passIndex < scene.PostProcess.size(); ++passIndex)
+        {
+            const auto& pass = scene.PostProcess[passIndex];
+            if (scene.StartsPostProcessTiming(passIndex))
+            {
+                GpuTimer.Start(Commands, *pass.Timing);
+            }
+            Record(index, pass.Target ? transparent : clearColor, pass.Commands, false, pass.Target.get(), false);
+            if (scene.EndsPostProcessTiming(passIndex))
+            {
+                GpuTimer.End(Commands, *pass.Timing);
+            }
+        }
+    }
+
     void VulkanFrameTarget::RecordTexturePasses(const RhiFramePasses& scene)
     {
-        GpuTimer.Start(Commands, RhiGpuPass::Slate);
+        GpuTimer.Start(Commands, RhiGpuPass::Overlay);
         for (const auto& pass : scene.TexturePasses)
         {
             const auto& texture = *pass.Target->m_state;
@@ -1986,22 +2007,11 @@ namespace libe
                 state.RecordLightingEffects(effect, scene.DepthMap);
             }
             state.Record(index, clearColor, commands, false, scene.SceneColorTarget.get());
-            if (scene.SceneColorTarget)
-            {
-                state.GpuTimer.Start(state.Commands, RhiGpuPass::AntiAliasing);
-                const std::array<float, 4> transparent
-                {
-                };
-                for (const auto& post : scene.PostProcess)
-                {
-                    state.Record(index, post.Target ? transparent : clearColor, post.Commands, false, post.Target.get(), false);
-                }
-                state.GpuTimer.End(state.Commands, RhiGpuPass::AntiAliasing);
-            }
-            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
+            state.RecordPostProcess(index, clearColor, scene);
+            if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
             {
                 state.RecordTexturePasses(scene);
-                state.Record(index, clearColor, scene.Slate, true);
+                state.Record(index, clearColor, scene.Overlay, true);
             }
             barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -2186,22 +2196,11 @@ namespace libe
                 RecordLightingEffects(effect, scene.DepthMap);
             }
             Record(0, clearColor, commands, false, scene.SceneColorTarget.get());
-            if (scene.SceneColorTarget)
-            {
-                GpuTimer.Start(Commands, RhiGpuPass::AntiAliasing);
-                const std::array<float, 4> transparent
-                {
-                };
-                for (const auto& post : scene.PostProcess)
-                {
-                    Record(0, post.Target ? transparent : clearColor, post.Commands, false, post.Target.get(), false);
-                }
-                GpuTimer.End(Commands, RhiGpuPass::AntiAliasing);
-            }
-            if (!scene.Slate.empty() || !scene.TexturePasses.empty())
+            RecordPostProcess(0, clearColor, scene);
+            if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
             {
                 RecordTexturePasses(scene);
-                Record(0, clearColor, scene.Slate, true);
+                Record(0, clearColor, scene.Overlay, true);
             }
 
             barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;

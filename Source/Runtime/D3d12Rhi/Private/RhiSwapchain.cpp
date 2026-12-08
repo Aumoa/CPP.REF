@@ -1196,14 +1196,18 @@ namespace libe
         GpuTimer.End(Commands.Get(), RhiGpuPass::SceneColor);
         if (scene.SceneColorTarget)
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::AntiAliasing);
             auto transition = barrier;
             transition.Transition.pResource = scene.SceneColorTarget->m_state->Texture.Get();
             transition.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
             transition.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             Commands->ResourceBarrier(1, &transition);
-            for (const auto& pass : scene.PostProcess)
+            for (std::size_t passIndex = 0; passIndex < scene.PostProcess.size(); ++passIndex)
             {
+                const auto& pass = scene.PostProcess[passIndex];
+                if (scene.StartsPostProcessTiming(passIndex))
+                {
+                    GpuTimer.Start(Commands.Get(), *pass.Timing);
+                }
                 auto output = RtvHeap->GetCPUDescriptorHandleForHeapStart();
                 output.ptr += static_cast<SIZE_T>(index) * RtvStride;
                 if (pass.Target)
@@ -1226,14 +1230,17 @@ namespace libe
                     std::swap(transition.Transition.StateBefore, transition.Transition.StateAfter);
                     Commands->ResourceBarrier(1, &transition);
                 }
+                if (scene.EndsPostProcessTiming(passIndex))
+                {
+                    GpuTimer.End(Commands.Get(), *pass.Timing);
+                }
             }
             target = RtvHeap->GetCPUDescriptorHandleForHeapStart();
             target.ptr += static_cast<SIZE_T>(index) * RtvStride;
-            GpuTimer.End(Commands.Get(), RhiGpuPass::AntiAliasing);
         }
-        if (!scene.Slate.empty() || !scene.TexturePasses.empty())
+        if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
         {
-            GpuTimer.Start(Commands.Get(), RhiGpuPass::Slate);
+            GpuTimer.Start(Commands.Get(), RhiGpuPass::Overlay);
         }
         for (const auto& pass : scene.TexturePasses)
         {
@@ -1264,16 +1271,16 @@ namespace libe
             std::swap(textureBarrier.Transition.StateBefore, textureBarrier.Transition.StateAfter);
             Commands->ResourceBarrier(1, &textureBarrier);
         }
-        // Slate is a distinct color phase; load the composed scene and preserve UI draw order.
+        // Preserve the resolved scene and composite display overlays in recording order.
         Commands->OMSetRenderTargets(1, &target, FALSE, nullptr);
-        for (const auto& draw : scene.Slate)
+        for (const auto& draw : scene.Overlay)
         {
             EncodeDraw(draw);
         }
 
-        if (!scene.Slate.empty() || !scene.TexturePasses.empty())
+        if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
         {
-            GpuTimer.End(Commands.Get(), RhiGpuPass::Slate);
+            GpuTimer.End(Commands.Get(), RhiGpuPass::Overlay);
         }
         std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
         Commands->ResourceBarrier(1, &barrier);

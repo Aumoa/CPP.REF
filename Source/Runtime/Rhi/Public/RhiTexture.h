@@ -15,7 +15,25 @@ namespace libe
         Rgba8Srgb,
         Rgba32Float,
         R16Float,
+        Rgba16Float,
     };
+
+    constexpr uint32_t TexturePixelBytes(RhiTextureFormat format) noexcept
+    {
+        switch (format)
+        {
+        case RhiTextureFormat::Rgba8Unorm:
+        case RhiTextureFormat::Rgba8Srgb:
+            return 4;
+        case RhiTextureFormat::Rgba32Float:
+            return 16;
+        case RhiTextureFormat::R16Float:
+            return 2;
+        case RhiTextureFormat::Rgba16Float:
+            return 8;
+        }
+        return 0;
+    }
 
     struct RhiTextureDesc
     {
@@ -36,7 +54,7 @@ namespace libe
         std::span<const std::byte> Pixels;
     };
 
-    // Single-mip RGBA8 linear/sRGB, RGBA32 float or R16 float texture. Uploads consume tightly packed pixels synchronously.
+    // Single-mip texture. Uploads consume tightly packed pixels synchronously.
     // Main-thread only; queued draws observe the latest pixels at submission, not a snapshot.
     class RhiTexture final
     {
@@ -67,6 +85,7 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
+        RhiTextureFormat m_format = RhiTextureFormat::Rgba8Unorm;
         uint32_t m_width = 0;
         uint32_t m_height = 0;
         bool m_renderTarget = false;

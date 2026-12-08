@@ -17,8 +17,9 @@ namespace libe
         Reflection,
         Transparency,
         SceneColor,
+        ToneMapping,
         AntiAliasing,
-        Slate,
+        Overlay,
         ShadowRefinement,
         Total, // Whole submission interval, independent of the per-pass samples.
         Count,

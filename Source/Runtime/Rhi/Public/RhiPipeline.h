@@ -77,6 +77,7 @@ namespace libe
         bool SamplesReflections = false;
         bool SamplesShadowRefinement = false;
         std::optional<RhiLightingEffect> ColorSource = std::nullopt;
+        bool WritesHdrSceneColor = false;
         std::string_view VertexEntryPoint = "VertexMain";
         std::string_view PixelEntryPoint = "PixelMain";
         // Reuse another same-device pipeline's vertex input in place of Vertices.
@@ -123,6 +124,7 @@ namespace libe
         RhiLightingEffect m_lightingEffect = RhiLightingEffect::None;
         bool m_samplesVisibility = false;
         bool m_samplesReflections = false;
+        bool m_writesHdrSceneColor = false;
         std::optional<RhiLightingEffect> m_colorSource;
         bool m_dispatchesRays = false;
         uint32_t m_skinPaletteBytes = 0;

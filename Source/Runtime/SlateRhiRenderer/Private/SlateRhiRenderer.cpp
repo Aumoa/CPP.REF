@@ -323,7 +323,7 @@ namespace libe
                     .Height = height,
                 },
                 .Texture = glyph ? glyph->Texture : (cached ? coverageTexture : prepared.Texture),
-                .ColorPass = RhiColorPass::Slate,
+                .ColorPass = RhiColorPass::Overlay,
             };
             std::copy(prepared.Constants.begin(), prepared.Constants.end(), draw.Constants.begin());
             draw.Constants[12] = glyph ? static_cast<float>(glyph->Offset) : 0.0f;

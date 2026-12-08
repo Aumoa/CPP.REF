@@ -2,9 +2,9 @@
 
 #include "EngineOverlay.h"
 #include "GroundGridRenderer.h"
+#include "PostProcessRenderer.h"
 #include "RenderContext.h"
 #include "SkyRenderer.h"
-#include "SmaaRenderer.h"
 #include "SlateRhiRenderer.h"
 #include "StaticMeshRenderer.h"
 #include <vector>
@@ -53,6 +53,6 @@ namespace libe
         GroundGridRenderer m_groundGridRenderer;
         StaticMeshRenderer m_staticMeshRenderer;
         SlateRhiRenderer m_slateRenderer;
-        SmaaRenderer m_smaaRenderer;
+        PostProcessRenderer m_postProcessRenderer;
     };
 }

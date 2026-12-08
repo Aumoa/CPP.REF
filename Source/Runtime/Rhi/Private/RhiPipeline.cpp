@@ -14,6 +14,8 @@ namespace libe
         check(desc.LightingEffect >= RhiLightingEffect::None && desc.LightingEffect <= RhiLightingEffect::ShadowRefinement);
         check(!desc.ColorSource || (*desc.ColorSource > RhiLightingEffect::None &&
             *desc.ColorSource <= RhiLightingEffect::Transparency));
+        check(!desc.WritesHdrSceneColor || (!desc.WritesTexture && !desc.DepthTest && !desc.DepthOnly &&
+            !desc.WritesGBuffer && desc.LightingEffect == RhiLightingEffect::None));
         if (desc.ColorSource && (desc.SamplesTexture || desc.Textures[0] ||
             desc.SamplesGBuffer || desc.WritesGBuffer || desc.WritesTexture || desc.DepthOnly ||
             desc.LightingEffect != RhiLightingEffect::None))
@@ -114,6 +116,7 @@ namespace libe
         m_lightingEffect = desc.LightingEffect;
         m_samplesVisibility = desc.SamplesVisibility;
         m_samplesReflections = desc.SamplesReflections;
+        m_writesHdrSceneColor = desc.WritesHdrSceneColor;
         m_colorSource = desc.ColorSource;
         m_dispatchesRays = !desc.RayTracingLibrary.empty();
         m_skinPaletteBytes = desc.Skinning.PaletteBytes;

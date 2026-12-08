@@ -66,6 +66,22 @@ namespace libe
         return supportsRays ? requested : TransparencyMethod::Rasterized;
     }
 
+    enum class ToneMappingMethod
+    {
+        Clamp,
+        Neutral,
+    };
+
+    struct ToneMappingSettings
+    {
+        static constexpr float kMinExposureStops = -8.0f;
+        static constexpr float kMaxExposureStops = 8.0f;
+
+        ToneMappingMethod Method = ToneMappingMethod::Neutral;
+        float ExposureStops = 0.0f;
+        bool operator==(const ToneMappingSettings&) const = default;
+    };
+
     // Owner-thread settings, copied into each immutable render submission.
     struct RenderSettings
     {
@@ -76,6 +92,7 @@ namespace libe
         float RayShadowAngularRadiusDegrees = 0.5f;
         TransparencyMethod Transparency = TransparencyMethod::RayTraced;
         ToonOutlineSettings ToonOutline;
+        ToneMappingSettings ToneMapping = {};
         bool operator==(const RenderSettings&) const = default;
     };
 }

@@ -30,8 +30,8 @@ namespace libe
         {
             throw std::logic_error("A fresh texture and initialized device are required.");
         }
-        if (desc.Format != RhiTextureFormat::Rgba8Unorm && desc.Format != RhiTextureFormat::Rgba8Srgb &&
-            desc.Format != RhiTextureFormat::Rgba32Float && desc.Format != RhiTextureFormat::R16Float)
+        const uint32_t pixelBytes = TexturePixelBytes(desc.Format);
+        if (pixelBytes == 0)
         {
             throw std::invalid_argument("Unsupported texture format.");
         }
@@ -39,8 +39,6 @@ namespace libe
         {
             throw std::invalid_argument("Unsupported texture color attachment.");
         }
-        const uint32_t pixelBytes = desc.Format == RhiTextureFormat::R16Float ? 2 :
-            (desc.Format == RhiTextureFormat::Rgba32Float ? 16 : 4);
         if (desc.Width == 0 || desc.Height == 0 ||
             static_cast<uint64_t>(desc.Width) * desc.Height > std::numeric_limits<size_t>::max() / pixelBytes ||
             (desc.Pixels.size() != static_cast<size_t>(desc.Width) * desc.Height * pixelBytes &&
@@ -55,7 +53,8 @@ namespace libe
         const auto format = desc.Format == RhiTextureFormat::Rgba8Unorm
             ? DXGI_FORMAT_R8G8B8A8_UNORM
             : desc.Format == RhiTextureFormat::Rgba8Srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
-                : (desc.Format == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT);
+                : desc.Format == RhiTextureFormat::R16Float ? DXGI_FORMAT_R16_FLOAT
+                : desc.Format == RhiTextureFormat::Rgba16Float ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
         const D3D12_HEAP_PROPERTIES defaultHeap
         {
             .Type = D3D12_HEAP_TYPE_DEFAULT,
@@ -120,6 +119,7 @@ namespace libe
         };
         native->CreateShaderResourceView(result->Texture.Get(), &view, result->Heap->GetCPUDescriptorHandleForHeapStart());
         m_width = desc.Width;
+        m_format = desc.Format;
         m_height = desc.Height;
         m_renderTarget = desc.RenderTarget;
         m_deviceIdentity = device.m_state.get();

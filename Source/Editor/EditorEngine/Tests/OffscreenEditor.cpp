@@ -1172,21 +1172,18 @@ namespace
                     Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f), std::numbers::pi_v<float> + yaw) *
                     Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.24f);
                 const auto sky = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
-                int leftPixels = 0;
-                int rightPixels = 0;
+                int leftPeak = 0;
+                int rightPeak = 0;
                 for (int32_t y = 60; y < kMiddleY; ++y)
                 {
                     for (int32_t x = kViewLeft; x < kRightHandle; ++x)
                     {
                         const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
-                        if (sky[offset] >= 250)
-                        {
-                            auto& count = x < kViewX ? leftPixels : rightPixels;
-                            ++count;
-                        }
+                        auto& peak = x < kViewX ? leftPeak : rightPeak;
+                        peak = std::max(peak, static_cast<int>(sky[offset]));
                     }
                 }
-                Require(yaw > 0.0f ? leftPixels > 30 && rightPixels == 0 : rightPixels > 30 && leftPixels == 0,
+                Require(yaw > 0.0f ? leftPeak > rightPeak + 12 : rightPeak > leftPeak + 12,
                     "The default sky sun did not follow the Directional Light rotation.");
             }
             light.GetTransform().Rotation =
@@ -1418,8 +1415,10 @@ namespace
                 "Scene anti-aliasing changed Slate outside the viewport.");
         }
         const auto aaTimings = engine.GetGpuProfiler()->Read();
-        Require(!aaTimings.IsSupported || aaTimings.Milliseconds[GpuPassIndex(RhiGpuPass::AntiAliasing)].has_value(),
-            "SMAA GPU timing was not recorded.");
+        Require(!aaTimings.IsSupported ||
+            (aaTimings.Milliseconds[GpuPassIndex(RhiGpuPass::ToneMapping)].has_value() &&
+                aaTimings.Milliseconds[GpuPassIndex(RhiGpuPass::AntiAliasing)].has_value()),
+            "Tone mapping and SMAA must report separate GPU timings.");
         (void)TickWorkspace(engine, kWidth - 64, kHeight - 32, kDeltaTime);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         engine.GetGpuProfiler()->SetEnabled(false);
@@ -2887,6 +2886,51 @@ namespace
         {
             VerifyReflectedSurfaceOverlays(renderer, assets, quad);
         }
+
+        red->SetActive(false);
+        green->SetActive(false);
+        occluder->SetActive(true);
+        occluder->GetTransform().Position = Vector3f(0.0f, 0.0f, -2.0f);
+        const std::array slate
+        {
+            SlateColorRect
+            {
+                .X = 8,
+                .Y = 8,
+                .Width = 8,
+                .Height = 8,
+                .Color =
+                {
+                    0.25f, 0.5f, 0.75f, 1.0f,
+                },
+            },
+        };
+        auto frame = CaptureRenderFrame(kSize * 2, kSize, *scene, views, slate, nullptr, settings);
+        frame.Light = DirectionalLight
+        {
+            .TowardLight = Vector3f(0.0f, 0.0f, 1.0f),
+            .Radiance = Vector3f(2.0f),
+        };
+        const auto neutralLow = renderer.RenderOffscreen(frame);
+        frame.Light.Radiance = Vector3f(4.0f);
+        const auto neutralHigh = renderer.RenderOffscreen(frame);
+        frame.Settings.ToneMapping.Method = ToneMappingMethod::Clamp;
+        const auto clipped = renderer.RenderOffscreen(frame);
+        frame.Settings.ToneMapping.ExposureStops = -2.0f;
+        const auto recovered = renderer.RenderOffscreen(frame);
+        for (const auto& view : views)
+        {
+            const auto x = view.View.GetViewport().X + 48;
+            const auto low = sample(neutralLow, x, 48)[0];
+            const auto high = sample(neutralHigh, x, 48)[0];
+            const auto exposed = sample(recovered, x, 48)[0];
+            std::cout << "HDR peak (neutral low/high, clamp, -2 stops): " << int(low) << '/' << int(high)
+                << '/' << int(sample(clipped, x, 48)[0]) << '/' << int(exposed) << '\n';
+            Require(high > low && high < 255 && sample(clipped, x, 48)[0] == 255 && exposed > 200 && exposed < high,
+                "Tone mapping lost highlight levels or exposure was applied after clipping.");
+        }
+        Require(sample(neutralHigh, 12, 12) == sample(recovered, 12, 12),
+            "Scene exposure altered Slate colors.");
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)
@@ -3236,6 +3280,12 @@ namespace
         const auto light = scene.CreateActor();
         light->GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.4f);
         light->AddComponent<DirectionalLightComponent>()->SetIntensity(0.45f);
+        // Read surface color without neighborhood blending or the highlight shoulder.
+        const auto originalSettings = engine.GetRenderSettings();
+        auto settings = originalSettings;
+        settings.SmaaEnabled = false;
+        settings.ToneMapping.Method = ToneMappingMethod::Clamp;
+        engine.SetRenderSettings(settings);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
 
         const auto verifyLightResponse = [&]()
@@ -3276,6 +3326,7 @@ namespace
         singular->GetTransform().Scale = Vector3f(0.0f);
         singular->AddComponent<StaticMeshComponent>()->SetMesh(meshes[0]->GetMesh());
         verifyLightResponse();
+        engine.SetRenderSettings(originalSettings);
     }
 
     struct Probe
