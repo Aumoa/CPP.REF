@@ -421,7 +421,7 @@ internal static class Program
                     $"{Path.GetFileNameWithoutExtension(project)}.{platform}.layout");
                 if (!File.Exists(layoutPath))
                 {
-                    throw new InvalidOperationException("The Chess editor did not save its project layout.");
+                    throw new InvalidOperationException("The editor did not save its project layout.");
                 }
 
                 started = process.Start();
