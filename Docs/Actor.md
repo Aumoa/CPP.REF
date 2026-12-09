@@ -27,12 +27,20 @@ or clearing a parent keeps those local values. Both Actors must be live members
 of the same Scene. Parenting to self or a descendant throws before changing
 either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
 Outliner displays descendants under their parents. Drag an Actor onto another
-Actor to make it a child, or onto the scene name or empty Outliner space to move
-it to the root. Drop in a row's left indentation to promote the dragged Actor
-to that hierarchy level. The drop target is marked while dragging.
+Actor's row center to make it a child. Drop at its top or bottom edge to use
+the same parent as that Actor. Dropping at the current parent's edge promotes
+the child out of that hierarchy. The scene name and empty Outliner space move
+it to the root. A row's left indentation also targets that hierarchy level.
+The prospective parent is marked while dragging.
 Esc cancels the drag, and Undo/Redo replays
-the completed parent change. The **Set Parent…** menu uses the same parent and
-local Transform rules. Properties edits the local pose.
+the completed parent change and its local Transform adjustment as one edit.
+Editor parent changes, including **Set Parent…**, preserve world position,
+quaternion rotation and world-axis lengths. When the new local matrix is
+representable as TRS, its full world matrix is preserved. Rotated nonuniform
+scales can introduce shear, so that case preserves those world values while
+approximating the affine shape. Zero-scale destination ancestors reject the edit
+before changing the hierarchy. The native `SetParent` API retains its local-pose
+contract. Properties edits the local pose.
 
 `GetWorldMatrix()` / `WorldMatrix` composes `local * parentWorld` and retains
 shear from rotated, nonuniformly scaled ancestors. Meshes, ray instances, and

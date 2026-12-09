@@ -4458,6 +4458,7 @@ namespace libe
                     {
                         return std::nullopt;
                     }
+                    const bool sibling = outliner.HitsRowEdge(y);
                     const auto depth = outliner.GetDropDepth(x, *row);
                     auto rowDepth = uint32_t{0};
                     for (auto ancestor = parent->GetParent(); ancestor; ancestor = ancestor->GetParent())
@@ -4465,7 +4466,11 @@ namespace libe
                         ++rowDepth;
                     }
                     // The row body attaches to the Actor. Its indentation targets an ancestor level.
-                    if (depth < rowDepth)
+                    if (sibling)
+                    {
+                        parent = parent->GetParent();
+                    }
+                    else if (depth < rowDepth)
                     {
                         for (auto remaining = rowDepth - depth + 1; remaining > 0 && parent; --remaining)
                         {
@@ -6398,6 +6403,17 @@ namespace libe
         const auto visibleDepth = std::min(depth, ToPixels(GetBounds()).Width / 32);
         const auto offset = std::max(0.0f, point.X - GetBounds().X - kInset - 16);
         return offset >= visibleDepth * 12 ? depth : static_cast<uint32_t>(offset / 12);
+    }
+
+    bool OutlinerWindow::HitsRowEdge(float y) const noexcept
+    {
+        const auto point = RootToLayout(SlatePoint
+        {
+            0, y,
+        });
+        const auto offset = point.Y - ToPixels(GetBounds()).Y - kOutlinerActorTop;
+        const auto withinRow = std::fmod(offset, static_cast<float>(kRowHeight));
+        return withinRow < 5.0f || withinRow >= kRowHeight - 5.0f;
     }
 
     const std::vector<SharedPtr<TextBlock>>& EditorRowsWindow::GetRows() const noexcept

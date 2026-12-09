@@ -2017,16 +2017,22 @@ namespace
         constexpr int32_t kSceneY = 46;
         constexpr int32_t kCameraY = 68;
         constexpr int32_t kBoxY = 92;
-        const auto local = box->GetTransform();
+        const auto world = box->GetWorldMatrix();
         const auto dropOnCamera = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kCameraY - kBoxY);
         const auto preview = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(dropOnCamera).first<2>());
         const auto marker = (kCameraY * kWidth + 1) * 4;
         Require(!box->GetParent() && preview[marker + 1] > 200 && preview[marker + 2] > 200,
             "Outliner did not highlight the prospective parent before committing.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(dropOnCamera).last<1>());
-        Require(box->GetParent() == camera && box->GetTransform().Position == local.Position &&
-            box->GetTransform().Rotation == local.Rotation && box->GetTransform().Scale == local.Scale,
-            "Dropping an Actor did not attach it with its original local Transform.");
+        Require(box->GetParent() == camera, "Dropping an Actor did not attach it.");
+        for (std::size_t row = 0; row < 4; ++row)
+        {
+            for (std::size_t column = 0; column < 4; ++column)
+            {
+                Require(std::abs(box->GetWorldMatrix()[row][column] - world[row][column]) < 0.0001f,
+                    "Reparenting changed the Actor's world Transform.");
+            }
+        }
 
         const auto dropOnRoot = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kSceneY - kBoxY);
         const auto dropOnDescendant = Drag(MouseButton::Left, 100, kCameraY, 0, kBoxY - kCameraY);
@@ -2089,6 +2095,16 @@ namespace
         ReplayEdit(engine, Key::Y);
         Require(!box->GetParent(), "Redo did not restore the dropped Actor at the scene root.");
 
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, dropOnCamera);
+        // Drop across the full row width at the parent's edge to leave its hierarchy.
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, 160, kBoxY, 0, 61 - kBoxY));
+        Require(!box->GetParent(), "Dropping on the parent's row edge did not promote the child.");
+        ReplayEdit(engine, Key::Z);
+        Require(box->GetParent() == camera, "Undo did not restore the parent after an edge drop.");
+        ReplayEdit(engine, Key::Y);
+        Require(!box->GetParent(), "Redo did not detach the child after an edge drop.");
+
         Capture(engine, "menu", Click(MouseButton::Right, 24, 92));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
         Capture(engine, "after", Click(MouseButton::Left, 44, 216));
@@ -2126,6 +2142,62 @@ namespace
 
     void VerifyActorHierarchy()
     {
+        {
+            const auto scene = MakeShared<Scene>();
+            const auto parent = scene->CreateActor();
+            const auto actor = scene->CreateActor();
+            parent->SetTransform(Transformf
+            {
+                .Position = Vector3f(3, -2, 5),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 1, 0), 0.6f),
+                .Scale = Vector3f(2),
+            });
+            actor->SetTransform(Transformf
+            {
+                .Position = Vector3f(-1, 2, 3),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(1, 0, 0), 0.4f),
+                .Scale = Vector3f(-1, 2, 3),
+            });
+            const auto world = actor->GetWorldMatrix();
+            const auto rotation = actor->GetWorldRotation();
+            EditHistory history;
+            SceneEdits edits(history, nullptr, nullptr);
+            const auto matchesWorld = [&]
+            {
+                const auto current = actor->GetWorldMatrix();
+                for (std::size_t row = 0; row < 4; ++row)
+                {
+                    for (std::size_t column = 0; column < 4; ++column)
+                    {
+                        Require(std::abs(current[row][column] - world[row][column]) < 0.0001f,
+                            "Reparenting or replay changed a representable world matrix.");
+                    }
+                }
+            };
+            edits.SetActorParent(actor, parent.AsPtr());
+            matchesWorld();
+            history.Undo();
+            matchesWorld();
+            history.Redo();
+            matchesWorld();
+            edits.SetActorParent(actor, nullptr);
+            matchesWorld();
+
+            parent->GetTransform().Scale = Vector3f(-2, 3, 4);
+            edits.SetActorParent(actor, parent.AsPtr());
+            Require((actor->GetWorldPosition() - Vector3f(-1, 2, 3)).Length() < 0.0001f &&
+                (actor->GetWorldRotation().RotateVector(Vector3f(0, 0, 1)) -
+                    rotation.RotateVector(Vector3f(0, 0, 1))).Length() < 0.0001f,
+                "A nonuniform parent changed world position or rotation.");
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                const auto current = actor->GetWorldMatrix();
+                Require(std::abs(Vector3f(current[row][0], current[row][1], current[row][2]).Length() -
+                    Vector3f(world[row][0], world[row][1], world[row][2]).Length()) < 0.0001f,
+                    "A nonuniform parent changed world-axis scale.");
+            }
+        }
+
         const auto scene = MakeShared<Scene>();
         const auto child = scene->CreateActor();
         const auto root = scene->CreateActor();

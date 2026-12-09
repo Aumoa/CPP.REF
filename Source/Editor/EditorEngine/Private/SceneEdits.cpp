@@ -15,6 +15,44 @@
 
 namespace libe
 {
+    namespace
+    {
+        Transformf GetReparentedTransform(const Actor& actor, const SharedPtr<Actor>& parent)
+        {
+            const auto world = actor.GetWorldMatrix();
+            const auto parentWorld = parent ? parent->GetWorldMatrix() : Matrix4x4f::Identity();
+            for (auto ancestor = parent; ancestor; ancestor = ancestor->GetParent())
+            {
+                if (std::ranges::find(ancestor->GetTransform().Scale.Values, 0.0f) !=
+                    ancestor->GetTransform().Scale.Values.end())
+                {
+                    throw std::domain_error("Cannot preserve a world Transform under a zero-scale parent.");
+                }
+            }
+            const auto local = world * parentWorld.Inverse();
+            const auto rotation = parent ?
+                (parent->GetWorldRotation().Inverse() * actor.GetWorldRotation()).Normalized() :
+                actor.GetWorldRotation();
+            const auto basis = Matrix4x4f::AffineTransformation(Vector3f(), Vector3f(1.0f), rotation);
+            auto scale = Vector3f();
+            for (std::size_t row = 0; row < 3; ++row)
+            {
+                const Vector3f worldAxis(world[row][0], world[row][1], world[row][2]);
+                const Vector3f localAxis(local[row][0], local[row][1], local[row][2]);
+                const Vector3f rotatedAxis(basis[row][0], basis[row][1], basis[row][2]);
+                const auto axisLength = parentWorld.TransformDirection(rotatedAxis).Length();
+                scale[row] = std::copysign(worldAxis.Length() / axisLength,
+                    Vector3f::Dot(localAxis, rotatedAxis));
+            }
+            return Transformf
+            {
+                .Position = Vector3f(local[3][0], local[3][1], local[3][2]),
+                .Rotation = rotation,
+                .Scale = scale,
+            };
+        }
+    }
+
     void SceneEdits::Discard()
     {
         m_history.Discard(EditHistory::Scope::Scene);
@@ -397,6 +435,8 @@ namespace libe
         const auto id = GetId(actor);
         const auto from = previous ? std::optional(GetId(previous.AsRef())) : std::nullopt;
         const auto to = parent ? std::optional(GetId(parent.AsRef())) : std::nullopt;
+        const auto before = actor->GetTransform();
+        const auto after = GetReparentedTransform(*actor, parent);
         return m_history.Execute(EditHistory::Scope::Scene,
         {
             EditHistory::Change
@@ -405,11 +445,13 @@ namespace libe
                 {
                     return Resolve(id) && (!from || Resolve(*from)) && (!to || Resolve(*to));
                 },
-                .Apply = [this, id, from, to](bool redo)
+                .Apply = [this, id, from, to, before, after](bool redo)
                 {
                     const auto parentId = redo ? to : from;
                     const auto target = parentId ? static_pointer_cast<Actor>(Resolve(*parentId)) : nullptr;
-                    static_pointer_cast<Actor>(Resolve(id))->SetParent(target);
+                    const auto actor = static_pointer_cast<Actor>(Resolve(id));
+                    actor->SetParent(target);
+                    actor->SetTransform(redo ? after : before);
                     ++m_parentRevision;
                 },
             },
