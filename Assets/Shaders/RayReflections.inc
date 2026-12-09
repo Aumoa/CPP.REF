@@ -65,8 +65,10 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
     float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
     float2 reflectance = info.yz;
     uint shadingModel;
+    float toonShadowStrength;
     const SurfaceInput surfaceInput = {ReadRaySurfaceNormal(intersection, header)};
-    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel);
+    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel,
+        toonShadowStrength);
     const float4 texture = RaySurfaces[header + 6u];
     const float2 uv = ReadRaySurfaceUv(intersection, uint(texture.w));
     const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(uv, texture).rgb);
@@ -93,7 +95,7 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
     }
     if (shadingModel == kSurfaceToon)
     {
-        return ShadeToon(albedo, normal, towardLight, -direction, radiance, float2(visibility, 1.0));
+        return ShadeToon(albedo, normal, towardLight, -direction, radiance, float2(visibility, 1.0), toonShadowStrength);
     }
     return albedo * (1.0 - metallic) * (0.25 + saturate(diffuse) * visibility * radiance);
 }

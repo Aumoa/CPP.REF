@@ -2,12 +2,14 @@
 
 // X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance,
 // Toon Y stores the normal, face bit and outline size with a negative one-based bias.
-// Ordinary Toon X stores the normal and a face occluder bit in place of reflectance.
+// Ordinary Toon X stores the normal, face occluder bit and shadow strength in place of reflectance.
 // ToonFace X also stores its face shadow group.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
 static const uint kToonFaceBit = 1u << 16;
 static const uint kToonFaceOccluderBit = 1u << 16;
+static const uint kToonShadowStrengthShift = 17;
+static const uint kToonShadowStrengthSteps = 126u;
 static const uint kOutlineSizeDeficitShift = 17;
 static const uint kOutlineSizeDeficitMask = 127u;
 static const uint kFaceShadowGroupMask = 32767u;
@@ -67,7 +69,7 @@ float2 UnpackReflectance(float2 encoded)
 
 float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance, bool selected,
     uint shadingModel = kSurfaceLit, uint outlineSizeDeficit = 0u, uint faceShadowGroup = 0u,
-    bool occludesToonFace = false)
+    bool occludesToonFace = false, float toonShadowStrength = -1.0)
 {
     const float sum = abs(normal.x) + abs(normal.y) + abs(normal.z);
     const float3 n = normal / max(sum, 1e-20);
@@ -88,7 +90,10 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     else if (shadingModel == kSurfaceToon && sum > 0.0)
     {
         const uint occluder = occludesToonFace ? kToonFaceOccluderBit : 0u;
-        encoded.x = float(encodedNormal.x | occluder);
+        // Reserve zero for the legacy ramp; the other codes represent [0, 1].
+        const uint shadow = toonShadowStrength < 0.0 ? 0u :
+            uint(round(saturate(toonShadowStrength) * kToonShadowStrengthSteps)) + 1u;
+        encoded.x = float(encodedNormal.x | occluder | (shadow << kToonShadowStrengthShift));
     }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
@@ -115,7 +120,14 @@ bool IsToonFaceSurface(float4 surface)
 
 bool IsToonFaceOccluder(float4 surface)
 {
-    return IsToonSurface(surface) && !IsToonFaceSurface(surface) && surface.x >= float(kToonFaceOccluderBit);
+    return IsToonSurface(surface) && !IsToonFaceSurface(surface) && surface.x >= 0.0 &&
+        (uint(surface.x) & kToonFaceOccluderBit) != 0u;
+}
+
+float ToonShadowStrength(float4 surface)
+{
+    const uint encoded = uint(max(surface.x, 0.0)) >> kToonShadowStrengthShift;
+    return encoded == 0u ? -1.0 : float(encoded - 1u) / float(kToonShadowStrengthSteps);
 }
 
 float ToonOutlineProjectedSize(float4 surface)

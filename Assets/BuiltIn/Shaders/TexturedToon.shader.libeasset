@@ -3,10 +3,12 @@
     "name": "libe/Textured Toon",
     "domain": "OpaqueSurface",
     "shadingModel": "Toon",
+    "toonShadowStrengthProperty": "ShadowStrength",
     "samplesBaseColorTexture": true,
     "source": "SurfaceTint.hlsl",
     "entry": "EvaluateSurface",
     "properties": {
-        "Tint": { "type": "Color", "default": [1, 1, 1, 1] }
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
+        "ShadowStrength": { "type": "Float", "default": -1 }
     }
 }

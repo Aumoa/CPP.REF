@@ -9,13 +9,13 @@ namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
-    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow)
+    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
-        bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false);
+        bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -112,12 +112,19 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         File.Exists(source))
                     {
                         var properties = descriptor.Properties.Select(pair => ParseProperty(pair.Key, pair.Value)).ToArray();
+                        if (descriptor.ToonShadowStrengthProperty is { } shadowProperty &&
+                            (descriptor.ShadingModel != "Toon" ||
+                                !properties.Any(property => property.Name == shadowProperty && !property.IsColor)))
+                        {
+                            throw new InvalidDataException("toonShadowStrengthProperty requires a declared Float property on a Toon shader.");
+                        }
+
                         var directory = Path.Combine(objectRoot, "SurfaceShaders", guid.ToString("D"));
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
                             descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
-                            translucent, descriptor.CastsFaceShadow);
+                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
@@ -126,7 +133,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
-                            translucent, descriptor.CastsFaceShadow));
+                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty));
                         continue;
                     }
 
@@ -157,9 +164,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             text.AppendLine("}");
         }
         const string evaluateRaySurface =
-            "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, out uint shadingModel)";
+            "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, " +
+            "out uint shadingModel, out float toonShadowStrength)";
         text.AppendLine(evaluateRaySurface)
-            .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    switch (id)").AppendLine("    {");
+            .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    toonShadowStrength = -1.0;")
+            .AppendLine("    switch (id)").AppendLine("    {");
         foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
@@ -168,6 +177,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             if (asset.ReflectionEntry is not null)
             {
                 text.AppendLine($"        reflectance = Surface{asset.RayId}::{asset.ReflectionEntry}(input, material, reflectance);");
+            }
+            if (asset.ToonShadowStrengthProperty is { } shadowProperty)
+            {
+                text.AppendLine($"        toonShadowStrength = material.{shadowProperty};");
             }
             text.AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, material);").AppendLine("    }");
         }
@@ -318,7 +331,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
         Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture,
-        bool translucent, bool castsFaceShadow)
+        bool translucent, bool castsFaceShadow, string? toonShadowStrengthProperty)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
@@ -332,6 +345,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         if (reflectionEntry is not null)
         {
             text.AppendLine($"#define LIBE_SURFACE_REFLECTION_ENTRY {reflectionEntry}");
+        }
+        if (toonShadowStrengthProperty is not null)
+        {
+            text.AppendLine($"#define LIBE_SURFACE_TOON_SHADOW_STRENGTH material.{toonShadowStrengthProperty}");
         }
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfacePixel.hlsli")));
         return text.ToString();

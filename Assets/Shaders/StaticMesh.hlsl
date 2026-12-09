@@ -463,7 +463,7 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
     if (IsToonSurface(surface))
     {
         return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),
-            Pass.InverseScaleOrRadiance.xyz, visibility);
+            Pass.InverseScaleOrRadiance.xyz, visibility, ToonShadowStrength(surface));
     }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     return albedo * (1.0 - UnpackReflectance(surface.xy).y) *

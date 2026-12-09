@@ -430,6 +430,13 @@ as `libe/Textured Lit`. The deferred pass shades Toon surfaces with three color
 bands and a view-dependent rim. Toon surfaces use the
 shared shadow and ambient occlusion results and can appear in other surfaces'
 reflections. Their own lighting uses the toon ramp in place of PBR reflections.
+A Toon descriptor can set `toonShadowStrengthProperty` to the name of a declared
+Float property. The built-in `libe/Textured Toon` uses `ShadowStrength`.
+Negative values preserve the original ramp. Values from 0 to 1 separate form
+shading from cast shadows. A fully occluded bright surface can reach the middle
+tone at strength 1, while surfaces already at or darker than that tone retain
+their form shading. Ambient occlusion still applies independently. The material
+setting also applies to ray-reflection hits and does not change shadow casting.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
 surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
 the opaque pass packs base color, world normal and reflectance into the G-buffer.
