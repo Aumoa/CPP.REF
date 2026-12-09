@@ -28,6 +28,8 @@
 - Component operations borrow Scene-owned Actor lifetime so callbacks/constructors/cleanup cannot free the owner mid-operation. Deleting an Actor logically hides its components immediately. Parent destruction invalidates/detaches children before the derived Actor destructor; independent child call borrows can delay their physical destruction beyond it. MakeShared-owned detached Actors use the same invalidation notification; legacy detached Actors use normal C++ base-destructor order. Registry operation scopes pin MakeShared-owned Scene/Actor lifetimes through callbacks, constructors and cleanup; stack/unique-owned parents still require caller-managed lifetime. Native borrowing is not thread synchronization.
 - CameraComponent owns Camera settings and builds RenderView from its live owner's world position and composed quaternion rotation. Clients can select an Actor and CameraComponent through WeakPtr; do not add a global active camera. Plain Camera/RenderView remain usable outside Scene.
 
+- The optional Physics module supplies CPU simulation for running scenes. See the [physics contract](../Physics.md) for component, target and PIE behavior.
+
 ## Camera and Render Views
 
 - Keep Camera as scene-independent optics and RenderView as a copyable snapshot in Engine. Neither inherits Object. Caller-owned Transform supplies position/rotation; camera Scale is ignored. CameraActor, Scene camera selection and editor viewport controls are separate work; do not introduce a global active camera.

@@ -1,6 +1,7 @@
 #include "Scene.h"
 
 #include "AssetRegistry.h"
+#include "SceneSimulation.h"
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include <algorithm>
@@ -20,6 +21,8 @@ namespace libe
     namespace
     {
         constexpr uint32_t kInvalidIndex = std::numeric_limits<uint32_t>::max();
+        constinit SceneSimulationFactory s_simulationFactory = nullptr;
+        constinit bool s_hasConflictingSimulationFactories = false;
 
         // Test both windings, matching the static mesh pipeline. The ray spans the view's depth range.
         void IntersectTriangle(const Vector3f& origin, const Vector3f& ray,
@@ -46,6 +49,15 @@ namespace libe
         }
     }
 
+    void RegisterSceneSimulation(SceneSimulationFactory factory) noexcept
+    {
+        if (s_simulationFactory && s_simulationFactory != factory)
+        {
+            s_hasConflictingSimulationFactories = true;
+        }
+        s_simulationFactory = factory;
+    }
+
     struct Scene::State
     {
         struct Slot
@@ -59,6 +71,7 @@ namespace libe
         std::vector<Slot> Slots;
         std::vector<SharedPtr<Actor>> PlayingActors;
         std::shared_ptr<AssetRegistry> Assets;
+        std::unique_ptr<SceneSimulation> Simulation;
         std::size_t ActorCount = 0;
         std::size_t IterationDepth = 0;
         uint32_t FirstFree = kInvalidIndex;
@@ -85,12 +98,14 @@ namespace libe
     Scene::~Scene() noexcept
     {
         m_state->IsClosing = true;
+        m_state->Simulation.reset();
         Clear();
     }
 
     void Scene::OnDestroy() noexcept
     {
         m_state->IsClosing = true;
+        m_state->Simulation.reset();
         MarkAllRootsForDestroy();
 
         if (m_state->IterationDepth == 0 && !m_state->IsFlushing)
@@ -118,6 +133,12 @@ namespace libe
 
     void Scene::BeginPlay()
     {
+        const auto lifetime = BorrowLifetime();
+        if (s_hasConflictingSimulationFactories)
+        {
+            throw std::logic_error("The target registers multiple scene simulation backends.");
+        }
+
         ForEachActor([&](Actor& actor)
         {
             if (actor.IsActiveInHierarchy())
@@ -126,10 +147,16 @@ namespace libe
                 begun->BeginPlay();
             }
         });
+
+        if (!m_state->IsClosing && s_simulationFactory)
+        {
+            m_state->Simulation = s_simulationFactory();
+        }
     }
 
     void Scene::EndPlay() noexcept
     {
+        m_state->Simulation.reset();
         auto actors = std::move(m_state->PlayingActors);
         for (auto it = actors.rbegin(); it != actors.rend(); ++it)
         {
@@ -454,6 +481,11 @@ namespace libe
 
     bool Scene::HasTickableObjects() const
     {
+        if (m_state->Simulation)
+        {
+            return true;
+        }
+
         bool enabled = false;
         ForEachActor([&](const Actor& actor)
         {
@@ -545,6 +577,11 @@ namespace libe
                     component->Tick(deltaTime);
                 }
             }
+        }
+
+        if (m_state->Simulation)
+        {
+            m_state->Simulation->Advance(*this, deltaTime);
         }
     }
 

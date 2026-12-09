@@ -3,5 +3,6 @@
   "name": "EditorEngine",
   "outputKind": "WindowedExecutable",
   "entryModule": "libe.EditorEngine",
-  "scriptEntryPoint": "libe.EditorStartup"
+  "scriptEntryPoint": "libe.EditorStartup",
+  "additionalModules": ["libe.Physics"]
 }

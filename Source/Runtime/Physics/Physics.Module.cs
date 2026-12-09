@@ -1,0 +1,24 @@
+using BuildTool.Rules;
+
+namespace LibeModules;
+
+public sealed class Physics : ModuleRules
+{
+    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms { get; } = new Dictionary<string, string>
+    {
+        ["Android"] = "libe.Physics",
+        ["iOS"] = "libe.Physics",
+    };
+
+    public override ModuleDefinition Evaluate(BuildContext context) => new()
+    {
+        Id = "libe.Physics",
+        Role = ModuleRole.Runtime,
+        PublicIncludePaths = ["Public"],
+        PrivateIncludePaths = ["Private"],
+        PublicDependencies = ["libe.Engine"],
+        PrivateDependencies = ["ThirdParty.PhysX"],
+        GenerateReflection = true,
+        LinkWholeArchive = true,
+    };
+}

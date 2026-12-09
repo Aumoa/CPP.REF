@@ -284,6 +284,17 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var end = rule.IndexOf("        PrivateDefinitions =", StringComparison.Ordinal);
         Assert.True(begin >= 0 && end > begin);
         await File.WriteAllTextAsync(launchRule, rule[..begin] + "        SourceDirectories = [\"Private\"],\n" + rule[end..]);
+        var verifyPhysics = Environment.GetEnvironmentVariable("LIBE_TEST_PIE_PHYSICS") == "1";
+        var editorRule = Path.Combine(editor, "EditorEngine.Module.cs");
+        var editorDefinition = await File.ReadAllTextAsync(editorRule);
+        if (verifyPhysics)
+        {
+            editorDefinition = editorDefinition.Replace("PrivateDependencies = [", "PrivateDependencies = [\"libe.Physics\", ",
+                StringComparison.Ordinal);
+        }
+        await File.WriteAllTextAsync(editorRule, editorDefinition.Replace("        PrivateDependencies =",
+            $"        PrivateDefinitions = [\"LIBE_TEST_PIE_PHYSICS={(verifyPhysics ? 1 : 0)}\"],\n        PrivateDependencies =",
+            StringComparison.Ordinal));
         File.Copy(Path.Combine(editor, "Tests", "OffscreenEditor.cpp"), Path.Combine(editor, "Private", "Main.cpp"));
 
         var materialDirectory = Path.Combine(fixture.Root, "Artifacts", "MaterialOffscreen");
@@ -305,7 +316,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(toonAsset + ".meta", "");
         await File.WriteAllTextAsync(toonBinary, "");
 
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(verifyPhysics ? 10 : 4));
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, timeout.Token);
         Assert.False(File.Exists(toonAsset));
         Assert.False(File.Exists(toonAsset + ".meta"));

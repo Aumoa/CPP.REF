@@ -40,6 +40,10 @@
 #include "StaticMeshComponent.h"
 #include "Type.h"
 #include "YamlSerializer.h"
+#if LIBE_TEST_PIE_PHYSICS
+#include "BoxColliderComponent.h"
+#include "RigidBodyComponent.h"
+#endif
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -1842,9 +1846,11 @@ namespace
         optics->GetCamera().VerticalFovRadians = originalFov;
 
         // Add a second Camera through Properties, then remove that exact instance.
+        constexpr auto kCameraMenuRow = LIBE_TEST_PIE_PHYSICS ? 1 : 0;
+        constexpr auto kZoneMenuRow = LIBE_TEST_PIE_PHYSICS ? 7 : 5;
         std::vector<PlatformEvent> addCamera;
         AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
-        AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345);
+        AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345 + kCameraMenuRow * 22);
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, addCamera);
         Require(camera.GetComponentCount() == 2, "Add Component did not attach a second camera.");
         SharedPtr<Component> added;
@@ -1878,7 +1884,7 @@ namespace
 
         std::vector<PlatformEvent> addZone;
         AppendClick(addZone, MouseButton::Left, checkboxX, 330);
-        AppendClick(addZone, MouseButton::Left, checkboxX + 10, 345 + 5 * 22);
+        AppendClick(addZone, MouseButton::Left, checkboxX + 10, 345 + kZoneMenuRow * 22);
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, addZone);
         Require(camera.GetComponentCount() == 2, "Add Component did not discover the game module's component.");
         camera.ForEachComponent([&](const Component& component)
@@ -2367,6 +2373,16 @@ namespace
         // Use the same reflected factory as the editor's Add Component menu.
         const auto movement = editorBox->AddComponent(*MovementComponent::StaticType());
         movement->SetTickEnabled(true);
+#if LIBE_TEST_PIE_PHYSICS
+        const auto authoredPosition = editorBox->GetTransform().Position;
+        const auto collider = editorBox->AddComponent(*BoxColliderComponent::StaticType());
+        const auto body = editorBox->AddComponent(*RigidBodyComponent::StaticType());
+        editorBox->GetComponent<RigidBodyComponent>()->SetMass(2.0f);
+        const auto floor = editorScene.CreateActor();
+        floor->SetName(String(u"Physics Floor"));
+        floor->GetTransform().Position = Vector3f(authoredPosition[0], authoredPosition[1] - 3.0f, authoredPosition[2]);
+        floor->AddComponent<BoxColliderComponent>()->SetSize(Vector3f(8.0f, 1.0f, 8.0f));
+#endif
         const auto authoredRotation = editorBox->GetTransform().Rotation;
         const auto unsupported = editorScene.CreateActor<UnsupportedPlayActor>();
         const auto editing = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
@@ -2446,10 +2462,18 @@ namespace
             }
         });
         Require(static_cast<bool>(sessionActor), "The registered session did not add its runtime actor.");
-        Require(playBox && playBox != editorBox && playBox->GetTransform().Position == editorBox->GetTransform().Position,
-            "Play did not recreate the Box with its authored position.");
+        Require(playBox && playBox != editorBox, "Play did not recreate the Box.");
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
             "Play did not retain the authored mesh asset.");
+#if LIBE_TEST_PIE_PHYSICS
+        Require(std::abs(playBox->GetTransform().Position[1] - authoredPosition[1]) < 0.02f,
+            "Play did not start the Box near its authored position.");
+        const auto playBody = playBox->GetComponent<RigidBodyComponent>();
+        Require(playBody && playBody->GetMass() == 2.0f, "Play did not clone the authored rigid body mass.");
+#else
+        Require(playBox->GetTransform().Position == editorBox->GetTransform().Position,
+            "Play did not restore the authored Box position.");
+#endif
 
         const auto playMovement = playBox->GetComponent<MovementComponent>();
         Require(playMovement && playMovement != movement && playMovement->IsTickEnabled(),
@@ -2466,6 +2490,23 @@ namespace
         AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 115, 14);
         AppendClick(pointerEvents, MouseButton::Left, kViewX, kMiddleY);
         AppendClick(pointerEvents, MouseButton::Left, kViewLeft + 4, 14);
+#if LIBE_TEST_PIE_PHYSICS
+        // Advance the running scene without paying for a GPU readback on each physics step.
+        for (int frame = 0; frame < 15; ++frame)
+        {
+            playScene->Tick(0.1f);
+        }
+        const auto restingPosition = playBox->GetWorldPosition();
+        Require(std::abs(restingPosition[1] - (authoredPosition[1] - 2.0f)) < 0.04f,
+            "The dynamic Box did not fall and rest on its static floor.");
+        for (int frame = 0; frame < 5; ++frame)
+        {
+            playScene->Tick(0.1f);
+        }
+        Require((playBox->GetWorldPosition() - restingPosition).Length() < 0.005f &&
+            editorBox->GetTransform().Position == authoredPosition,
+            "The Box did not stay at rest or the edit scene changed during Play.");
+#endif
         const auto running = TickWorkspace(engine, kWidth, kHeight, kExtraDelta, pointerEvents);
         const std::array<uint8_t, 4> hudColor
         {
@@ -2502,6 +2543,12 @@ namespace
             iconPixel(stopped, kWidth / 2 + 3, kToolbarY - 4) == iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4),
             "The toolbar did not restore the play triangle after Stop.");
         Require(editorBox->RemoveComponent(movement), "Could not remove the Movement fixture from the editor Box.");
+#if LIBE_TEST_PIE_PHYSICS
+        Require(!playBody && editorBox->GetTransform().Position == authoredPosition,
+            "Stop did not discard the runtime body and restore the authored position.");
+        Require(editorBox->RemoveComponent(body) && editorBox->RemoveComponent(collider) && editorScene.DestroyActor(floor),
+            "Could not remove the physics fixture from the edit scene.");
+#endif
 
         engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         const auto inputScene = engine.GetScene();
