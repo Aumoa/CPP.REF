@@ -6,7 +6,6 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
-#include "RotatorComponent.h"
 #include "Scene.h"
 #include "SceneScriptProperties.h"
 #include "ScriptActorFactory.h"
@@ -446,7 +445,6 @@ namespace libe
             Codec<CameraComponent>("Camera"),
             Codec<DirectionalLightComponent>("DirectionalLight"),
             Codec<MovementComponent>("Movement"),
-            Codec<RotatorComponent>("Rotator"),
             Codec<StaticMeshComponent>("StaticMesh"),
             Codec<SkeletalMeshComponent>("SkeletalMesh"),
         };
@@ -654,9 +652,6 @@ namespace libe
                         break;
                     case 2:
                         component = actor->AddComponent<MovementComponent>();
-                        break;
-                    case 3:
-                        component = actor->AddComponent<RotatorComponent>();
                         break;
                     case 4:
                         component = actor->AddComponent<StaticMeshComponent>();

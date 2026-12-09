@@ -20,15 +20,11 @@ or F5 discards the play scene, invalidates its object handles, and resumes the
 authored preview. The standalone Engine tick still defaults to its root scene.
 
 The initial copy supports plain Actors and Camera, Directional Light, Movement,
-Rotator and Static Mesh components. It preserves authored settings and component
+Static Mesh and Skeletal Mesh components. It preserves authored settings and component
 attachment order, and shares immutable mesh assets. Custom native and managed
 subclasses require an authored-state copy path. The editor rejects unsupported
 objects without starting a partial session. Each Play recreates scene instances;
 process state such as C++ globals and C# static fields has process lifetime.
-
-To see ticks in the editor, create a Box in the Outliner and attach
-RotatorComponent from Properties. The component enables its own tick and turns
-its owner at 90 degrees per second around world Y during play.
 
 Scene snapshots actors and their components at the start of the tick. Newly
 created objects first tick on the next frame. A removed component or actor is

@@ -30,7 +30,6 @@
 #include "RhiDevice.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiTexture.h"
-#include "RotatorComponent.h"
 #include "SceneFile.h"
 #include "SceneEdits.h"
 #include "AssetYaml.h"
@@ -2331,7 +2330,8 @@ namespace
             return frame[(y * kWidth + x) * 4];
         };
         // Use the same reflected factory as the editor's Add Component menu.
-        const auto rotator = editorBox->AddComponent(*RotatorComponent::StaticType());
+        const auto movement = editorBox->AddComponent(*MovementComponent::StaticType());
+        movement->SetTickEnabled(true);
         const auto authoredRotation = editorBox->GetTransform().Rotation;
         const auto unsupported = editorScene.CreateActor<UnsupportedPlayActor>();
         const auto editing = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
@@ -2416,9 +2416,9 @@ namespace
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
             "Play did not retain the authored mesh asset.");
 
-        const auto playRotator = playBox->GetComponent<RotatorComponent>();
-        Require(playRotator && playRotator != rotator && playRotator->IsTickEnabled(),
-            "Play did not recreate the tick-enabled Rotator component.");
+        const auto playMovement = playBox->GetComponent<MovementComponent>();
+        Require(playMovement && playMovement != movement && playMovement->IsTickEnabled(),
+            "Play did not recreate the tick-enabled Movement component.");
         constexpr float kExtraDelta = 0.5f;
         const auto playActorCount = playScene->GetActorCount();
         const auto editorActorCount = editorScene.GetActorCount();
@@ -2450,28 +2450,23 @@ namespace
         Require(sessionActor->GetName() == String(u"PIE Probe Clicked"), "The Game View click did not reach the game.");
         Require(playScene->GetActorCount() == playActorCount && editorScene.GetActorCount() == editorActorCount,
             "An Actor menu command edited the scene during Play.");
-        const auto expectedRotation = Quaternionf::FromAxisAngle(Vector3f(0.0f, 1.0f, 0.0f),
-            (kDeltaTime + kExtraDelta) * std::numbers::pi_v<float> / 2.0f) * authoredRotation;
-        const Vector3f forward(0.0f, 0.0f, -1.0f);
-        const auto actualForward = playBox->GetTransform().Rotation.RotateVector(forward);
-        Require((actualForward - expectedRotation.RotateVector(forward)).Length() < 0.0001f &&
-            editorBox->GetTransform().Rotation == authoredRotation &&
+        Require(editorBox->GetTransform().Rotation == authoredRotation &&
             !std::ranges::equal(std::span(started).subspan(kSceneOffset), running),
-            "The Rotator did not advance and render only in the play scene.");
+            "Play changed the authored pose or did not render its runtime changes.");
 
         const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         const auto stoppedContent = std::span(stopped).subspan(kSceneOffset);
         Require(std::ranges::equal(stoppedContent.subspan(hudPixel, hudColor.size()),
             editContent.subspan(hudPixel, hudColor.size())),
             "Game View retained cached HUD pixels after Stop.");
-        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playRotator && !sessionActor &&
+        Require(engine.GetScene().Get() == &editorScene && !playScene && !playBox && !playMovement && !sessionActor &&
             editorBox->GetTransform().Rotation == authoredRotation &&
             std::ranges::equal(stoppedContent, editContent),
             "Stop did not discard the play scene and restore the editor preview.");
         Require(iconPixel(stopped, kWidth / 2, kToolbarY) == iconPixel(editing, kWidth / 2, kToolbarY) &&
             iconPixel(stopped, kWidth / 2 + 3, kToolbarY - 4) == iconPixel(editing, kWidth / 2 + 3, kToolbarY - 4),
             "The toolbar did not restore the play triangle after Stop.");
-        Require(editorBox->RemoveComponent(rotator), "Could not remove the Rotator fixture from the editor Box.");
+        Require(editorBox->RemoveComponent(movement), "Could not remove the Movement fixture from the editor Box.");
 
         engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         const auto inputScene = engine.GetScene();
@@ -2564,7 +2559,6 @@ namespace
         const auto removed = actor->AddComponent<CameraComponent>();
         actor->AddComponent<StaticMeshComponent>()->SetMesh(assets.LoadStaticMesh(guid));
         actor->AddComponent<MovementComponent>()->SetTickEnabled(true);
-        actor->AddComponent<RotatorComponent>()->SetTickEnabled(true);
         Require(actor->RemoveComponent(removed), "Could not set up a reused component slot.");
         actor->AddComponent<StaticMeshComponent>();
         actor->SetActive(false);

@@ -217,7 +217,7 @@ Track both the `.libeasset` YAML payload and its `.libeasset.meta` file with `ty
 Overwriting a scene replaces its payload and preserves the metadata GUID. Save As creates
 a new scene GUID. Version 1 stores base Actor names, active and tick flags, position,
 quaternion rotation (X, Y, Z, W), scale and ordered components with tick flags. Camera,
-Static Mesh, Directional Light, Movement and Rotator have explicit codecs. Meshes use asset GUIDs
+Static Mesh, Directional Light and Movement have explicit codecs. Meshes use asset GUIDs
 resolved from the engine and game asset roots. Selection, docking and Scene View navigation
 remain editor state. Script subclasses and arbitrary reflected fields have no version 1 codec.
 

@@ -295,7 +295,6 @@ internal static class BinaryAssetDocument
                         "Camera" => ((byte)0, "CameraComponent"),
                         "DirectionalLight" => ((byte)1, "DirectionalLightComponent"),
                         "Movement" => ((byte)2, "MovementComponent"),
-                        "Rotator" => ((byte)3, "RotatorComponent"),
                         "StaticMesh" => ((byte)4, "StaticMeshComponent"),
                         "SkeletalMesh" => ((byte)5, "SkeletalMeshComponent"),
                         _ => throw new InvalidDataException($"Unknown component {componentType}"),
