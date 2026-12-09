@@ -397,16 +397,28 @@ namespace libe
         const auto id = GetId(actor);
         const auto from = previous ? std::optional(GetId(previous.AsRef())) : std::nullopt;
         const auto to = parent ? std::optional(GetId(parent.AsRef())) : std::nullopt;
-        actor->SetParent(parent);
-        m_history.Record(EditHistory::Scope::Scene, [this, id, from, to]
+        return m_history.Execute(EditHistory::Scope::Scene,
         {
-            return Resolve(id) && (!from || Resolve(*from)) && (!to || Resolve(*to));
-        }, [this, id, from, to](bool redo)
-        {
-            const auto parentId = redo ? to : from;
-            static_pointer_cast<Actor>(Resolve(id))->SetParent(parentId ? static_pointer_cast<Actor>(Resolve(*parentId)) : nullptr);
+            EditHistory::Change
+            {
+                .IsValid = [this, id, from, to]
+                {
+                    return Resolve(id) && (!from || Resolve(*from)) && (!to || Resolve(*to));
+                },
+                .Apply = [this, id, from, to](bool redo)
+                {
+                    const auto parentId = redo ? to : from;
+                    const auto target = parentId ? static_pointer_cast<Actor>(Resolve(*parentId)) : nullptr;
+                    static_pointer_cast<Actor>(Resolve(id))->SetParent(target);
+                    ++m_parentRevision;
+                },
+            },
         });
-        return true;
+    }
+
+    std::size_t SceneEdits::GetParentRevision() const noexcept
+    {
+        return m_parentRevision;
     }
 
     void SceneEdits::AddComponent(Actor& actor, const Type& type)

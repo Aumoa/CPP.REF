@@ -878,6 +878,7 @@ namespace libe
                         m_properties->GetEditor().FinishEdit(false);
                     }
                     CancelTabDrag();
+                    CancelOutlinerDrag();
                     m_sceneView->ResetGizmo();
                     CloseMenu();
                     if (WantsMouseLook(*m_root))
@@ -920,6 +921,7 @@ namespace libe
                 m_inputApplication = &application;
                 if (!events.empty() && m_pointerApplication != &application)
                 {
+                    CancelOutlinerDrag();
                     m_pointer.reset();
                     m_pointerApplication = &application;
                     CloseMenu();
@@ -930,7 +932,7 @@ namespace libe
                     .Keyboard = WantsMouseLook(*layout) || BrowserHasFocus(*layout) ||
                         m_properties->GetEditor().GetEditedField().has_value(),
                     .Mouse = WantsMouseLook(*layout) || m_editorClick || m_tabDrag.has_value() ||
-                        m_projectAssetDrag.has_value() || !m_captured.IsExpired(),
+                        m_projectAssetDrag.has_value() || m_outlinerDrag.has_value() || !m_captured.IsExpired(),
                 };
                 std::optional<bool> playRequested;
                 for (const auto& event : events)
@@ -974,6 +976,7 @@ namespace libe
                     }
                     if (const auto* menu = std::get_if<MenuCommandEvent>(&event); menu && &application == m_mainApplication)
                     {
+                        CancelOutlinerDrag();
                         CloseMenu();
                         m_paintDirty |= m_project->GetBrowser().Blur();
                         m_properties->GetEditor().FinishEdit(false);
@@ -994,7 +997,7 @@ namespace libe
                         }
                     }
 
-                    if (HandleProjectAssetDrag(event, capture) || HandleTabDrag(event, capture))
+                    if (HandleOutlinerDrag(event, capture) || HandleProjectAssetDrag(event, capture) || HandleTabDrag(event, capture))
                     {
                         continue;
                     }
@@ -1200,7 +1203,12 @@ namespace libe
                             outliner->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
                         {
                             const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
-                            m_paintDirty |= outliner->ScrollRows(-steps);
+                            const bool scrolled = outliner->ScrollRows(-steps);
+                            m_paintDirty |= scrolled;
+                            if (scrolled && m_outlinerDrag && m_outlinerDrag->IsActive)
+                            {
+                                PreviewOutlinerDrop(x, y);
+                            }
                             capture.Mouse = true;
                         }
                         else if (const auto properties = m_properties; IsInLayout(*properties, *layout) && IsActiveTab(*properties) &&
@@ -1612,6 +1620,10 @@ namespace libe
                     auto& window = *m_floatingWindows[index];
                     if (!window.Application.PollEvents())
                     {
+                        if (m_outlinerDrag && m_outlinerDrag->Source == &window.Application)
+                        {
+                            CancelOutlinerDrag();
+                        }
                         if (m_projectAssetDrag && m_projectAssetDrag->Source == &window.Application)
                         {
                             m_projectAssetDrag.reset();
@@ -1934,6 +1946,7 @@ namespace libe
                 CloseMenu();
                 FinishDrag(true);
                 CancelTabDrag();
+                CancelOutlinerDrag();
                 if (m_projectAssetDrag)
                 {
                     CancelProjectAssetDrag();
@@ -2500,6 +2513,7 @@ namespace libe
                 m_sceneView->ResetGizmo();
                 const auto scene = m_gameScene.Lock();
                 const auto actorCount = scene ? scene->GetActorCount() : 0;
+                const auto parentRevision = m_sceneEdits.GetParentRevision();
                 try
                 {
                     if (redo)
@@ -2515,10 +2529,14 @@ namespace libe
                 {
                     ReportSceneError(u"Edit history could not be applied. See the editor log.", error);
                 }
-                if (scene && scene->GetActorCount() != actorCount)
+                if (scene && (scene->GetActorCount() != actorCount || m_sceneEdits.GetParentRevision() != parentRevision))
                 {
                     RebuildOutliner(*scene);
-                    if (!m_selection.GetAsset() && !m_selection.GetActor())
+                    if (const auto row = FindOutlinerRow(m_selection.GetActor()))
+                    {
+                        m_outlinerRegion->RevealRow(*row);
+                    }
+                    else if (!m_selection.GetAsset())
                     {
                         SelectActor(nullptr);
                     }
@@ -2625,21 +2643,9 @@ namespace libe
                 {
                     const auto child = m_parentTarget.Lock();
                     const auto parent = m_parentChoices[row].Lock();
-                    const auto scene = m_gameScene.Lock();
-                    if (scene && child && (row == 0 || parent))
+                    if (child && (row == 0 || parent))
                     {
-                        try
-                        {
-                            if (m_sceneEdits.SetActorParent(child.AsRef(), parent))
-                            {
-                                RebuildOutliner(*scene);
-                                SelectActor(child);
-                            }
-                        }
-                        catch (const std::exception& error)
-                        {
-                            ReportSceneError(u"Actor parent could not be changed. See the editor log.", error);
-                        }
+                        ChangeActorParent(child.AsRef(), parent);
                     }
                 }
                 else if (kind == MenuKind::Property)
@@ -2787,6 +2793,7 @@ namespace libe
 
             void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
             {
+                CancelOutlinerDrag();
                 SelectActor(nullptr);
                 m_sceneEdits.Discard();
                 m_engine->ReplaceScene(next);
@@ -4429,6 +4436,162 @@ namespace libe
                 SelectActor(row ? m_actors[*row].Lock() : nullptr);
             }
 
+            struct OutlinerDrop
+            {
+                SharedPtr<Actor> Parent;
+                std::size_t Row;
+            };
+
+            std::optional<OutlinerDrop> FindOutlinerDrop(const Actor& child, float x, float y) const
+            {
+                const auto& outliner = *m_outlinerRegion;
+                if (!IsActiveTab(outliner) || !IsInLayout(outliner, **m_inputLayout))
+                {
+                    return std::nullopt;
+                }
+
+                const auto previous = child.GetParent();
+                if (const auto row = outliner.GetRowAt(x, y, m_actors.size()))
+                {
+                    const auto parent = m_actors[*row].Lock();
+                    if (parent && parent != previous && parent->GetScene() == child.GetScene())
+                    {
+                        auto ancestor = parent;
+                        while (ancestor && ancestor.Get() != &child)
+                        {
+                            ancestor = ancestor->GetParent();
+                        }
+                        if (!ancestor)
+                        {
+                            return OutlinerDrop
+                            {
+                                .Parent = parent,
+                                .Row = *row + 1,
+                            };
+                        }
+                    }
+                }
+                else if (previous && outliner.HitsSceneRow(x, y))
+                {
+                    return OutlinerDrop
+                    {
+                        .Parent = nullptr,
+                        .Row = 0,
+                    };
+                }
+                return std::nullopt;
+            }
+
+            void PreviewOutlinerDrop(float x, float y)
+            {
+                const auto child = m_outlinerDrag->Child.Lock();
+                const auto drop = child ? FindOutlinerDrop(*child, x, y) : std::nullopt;
+                m_outlinerRegion->SetParentDropRow(drop ? std::optional(drop->Row) : std::nullopt);
+            }
+
+            bool HandleOutlinerDrag(const PlatformEvent& event, InputCapture& capture)
+            {
+                if (!m_outlinerDrag || m_outlinerDrag->Source != m_inputApplication)
+                {
+                    return false;
+                }
+
+                if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
+                {
+                    CancelOutlinerDrag();
+                    return false;
+                }
+                if (std::holds_alternative<WindowResizeEvent>(event))
+                {
+                    CancelOutlinerDrag();
+                    return false;
+                }
+                if (std::holds_alternative<MouseWheelEvent>(event))
+                {
+                    return false;
+                }
+
+                capture.Mouse = true;
+                capture.Keyboard = true;
+                if (const auto* move = std::get_if<MouseMoveEvent>(&event))
+                {
+                    m_pointer = *move;
+                    auto& drag = *m_outlinerDrag;
+                    const auto point = m_outlinerRegion->RootToLayout(SlatePoint
+                    {
+                        static_cast<float>(move->X), static_cast<float>(move->Y),
+                    });
+                    constexpr float kDragThreshold = 5.0f;
+                    drag.IsActive |= (Vector2f(point.X, point.Y) - drag.Origin).LengthSquared() >=
+                        kDragThreshold * kDragThreshold;
+                    if (drag.IsActive)
+                    {
+                        PreviewOutlinerDrop(static_cast<float>(move->X), static_cast<float>(move->Y));
+                    }
+                }
+                else if (const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    button && button->Button == MouseButton::Left && !button->IsDown)
+                {
+                    m_pointer = MouseMoveEvent
+                    {
+                        button->X, button->Y,
+                    };
+                    const auto child = m_outlinerDrag->Child.Lock();
+                    const bool commit = m_outlinerDrag->IsActive && !button->IsCanceled;
+                    CancelOutlinerDrag();
+                    if (commit && child)
+                    {
+                        const auto drop = FindOutlinerDrop(*child, static_cast<float>(button->X), static_cast<float>(button->Y));
+                        if (drop)
+                        {
+                            ChangeActorParent(child.AsRef(), drop->Parent);
+                        }
+                    }
+                }
+                else if (const auto* key = std::get_if<KeyEvent>(&event);
+                    key && key->IsDown && key->KeyCode == Key::Escape)
+                {
+                    CancelOutlinerDrag();
+                }
+                return true;
+            }
+
+            void CancelOutlinerDrag() noexcept
+            {
+                if (m_outlinerDrag)
+                {
+                    m_outlinerDrag.reset();
+                    m_outlinerRegion->SetParentDropRow(std::nullopt);
+                    m_editorClick = false;
+                }
+            }
+
+            void ChangeActorParent(const SharedRef<Actor>& child, const SharedPtr<Actor>& parent)
+            {
+                const auto scene = m_gameScene.Lock();
+                if (!scene || m_playScene || !scene->ContainsActor(child))
+                {
+                    return;
+                }
+
+                try
+                {
+                    if (m_sceneEdits.SetActorParent(child, parent))
+                    {
+                        RebuildOutliner(*scene);
+                        SelectActor(child.AsPtr());
+                        if (const auto row = FindOutlinerRow(child.AsPtr()))
+                        {
+                            m_outlinerRegion->RevealRow(*row);
+                        }
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Actor parent could not be changed. See the editor log.", error);
+                }
+            }
+
             void SelectActor(const SharedPtr<Actor>& actor)
             {
                 if (!m_selection.GetAsset() && actor == m_selection.GetActor() && (actor || !m_selectedName))
@@ -4581,8 +4744,20 @@ namespace libe
                 if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, **m_inputLayout) && IsActiveTab(*outliner) && outliner->ContainsPoint(x, y))
                 {
                     m_outlinerFocused = true;
-                    m_outlinerFocused = true;
                     SelectOutlinerRow(*outliner, x, y);
+                    if (const auto child = m_selection.GetActor(); !m_playScene && child)
+                    {
+                        const auto point = outliner->RootToLayout(SlatePoint
+                        {
+                            x, y,
+                        });
+                        m_outlinerDrag.emplace(OutlinerDrag
+                        {
+                            .Child = child,
+                            .Origin = Vector2f(point.X, point.Y),
+                            .Source = m_inputApplication,
+                        });
+                    }
                     return true;
                 }
 
@@ -4757,6 +4932,14 @@ namespace libe
                 bool IsActive = false;
             };
 
+            struct OutlinerDrag
+            {
+                WeakPtr<Actor> Child;
+                Vector2f Origin;
+                const PlatformApplication* Source;
+                bool IsActive = false;
+            };
+
             std::optional<TabDrag> m_tabDrag;
             std::vector<OverlayView> m_views;
             struct FloatingWindow
@@ -4807,6 +4990,7 @@ namespace libe
             std::shared_ptr<AssetRegistry> m_assets;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
+            std::optional<OutlinerDrag> m_outlinerDrag;
             std::array<SharedPtr<StaticMesh>, kDeleteMenuRow> m_primitiveMeshes;
             WeakPtr<Splitter> m_captured;
             std::vector<WeakPtr<Actor>> m_actors;
@@ -6164,6 +6348,22 @@ namespace libe
         return row < rowCount ? std::optional(row) : std::nullopt;
     }
 
+    bool OutlinerWindow::HitsSceneRow(float x, float y) const noexcept
+    {
+        if (!ContainsPoint(x, y))
+        {
+            return false;
+        }
+
+        const auto point = RootToLayout(SlatePoint
+        {
+            x, y,
+        });
+        const auto bounds = GetBounds();
+        const auto top = ToPixels(bounds).Y + kFirstRowTop;
+        return bounds.Contains(point.X, point.Y) && point.Y >= top && point.Y < top + kRowHeight;
+    }
+
     const std::vector<SharedPtr<TextBlock>>& EditorRowsWindow::GetRows() const noexcept
     {
         return m_rows;
@@ -6174,6 +6374,15 @@ namespace libe
         if (m_highlighted != row)
         {
             m_highlighted = row;
+            InvalidatePaint();
+        }
+    }
+
+    void OutlinerWindow::SetParentDropRow(std::optional<std::size_t> row) noexcept
+    {
+        if (m_parentDropRow != row)
+        {
+            m_parentDropRow = row;
             InvalidatePaint();
         }
     }
@@ -6415,6 +6624,16 @@ namespace libe
         }
 
         const auto bottom = bounds.Y + bounds.Height;
+        const auto paintDropMarker = [&](std::size_t row, uint32_t top)
+        {
+            if (m_parentDropRow == row)
+            {
+                Fill(draws, RhiViewport
+                {
+                    bounds.X, top, 3, std::min(kRowHeight, bottom - top),
+                }, kTabDropColor);
+            }
+        };
         const auto headingTop = bounds.Y + kFirstRowTop;
         if (m_sceneLabel && headingTop < bottom)
         {
@@ -6422,6 +6641,7 @@ namespace libe
             {
                 bounds.X, headingTop, bounds.Width, std::min(kRowHeight, bottom - headingTop),
             }, kTabBarColor);
+            paintDropMarker(0, headingTop);
             PaintLabel(draws, *m_sceneLabel, bounds, headingTop + 3);
         }
 
@@ -6436,6 +6656,7 @@ namespace libe
                 }, kRowHighlight);
             }
 
+            paintDropMarker(index + 1, top);
             const auto depth = index < m_depths.size() ? std::min(m_depths[index], bounds.Width / 32) : 0;
             PaintLabel(draws, *rows[index], bounds, top + 3, kInset + 16 + static_cast<int32_t>(depth) * 12);
         }

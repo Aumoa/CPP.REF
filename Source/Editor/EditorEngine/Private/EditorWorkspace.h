@@ -61,9 +61,11 @@ namespace libe
         void SetSceneName(String name);
         void SetRowDepths(std::vector<uint32_t> depths);
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
+        bool HitsSceneRow(float x, float y) const noexcept;
         bool ScrollRows(int rows) noexcept;
         bool RevealRow(std::size_t row) noexcept;
         void SetHighlightedRow(std::optional<std::size_t> row) noexcept;
+        void SetParentDropRow(std::optional<std::size_t> row) noexcept;
         virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
@@ -72,6 +74,8 @@ namespace libe
         SharedPtr<TextBlock> m_sceneLabel;
         std::size_t m_firstVisibleRow = 0;
         std::optional<std::size_t> m_highlighted;
+        // The scene heading is row zero, followed by the Actor rows.
+        std::optional<std::size_t> m_parentDropRow;
         std::vector<uint32_t> m_depths;
     };
 

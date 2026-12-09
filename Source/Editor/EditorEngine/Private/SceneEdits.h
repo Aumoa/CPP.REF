@@ -28,6 +28,7 @@ namespace libe
         void AddActor(Scene& scene, const SharedRef<Actor>& actor);
         bool RemoveActor(Scene& scene, const SharedPtr<Actor>& actor);
         bool SetActorParent(const SharedRef<Actor>& actor, const SharedPtr<Actor>& parent);
+        std::size_t GetParentRevision() const noexcept;
         void AddComponent(Actor& actor, const Type& type);
         void RemoveComponent(Actor& actor, const SharedPtr<Component>& component);
         bool AssignMaterial(const SharedRef<StaticMeshComponent>& target, const SharedPtr<Material>& material);
@@ -55,6 +56,7 @@ namespace libe
 
         EditHistory& m_history;
         std::vector<WeakPtr<Object>> m_targets;
+        std::size_t m_parentRevision = 0;
         ScriptActorFactory* m_factory;
         ScriptComponentInspectorBridge* m_inspector;
     };

@@ -2013,6 +2013,41 @@ namespace
         ReplayEdit(engine, Key::Z);
         Require(!box->GetParent(), "Undo Set Parent did not restore the scene root.");
 
+        constexpr int32_t kOutlinerX = 24;
+        constexpr int32_t kSceneY = 46;
+        constexpr int32_t kCameraY = 68;
+        constexpr int32_t kBoxY = 92;
+        const auto local = box->GetTransform();
+        const auto dropOnCamera = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kCameraY - kBoxY);
+        const auto preview = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(dropOnCamera).first<2>());
+        const auto marker = (kCameraY * kWidth + 1) * 4;
+        Require(!box->GetParent() && preview[marker + 1] > 200 && preview[marker + 2] > 200,
+            "Outliner did not highlight the prospective parent before committing.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, std::span(dropOnCamera).last<1>());
+        Require(box->GetParent() == camera && box->GetTransform().Position == local.Position &&
+            box->GetTransform().Rotation == local.Rotation && box->GetTransform().Scale == local.Scale,
+            "Dropping an Actor did not attach it with its original local Transform.");
+
+        const auto dropOnRoot = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kSceneY - kBoxY);
+        const auto dropOnDescendant = Drag(MouseButton::Left, kOutlinerX, kCameraY, 0, kBoxY - kCameraY);
+        std::vector<PlatformEvent> rejected(dropOnDescendant.begin(), dropOnDescendant.end());
+        rejected.insert(rejected.end(), dropOnRoot.begin(), dropOnRoot.end() - 1);
+        rejected.emplace_back(KeyEvent
+        {
+            .KeyCode = Key::Escape, .IsDown = true
+        });
+        rejected.push_back(dropOnRoot.back());
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, rejected);
+        Require(box->GetParent() == camera && !camera->GetParent(),
+            "Outliner applied a cyclic drop or committed after Escape.");
+
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, dropOnRoot);
+        Require(!box->GetParent(), "Dropping on the scene heading did not detach the Actor.");
+        ReplayEdit(engine, Key::Z);
+        Require(box->GetParent() == camera, "Undo did not restore the dropped Actor's parent.");
+        ReplayEdit(engine, Key::Y);
+        Require(!box->GetParent(), "Redo did not restore the dropped Actor at the scene root.");
+
         Capture(engine, "menu", Click(MouseButton::Right, 24, 92));
         Require(scene->ContainsActor(box), "Opening the context menu changed the scene.");
         Capture(engine, "after", Click(MouseButton::Left, 44, 216));

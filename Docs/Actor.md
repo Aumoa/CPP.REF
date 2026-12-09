@@ -26,8 +26,11 @@ child.SetParent(null);
 or clearing a parent keeps those local values. Both Actors must be live members
 of the same Scene. Parenting to self or a descendant throws before changing
 either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
-Outliner displays descendants under their parents and offers **Set Parent…** and
-**Scene Root** in the parent picker. Properties edits the local pose.
+Outliner displays descendants under their parents. Drag an Actor onto another
+Actor to make it a child, or onto the scene name to move it to the root. The
+drop target is marked while dragging. Esc cancels the drag, and Undo/Redo replays
+the completed parent change. The **Set Parent…** menu uses the same parent and
+local Transform rules. Properties edits the local pose.
 
 `GetWorldMatrix()` / `WorldMatrix` composes `local * parentWorld` and retains
 shear from rotated, nonuniformly scaled ancestors. Meshes, ray instances, and
