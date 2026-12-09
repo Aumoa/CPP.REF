@@ -157,7 +157,7 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
     {
         const float3 towardViewer = ToonViewDirection(TransformPosition(clip, Pass.Rows));
         return float4(ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, towardViewer,
-            Pass.InverseScaleOrRadiance.xyz, 1.0), 1.0);
+            Pass.InverseScaleOrRadiance.xyz, 1.0, ToonLightingParameters(surface)), 1.0);
     }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     const float3 base = albedo * (1.0 - UnpackReflectance(surface.xy).y) *
@@ -463,7 +463,7 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
     if (IsToonSurface(surface))
     {
         return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),
-            Pass.InverseScaleOrRadiance.xyz, visibility, ToonShadowStrength(surface));
+            Pass.InverseScaleOrRadiance.xyz, visibility, ToonLightingParameters(surface));
     }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     return albedo * (1.0 - UnpackReflectance(surface.xy).y) *

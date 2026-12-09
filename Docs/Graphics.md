@@ -437,6 +437,11 @@ shading from cast shadows. A fully occluded bright surface can reach the middle
 tone at strength 1, while surfaces already at or darker than that tone retain
 their form shading. Ambient occlusion still applies independently. The material
 setting also applies to ray-reflection hits and does not change shadow casting.
+The optional Toon descriptor field `toonLightFeather` ranges from 0 to 1.
+It widens the bright-to-middle transition equally on both sides of its original
+threshold. The middle-to-dark transition retains its original width. The
+built-in `libe/Textured Toon Cloth` uses 0.4 and exposes the same material
+properties as `libe/Textured Toon`.
 BuildTool generates `MaterialParameters` from the descriptor. Author the
 surface function in the adjacent `Lit.hlsl` file. RGB values are linear and
 the opaque pass packs base color, world normal and reflectance into the G-buffer.

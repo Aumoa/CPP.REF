@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -9,13 +10,14 @@ namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
-    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty)
+    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
-        bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null);
+        bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
+        float ToonLightFeather = 0.0f);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -78,7 +80,12 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         (descriptor.ReflectionEntry is not null &&
                             (descriptor.ShadingModel != "Lit" || !IsIdentifier(descriptor.ReflectionEntry))))
                     {
-                        throw new InvalidDataException("Shading model must be Lit, Unlit or Toon. Only Lit shaders may declare a valid reflectionEntry.");
+                        throw new InvalidDataException("Shading model must be Lit, Unlit, Toon or ToonFace. Only Lit shaders may declare a valid reflectionEntry.");
+                    }
+                    if (descriptor.ToonLightFeather is < 0.0f or > 1.0f ||
+                        (descriptor.ToonLightFeather != 0.0f && descriptor.ShadingModel != "Toon"))
+                    {
+                        throw new InvalidDataException("toonLightFeather requires a value from 0 to 1 on a Toon shader.");
                     }
 
                     var translucent = descriptor.Domain != "OpaqueSurface";
@@ -124,7 +131,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
                             descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
-                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty);
+                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
+                            descriptor.ToonLightFeather);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
@@ -133,7 +141,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
-                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty));
+                            translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
+                            descriptor.ToonLightFeather));
                         continue;
                     }
 
@@ -165,9 +174,9 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         }
         const string evaluateRaySurface =
             "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, " +
-            "out uint shadingModel, out float toonShadowStrength)";
+            "out uint shadingModel, out float2 toonLighting)";
         text.AppendLine(evaluateRaySurface)
-            .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    toonShadowStrength = -1.0;")
+            .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    toonLighting = float2(-1.0, 0.0);")
             .AppendLine("    switch (id)").AppendLine("    {");
         foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
         {
@@ -180,7 +189,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             }
             if (asset.ToonShadowStrengthProperty is { } shadowProperty)
             {
-                text.AppendLine($"        toonShadowStrength = material.{shadowProperty};");
+                text.AppendLine($"        toonLighting.x = material.{shadowProperty};");
+            }
+            if (asset.ToonLightFeather != 0.0f)
+            {
+                text.AppendLine($"        toonLighting.y = {asset.ToonLightFeather.ToString("R", CultureInfo.InvariantCulture)};");
             }
             text.AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, material);").AppendLine("    }");
         }
@@ -331,7 +344,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
         Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture,
-        bool translucent, bool castsFaceShadow, string? toonShadowStrengthProperty)
+        bool translucent, bool castsFaceShadow, string? toonShadowStrengthProperty, float toonLightFeather)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
@@ -342,6 +355,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         text.AppendLine($"#define LIBE_SURFACE_MODEL kSurface{shadingModel}");
         text.AppendLine($"#define LIBE_SURFACE_BASE_COLOR_TEXTURE {(samplesBaseColorTexture ? 1 : 0)}");
         text.AppendLine($"#define LIBE_SURFACE_CASTS_FACE_SHADOW {(castsFaceShadow ? 1 : 0)}");
+        text.AppendLine($"#define LIBE_SURFACE_TOON_LIGHT_FEATHER {toonLightFeather.ToString("R", CultureInfo.InvariantCulture)}");
         if (reflectionEntry is not null)
         {
             text.AppendLine($"#define LIBE_SURFACE_REFLECTION_ENTRY {reflectionEntry}");

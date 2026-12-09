@@ -288,7 +288,7 @@ float3 ScreenReflectedRadiance(float3 origin, float3 direction, int2 receiver)
     if (IsToonSurface(surface))
     {
         const float3 toon = ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, -direction,
-            Pass.InverseScaleOrRadiance.xyz, 1.0);
+            Pass.InverseScaleOrRadiance.xyz, 1.0, ToonLightingParameters(surface));
         return lerp(sky, toon, confidence);
     }
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));

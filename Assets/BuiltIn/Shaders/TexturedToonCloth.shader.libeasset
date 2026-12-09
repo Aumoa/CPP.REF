@@ -1,0 +1,15 @@
+{
+    "version": 1,
+    "name": "libe/Textured Toon Cloth",
+    "domain": "OpaqueSurface",
+    "shadingModel": "Toon",
+    "toonShadowStrengthProperty": "ShadowStrength",
+    "toonLightFeather": 0.4,
+    "samplesBaseColorTexture": true,
+    "source": "SurfaceTint.hlsl",
+    "entry": "EvaluateSurface",
+    "properties": {
+        "Tint": { "type": "Color", "default": [1, 1, 1, 1] },
+        "ShadowStrength": { "type": "Float", "default": -1 }
+    }
+}

@@ -62,7 +62,7 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #endif
     return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected,
         LIBE_SURFACE_MODEL, outlineSizeDeficit, drawFlags & kFaceShadowGroupMask, LIBE_SURFACE_CASTS_FACE_SHADOW,
-        toonShadowStrength);
+        toonShadowStrength, LIBE_SURFACE_TOON_LIGHT_FEATHER);
 #endif
 }
 #endif
