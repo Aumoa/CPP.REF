@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "BuildConfig.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "RenderThread.h"
@@ -122,7 +123,7 @@ namespace libe
                         };
                     }
                 }
-                if (surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&
+                if (LIBE_WITH_TOON_RENDERING && surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&
                     faceShadowGroup == 0 && nextFaceShadowGroup < kMaxFaceShadowGroup)
                 {
                     faceShadowGroup = ++nextFaceShadowGroup;

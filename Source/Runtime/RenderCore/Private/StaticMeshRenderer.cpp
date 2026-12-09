@@ -1,4 +1,8 @@
 #include "StaticMeshRenderer.h"
+#include "BuildConfig.h"
+#if LIBE_WITH_TOON_RENDERING
+#include "ToonOutline.h"
+#endif
 #include "RhiFrame.h"
 #include "RhiDevice.h"
 #include "LightingEffectPass.h"
@@ -37,8 +41,10 @@ namespace libe
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
         constexpr uint32_t kOutlineSizeDeficitShift = 17;
         // These bits share the composite's packed lighting flags. Keep in sync with StaticMesh.hlsl.
+#if LIBE_WITH_TOON_RENDERING
         constexpr uint32_t kLegacyOutlineBit = 1u << 15;
         constexpr uint32_t kOutlineWidthShift = 16;
+#endif
         constexpr uint32_t kAdaptiveShadowBit = 1u << 20;
 
         constexpr std::array kDefaultMeshColor
@@ -59,12 +65,14 @@ namespace libe
             std::optional<Matrix3x3f> NormalToWorld = std::nullopt;
         };
 
+#if LIBE_WITH_TOON_RENDERING
         struct ToonOutlineBounds
         {
             Vector3f Minimum = Vector3f(std::numeric_limits<float>::infinity());
             Vector3f Maximum = Vector3f(-std::numeric_limits<float>::infinity());
         };
 
+#endif
         struct TranslucentDraw
         {
             MeshDraw Draw;
@@ -678,7 +686,7 @@ namespace libe
         {
             return !IsTranslucent(instance) && HasInvertibleScale(instance);
         });
-        const bool faceShadows = useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
+        const bool faceShadows = LIBE_WITH_TOON_RENDERING && useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
             std::ranges::any_of(instances, [](const auto& instance)
             {
                 return instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
@@ -711,10 +719,12 @@ namespace libe
         std::vector<TranslucentDraw> surfaceOverlays;
         std::vector<TranslucentDraw> translucentDraws;
         std::vector<RayOverlayGroup> rayOverlays;
+#if LIBE_WITH_TOON_RENDERING
         const auto& outline = settings.ToonOutline;
         const bool scaleOutline = outline.Method == ToonOutlineMethod::GBuffer &&
             outline.WidthMode == ToonOutlineWidthMode::ScreenSize;
         std::vector<ToonOutlineBounds> outlineBounds(scaleOutline ? instances.size() : 0);
+#endif
         for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
         {
             const auto& instance = instances[instanceIndex];
@@ -864,6 +874,7 @@ namespace libe
                 continue;
             }
 
+#if LIBE_WITH_TOON_RENDERING
             const auto outlineGroup = instance.ToonOutlineGroup.value_or(instanceIndex);
             if (scaleOutline)
             {
@@ -876,6 +887,7 @@ namespace libe
                     bounds.Maximum[axis] = std::max(bounds.Maximum[axis], mesh.Maximum[axis]);
                 }
             }
+#endif
             geometry.push_back(EffectGeometry
             {
                 .Pipeline = mesh.Pipeline,
@@ -893,7 +905,9 @@ namespace libe
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
                 .IsSelected = instance.IsSelected,
+#if LIBE_WITH_TOON_RENDERING
                 .OutlineGroup = outlineGroup,
+#endif
                 .FaceShadowGroup = faceShadows ? instance.FaceShadowGroup : 0u,
                 .NormalToWorld = normalToWorld,
             });
@@ -905,13 +919,18 @@ namespace libe
 
         std::vector<RhiDrawConstants> viewConstants;
         viewConstants.reserve(views.size());
+#if LIBE_WITH_TOON_RENDERING
         std::vector<std::optional<uint32_t>> outlineSizes(outlineBounds.size());
+#endif
 
         for (const auto& view : views)
         {
+#if LIBE_WITH_TOON_RENDERING
             std::ranges::fill(outlineSizes, std::nullopt);
+#endif
             for (const auto& draw : draws)
             {
+#if LIBE_WITH_TOON_RENDERING
                 uint32_t outlineSizeDeficit = 0;
                 if (scaleOutline)
                 {
@@ -925,6 +944,9 @@ namespace libe
                     outlineSizeDeficit = *size;
                 }
                 RecordGeometry(target, view, draw, outlineSizeDeficit);
+#else
+                RecordGeometry(target, view, draw);
+#endif
             }
 
             RhiDrawConstants constants
@@ -991,6 +1013,7 @@ namespace libe
                 effect->Record(context);
             }
         }
+#if LIBE_WITH_TOON_RENDERING
         uint32_t outlineFlags = 0;
         if (outline.Method == ToonOutlineMethod::Legacy)
         {
@@ -1003,6 +1026,7 @@ namespace libe
             outlineFlags = width << kOutlineWidthShift;
         }
         const auto outlineColor = static_cast<float>(outline.ColorSrgb & 0xFFFFFFu);
+#endif
 
         const bool hasSelection = std::ranges::any_of(draws, &MeshDraw::IsSelected);
         for (std::size_t index = 0; !draws.empty() && index < views.size(); ++index)
@@ -1020,9 +1044,11 @@ namespace libe
             }
 
             auto compositeConstants = viewConstants[index];
+#if LIBE_WITH_TOON_RENDERING
             // Composite-only data. Ray dispatch uses camera W for its tile offset.
             compositeConstants[23] += static_cast<float>(outlineFlags);
             compositeConstants[31] = outlineColor;
+#endif
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = adaptiveShadow && useRayTracing ? m_adaptiveLighting : m_lighting,

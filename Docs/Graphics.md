@@ -427,14 +427,15 @@ metadata uses the asset registry's usual version, GUID and type fields, for exam
 The optional `shadingModel` field defaults to `Lit` and also accepts `Unlit`, `Toon`
 and `ToonFace`. The `libe.ToonRendering` Runtime module owns the shared cel lighting,
 toon G-buffer encoding, projected outlines and hair-shadow sampling.
-RenderCore publicly depends on it, so the default editor and games using
-RenderCore have it through the dependency graph. A module that uses the Toon
-helpers directly can declare `"libe.ToonRendering"` in its `PrivateDependencies`
-(or `PublicDependencies` if it exposes Toon types in public headers). Its C++
-outline settings are in `"ToonOutline.h"`. Authored module shaders can reuse
-cel lighting with `#include "Toon/Lighting.inc"`. The module rules stage the
-four built-in Toon Shader descriptors with their existing GUIDs. Applying the
-lighting still requires a Toon Material on the mesh.
+Add `"libe.ToonRendering"` to a game module's `PrivateDependencies` to enable
+the feature in every target that includes that module. A single target can
+also select it under `additionalModules`. BuildTool uses the resulting module
+graph to select the native and HLSL variants and stage the four built-in Toon
+Shader descriptors with their existing GUIDs. Targets outside that graph skip
+Toon and ToonFace Shader assets. A packaged scene that uses one of those shaders
+needs the module in its player target as well as its editor target.
+Authored module shaders can reuse cel lighting with `#include "Toon/Lighting.inc"`.
+Apply a Toon Material to the mesh to use that lighting.
 
 The built-in `libe/Textured Toon` Shader uses the same Tint and base-color texture
 as `libe/Textured Lit`. The deferred pass shades Toon surfaces with three color

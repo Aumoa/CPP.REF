@@ -39,6 +39,8 @@ the effective module configuration. DEBUG_GAME describes the whole target and ca
 with DEBUG on game modules or DEVELOPMENT on engine and third-party modules.
 BuildTool supplies configuration flags and target-wide LIBE_EDITOR=1 when the selected
 module graph contains an Editor module, including when building one module of that target.
+It also defines LIBE_WITH_TOON_RENDERING as 0 or 1 from the target's module graph
+for both native and shader compilation. Standalone header users default to 0.
 Native compilation and IDE definitions share ModuleSettings. NDEBUG/_DEBUG remain compiler
 arguments for CRT and third-party compatibility. Standalone header users have a centralized
 NDEBUG fallback. LIBE_EDITOR defaults to 0. DO_CHECK defaults to the effective Debug or

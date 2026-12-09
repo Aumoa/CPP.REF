@@ -8,7 +8,7 @@ namespace BuildTool.Execution;
 internal static class MetalShaderCompiler
 {
     public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, ShaderCompiler.SourceDefinition[] sources,
-        CancellationToken cancellationToken)
+        string toonRenderingDefinition, CancellationToken cancellationToken)
     {
         var environment = new Dictionary<string, string>();
         async Task<string> Xcrun(params string[] arguments) =>
@@ -69,7 +69,8 @@ internal static class MetalShaderCompiler
             if (usesDxc)
             {
                 var spirv = Path.Combine(directory, shader.Name + ".spv");
-                command = ShaderCompiler.CreateDxcCommand(project, shader, configuration, dxc.Tool!, source, spirv, includePaths);
+                command = ShaderCompiler.CreateDxcCommand(project, shader, configuration, dxc.Tool!, source, spirv,
+                    includePaths, toonRenderingDefinition);
                 followups =
                 [
                     new(spirvCross!,

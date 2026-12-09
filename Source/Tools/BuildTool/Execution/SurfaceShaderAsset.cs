@@ -23,6 +23,25 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     private sealed record Metadata(int Version, string Guid, string Type);
 
+    internal sealed record InactiveShader(string DescriptorPath, Guid Guid, string RuntimePath)
+    {
+        public void RemoveOutputs(string executableDirectory, bool hasActiveDescriptor)
+        {
+            var shaders = Path.Combine(executableDirectory, "Shaders");
+            if (Directory.Exists(shaders))
+            {
+                File.Delete(Path.Combine(shaders, $"{Guid:D}.bin"));
+            }
+
+            var descriptor = Path.Combine(executableDirectory, RuntimePath);
+            if (!hasActiveDescriptor && Directory.Exists(Path.GetDirectoryName(descriptor)))
+            {
+                File.Delete(descriptor);
+                File.Delete(descriptor + ".meta");
+            }
+        }
+    }
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -32,10 +51,12 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         AllowDuplicateProperties = false,
     };
 
-    public static async Task<SurfaceShaderAsset[]> PrepareAsync(EvaluatedProject project, BuildConfiguration configuration, string objectRoot,
-        string executableDirectory, CancellationToken cancellationToken)
+    public static async Task<(SurfaceShaderAsset[] Active, InactiveShader[] Inactive)> PrepareAsync(
+        EvaluatedProject project, EvaluatedConfiguration configuration, string objectRoot, string executableDirectory,
+        CancellationToken cancellationToken)
     {
         var results = new List<SurfaceShaderAsset>();
+        var inactive = new List<InactiveShader>();
         var ids = new HashSet<Guid>();
         var engine = project.EngineRoot ?? project.Root;
         var engineShaders = Path.Combine(engine, "Assets", "Shaders");
@@ -47,8 +68,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 continue;
             }
 
-            var assetConfiguration = configuration;
-            if (configuration == BuildConfiguration.DebugGame)
+            var assetConfiguration = configuration.Name;
+            if (assetConfiguration == BuildConfiguration.DebugGame)
             {
                 assetConfiguration = root == project.Root && project.Manifest.Owner == ProjectOwner.Game
                     ? BuildConfiguration.Debug
@@ -106,6 +127,12 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         throw new InvalidDataException($"Duplicate shader GUID {guid:D}.");
                     }
 
+                    if (!configuration.UsesToonRendering && descriptor.ShadingModel is ("Toon" or "ToonFace"))
+                    {
+                        inactive.Add(new(path, guid, Path.GetRelativePath(root, path)));
+                        continue;
+                    }
+
                     var sourceDirectory = Path.GetDirectoryName(path)!;
                     if (Path.IsPathRooted(descriptor.Source) ||
                         !Path.GetExtension(descriptor.Source).Equals(".hlsl", StringComparison.OrdinalIgnoreCase))
@@ -155,7 +182,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 }
             }
         }
-        return results.ToArray();
+        return (results.ToArray(), inactive.ToArray());
     }
 
     public static async Task<string> PrepareRayShaderAsync(string engine, string objectRoot,

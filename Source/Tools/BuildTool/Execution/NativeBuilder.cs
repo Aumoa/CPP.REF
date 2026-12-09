@@ -105,11 +105,11 @@ internal static class NativeBuilder
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
-        var surfaceAssets = project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
+        var (surfaceAssets, inactiveSurfaceAssets) = project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
             selected.ContainsKey("libe.RenderCore")
-            ? await SurfaceShaderAsset.PrepareAsync(project, configurationName, objectRoot,
+            ? await SurfaceShaderAsset.PrepareAsync(project, configuration, objectRoot,
                 Path.Combine(binaryRoot, project.Target.EntryModule), cancellationToken)
-            : [];
+            : ([], []);
         var shaders = await ShaderCompiler.PlanAsync(project, configuration, modules, objectRoot, surfaceAssets, cancellationToken);
         var shaderHeaders = shaders.Where(shader => shader.Header is not null).ToArray();
         var shaderModules = shaderHeaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
@@ -196,6 +196,7 @@ internal static class NativeBuilder
         List<string>? packageAssemblies = package ? [] : null;
         var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles, packageAssemblies);
         var deployments = new List<FileDeployment>();
+        var destinations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         GameContent? gameContent = null;
         if (entry is not null)
         {
@@ -209,13 +210,14 @@ internal static class NativeBuilder
                 packageFiles?.Add(ManagedHostDeployment.OutputPath(project, configurationName));
             }
 
-            var destinations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
             var isEditor = modules.Any(module => module.Definition.Role == ModuleRole.Editor);
+            var inactiveDescriptors = inactiveSurfaceAssets.Select(shader => shader.DescriptorPath)
+                .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
             {
                 gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
-                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken);
+                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
             }
 
             async Task StageRuntimeAssetAsync(string source, string relative)
@@ -255,7 +257,11 @@ internal static class NativeBuilder
                     {
                         throw new InvalidOperationException($"{module.Id}: expected an existing runtime file under Assets/: {source}");
                     }
-                    await StageRuntimeAssetAsync(source, relative);
+                    var descriptor = source.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? source[..^5] : source;
+                    if (!inactiveDescriptors.Contains(descriptor))
+                    {
+                        await StageRuntimeAssetAsync(source, relative);
+                    }
                 }
             }
 
@@ -384,6 +390,16 @@ internal static class NativeBuilder
 
             await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
             gameContent?.RemoveObsoleteAssets();
+            if (entry is not null && inactiveSurfaceAssets.Length != 0)
+            {
+                var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
+                ValidateOutputTree(project.Root, executableDirectory);
+                foreach (var shader in inactiveSurfaceAssets)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    shader.RemoveOutputs(executableDirectory, destinations.ContainsKey(shader.RuntimePath));
+                }
+            }
         }
         catch (Exception exception)
         {

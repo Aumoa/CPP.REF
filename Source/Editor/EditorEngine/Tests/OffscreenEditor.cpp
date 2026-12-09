@@ -1,4 +1,5 @@
 #include "ViewportWindows.h"
+#include "BuildConfig.h"
 #include "DockLayout.h"
 #include "ScriptActorFactory.h"
 #include "ColorBlock.h"
@@ -1483,6 +1484,7 @@ namespace
             Click(MouseButton::Left, kRightHandle + 24, 75 + 19 * 22));
         Require(engine.GetRenderSettings().Transparency == TransparencyMethod::RayTraced,
             "Rendering Settings did not select ray-traced transparency.");
+#if LIBE_WITH_TOON_RENDERING
         constexpr auto kOutlineSettingsHeight = kHeight + 100;
         (void)TickWorkspace(engine, kWidth, kOutlineSettingsHeight, kDeltaTime,
             Click(MouseButton::Left, kRightHandle + 24, 75 + 21 * 22));
@@ -1504,18 +1506,20 @@ namespace
             Click(MouseButton::Left, kRightHandle + 24, 75 + 24 * 22));
         Require(engine.GetRenderSettings().ToonOutline.WidthMode == ToonOutlineWidthMode::ScreenSize,
             "Rendering Settings did not restore screen-size Toon outline scaling.");
+#endif
+        constexpr int kAbsentOutlineRows = LIBE_WITH_TOON_RENDERING ? 0 : 11;
         constexpr auto kExposureSettingsHeight = kHeight + 410;
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime,
-            Click(MouseButton::Left, kRightHandle + 24, 75 + 34 * 22));
+            Click(MouseButton::Left, kRightHandle + 24, 75 + (34 - kAbsentOutlineRows) * 22));
         Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Automatic,
             "Rendering Settings did not enable auto exposure.");
         Require(engine.GetRenderSettings().LensFlare.Enabled && engine.GetRenderSettings().LensFlare.Intensity == 1.0f,
             "Lens flare should start enabled at its default intensity.");
         std::vector<PlatformEvent> adjustLensFlare;
-        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 35 * 22);
-        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
-        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 38 * 22);
-        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 40 * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + (35 - kAbsentOutlineRows) * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + (37 - kAbsentOutlineRows) * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + (38 - kAbsentOutlineRows) * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + (40 - kAbsentOutlineRows) * 22);
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, adjustLensFlare);
         Require(!engine.GetRenderSettings().LensFlare.Enabled &&
             std::abs(engine.GetRenderSettings().LensFlare.Intensity - 1.1f) < 0.001f,
@@ -1524,11 +1528,11 @@ namespace
             std::abs(engine.GetRenderSettings().Bloom.Intensity - 0.4f) < 0.001f,
             "Rendering Settings did not enable Bloom and increase its intensity.");
         std::vector<PlatformEvent> restoreExposure;
-        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 33 * 22);
-        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
-        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 38 * 22);
-        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 40 * 22);
-        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 41 * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + (33 - kAbsentOutlineRows) * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + (37 - kAbsentOutlineRows) * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + (38 - kAbsentOutlineRows) * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + (40 - kAbsentOutlineRows) * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + (41 - kAbsentOutlineRows) * 22);
         AppendClick(restoreExposure, MouseButton::Middle, kRightHandle + 140, 14);
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, restoreExposure);
         Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Manual,

@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "BuildConfig.h"
 #include "RhiFrame.h"
 #include "RhiTextureState.h"
 #include <algorithm>
@@ -119,7 +120,9 @@ namespace libe
         {
             .HitGroupExport = kHitGroup,
             .Type = D3D12_HIT_GROUP_TYPE_TRIANGLES,
+#if LIBE_WITH_TOON_RENDERING
             .AnyHitShaderImport = L"RayFaceShadowAnyHit",
+#endif
             .ClosestHitShaderImport = L"RayClosestHit",
         };
         const D3D12_RAYTRACING_SHADER_CONFIG shaderConfig

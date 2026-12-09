@@ -45,10 +45,12 @@ float2 TraceShadow(uint2 pixel, float4 surface, float4 clip)
     const float2 rotation = RaySampleRotation(pixel, 0xc13fa9a9u);
 
     float2 visibility = 1.0;
+#if LIBE_WITH_TOON_RENDERING
     if (faceShadowGroup != 0)
     {
         visibility.y = TraceToonFaceShadow(origin, normal, light, facingLight, rotation, faceShadowGroup);
     }
+#endif
 
     if (facingLight > 0.0)
     {

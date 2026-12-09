@@ -1,4 +1,5 @@
 #include "RhiPipelineState.h"
+#include "BuildConfig.h"
 #include "RhiTextureState.h"
 #include "RhiFrame.h"
 #include <cstring>
@@ -294,12 +295,14 @@ namespace libe
                 .pName = "RayClosestHit",
                 .pSpecializationInfo = nullptr,
             },
+#if LIBE_WITH_TOON_RENDERING
             {
                 .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                 .stage = VK_SHADER_STAGE_ANY_HIT_BIT_KHR,
                 .module = PixelShader,
                 .pName = "RayFaceShadowAnyHit",
             },
+#endif
         };
         const VkRayTracingShaderGroupCreateInfoKHR groups[]
         {
@@ -329,7 +332,7 @@ namespace libe
                 .type = VK_RAY_TRACING_SHADER_GROUP_TYPE_TRIANGLES_HIT_GROUP_KHR,
                 .generalShader = VK_SHADER_UNUSED_KHR,
                 .closestHitShader = 2,
-                .anyHitShader = 3,
+                .anyHitShader = LIBE_WITH_TOON_RENDERING ? 3 : VK_SHADER_UNUSED_KHR,
                 .intersectionShader = VK_SHADER_UNUSED_KHR,
                 .pShaderGroupCaptureReplayHandle = nullptr,
             },

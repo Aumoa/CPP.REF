@@ -83,20 +83,24 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
 
     const float3 towardLight = Pass.RotationOrLight.xyz;
     const float3 radiance = Pass.InverseScaleOrRadiance.xyz;
+#if LIBE_WITH_TOON_RENDERING
     if (shadingModel == kSurfaceToonFace)
     {
         return ShadeToonFace(albedo, normal, towardLight, radiance);
     }
+#endif
     const float diffuse = dot(normal, towardLight);
     float visibility = 1.0;
     if (HasShadow() && diffuse > 0.0 && any(radiance > 0.0))
     {
         visibility = RayIsVisible(hit + normal * kSurfaceRayBias, towardLight, 1e20) ? 1.0 : 0.0;
     }
+#if LIBE_WITH_TOON_RENDERING
     if (shadingModel == kSurfaceToon)
     {
         return ShadeToon(albedo, normal, towardLight, -direction, radiance, float2(visibility, 1.0), toonLighting);
     }
+#endif
     return albedo * (1.0 - metallic) * (0.25 + saturate(diffuse) * visibility * radiance);
 }
 

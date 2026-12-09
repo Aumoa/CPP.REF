@@ -85,7 +85,9 @@ LIBE_BINDING(0, 0) Texture2D<float4> Geometry : register(t1);
 LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
 #endif
 #include "Reflections.inc"
+#if LIBE_WITH_TOON_RENDERING
 #include "Toon/Lighting.inc"
+#endif
 
 bool HasShadow()
 {
@@ -129,10 +131,12 @@ uint2 VisibilitySurfacePixel(uint2 localPixel)
 }
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
+#if LIBE_WITH_TOON_RENDERING
 float3 ToonViewDirection(float4 world)
 {
     return IsPerspectiveView() ? normalize(Pass.CameraPosition.xyz - world.xyz / world.w) : -ReflectionViewForward();
 }
+#endif
 
 float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 {
@@ -149,6 +153,7 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
     const float3 normal = UnpackNormal(surface.xy);
+#if LIBE_WITH_TOON_RENDERING
     if (IsToonFaceSurface(surface))
     {
         return float4(ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz), 1.0);
@@ -159,6 +164,7 @@ float4 LightingPixel(LightingVertexOutput input) : SV_Target0
         return float4(ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, towardViewer,
             Pass.InverseScaleOrRadiance.xyz, 1.0, ToonLightingParameters(surface)), 1.0);
     }
+#endif
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     const float3 base = albedo * (1.0 - UnpackReflectance(surface.xy).y) *
         (0.25 + diffuse * Pass.InverseScaleOrRadiance.xyz);
@@ -419,10 +425,12 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
     const float3 albedo = UnpackAlbedo(surface.z);
     const bool isToonFace = IsToonFaceSurface(surface);
     const uint faceShadowGroup = FaceShadowGroup(surface);
+#if LIBE_WITH_TOON_RENDERING
     if (isToonFace && faceShadowGroup == 0)
     {
         return ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz);
     }
+#endif
 
     const float4 world = TransformPosition(clip, Pass.Rows);
     const VisibilityPlane plane = MakeVisibilityPlane(world, normal, Pass.Viewport, Pass.Rows[0], Pass.Rows[1], Pass.Rows[2]);
@@ -456,6 +464,7 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
     }
     visibility.x = HasShadow() ? visibility.x : 1.0;
     visibility.y = HasAmbientOcclusion() ? visibility.y : 1.0;
+#if LIBE_WITH_TOON_RENDERING
     if (isToonFace)
     {
         return ShadeToonFace(albedo, normal, Pass.RotationOrLight.xyz, Pass.InverseScaleOrRadiance.xyz, visibility.x);
@@ -465,6 +474,7 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
         return ShadeToon(albedo, normal, Pass.RotationOrLight.xyz, ToonViewDirection(world),
             Pass.InverseScaleOrRadiance.xyz, visibility, ToonLightingParameters(surface));
     }
+#endif
     const float diffuse = saturate(dot(normal, Pass.RotationOrLight.xyz));
     return albedo * (1.0 - UnpackReflectance(surface.xy).y) *
         (0.25 * visibility.y + diffuse * visibility.x * Pass.InverseScaleOrRadiance.xyz);
@@ -701,7 +711,9 @@ float4 SelectionOutlinePixel(LightingVertexOutput input) : SV_Target0
     return float4(1.0, 0.45, 0.025, 1.0);
 }
 
+#if LIBE_WITH_TOON_RENDERING
 #include "Toon/Outline.inc"
+#endif
 
 float4 CompositeSurface(LightingVertexOutput input, bool adaptive)
 {
@@ -718,11 +730,13 @@ float4 CompositeSurface(LightingVertexOutput input, bool adaptive)
 
     const float4 clip = float4(input.ClipXY, surface.w, 1.0);
     const float3 base = ShadeLitSurface(pixel, surface, clip, adaptive);
+#if LIBE_WITH_TOON_RENDERING
     if (IsToonSurface(surface))
     {
         return float4(ApplyToonOutline(Geometry, pixel, surface, base, Pass.Viewport,
             Pass.Rows[2], Pass.Rows[3].w, uint(Pass.InverseScaleOrRadiance.w), uint(Pass.CameraPosition.w)), 1.0);
     }
+#endif
     const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);
 }

@@ -39,7 +39,9 @@ void RayClosestHit(inout RayHit hit, BuiltInTriangleIntersectionAttributes attri
 }
 #endif
 
+#if LIBE_WITH_TOON_RENDERING
 #include "Toon/FaceShadow.inc"
+#endif
 
 bool RayIsVisible(float3 origin, float3 direction, float maxDistance)
 {

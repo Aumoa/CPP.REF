@@ -32,6 +32,12 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
             Visit(id);
         }
 
+        // The selected target can extend RenderCore without exporting a dependency to its users.
+        if (configuration.UsesToonRendering && module.Id == "libe.RenderCore")
+        {
+            Visit(EvaluatedConfiguration.ToonRenderingModule);
+        }
+
         // A reflected module needs the object metadata API even when CoreObject is reached
         // through a private edge; this does not export that dependency to its consumers.
         if (module.Definition.GenerateReflection && !module.Id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase))
@@ -51,6 +57,7 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
                     "LIBE_BUILD_RELEASE=" + (module.Configuration == BuildConfiguration.Release ? "1" : "0"),
                     "DO_CHECK=" + (module.Configuration != BuildConfiguration.Release ? "1" : "0"),
                     "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == ModuleRole.Editor) ? "1" : "0"),
+                    configuration.ToonRenderingDefinition,
                 })
                 .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray(),
             module.Definition.DisabledWarnings.ToArray(), module.Configuration != BuildConfiguration.Debug)

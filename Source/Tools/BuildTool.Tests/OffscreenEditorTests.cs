@@ -270,10 +270,24 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var platform = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux";
         var architecture = OperatingSystem.IsMacOS() ? "arm64" : "x64";
         var project = await EvaluatedProject.LoadAsync(manifest, "Test", platform, architecture, enginePath: engineManifest);
+        var executableDirectory = Path.Combine(game.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug",
+            "libe.EditorEngine");
+        // Simulate artifacts left by an earlier build that included the Toon module.
+        const string toonDescriptor = "TexturedToon.shader.libeasset";
+        var toonAsset = Path.Combine(executableDirectory, "Assets", "BuiltIn", "Shaders", toonDescriptor);
+        var toonBinary = Path.Combine(executableDirectory, "Shaders", "e3974ad7-8872-45f4-a822-a24ab3411b15.bin");
+        Directory.CreateDirectory(Path.GetDirectoryName(toonAsset)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(toonBinary)!);
+        await File.WriteAllTextAsync(toonAsset, "");
+        await File.WriteAllTextAsync(toonAsset + ".meta", "");
+        await File.WriteAllTextAsync(toonBinary, "");
+
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
         await NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build", "default", null, 4, timeout.Token);
-        var binary = Path.Combine(game.Root, "Artifacts", "Bin", "Test", platform, architecture, "Debug",
-            "libe.EditorEngine", OperatingSystem.IsWindows() ? "libe.EditorEngine.exe" : "libe.EditorEngine");
+        Assert.False(File.Exists(toonAsset));
+        Assert.False(File.Exists(toonAsset + ".meta"));
+        Assert.False(File.Exists(toonBinary));
+        var binary = Path.Combine(executableDirectory, OperatingSystem.IsWindows() ? "libe.EditorEngine.exe" : "libe.EditorEngine");
 
         var runDirectory = Path.Combine(fixture.Root, "Artifacts", "OffscreenEditor");
         Directory.CreateDirectory(runDirectory);

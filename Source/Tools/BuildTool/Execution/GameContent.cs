@@ -23,7 +23,7 @@ internal sealed class GameContent(string directory)
     private string[] m_scenes = [];
 
     public async Task PrepareAsync(EvaluatedProject project, string objectRoot, List<FileDeployment> deployments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlySet<string>? inactiveShaders = null)
     {
         var settings = Path.Combine(project.Root, "ProjectSettings", "BuildSettings.yaml");
         if (!File.Exists(settings))
@@ -58,6 +58,11 @@ internal sealed class GameContent(string directory)
             foreach (var asset in Directory.EnumerateFiles(assets, "*.libeasset", AssetEnumeration).Order(StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (inactiveShaders?.Contains(asset) == true)
+                {
+                    continue;
+                }
+
                 var metadata = ReadMapping(asset + ".meta", 64 * 1024);
                 var guid = ReadScalar(metadata, "guid");
                 var type = ReadScalar(metadata, "type");

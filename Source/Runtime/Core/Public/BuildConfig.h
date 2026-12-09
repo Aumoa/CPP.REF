@@ -20,6 +20,9 @@
 #ifndef LIBE_EDITOR
 #define LIBE_EDITOR 0
 #endif
+#ifndef LIBE_WITH_TOON_RENDERING
+#define LIBE_WITH_TOON_RENDERING 0
+#endif
 #ifndef DO_CHECK
 #define DO_CHECK (LIBE_BUILD_DEBUG || LIBE_BUILD_DEVELOPMENT)
 #endif

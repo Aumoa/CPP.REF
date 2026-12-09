@@ -11,7 +11,7 @@ public sealed class RenderCore : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
-        PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi", "libe.ToonRendering"],
+        PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi"],
         Shaders =
         [
             new("../../../Assets/Shaders/ToneMap.hlsl", "VertexMain", "vs_6_0", "FullscreenVertex"),

@@ -1,5 +1,6 @@
 #include "RenderSettingsWindow.h"
 #include "Border.h"
+#include "BuildConfig.h"
 #include "EditorText.h"
 #include "Engine.h"
 #include "VerticalBox.h"
@@ -25,6 +26,7 @@ namespace libe
         constexpr std::size_t kAntiAliasingStart = kReflectionStart + static_cast<std::size_t>(ReflectionMethod::RayTraced) + 1;
         constexpr std::size_t kTransparencyStart = kOptions.size() + 2;
         constexpr std::size_t kOutlineStart = kTransparencyStart + 2;
+#if LIBE_WITH_TOON_RENDERING
         constexpr std::array kOutlineMethods
         {
             u"Off", u"Legacy", u"G-buffer",
@@ -59,6 +61,9 @@ namespace libe
             },
         };
         constexpr std::size_t kToneMappingStart = kOutlineColorStart + std::size(kOutlineColors);
+#else
+        constexpr std::size_t kToneMappingStart = kOutlineStart;
+#endif
         constexpr std::array kToneMappingMethods
         {
             u"Clamp", u"Neutral",
@@ -136,6 +141,7 @@ namespace libe
             .Text = String::Format(u"Transparency | {} Ray Traced", rasterized ? u"[ ]" : u"[x]"),
         });
 
+#if LIBE_WITH_TOON_RENDERING
         const auto& outline = settings.ToonOutline;
         for (std::size_t index = 0; index < kOutlineMethods.size(); ++index)
         {
@@ -170,6 +176,7 @@ namespace libe
                     color.Srgb == outline.ColorSrgb ? u"[x]" : u"[ ]", color.Name),
             });
         }
+#endif
         const auto& toneMapping = settings.ToneMapping;
         for (std::size_t index = 0; index < kToneMappingMethods.size(); ++index)
         {
@@ -261,6 +268,7 @@ namespace libe
             {
                 settings.Transparency = static_cast<TransparencyMethod>(index - kTransparencyStart);
             }
+#if LIBE_WITH_TOON_RENDERING
             else if (index < kOutlineWidthModeStart)
             {
                 settings.ToonOutline.Method = static_cast<ToonOutlineMethod>(index - kOutlineStart);
@@ -281,6 +289,7 @@ namespace libe
             {
                 settings.ToonOutline.ColorSrgb = kOutlineColors[index - kOutlineColorStart].Srgb;
             }
+#endif
             else if (index < kExposureModeStart)
             {
                 settings.ToneMapping.Method = static_cast<ToneMappingMethod>(index - kToneMappingStart);

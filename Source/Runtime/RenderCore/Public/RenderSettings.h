@@ -1,6 +1,8 @@
 #pragma once
 
-#include "ToonOutline.h"
+#include "BuildConfig.h"
+
+#include <cstdint>
 
 namespace libe
 {
@@ -80,6 +82,31 @@ namespace libe
         bool Enabled = true;
         float Intensity = 0.3f;
         bool operator==(const BloomSettings&) const = default;
+    };
+
+    enum class ToonOutlineMethod
+    {
+        None,
+        Legacy,
+        GBuffer,
+    };
+
+    enum class ToonOutlineWidthMode
+    {
+        Fixed,
+        ScreenSize,
+    };
+
+    struct ToonOutlineSettings
+    {
+        static constexpr uint32_t kMinWidthHalfPixels = 1;
+        static constexpr uint32_t kMaxWidthHalfPixels = 8;
+
+        ToonOutlineMethod Method = LIBE_WITH_TOON_RENDERING ? ToonOutlineMethod::GBuffer : ToonOutlineMethod::None;
+        uint32_t WidthHalfPixels = 3;
+        uint32_t ColorSrgb = 0x26202Cu;
+        ToonOutlineWidthMode WidthMode = ToonOutlineWidthMode::ScreenSize;
+        bool operator==(const ToonOutlineSettings&) const = default;
     };
 
     // Owner-thread settings, copied into each immutable render submission.

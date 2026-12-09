@@ -31,7 +31,7 @@ internal static class ShaderCompiler
 
         if (project.Platform == "MacOS")
         {
-            return await MetalShaderCompiler.PlanAsync(project, sources, cancellationToken);
+            return await MetalShaderCompiler.PlanAsync(project, sources, configuration.ToonRenderingDefinition, cancellationToken);
         }
 
         var (tool, identity) = await DiscoverDxcAsync(cancellationToken);
@@ -43,7 +43,7 @@ internal static class ShaderCompiler
             var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
             var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
             var command = CreateDxcCommand(project, shader, asset?.Configuration ?? module.Configuration,
-                tool, source, binary, includePaths);
+                tool, source, binary, includePaths, configuration.ToonRenderingDefinition);
             var search = SearchIdentity(asset?.SourcePath ?? source, includePaths, cancellationToken);
             var signature = ActionCache.Signature(command, identity, search +
                 (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v3:" + asset.RayId + ":" + asset.Output));
@@ -121,7 +121,8 @@ internal static class ShaderCompiler
         ActionCache.SearchIdentity(includePaths.Prepend(Path.GetDirectoryName(source)!), cancellationToken);
 
     internal static NativeCommand CreateDxcCommand(EvaluatedProject project, ShaderDefinition shader,
-        BuildConfiguration configuration, string tool, string source, string output, string[] includePaths)
+        BuildConfiguration configuration, string tool, string source, string output, string[] includePaths,
+        string toonRenderingDefinition)
     {
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var arguments = new List<string>
@@ -138,6 +139,7 @@ internal static class ShaderCompiler
             "-D", project.Platform == "Windows" ? "LIBE_SHADER_D3D12=1" : "LIBE_SHADER_D3D12=0",
             "-D", project.Platform == "Linux" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
             "-D", project.Platform == "MacOS" ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
+            "-D", toonRenderingDefinition,
         ]);
         // Older Linux DXC builds reject non-ASCII absolute include paths.
         foreach (var path in includePaths)

@@ -54,6 +54,7 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #else
     const float2 reflectance = defaults;
 #endif
+#if LIBE_WITH_TOON_RENDERING
     const uint outlineSizeDeficit = (drawFlags >> kOutlineSizeDeficitShift) & kOutlineSizeDeficitMask;
 #if defined(LIBE_SURFACE_TOON_SHADOW_STRENGTH)
     const float toonShadowStrength = LIBE_SURFACE_TOON_SHADOW_STRENGTH;
@@ -63,6 +64,9 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
     return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected,
         LIBE_SURFACE_MODEL, outlineSizeDeficit, drawFlags & kFaceShadowGroupMask, LIBE_SURFACE_CASTS_FACE_SHADOW,
         toonShadowStrength, LIBE_SURFACE_TOON_LIGHT_FEATHER);
+#else
+    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected);
+#endif
 #endif
 }
 #endif

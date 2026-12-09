@@ -21,7 +21,14 @@ internal sealed record EvaluatedModule(
     public IEnumerable<string> Dependencies => Definition.PublicDependencies.Concat(Definition.PrivateDependencies);
 }
 
-internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules);
+internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules)
+{
+    public const string ToonRenderingModule = "libe.ToonRendering";
+
+    public bool UsesToonRendering => Modules.ContainsKey(ToonRenderingModule);
+
+    public string ToonRenderingDefinition => "LIBE_WITH_TOON_RENDERING=" + (UsesToonRendering ? "1" : "0");
+}
 
 internal sealed record EvaluatedProject(
     string Root, string ManifestPath, Manifest Manifest, TargetDefinition Target, string Platform, string Architecture,

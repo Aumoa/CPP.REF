@@ -19,6 +19,10 @@
 #define LIBE_SHADER_RAY_COMPUTE 0
 #endif
 
+#ifndef LIBE_WITH_TOON_RENDERING
+#define LIBE_WITH_TOON_RENDERING 0
+#endif
+
 #if LIBE_SHADER_VULKAN
 #define LIBE_PUSH_CONSTANT(Type, Name, Slot) [[vk::push_constant]] ConstantBuffer<Type> Name
 #define LIBE_BINDING(Binding, Set) [[vk::binding(Binding, Set)]]
