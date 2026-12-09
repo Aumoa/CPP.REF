@@ -61,7 +61,8 @@ namespace libe
         void SetSceneName(String name);
         void SetRowDepths(std::vector<uint32_t> depths);
         std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
-        bool HitsSceneRow(float x, float y) const noexcept;
+        bool HitsSceneRoot(float x, float y) const noexcept;
+        uint32_t GetDropDepth(float x, std::size_t row) const noexcept;
         bool ScrollRows(int rows) noexcept;
         bool RevealRow(std::size_t row) noexcept;
         void SetHighlightedRow(std::optional<std::size_t> row) noexcept;

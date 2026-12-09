@@ -4453,8 +4453,26 @@ namespace libe
                 const auto previous = child.GetParent();
                 if (const auto row = outliner.GetRowAt(x, y, m_actors.size()))
                 {
-                    const auto parent = m_actors[*row].Lock();
-                    if (parent && parent != previous && parent->GetScene() == child.GetScene())
+                    auto parent = m_actors[*row].Lock();
+                    if (!parent || parent->GetScene() != child.GetScene())
+                    {
+                        return std::nullopt;
+                    }
+                    const auto depth = outliner.GetDropDepth(x, *row);
+                    auto rowDepth = uint32_t{0};
+                    for (auto ancestor = parent->GetParent(); ancestor; ancestor = ancestor->GetParent())
+                    {
+                        ++rowDepth;
+                    }
+                    // The row body attaches to the Actor. Its indentation targets an ancestor level.
+                    if (depth < rowDepth)
+                    {
+                        for (auto remaining = rowDepth - depth + 1; remaining > 0 && parent; --remaining)
+                        {
+                            parent = parent->GetParent();
+                        }
+                    }
+                    if (parent != previous)
                     {
                         auto ancestor = parent;
                         while (ancestor && ancestor.Get() != &child)
@@ -4466,12 +4484,12 @@ namespace libe
                             return OutlinerDrop
                             {
                                 .Parent = parent,
-                                .Row = *row + 1,
+                                .Row = parent ? FindOutlinerRow(parent).value() + 1 : 0,
                             };
                         }
                     }
                 }
-                else if (previous && outliner.HitsSceneRow(x, y))
+                else if (previous && outliner.HitsSceneRoot(x, y))
                 {
                     return OutlinerDrop
                     {
@@ -4509,6 +4527,12 @@ namespace libe
                 if (std::holds_alternative<MouseWheelEvent>(event))
                 {
                     return false;
+                }
+                if (const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    button && button->IsDown && button->Button != MouseButton::Left)
+                {
+                    CancelOutlinerDrag();
+                    return true;
                 }
 
                 capture.Mouse = true;
@@ -6348,7 +6372,7 @@ namespace libe
         return row < rowCount ? std::optional(row) : std::nullopt;
     }
 
-    bool OutlinerWindow::HitsSceneRow(float x, float y) const noexcept
+    bool OutlinerWindow::HitsSceneRoot(float x, float y) const noexcept
     {
         if (!ContainsPoint(x, y))
         {
@@ -6361,7 +6385,19 @@ namespace libe
         });
         const auto bounds = GetBounds();
         const auto top = ToPixels(bounds).Y + kFirstRowTop;
-        return bounds.Contains(point.X, point.Y) && point.Y >= top && point.Y < top + kRowHeight;
+        return bounds.Contains(point.X, point.Y) && point.Y >= top;
+    }
+
+    uint32_t OutlinerWindow::GetDropDepth(float x, std::size_t row) const noexcept
+    {
+        const auto point = RootToLayout(SlatePoint
+        {
+            x, 0,
+        });
+        const auto depth = row < m_depths.size() ? m_depths[row] : 0;
+        const auto visibleDepth = std::min(depth, ToPixels(GetBounds()).Width / 32);
+        const auto offset = std::max(0.0f, point.X - GetBounds().X - kInset - 16);
+        return offset >= visibleDepth * 12 ? depth : static_cast<uint32_t>(offset / 12);
     }
 
     const std::vector<SharedPtr<TextBlock>>& EditorRowsWindow::GetRows() const noexcept

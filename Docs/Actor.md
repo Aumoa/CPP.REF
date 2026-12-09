@@ -27,8 +27,10 @@ or clearing a parent keeps those local values. Both Actors must be live members
 of the same Scene. Parenting to self or a descendant throws before changing
 either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
 Outliner displays descendants under their parents. Drag an Actor onto another
-Actor to make it a child, or onto the scene name to move it to the root. The
-drop target is marked while dragging. Esc cancels the drag, and Undo/Redo replays
+Actor to make it a child, or onto the scene name or empty Outliner space to move
+it to the root. Drop in a row's left indentation to promote the dragged Actor
+to that hierarchy level. The drop target is marked while dragging.
+Esc cancels the drag, and Undo/Redo replays
 the completed parent change. The **Set Parent…** menu uses the same parent and
 local Transform rules. Properties edits the local pose.
 

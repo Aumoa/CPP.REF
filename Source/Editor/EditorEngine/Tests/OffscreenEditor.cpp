@@ -2029,7 +2029,7 @@ namespace
             "Dropping an Actor did not attach it with its original local Transform.");
 
         const auto dropOnRoot = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kSceneY - kBoxY);
-        const auto dropOnDescendant = Drag(MouseButton::Left, kOutlinerX, kCameraY, 0, kBoxY - kCameraY);
+        const auto dropOnDescendant = Drag(MouseButton::Left, 100, kCameraY, 0, kBoxY - kCameraY);
         std::vector<PlatformEvent> rejected(dropOnDescendant.begin(), dropOnDescendant.end());
         rejected.insert(rejected.end(), dropOnRoot.begin(), dropOnRoot.end() - 1);
         rejected.emplace_back(KeyEvent
@@ -2040,6 +2040,47 @@ namespace
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, rejected);
         Require(box->GetParent() == camera && !camera->GetParent(),
             "Outliner applied a cyclic drop or committed after Escape.");
+
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(160, 174));
+        SharedPtr<Actor> leaf;
+        scene->ForEachActor([&](Actor& actor)
+        {
+            if (&actor != box.Get() && &actor != camera.Get())
+            {
+                leaf = actor.AsRef().AsPtr();
+            }
+        });
+        Require(leaf && scene->GetActorCount() == 3, "Could not create the hierarchy drag fixture.");
+        constexpr int32_t kLeafY = 114;
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, 100, kLeafY, 0, kBoxY - kLeafY));
+        Require(leaf->GetParent() == box, "Dropping onto a child Actor did not create a nested hierarchy.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, 100, kLeafY, -58, 0));
+        Require(leaf->GetParent() == camera, "Dropping into the indentation did not promote the nested Actor.");
+        ReplayEdit(engine, Key::Z);
+        Require(leaf->GetParent() == box, "Undo did not restore the nested parent.");
+        ReplayEdit(engine, Key::Y);
+        Require(leaf->GetParent() == camera, "Redo did not restore the promoted parent.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
+            Drag(MouseButton::Left, 100, kLeafY, -76, 0));
+        Require(!leaf->GetParent(), "Dropping at root indentation did not detach the child.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MenuAction(kLeafY, kLeafY + 124));
+        Require(!leaf && scene->GetActorCount() == 2, "Could not remove the hierarchy drag fixture.");
+
+        auto blankDrop = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, 160);
+        auto canceled = std::vector<PlatformEvent>(blankDrop.begin(), blankDrop.end() - 1);
+        canceled.emplace_back(FocusEvent
+        {
+            .IsFocused = false,
+        });
+        canceled.push_back(blankDrop.back());
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, canceled);
+        Require(box->GetParent() == camera, "Losing focus committed an Outliner drag.");
+        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, blankDrop);
+        Require(!box->GetParent(), "Dropping into empty Outliner space did not move the Actor to the root.");
+        ReplayEdit(engine, Key::Z);
+        Require(box->GetParent() == camera, "Undo did not restore the parent after an empty-space drop.");
 
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, dropOnRoot);
         Require(!box->GetParent(), "Dropping on the scene heading did not detach the Actor.");
