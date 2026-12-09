@@ -2047,6 +2047,27 @@ namespace
             }
         }
 
+        const auto hasChildLabel = [&](const auto& frame)
+        {
+            for (auto y = kBoxY - 8; y < kBoxY + 8; ++y)
+            {
+                for (auto x = 40; x < 85; ++x)
+                {
+                    if (frame[(y * kWidth + x) * 4] > 150)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+        const auto disclosure = Click(MouseButton::Left, 20, kCameraY);
+        const auto collapsed = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, disclosure);
+        Require(!hasChildLabel(collapsed) && box->GetParent() == camera,
+            "Collapsing the parent did not hide the child without changing the hierarchy.");
+        const auto expanded = TickWorkspace(engine, kWidth, kHeight, kDeltaTime, disclosure);
+        Require(hasChildLabel(expanded), "Expanding the parent did not restore the child row.");
+
         const auto dropOnRoot = Drag(MouseButton::Left, kOutlinerX, kBoxY, 0, kSceneY - kBoxY);
         const auto dropOnDescendant = Drag(MouseButton::Left, 100, kCameraY, 0, kBoxY - kCameraY);
         std::vector<PlatformEvent> rejected(dropOnDescendant.begin(), dropOnDescendant.end());

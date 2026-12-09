@@ -61,9 +61,8 @@ namespace libe
         {
             0.0f, 0.85f, 0.95f, 1.0f,
         };
-        constexpr uint32_t kFirstRowTop = 8;
+        constexpr float kFirstRowTop = 8;
         constexpr uint32_t kRowHeight = 22;
-        constexpr uint32_t kOutlinerActorTop = kFirstRowTop + kRowHeight;
         constexpr uint32_t kMenuWidth = 184;
         constexpr uint32_t kMenuPadding = 4;
         constexpr std::array<float, 4> kMenuBackground
@@ -742,7 +741,6 @@ namespace libe
                 {
                     const auto scene = engine.GetScene();
                     m_gameScene = scene;
-                    UpdateOutlinerSceneName();
                     PopulateDefaultScene(*scene);
                     m_savedScene = SerializeScene(*scene, m_scriptActorFactory.Get());
                     RebuildOutliner(*scene);
@@ -896,7 +894,6 @@ namespace libe
                         bounds.X, bounds.Y,
                     });
                     m_pointer.reset();
-                    m_outlinerRegion->ScrollRows(0);
                     m_paintDirty = true;
                     m_cursorDirty = true;
                 }
@@ -1181,6 +1178,10 @@ namespace libe
                             if (Widget::RoutePointerWheel(layout.AsRef(), position,
                                 wheel->Horizontal, wheel->Vertical, wheel->IsPrecise))
                             {
+                                if (m_outlinerDrag && m_outlinerDrag->IsActive)
+                                {
+                                    PreviewOutlinerDrop(x, y);
+                                }
                                 capture.Mouse = true;
                                 m_paintDirty = true;
                                 continue;
@@ -1208,13 +1209,6 @@ namespace libe
                         else if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, *layout) && IsActiveTab(*outliner) &&
                             outliner->ContainsPoint(static_cast<float>(m_pointer->X), static_cast<float>(m_pointer->Y)))
                         {
-                            const auto steps = static_cast<int>(std::round(wheel->Vertical * 3.0f));
-                            const bool scrolled = outliner->ScrollRows(-steps);
-                            m_paintDirty |= scrolled;
-                            if (scrolled && m_outlinerDrag && m_outlinerDrag->IsActive)
-                            {
-                                PreviewOutlinerDrop(x, y);
-                            }
                             capture.Mouse = true;
                         }
                         else if (const auto properties = m_properties; IsInLayout(*properties, *layout) && IsActiveTab(*properties) &&
@@ -1512,7 +1506,7 @@ namespace libe
                 const auto windowGeometry = GetWindowUiGeometry(root);
                 SlatePaintContext target(output, windowGeometry.ClipRect);
                 auto draws = target.WithGeometry(windowGeometry, SlatePoint());
-                m_outlinerRegion->SetHighlightedRow(FindOutlinerRow(m_selection.GetActor()));
+                m_outlinerRegion->GetTree()->SetSelectedItem(FindOutlinerItem(m_selection.GetActor()));
                 root.PaintTree(draws);
                 if (&application == m_mainApplication)
                 {
@@ -1682,7 +1676,6 @@ namespace libe
                         CloseMenu();
                         window.Root->ArrangeGeometry(geometry);
                         m_pointer.reset();
-                        m_outlinerRegion->ScrollRows(0);
                     }
 
                     const auto events = window.Application.TakeEvents();
@@ -2036,10 +2029,15 @@ namespace libe
 
             void RebuildOutliner(Scene& scene)
             {
-                const auto outliner = m_outlinerRegion;
-                outliner->ClearRows();
-                m_actors.clear();
-                std::vector<uint32_t> depths;
+                std::vector<TreeView::Item> items;
+                items.emplace_back(TreeView::Item
+                {
+                    .Key = 0,
+                    .Depth = 0,
+                    .Text = GetOutlinerSceneName(),
+                    .Background = kTabBarColor,
+                });
+                std::vector<WeakPtr<Actor>> actors;
                 std::vector<std::pair<SharedPtr<Actor>, uint32_t>> pending;
                 scene.ForEachActor([&](Actor& actor)
                 {
@@ -2053,10 +2051,14 @@ namespace libe
                 {
                     const auto [actor, depth] = std::move(pending.back());
                     pending.pop_back();
-                    const auto row = m_actors.size();
-                    outliner->SetRow(row, GetOutlinerName(*actor, row));
-                    m_actors.emplace_back(actor);
-                    depths.push_back(depth);
+                    items.emplace_back(TreeView::Item
+                    {
+                        .Key = reinterpret_cast<TreeView::ItemKey>(actor->GetReferencer()),
+                        .Depth = depth + 1,
+                        .Text = GetOutlinerName(*actor, actors.size()),
+                        .Background = std::nullopt,
+                    });
+                    actors.emplace_back(actor);
                     for (const auto& child : actor->GetChildren() | std::views::reverse)
                     {
                         if (auto live = child.Lock())
@@ -2065,8 +2067,8 @@ namespace libe
                         }
                     }
                 }
-                outliner->SetRowDepths(std::move(depths));
-                m_outlinerRegion->ScrollRows(0);
+                m_outlinerRegion->GetTree()->SetItems(std::move(items));
+                m_actors = std::move(actors);
                 m_paintDirty = true;
             }
 
@@ -2092,23 +2094,42 @@ namespace libe
                     return true;
                 case Key::Up:
                 case Key::Down:
-                    if (!m_actors.empty())
+                {
+                    const auto& tree = m_outlinerRegion->GetTree();
+                    auto item = tree->GetAdjacentItem(FindOutlinerItem(selected), key.KeyCode == Key::Down);
+                    if (item == 0 && !selected && key.KeyCode == Key::Down)
                     {
-                        const auto current = FindOutlinerRow(selected);
-                        auto row = current.value_or(key.KeyCode == Key::Up ? m_actors.size() - 1 : 0);
-                        if (current)
-                        {
-                            row = key.KeyCode == Key::Up ? row - (row != 0) : std::min(row + 1, m_actors.size() - 1);
-                        }
-                        if (row != current)
-                        {
-                            SelectActor(m_actors[row].Lock());
-                        }
+                        item = tree->GetAdjacentItem(item, true);
+                    }
+                    if (item && *item != 0)
+                    {
+                        SelectActor(m_actors[*item - 1].Lock());
                     }
                     return true;
+                }
+                case Key::Left:
+                case Key::Right:
+                    return NavigateOutlinerBranch(FindOutlinerItem(selected), key.KeyCode == Key::Right);
                 default:
                     return false;
                 }
+            }
+
+            bool NavigateOutlinerBranch(std::optional<std::size_t> selected, bool expand)
+            {
+                const auto& tree = m_outlinerRegion->GetTree();
+                const auto item = selected ? selected : tree->GetAdjacentItem(std::nullopt, true);
+                if (!item || tree->SetExpanded(*item, expand))
+                {
+                    return true;
+                }
+
+                const auto next = expand ? tree->GetAdjacentItem(item, true) : tree->GetParentItem(*item);
+                if (next && *next != 0 && (!expand || tree->GetParentItem(*next) == item))
+                {
+                    SelectActor(m_actors[*next - 1].Lock());
+                }
+                return true;
             }
 
             bool OpenTabMenu(const MouseButtonEvent& button)
@@ -2538,9 +2559,9 @@ namespace libe
                 if (scene && (scene->GetActorCount() != actorCount || m_sceneEdits.GetParentRevision() != parentRevision))
                 {
                     RebuildOutliner(*scene);
-                    if (const auto row = FindOutlinerRow(m_selection.GetActor()))
+                    if (const auto item = FindOutlinerItem(m_selection.GetActor()))
                     {
-                        m_outlinerRegion->RevealRow(*row);
+                        m_outlinerRegion->GetTree()->RevealItem(*item);
                     }
                     else if (!m_selection.GetAsset())
                     {
@@ -2805,11 +2826,10 @@ namespace libe
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;
-                RebuildOutliner(*next);
-                m_outlinerRegion->ScrollRows(0);
-                m_savedScene = std::move(snapshot);
                 m_scenePath = std::move(path);
-                UpdateOutlinerSceneName();
+                m_outlinerRegion->GetTree()->SetItems({});
+                RebuildOutliner(*next);
+                m_savedScene = std::move(snapshot);
                 m_pendingSceneChange.reset();
                 SetSceneStatus(m_scenePath.empty() ? String(u"New scene (unsaved)") :
                     String(u"Opened ") + String(m_scenePath.stem().u16string()));
@@ -3002,7 +3022,7 @@ namespace libe
                 m_savedScene = SaveScene(path, *scene, m_scriptActorFactory.Get());
                 m_scenePath = std::move(path);
                 RememberScene();
-                UpdateOutlinerSceneName();
+                m_outlinerRegion->GetTree()->SetItemText(0, GetOutlinerSceneName());
                 m_pendingSceneChange.reset();
                 auto& browser = m_project->GetBrowser();
                 browser.RevealFile(m_scenePath);
@@ -3010,11 +3030,9 @@ namespace libe
                 SetSceneStatus(String(u"Saved ") + String(m_scenePath.stem().u16string()));
             }
 
-            void UpdateOutlinerSceneName()
+            String GetOutlinerSceneName() const
             {
-                m_outlinerRegion->SetSceneName(m_scenePath.empty() ? String(u"Untitled") :
-                    String(m_scenePath.stem().u16string()));
-                m_paintDirty = true;
+                return m_scenePath.empty() ? String(u"Untitled") : String(m_scenePath.stem().u16string());
             }
 
             bool IsInsideProjectAssets(const std::filesystem::path& directory)
@@ -4419,7 +4437,7 @@ namespace libe
                 return MouseCursor::Arrow;
             }
 
-            std::optional<std::size_t> FindOutlinerRow(const SharedPtr<Actor>& selected) const noexcept
+            std::optional<std::size_t> FindOutlinerItem(const SharedPtr<Actor>& selected) const noexcept
             {
                 if (!selected)
                 {
@@ -4430,7 +4448,7 @@ namespace libe
                 {
                     if (m_actors[row].Lock() == selected)
                     {
-                        return row;
+                        return row + 1;
                     }
                 }
                 return std::nullopt;
@@ -4438,8 +4456,8 @@ namespace libe
 
             void SelectOutlinerRow(const OutlinerWindow& outliner, float x, float y)
             {
-                const auto row = outliner.GetRowAt(x, y, m_actors.size());
-                SelectActor(row ? m_actors[*row].Lock() : nullptr);
+                const auto item = outliner.GetTree()->HitTest(x, y);
+                SelectActor(item && *item != 0 ? m_actors[*item - 1].Lock() : nullptr);
             }
 
             struct OutlinerDrop
@@ -4456,17 +4474,24 @@ namespace libe
                     return std::nullopt;
                 }
 
-                const auto previous = child.GetParent();
-                if (const auto row = outliner.GetRowAt(x, y, m_actors.size()))
+                const auto& tree = outliner.GetTree();
+                const auto point = tree->GetGeometry().RootToLocal(SlatePoint
                 {
-                    auto parent = m_actors[*row].Lock();
+                    x, y,
+                });
+                const auto previous = child.GetParent();
+                if (const auto item = tree->HitTest(x, y); item && *item != 0)
+                {
+                    auto parent = m_actors[*item - 1].Lock();
                     if (!parent || parent->GetScene() != child.GetScene())
                     {
                         return std::nullopt;
                     }
-                    const bool sibling = outliner.HitsRowEdge(y);
-                    const auto depth = outliner.GetDropDepth(x, *row);
-                    auto rowDepth = uint32_t{0};
+                    const auto rect = tree->GetVisibleItemRect(*item);
+                    const float offset = point.Y - rect.Y;
+                    const bool sibling = offset < 5.0f || offset >= rect.Height - 5.0f;
+                    const auto depth = std::max(1u, tree->GetDepthAt(*item, x));
+                    auto rowDepth = uint32_t{1};
                     for (auto ancestor = parent->GetParent(); ancestor; ancestor = ancestor->GetParent())
                     {
                         ++rowDepth;
@@ -4495,12 +4520,12 @@ namespace libe
                             return OutlinerDrop
                             {
                                 .Parent = parent,
-                                .Row = parent ? FindOutlinerRow(parent).value() + 1 : 0,
+                                .Row = parent ? FindOutlinerItem(parent).value() : 0,
                             };
                         }
                     }
                 }
-                else if (previous && outliner.HitsSceneRoot(x, y))
+                else if (previous && tree->ContainsPoint(x, y) && point.Y >= kFirstRowTop)
                 {
                     return OutlinerDrop
                     {
@@ -4515,7 +4540,7 @@ namespace libe
             {
                 const auto child = m_outlinerDrag->Child.Lock();
                 const auto drop = child ? FindOutlinerDrop(*child, x, y) : std::nullopt;
-                m_outlinerRegion->SetParentDropRow(drop ? std::optional(drop->Row) : std::nullopt);
+                m_outlinerRegion->GetTree()->SetMarkedItem(drop ? std::optional(drop->Row) : std::nullopt);
             }
 
             bool HandleOutlinerDrag(const PlatformEvent& event, InputCapture& capture)
@@ -4596,7 +4621,7 @@ namespace libe
                 if (m_outlinerDrag)
                 {
                     m_outlinerDrag.reset();
-                    m_outlinerRegion->SetParentDropRow(std::nullopt);
+                    m_outlinerRegion->GetTree()->SetMarkedItem(std::nullopt);
                     m_editorClick = false;
                 }
             }
@@ -4615,10 +4640,6 @@ namespace libe
                     {
                         RebuildOutliner(*scene);
                         SelectActor(child.AsPtr());
-                        if (const auto row = FindOutlinerRow(child.AsPtr()))
-                        {
-                            m_outlinerRegion->RevealRow(*row);
-                        }
                     }
                 }
                 catch (const std::exception& error)
@@ -4629,6 +4650,10 @@ namespace libe
 
             void SelectActor(const SharedPtr<Actor>& actor)
             {
+                if (const auto item = FindOutlinerItem(actor))
+                {
+                    m_outlinerRegion->GetTree()->RevealItem(*item);
+                }
                 if (!m_selection.GetAsset() && actor == m_selection.GetActor() && (actor || !m_selectedName))
                 {
                     return;
@@ -4645,14 +4670,6 @@ namespace libe
                 if (!actor)
                 {
                     return;
-                }
-
-                if (const auto row = FindOutlinerRow(actor))
-                {
-                    if (const auto outliner = m_outlinerRegion)
-                    {
-                        outliner->RevealRow(*row);
-                    }
                 }
 
                 m_selectedName = actor->GetName();
@@ -4750,7 +4767,7 @@ namespace libe
                 {
                     if (const auto picked = m_sceneView->Pick(*scene, m_selection.GetActor(), x, y))
                     {
-                        if (*picked && !FindOutlinerRow(*picked))
+                        if (*picked && !FindOutlinerItem(*picked))
                         {
                             RebuildOutliner(*scene);
                         }
@@ -4779,6 +4796,10 @@ namespace libe
                 if (const auto outliner = m_outlinerRegion; IsInLayout(*outliner, **m_inputLayout) && IsActiveTab(*outliner) && outliner->ContainsPoint(x, y))
                 {
                     m_outlinerFocused = true;
+                    if (outliner->GetTree()->ToggleDisclosureAt(x, y))
+                    {
+                        return true;
+                    }
                     SelectOutlinerRow(*outliner, x, y);
                     if (const auto child = m_selection.GetActor(); !m_playScene && child)
                     {
@@ -4885,10 +4906,9 @@ namespace libe
                     const auto& name = actor->GetName();
                     if (m_selectedName != name)
                     {
-                        const auto row = FindOutlinerRow(actor);
-                        if (auto outliner = m_outlinerRegion; outliner && row)
+                        if (const auto item = FindOutlinerItem(actor))
                         {
-                            outliner->SetRow(*row, GetOutlinerName(*actor, *row));
+                            m_outlinerRegion->GetTree()->SetItemText(*item, GetOutlinerName(*actor, *item - 1));
                             m_paintDirty = true;
                         }
                         m_selectedName = name;
@@ -6301,148 +6321,9 @@ namespace libe
         m_rows.clear();
     }
 
-    void OutlinerWindow::SetSceneName(String name)
-    {
-        const auto& font = GetEditorFont();
-        const auto& fallbacks = GetEditorFallbackFonts();
-        auto caption = TextBlock::ReplaceUnsupportedGlyphs(name, *font, fallbacks);
-        if (m_sceneLabel)
-        {
-            if (m_sceneLabel->GetText() != caption)
-            {
-                InvalidatePaint();
-                m_sceneLabel->SetText(std::move(caption));
-            }
-        }
-        else
-        {
-            InvalidatePaint();
-            m_sceneLabel = MakeShared<TextBlock>(std::move(caption), font, 16.0f, kTextColor, fallbacks);
-        }
-    }
-
-    std::size_t OutlinerWindow::GetVisibleRowCount() const noexcept
-    {
-        const auto height = ToPixels(GetBounds()).Height;
-        return height > kOutlinerActorTop ? std::max(1u, (height - kOutlinerActorTop) / kRowHeight) : 1;
-    }
-
-    bool OutlinerWindow::ScrollRows(int rows) noexcept
-    {
-        const auto previous = m_firstVisibleRow;
-        const auto visible = GetVisibleRowCount();
-        const auto limit = GetRows().size() > visible ? GetRows().size() - visible : 0;
-        m_firstVisibleRow = static_cast<std::size_t>(std::clamp(
-            static_cast<int64_t>(previous) + rows, int64_t{0}, static_cast<int64_t>(limit)));
-        if (previous != m_firstVisibleRow)
-        {
-            InvalidatePaint();
-        }
-        return previous != m_firstVisibleRow;
-    }
-
-    bool OutlinerWindow::RevealRow(std::size_t row) noexcept
-    {
-        const auto previous = m_firstVisibleRow;
-        const auto visible = GetVisibleRowCount();
-        if (row < previous)
-        {
-            m_firstVisibleRow = row;
-        }
-        else if (row - previous >= visible)
-        {
-            m_firstVisibleRow = row - visible + 1;
-        }
-        if (previous != m_firstVisibleRow)
-        {
-            InvalidatePaint();
-        }
-        return previous != m_firstVisibleRow;
-    }
-
-    std::optional<std::size_t> OutlinerWindow::GetRowAt(float x, float y, std::size_t rowCount) const noexcept
-    {
-        const auto bounds = ToPixels(GetBounds());
-        const auto rowTop = bounds.Y + kOutlinerActorTop;
-        if (!ContainsPoint(x, y))
-        {
-            return std::nullopt;
-        }
-        const auto point = RootToLayout(SlatePoint
-        {
-            x, y,
-        });
-        x = point.X;
-        y = point.Y;
-        if (!GetBounds().Contains(x, y) || y < rowTop)
-        {
-            return {};
-        }
-
-        const auto row = m_firstVisibleRow + static_cast<std::size_t>(y - rowTop) / kRowHeight;
-        return row < rowCount ? std::optional(row) : std::nullopt;
-    }
-
-    bool OutlinerWindow::HitsSceneRoot(float x, float y) const noexcept
-    {
-        if (!ContainsPoint(x, y))
-        {
-            return false;
-        }
-
-        const auto point = RootToLayout(SlatePoint
-        {
-            x, y,
-        });
-        const auto bounds = GetBounds();
-        const auto top = ToPixels(bounds).Y + kFirstRowTop;
-        return bounds.Contains(point.X, point.Y) && point.Y >= top;
-    }
-
-    uint32_t OutlinerWindow::GetDropDepth(float x, std::size_t row) const noexcept
-    {
-        const auto point = RootToLayout(SlatePoint
-        {
-            x, 0,
-        });
-        const auto depth = row < m_depths.size() ? m_depths[row] : 0;
-        const auto visibleDepth = std::min(depth, ToPixels(GetBounds()).Width / 32);
-        const auto offset = std::max(0.0f, point.X - GetBounds().X - kInset - 16);
-        return offset >= visibleDepth * 12 ? depth : static_cast<uint32_t>(offset / 12);
-    }
-
-    bool OutlinerWindow::HitsRowEdge(float y) const noexcept
-    {
-        const auto point = RootToLayout(SlatePoint
-        {
-            0, y,
-        });
-        const auto offset = point.Y - ToPixels(GetBounds()).Y - kOutlinerActorTop;
-        const auto withinRow = std::fmod(offset, static_cast<float>(kRowHeight));
-        return withinRow < 5.0f || withinRow >= kRowHeight - 5.0f;
-    }
-
     const std::vector<SharedPtr<TextBlock>>& EditorRowsWindow::GetRows() const noexcept
     {
         return m_rows;
-    }
-
-    void OutlinerWindow::SetHighlightedRow(std::optional<std::size_t> row) noexcept
-    {
-        if (m_highlighted != row)
-        {
-            m_highlighted = row;
-            InvalidatePaint();
-        }
-    }
-
-    void OutlinerWindow::SetParentDropRow(std::optional<std::size_t> row) noexcept
-    {
-        if (m_parentDropRow != row)
-        {
-            m_parentDropRow = row;
-            InvalidatePaint();
-        }
     }
 
     void PropertiesWindow::Prepare()
@@ -6660,64 +6541,23 @@ namespace libe
         }
     }
 
-    void OutlinerWindow::SetRowDepths(std::vector<uint32_t> depths)
+    OutlinerWindow::OutlinerWindow()
+        : m_tree(MakeShared<TreeView>(GetEditorFont(), GetEditorFallbackFonts(), kFirstRowTop))
     {
-        m_depths = std::move(depths);
-        InvalidatePaint();
+    }
+
+    const SharedRef<TreeView>& OutlinerWindow::GetTree() const noexcept
+    {
+        return m_tree;
     }
 
     void OutlinerWindow::PaintContent(SlatePaintContext& draws) const
     {
-        const auto& rows = GetRows();
-        const auto bounds = ToPixels(GetBounds());
         constexpr float kLevel = 0.027f;
-        Fill(draws, bounds, std::array<float, 4>
+        Fill(draws, ToPixels(GetBounds()), std::array<float, 4>
         {
             kLevel, kLevel, kLevel * 1.18f, 1,
         });
-
-        if (bounds.Width <= kInset || bounds.Height <= kInset)
-        {
-            return;
-        }
-
-        const auto bottom = bounds.Y + bounds.Height;
-        const auto paintDropMarker = [&](std::size_t row, uint32_t top)
-        {
-            if (m_parentDropRow == row)
-            {
-                Fill(draws, RhiViewport
-                {
-                    bounds.X, top, 3, std::min(kRowHeight, bottom - top),
-                }, kTabDropColor);
-            }
-        };
-        const auto headingTop = bounds.Y + kFirstRowTop;
-        if (m_sceneLabel && headingTop < bottom)
-        {
-            Fill(draws, RhiViewport
-            {
-                bounds.X, headingTop, bounds.Width, std::min(kRowHeight, bottom - headingTop),
-            }, kTabBarColor);
-            paintDropMarker(0, headingTop);
-            PaintLabel(draws, *m_sceneLabel, bounds, headingTop + 3);
-        }
-
-        auto top = bounds.Y + kOutlinerActorTop;
-        for (std::size_t index = m_firstVisibleRow; index < rows.size() && top < bottom; ++index, top += kRowHeight)
-        {
-            if (m_highlighted == index)
-            {
-                Fill(draws, RhiViewport
-                {
-                    bounds.X, top, bounds.Width, std::min(kRowHeight, bottom - top),
-                }, kRowHighlight);
-            }
-
-            paintDropMarker(index + 1, top);
-            const auto depth = index < m_depths.size() ? std::min(m_depths[index], bounds.Width / 32) : 0;
-            PaintLabel(draws, *rows[index], bounds, top + 3, kInset + 16 + static_cast<int32_t>(depth) * 12);
-        }
     }
 
     void EditorWorkspace::SetLayoutPath(const EditorText& path)
@@ -6785,7 +6625,7 @@ namespace libe
         const auto sceneView = MakeShared<SceneViewWindow>();
         const auto gameView = MakeShared<GameViewWindow>();
         const auto project = MakeShared<ProjectBrowserWindow>(m_projectRoot);
-        outlinerGroup->Register(kOutlinerId, String(u"Outliner"), outliner);
+        outlinerGroup->Register(kOutlinerId, String(u"Outliner"), outliner, outliner->GetTree());
         propertiesGroup->Register(kPropertiesId, String(u"Properties"), properties);
         viewport->Register(kGameViewId, String(u"Game View"), gameView);
         viewport->Register(kSceneViewId, String(u"Scene View"), sceneView);

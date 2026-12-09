@@ -8,6 +8,7 @@
 #include "ProjectBrowser.h"
 #include "ScriptComponentInspectorBridge.h"
 #include "TextBlock.h"
+#include "TreeView.h"
 #include "WindowDesc.h"
 #include <filesystem>
 #include <optional>
@@ -53,32 +54,17 @@ namespace libe
     };
 
     LIBECLASS()
-    class OutlinerWindow final : public EditorRowsWindow
+    class OutlinerWindow final : public EditorWindow
     {
         GENERATED_BODY()
 
     public:
-        void SetSceneName(String name);
-        void SetRowDepths(std::vector<uint32_t> depths);
-        std::optional<std::size_t> GetRowAt(float x, float y, std::size_t rowCount) const noexcept;
-        bool HitsSceneRoot(float x, float y) const noexcept;
-        uint32_t GetDropDepth(float x, std::size_t row) const noexcept;
-        bool HitsRowEdge(float y) const noexcept;
-        bool ScrollRows(int rows) noexcept;
-        bool RevealRow(std::size_t row) noexcept;
-        void SetHighlightedRow(std::optional<std::size_t> row) noexcept;
-        void SetParentDropRow(std::optional<std::size_t> row) noexcept;
+        OutlinerWindow();
+        const SharedRef<TreeView>& GetTree() const noexcept;
         virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
-        std::size_t GetVisibleRowCount() const noexcept;
-
-        SharedPtr<TextBlock> m_sceneLabel;
-        std::size_t m_firstVisibleRow = 0;
-        std::optional<std::size_t> m_highlighted;
-        // The scene heading is row zero, followed by the Actor rows.
-        std::optional<std::size_t> m_parentDropRow;
-        std::vector<uint32_t> m_depths;
+        SharedRef<TreeView> m_tree;
     };
 
     LIBECLASS()
