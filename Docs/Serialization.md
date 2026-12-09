@@ -150,17 +150,28 @@ integrals are recommended for persistent schemas; long/size_t are platform sized
 
 ## Scene assets and packages
 
-The editor writes YAML scene version 2, 3, or 4. Actor state and Component Tick, Camera
+The editor writes YAML scene versions 2 through 5. Actor state and Component Tick, Camera
 optics and Directional Light state use generated field payloads. Type/script
 construction, ordered component ownership and mesh/material/clip GUID links
 remain scene-envelope responsibilities. The version 1 reader remains available;
-opening an old scene does not rewrite it until Save. Native derived Actor and
-arbitrary component construction remain limited to the existing scene codecs;
-a generated payload alone does not register a graph factory. Version 3 is used
+opening an old scene does not rewrite it until Save. Version 3 is used
 when a scene has [Script Actor properties](#script-actor-properties). Version 4
 supports both Script Actor properties and hierarchy. A child carries `parent`,
 the zero-based index of its parent in the `actors` list. The loader resolves links
 after creating all actors and rejects cycles and out-of-range indices.
+
+Version 5 adds reflected native value Components. Each such record has a
+qualified native type name in `type`, its module ID in `module`, and generated
+named values in `properties`. Use a reflected Component with an accessible
+parameterless constructor and mark authored value fields with LIBEPROPERTY.
+The target's generated reflection catalog supplies its factory. The package
+cooker must find the same type and module in the player target, and the C++
+reader checks that the type is constructible. Scene saves and PIE reject
+unreflected derived instances instead of restoring them as their base class.
+PIE and Undo restore new instances and preserve component attachment order.
+Managed Component payloads and native derived Actor persistence remain outside
+this format. Mesh Components continue to use the existing asset reference codecs.
+Use a scene migration when changing the module ID or qualified name of a saved type.
 
 BuildTool package cooks Scene and Material into typed positional formats in
 its package staging directory. Sources and ordinary build staging remain YAML;
@@ -184,6 +195,10 @@ metadata representation. Failure preserves the previous installed package.
   with their metadata.
 - `LSC5` adds an unsigned 32-bit parent index before each `LSC4` actor record.
   `UINT32_MAX` represents a root actor. This envelope is used for version 4 YAML.
+- `LSC6` is used for version 5 YAML. It keeps the `LSC5` actor envelope. A
+  Component tagged 255 stores its module ID and qualified type name as UTF-16LE
+  archive strings, followed by its length-prefixed LRA2 values. Existing
+  Component tags keep their previous layout.
 - `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
   parameter-layout fingerprint. The cooker reads the actual compiled Shader
   metadata and applies defaults/overrides to fixed numeric slots. Loading reads

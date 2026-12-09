@@ -19,10 +19,10 @@ Outliner and Properties show the authored objects and disable scene edits. Stop
 or F5 discards the play scene, invalidates its object handles, and resumes the
 authored preview. The standalone Engine tick still defaults to its root scene.
 
-The initial copy supports plain Actors and Camera, Directional Light, Movement,
-Static Mesh and Skeletal Mesh components. It preserves authored settings and component
-attachment order, and shares immutable mesh assets. Custom native and managed
-subclasses require an authored-state copy path. The editor rejects unsupported
+The copy supports plain Actors, supported Script Actors, reflected native value
+Components, and the built-in mesh Components. It preserves authored settings
+and component attachment order, and shares immutable mesh assets. Other
+objects require an authored-state copy path. The editor rejects unsupported
 objects without starting a partial session. Each Play recreates scene instances;
 process state such as C++ globals and C# static fields has process lifetime.
 

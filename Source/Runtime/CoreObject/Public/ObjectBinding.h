@@ -103,14 +103,6 @@ namespace libe
     using NativeObjectMethodLookup = const NativeObjectMethod* (*)(std::u16string_view);
     using NativeObjectFactoryLookup = const NativeObjectFactory* (*)(std::u16string_view);
 
-#if LIBE_EDITOR
-    namespace bindings::generated
-    {
-        // Supplied by the linked target's generated binding catalog.
-        std::span<const Assembly* const> GetTargetObjectAssemblies();
-    }
-#endif
-
     // Versioned C ABI: no C++ or CLR exception unwinds through these functions.
     // Handles are owned opaque leases, never Object pointers or independently adopted references.
     // Start/Create/query/Collect/Stop are owner-thread operations. Release may run on foreign

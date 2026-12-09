@@ -78,7 +78,17 @@ for (const libe::Type* type : assembly->GetTypes())
 
 HeaderTool generates a module-level source that references each reflected `StaticType()`. A Type holds a function pointer to its module's Assembly, so accessing a linked type pulls the module table and otherwise-unreferenced reflected types out of static archives. Function-local initialization avoids static initialization order dependencies. The CoreObject table also includes the hand-written `Object` metadata; Object itself does not need a generated header. Adding a reflected CoreObject type adds it to that same table.
 
-An Assembly is accessible from its reflected types; enumerating every Assembly or loading/unloading dynamic modules remains future work. Conditional declarations remain subject to the parser limitations below.
+The generated target exposes the linked reflection assemblies through
+`libe::reflection::GetTargetAssemblies()` in `Assembly.h`. The editor and
+player use this catalog for native scene component discovery and construction.
+It contains the target's static assemblies. Dynamic module loading is future
+work. Conditional declarations remain subject to the parser limitations below.
+
+`Type::IsExactNativeType(object)` compares the actual C++ type against the
+reflected declaration. Use it when rebuilding a saved type must preserve the
+concrete class, since an unreflected subclass can report its ancestor's
+`GetType()`. RTTI is used only for the in-process comparison. Scene files
+identify the type by module ID and qualified native name.
 
 HeaderTool also writes deterministic diagnostic JSON to:
 

@@ -29,7 +29,30 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["outputKind"] = "Executable";
         target["entryModule"] = "libe.EditorEngine";
         target["scriptEntryPoint"] = "libe.EditorStartup";
-        target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence");
+        target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence", "test.SceneComponents");
+        var componentRule = game.Module("SceneComponents", """
+            PublicDependencies = ["libe.Engine"],
+            GenerateReflection = true,
+            """);
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(componentRule)!, "Private", "ZoneComponent.h"), """
+            #pragma once
+
+            #include "Component.h"
+            #include "ZoneComponent.generated.h"
+
+            namespace scene_probe
+            {
+                LIBECLASS()
+                class ZoneComponent final : public libe::Component
+                {
+                    GENERATED_BODY()
+
+                private:
+                    LIBEPROPERTY()
+                    float m_radius = 2.0f;
+                };
+            }
+            """);
         var probeRule = game.Module("PlayProbe", """
             PrivateDependencies = ["libe.EditorEngine"],
             ManagedReferences = ["libe.EditorEngine", "libe.Engine"],
@@ -339,8 +362,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         File.Move(saved + ".meta", renamed + ".meta");
         // Exercise the real C# package compiler against the native scene reader, without another process/build.
         await File.WriteAllTextAsync(renamed + ".expected", await File.ReadAllTextAsync(renamed), timeout.Token);
-        var archiveSchemas = new ArchiveSchemaCatalog(project.Configurations.Single(configuration => configuration.Name == BuildConfiguration.Debug)
-            .Modules.Values.SelectMany(module => module.ReflectedTypes));
+        var targetModules = project.Configurations.Single(configuration => configuration.Name == BuildConfiguration.Debug).Modules;
+        var archiveSchemas = ArchiveSchemaCatalog.ForTarget(targetModules.Values);
         var managedSchemas = ManagedSceneSchemas.Read(
             [Path.Combine(ManagedPaths.OutputDirectory(project, "Debug"), "test.Persistence.dll")]);
         var managedScene = Path.Combine(runDirectory, "Persistence", "State.libeasset");
@@ -350,7 +373,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllBytesAsync(managedScene, cookedManagedScene, timeout.Token);
         var scriptSceneResult = await Run(runDirectory, "Game.libeproj", "restore-script");
         Assert.Contains("Managed scene properties restored.", scriptSceneResult);
-        await File.WriteAllBytesAsync(renamed, BinaryAssetDocument.Compile(renamed, "Scene", archiveSchemas), timeout.Token);
+        var missingComponent = Assert.Throws<InvalidDataException>(() => BinaryAssetDocument.Compile(renamed, "Scene",
+            ArchiveSchemaCatalog.ForTarget(targetModules.Remove("test.SceneComponents").Values)));
+        Assert.Contains("scene_probe::ZoneComponent", missingComponent.Message);
+        Assert.Contains("test.SceneComponents", missingComponent.Message);
+        var cookedScene = BinaryAssetDocument.Compile(renamed, "Scene", archiveSchemas);
+        Assert.Equal("LSC6"u8.ToArray(), cookedScene[..4]);
+        await File.WriteAllBytesAsync(renamed, cookedScene, timeout.Token);
         await new NativeCommand(binary, ["Game.libeproj", "restore"], runDirectory, environment).RunAsync(timeout.Token);
 
         File.Delete(renamed);

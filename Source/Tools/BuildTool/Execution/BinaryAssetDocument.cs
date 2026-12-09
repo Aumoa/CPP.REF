@@ -11,6 +11,8 @@ internal static class BinaryAssetDocument
     internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     internal const string SkeletalSceneWire = "scene/4;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
     internal const string HierarchySceneWire = "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
+    internal const string ReflectedSceneWire = "scene/6;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
+    private const byte ReflectedComponentTag = 255;
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
     internal const string TexturedMaterialWire = "material/3;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32;baseColorTexture:string";
 
@@ -50,7 +52,7 @@ internal static class BinaryAssetDocument
             if (!hasHierarchy || !uint.TryParse(Text(parent), NumberStyles.None, CultureInfo.InvariantCulture, out var parentIndex) ||
                 parentIndex >= actors.Count)
             {
-                throw new InvalidDataException("Scene parent must be a valid zero-based actor index in a version 4 scene.");
+                throw new InvalidDataException("Scene parent must be a valid zero-based actor index in a scene that supports hierarchy.");
             }
             parents[index] = parentIndex;
             ++children[parentIndex];
@@ -261,18 +263,20 @@ internal static class BinaryAssetDocument
         if (type == "Scene")
         {
             var version = Text(Required(root, "version"));
-            if (version is not ("1" or "2" or "3" or "4"))
+            if (version is not ("1" or "2" or "3" or "4" or "5"))
             {
                 throw new InvalidDataException("Unsupported scene version.");
             }
             var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
-            var hasHierarchy = version == "4";
+            var hasReflectedComponents = version == "5";
+            var hasHierarchy = version is "4" or "5";
             var parents = ReadSceneParents(actors, hasHierarchy);
             var hasSkeletalMeshes = actors.SelectMany(actor => ((YamlSequenceNode)Required(actor, "components")).Children)
                 .Any(component => Text(Required(component, "type")) == "SkeletalMesh");
             var hasScriptPayloads = version == "3" || hasHierarchy;
-            writer.Write(hasHierarchy ? "LSC5"u8 : hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
-            writer.Write(Hash(hasHierarchy ? HierarchySceneWire : hasSkeletalMeshes ? SkeletalSceneWire :
+            writer.Write(hasReflectedComponents ? "LSC6"u8 : hasHierarchy ? "LSC5"u8 :
+                hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
+            writer.Write(Hash(hasReflectedComponents ? ReflectedSceneWire : hasHierarchy ? HierarchySceneWire : hasSkeletalMeshes ? SkeletalSceneWire :
                 hasScriptPayloads ? ScriptSceneWire : SceneWire));
             writer.Write((uint)actors.Count);
             for (var index = 0; index < actors.Count; ++index)
@@ -290,6 +294,21 @@ internal static class BinaryAssetDocument
                 foreach (var component in components)
                 {
                     var componentType = Text(Required(component, "type"));
+                    if (Find(component, "module") is { } moduleNode)
+                    {
+                        if (!hasReflectedComponents || component is not YamlMappingNode { Children.Count: 3 })
+                        {
+                            throw new InvalidDataException($"Invalid reflected component record for '{componentType}' in scene '{source}'.");
+                        }
+
+                        var module = Text(moduleNode);
+                        var schema = schemas.ResolveSceneComponent(module, componentType, source);
+                        writer.Write(ReflectedComponentTag);
+                        WriteString(writer, module);
+                        WriteString(writer, componentType);
+                        WriteObject(writer, schema, Required(component, "properties"));
+                        continue;
+                    }
                     var (tag, nativeType) = componentType switch
                     {
                         "Camera" => ((byte)0, "CameraComponent"),

@@ -75,13 +75,16 @@ internal static class NativeBindingGenerator
             }
         }
         var targetPath = Path.Combine(DirectoryFor(project.Target.EntryModule), "TargetObjectBindings.gen.cpp");
-        if ((functions.Count > 0 || project.Target.ScriptEntryPoint is not null || configuration.Modules.ContainsKey("libe.Launch")) && selectedIds.Contains(project.Target.EntryModule))
+        var reflectedModules = configuration.Modules.Values.Where(module => module.Definition.GenerateReflection &&
+            (!module.ReflectedTypes.IsEmpty || module.Id == "libe.CoreObject")).Select(module => module.Id).ToArray();
+        var needsTargetCatalog = functions.Count > 0 || reflectedModules.Length > 0 ||
+            project.Target.ScriptEntryPoint is not null || configuration.Modules.ContainsKey("libe.Launch");
+        if (needsTargetCatalog && selectedIds.Contains(project.Target.EntryModule))
         {
-            Write(targetPath, HeaderTool.ObjectBindingGenerator.GenerateTarget(functions));
+            Write(targetPath, HeaderTool.ObjectBindingGenerator.GenerateTarget(functions, reflectedModules));
             result[project.Target.EntryModule] = result.GetValueOrDefault(project.Target.EntryModule, []).Add(targetPath);
         }
-        else if (functions.Count == 0 && project.Target.ScriptEntryPoint is null &&
-            !configuration.Modules.ContainsKey("libe.Launch") && selectedIds.Contains(project.Target.EntryModule))
+        else if (!needsTargetCatalog && selectedIds.Contains(project.Target.EntryModule))
         {
             if (File.Exists(targetPath))
             {

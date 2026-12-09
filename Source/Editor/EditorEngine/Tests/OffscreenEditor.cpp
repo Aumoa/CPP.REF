@@ -39,6 +39,7 @@
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
+#include "YamlSerializer.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -1875,6 +1876,19 @@ namespace
         Require(!restoredCamera && camera.ContainsComponent(optics) && camera.GetComponentCount() == 1,
             "Undo Add Component did not remove the restored duplicate.");
 
+        std::vector<PlatformEvent> addZone;
+        AppendClick(addZone, MouseButton::Left, checkboxX, 330);
+        AppendClick(addZone, MouseButton::Left, checkboxX + 10, 345 + 5 * 22);
+        TickWorkspace(engine, kWidth, kHeight, kDeltaTime, addZone);
+        Require(camera.GetComponentCount() == 2, "Add Component did not discover the game module's component.");
+        camera.ForEachComponent([&](const Component& component)
+        {
+            Require(&component == optics.Get() || component.GetType()->GetFullName() == String(u"scene_probe::ZoneComponent"),
+                "Add Component attached the wrong game module type.");
+        });
+        ReplayEdit(engine, Key::Z);
+        Require(camera.GetComponentCount() == 1, "Undo did not remove the game module component.");
+
         auto cancelAndDeactivate = EditName(U"x", Key::Escape);
         AppendClick(cancelAndDeactivate, MouseButton::Left, checkboxX, 53);
         Capture(engine, "actor-inactive", cancelAndDeactivate);
@@ -2561,6 +2575,21 @@ namespace
         actor->AddComponent<MovementComponent>()->SetTickEnabled(true);
         Require(actor->RemoveComponent(removed), "Could not set up a reused component slot.");
         actor->AddComponent<StaticMeshComponent>();
+        const Type* zoneType = nullptr;
+        for (const auto* assembly : reflection::GetTargetAssemblies())
+        {
+            for (const auto* type : assembly->GetTypes())
+            {
+                if (type->GetFullName() == String(u"scene_probe::ZoneComponent"))
+                {
+                    zoneType = type;
+                }
+            }
+        }
+        Require(zoneType != nullptr, "The target catalog did not include the external component.");
+        const auto zone = actor->AddComponent(*zoneType);
+        YamlReader zoneValues("{'scene_probe::ZoneComponent': {m_radius: 9.5}}");
+        zone->Serialize(zoneValues);
         actor->SetActive(false);
         auto& camera = initial->CreateActor()->AddComponent<CameraComponent>()->GetCamera();
         camera.Projection = CameraProjection::Orthographic;
@@ -2571,6 +2600,18 @@ namespace
         light->SetColor(Vector3f(0.25f, 0.5f, 0.75f));
         light->SetIntensity(2.5f);
         const auto expected = SerializeScene(*initial);
+        Require(expected.find(R"("m_radius": "9.5")") != std::string::npos, "The fixture did not set the external value.");
+
+        String unsupported;
+        const auto play = CreatePlayScene(*initial, unsupported, nullptr);
+        Require(play && SerializeScene(*play) == expected, "PIE did not restore the external component and its value.");
+
+        EditHistory history;
+        SceneEdits edits(history, nullptr, nullptr);
+        edits.RemoveComponent(*actor, zone.AsPtr());
+        Require(!zone && !actor->GetComponent(*zoneType), "Removing the external component left it attached.");
+        history.Undo();
+        Require(SerializeScene(*initial) == expected, "Undo did not restore the external component and its value.");
 
         // Restore full size after the splitter checks. The left column was widened there.
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);

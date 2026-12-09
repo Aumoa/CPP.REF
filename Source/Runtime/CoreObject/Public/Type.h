@@ -3,6 +3,7 @@
 #include "Assembly.h"
 #include "String_.h"
 
+#include <typeinfo>
 #include <utility>
 
 namespace libe
@@ -16,10 +17,11 @@ namespace libe
     public:
         Type(String namespaceName, String name, String fullName,
             const Assembly* (*getAssembly)() noexcept, const Type* (*getBaseType)() noexcept = nullptr,
-            SharedRef<Object> (*createInstance)() = nullptr, bool isValueType = false, bool isEnum = false) noexcept
+            SharedRef<Object> (*createInstance)() = nullptr, bool isValueType = false, bool isEnum = false,
+            const std::type_info* nativeType = nullptr) noexcept
             : m_namespace(std::move(namespaceName)), m_name(std::move(name)), m_fullName(std::move(fullName)),
               m_getAssembly(getAssembly), m_getBaseType(getBaseType), m_createInstance(createInstance),
-              m_isValueType(isValueType), m_isEnum(isEnum)
+              m_isValueType(isValueType), m_isEnum(isEnum), m_nativeType(nativeType)
         {
         }
 
@@ -54,6 +56,7 @@ namespace libe
         }
 
         bool IsAssignableFrom(const Type& candidate) const noexcept;
+        bool IsExactNativeType(const Object& object) const noexcept;
         bool IsValueType() const noexcept
         {
             return m_isValueType || m_isEnum;
@@ -77,5 +80,6 @@ namespace libe
         SharedRef<Object> (*m_createInstance)();
         bool m_isValueType;
         bool m_isEnum;
+        const std::type_info* m_nativeType;
     };
 }

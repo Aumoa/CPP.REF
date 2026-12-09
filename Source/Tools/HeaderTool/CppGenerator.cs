@@ -6,6 +6,10 @@ namespace HeaderTool;
 
 public static partial class MetadataGenerator
 {
+    public static string AssemblyFunctionName(string module) => module == "libe.CoreObject"
+        ? "GetCoreObjectAssembly"
+        : "GetAssembly_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module)))[..32];
+
     public static async Task<ImmutableArray<string>> GenerateCppAsync(
         string projectRoot,
         string module,
@@ -35,7 +39,7 @@ public static partial class MetadataGenerator
         var sources = ImmutableArray.CreateBuilder<string>();
         var moduleId = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(module)))[..32];
         var isCoreObjectModule = string.Equals(module, "libe.CoreObject", StringComparison.Ordinal);
-        var assemblyFunction = isCoreObjectModule ? "GetCoreObjectAssembly" : "GetAssembly_" + moduleId;
+        var assemblyFunction = AssemblyFunctionName(module);
         var outputs = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var group in result.Metadata.Types.Where(type => type.Enum is null).GroupBy(type => type.Source, StringComparer.Ordinal))
         {
@@ -116,7 +120,8 @@ public static partial class MetadataGenerator
                     .Append(type.Name).Append("\"), ::libe::String(u\"").Append(type.QualifiedName)
                     .Append("\"), &::libe::reflection::").Append(assemblyFunction)
                     .Append(type.BaseTypeSpelling is null ? ", nullptr" : ", &" + type.BaseTypeSpelling + "::StaticType")
-                    .Append(type.IsValueType ? ", nullptr, true" : ", ::libe::GetObjectInstanceFactory<::" + type.QualifiedName + ">()")
+                    .Append(type.IsValueType ? ", nullptr, true" :
+                        ", ::libe::GetObjectInstanceFactory<::" + type.QualifiedName + ">(), false, false, &typeid(::" + type.QualifiedName + ")")
                     .Append(");\n")
                     .Append("    return &type;\n}\n\n");
                 if (type.IsValueType)

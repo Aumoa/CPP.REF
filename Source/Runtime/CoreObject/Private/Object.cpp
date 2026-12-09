@@ -72,7 +72,8 @@ namespace libe
 
     const Type* Object::StaticType() noexcept
     {
-        static const Type type(String(u"libe"), String(u"Object"), String(u"libe::Object"), &reflection::GetCoreObjectAssembly);
+        static const Type type(String(u"libe"), String(u"Object"), String(u"libe::Object"), &reflection::GetCoreObjectAssembly,
+            nullptr, nullptr, false, false, &typeid(Object));
         return &type;
     }
 

@@ -9,11 +9,15 @@ namespace libe
 {
     class Actor;
     class AssetRegistry;
+    class Type;
     class String;
     class Scene;
     class ScriptActorFactory;
 
     inline constexpr std::string_view kSceneAssetType = "Scene";
+
+    // Native types with a reflected factory and no legacy asset-reference requirements.
+    bool IsSceneValueComponentType(const Type& type);
 
     // Deterministic versioned YAML snapshot of the supported scene data.
     std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory = nullptr);

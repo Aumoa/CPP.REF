@@ -6,7 +6,6 @@
 #include "GpuProfilerWindow.h"
 #include "RenderSettingsWindow.h"
 #include "ComponentInspector.h"
-#include "ObjectBinding.h"
 #include "DockLayout.h"
 #include "EditorText.h"
 #include "EditorSelection.h"
@@ -709,7 +708,7 @@ namespace libe
                 engine.SetSimulationScene(nullptr);
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
-                for (const auto* assembly : bindings::generated::GetTargetObjectAssemblies())
+                for (const auto* assembly : reflection::GetTargetAssemblies())
                 {
                     m_drawers.RegisterAssembly(*assembly);
                     m_componentInspector.RegisterAssembly(*assembly);
@@ -765,17 +764,24 @@ namespace libe
                 {
                     m_tabMenuLabels[index] = MakeShared<TextBlock>(String(tabActions[index]), font, 16.0f, kTextColor);
                 }
-                const auto* componentType = Component::StaticType();
-                for (const auto* type : componentType->GetAssembly()->GetTypes())
+                for (const auto* assembly : reflection::GetTargetAssemblies())
                 {
-                    if (type != componentType && componentType->IsAssignableFrom(*type) && type->CanCreateInstance())
+                    for (const auto* type : assembly->GetTypes())
                     {
-                        m_addComponentTypes.push_back(type);
+                        if (IsSceneValueComponentType(*type) ||
+                            type == StaticMeshComponent::StaticType() || type == SkeletalMeshComponent::StaticType())
+                        {
+                            m_addComponentTypes.push_back(type);
+                        }
                     }
                 }
-                std::ranges::sort(m_addComponentTypes, {}, [](const Type* type)
+                std::ranges::sort(m_addComponentTypes, [](const Type* left, const Type* right)
                 {
-                    return type->GetName().View();
+                    if (left->GetName() != right->GetName())
+                    {
+                        return left->GetName().View() < right->GetName().View();
+                    }
+                    return left->GetFullName().View() < right->GetFullName().View();
                 });
                 for (const auto* type : m_addComponentTypes)
                 {

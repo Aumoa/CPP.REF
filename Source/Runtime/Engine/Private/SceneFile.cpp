@@ -39,6 +39,9 @@ namespace libe
         constexpr uint32_t kNoParent = std::numeric_limits<uint32_t>::max();
         constexpr std::string_view kHierarchySceneWire =
             "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
+        constexpr std::string_view kReflectedSceneWire =
+            "scene/6;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
+        constexpr uint8_t kReflectedComponentTag = 255;
 
         std::string_view Scalar(const YamlNode& node)
         {
@@ -449,10 +452,54 @@ namespace libe
             Codec<SkeletalMeshComponent>("SkeletalMesh"),
         };
 
-        void ReadComponent(Actor& actor, ComponentLoadContext& context, const YamlNode& node)
+        const Type& FindSceneComponentType(const String& module, const String& name)
+        {
+            for (const auto* assembly : reflection::GetTargetAssemblies())
+            {
+                if (assembly->GetName() == module)
+                {
+                    for (const auto* type : assembly->GetTypes())
+                    {
+                        if (type->GetFullName() == name && IsSceneValueComponentType(*type))
+                        {
+                            return *type;
+                        }
+                    }
+                    break;
+                }
+            }
+
+            throw std::runtime_error(fmt::format("Unsupported scene component {} from module {}.",
+                QuoteName(name), QuoteName(module)));
+        }
+
+        void ValidateComponentValues(Component& component)
+        {
+            if (auto* camera = dynamic_cast<CameraComponent*>(&component))
+            {
+                (void)camera->GetCamera().GetProjectionMatrix(1.0f);
+            }
+            if (auto* light = dynamic_cast<DirectionalLightComponent*>(&component))
+            {
+                light->SetColor(light->GetColor());
+                light->SetIntensity(light->GetIntensity());
+            }
+        }
+
+        void ReadComponent(Actor& actor, ComponentLoadContext& context, const YamlNode& node, bool permitsReflectedComponents)
         {
             const Record entry(node, 3);
             const auto name = Scalar(entry.Get("type"));
+            if (permitsReflectedComponents && OptionalField(node, "module"))
+            {
+                const auto& type = FindSceneComponentType(ReadName(Scalar(entry.Get("module"))), ReadName(name));
+                const auto component = actor.AddComponent(type);
+                YamlReader values(entry.Get("properties"));
+                component->Serialize(values);
+                ValidateComponentValues(*component);
+                return;
+            }
+
             for (const auto& codec : kComponentCodecs)
             {
                 if (codec.Name == name)
@@ -466,15 +513,7 @@ namespace libe
                     const auto component = codec.Read(actor, tick ? Boolean(*tick) : false,
                         properties != nullptr, context, entry.Get("settings"));
                     ReadProperties(*component, node);
-                    if (auto* camera = dynamic_cast<CameraComponent*>(component.Get()))
-                    {
-                        (void)camera->GetCamera().GetProjectionMatrix(1.0f);
-                    }
-                    if (auto* light = dynamic_cast<DirectionalLightComponent*>(component.Get()))
-                    {
-                        light->SetColor(light->GetColor());
-                        light->SetIntensity(light->GetIntensity());
-                    }
+                    ValidateComponentValues(*component);
                     return;
                 }
             }
@@ -483,7 +522,7 @@ namespace libe
 
         SharedRef<Actor> ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
             ScriptActorFactory* factory, SceneScriptProperties& scriptProperties, bool permitsScriptProperties,
-            bool hasParent)
+            bool hasParent, bool permitsReflectedComponents)
         {
             const bool scripted = OptionalField(node, "script") != nullptr;
             const bool generated = OptionalField(node, "properties") != nullptr;
@@ -521,7 +560,7 @@ namespace libe
                 (void)VectorText(loaded.Scale);
                 for (const auto& component : Sequence(entry.Get("components")))
                 {
-                    ReadComponent(*actor, context, component);
+                    ReadComponent(*actor, context, component, permitsReflectedComponents);
                 }
                 if (scriptValues)
                 {
@@ -608,11 +647,14 @@ namespace libe
         SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
             ScriptActorFactory* factory)
         {
-            const bool hasHierarchy = contents.starts_with("LSC5");
+            const bool hasReflectedComponents = contents.starts_with("LSC6");
+            const bool hasHierarchy = hasReflectedComponents || contents.starts_with("LSC5");
             const bool hasSkeletalMeshes = hasHierarchy || contents.starts_with("LSC4");
             const bool hasScriptPayloads = hasSkeletalMeshes || contents.starts_with("LSC3");
-            CookedAssetReader input(contents, hasHierarchy ? "LSC5" : hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
-                CookedWireIdentity(hasHierarchy ? kHierarchySceneWire : hasSkeletalMeshes ? kSkeletalSceneWire :
+            CookedAssetReader input(contents, hasReflectedComponents ? "LSC6" :
+                hasHierarchy ? "LSC5" : hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
+                CookedWireIdentity(hasReflectedComponents ? kReflectedSceneWire :
+                    hasHierarchy ? kHierarchySceneWire : hasSkeletalMeshes ? kSkeletalSceneWire :
                     hasScriptPayloads ? kScriptSceneWire : kSceneWire));
             const auto result = MakeShared<Scene>();
             SceneScriptProperties scriptProperties(factory);
@@ -640,6 +682,16 @@ namespace libe
                 for (uint32_t componentIndex = 0; componentIndex < count; ++componentIndex)
                 {
                     const auto tag = input.Value<uint8_t>();
+                    if (hasReflectedComponents && tag == kReflectedComponentTag)
+                    {
+                        const auto module = input.Text();
+                        const auto name = input.Text();
+                        const auto component = actor->AddComponent(FindSceneComponentType(module, name));
+                        input.ObjectValues(*component);
+                        ValidateComponentValues(*component);
+                        continue;
+                    }
+
                     SharedPtr<Component> component;
                     // Explicit wire tags; source/registry enumeration order never selects the type.
                     switch (tag)
@@ -680,35 +732,27 @@ namespace libe
                             target->SetMaterial(assets.LoadMaterial(material));
                         }
                     }
-                    else if (auto* target = dynamic_cast<SkeletalMeshComponent*>(component.Get()))
+                    else if (auto* skeletal = dynamic_cast<SkeletalMeshComponent*>(component.Get()))
                     {
                         const auto clip = input.Reference();
                         if (!mesh.empty())
                         {
-                            target->SetMesh(assets.LoadSkeletalMesh(mesh));
+                            skeletal->SetMesh(assets.LoadSkeletalMesh(mesh));
                         }
                         if (!material.empty())
                         {
-                            target->SetMaterial(assets.LoadMaterial(material));
+                            skeletal->SetMaterial(assets.LoadMaterial(material));
                         }
                         if (!clip.empty())
                         {
-                            target->SetClip(assets.LoadAnimationClip(clip));
+                            skeletal->SetClip(assets.LoadAnimationClip(clip));
                         }
                     }
                     else if (!mesh.empty() || !material.empty())
                     {
                         throw std::runtime_error("Unexpected references on cooked component.");
                     }
-                    if (auto* camera = dynamic_cast<CameraComponent*>(component.Get()))
-                    {
-                        (void)camera->GetCamera().GetProjectionMatrix(1.0f);
-                    }
-                    if (auto* light = dynamic_cast<DirectionalLightComponent*>(component.Get()))
-                    {
-                        light->SetColor(light->GetColor());
-                        light->SetIntensity(light->GetIntensity());
-                    }
+                    ValidateComponentValues(*component);
                 }
                 if (hasScriptPayloads)
                 {
@@ -751,6 +795,14 @@ namespace libe
         }
     }
 
+    bool IsSceneValueComponentType(const Type& type)
+    {
+        const auto* base = Component::StaticType();
+        return &type != base && base->IsAssignableFrom(type) && type.CanCreateInstance() &&
+            !StaticMeshComponent::StaticType()->IsAssignableFrom(type) &&
+            !SkeletalMeshComponent::StaticType()->IsAssignableFrom(type);
+    }
+
     std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory)
     {
         std::string result = "\nactors:";
@@ -758,6 +810,7 @@ namespace libe
         bool hasScriptPayloads = false;
         bool hasActors = false;
         bool hasHierarchy = false;
+        bool hasReflectedComponents = false;
         std::map<const Actor*, std::size_t> indices;
         scene.ForEachActor([&](const Actor& actor)
         {
@@ -813,8 +866,17 @@ namespace libe
                             return;
                         }
                     }
-                    const auto type = QuoteName(component.GetType()->GetFullName());
-                    throw std::runtime_error(fmt::format("Unsupported scene component {}.", type));
+                    const auto* type = component.GetType();
+                    if (!component.GetManagedType() && type->IsExactNativeType(component) && IsSceneValueComponentType(*type))
+                    {
+                        result += fmt::format("\n      - type: {}\n        module: {}\n        properties: {}",
+                            QuoteName(type->GetFullName()), QuoteName(type->GetAssembly()->GetName()), WriteProperties(component));
+                        hasReflectedComponents = true;
+                        hasComponents = true;
+                        return;
+                    }
+
+                    throw std::runtime_error(fmt::format("Unsupported scene component {}.", QuoteName(type->GetFullName())));
                 }, Actor::ComponentOrder::Attachment);
                 if (!hasComponents)
                 {
@@ -831,7 +893,8 @@ namespace libe
         {
             result += " []";
         }
-        result.insert(0, hasHierarchy ? "version: 4" : hasScriptPayloads ? "version: 3" : "version: 2");
+        result.insert(0, hasReflectedComponents ? "version: 5" :
+            hasHierarchy ? "version: 4" : hasScriptPayloads ? "version: 3" : "version: 2");
         result += '\n';
         if (result.size() > kMaxSceneBytes)
         {
@@ -931,14 +994,15 @@ namespace libe
         }
 
         if (contents.starts_with("LSC2") || contents.starts_with("LSC3") ||
-            contents.starts_with("LSC4") || contents.starts_with("LSC5"))
+            contents.starts_with("LSC4") || contents.starts_with("LSC5") || contents.starts_with("LSC6"))
         {
             return ReadCookedScene(contents, assets, factory);
         }
         const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
         const auto version = Scalar(root.Get("version"));
-        const bool hasHierarchy = version == "4";
+        const bool hasReflectedComponents = version == "5";
+        const bool hasHierarchy = hasReflectedComponents || version == "4";
         if (version != "1" && version != "2" && version != "3" && !hasHierarchy)
         {
             throw std::runtime_error("Unsupported scene version.");
@@ -958,7 +1022,7 @@ namespace libe
         {
             const auto* parent = hasHierarchy ? OptionalField(actor, "parent") : nullptr;
             const auto loaded = ReadActor(*scene, context, actor, factory, scriptProperties,
-                version == "3" || hasHierarchy, parent != nullptr);
+                version == "3" || hasHierarchy, parent != nullptr, hasReflectedComponents);
             if (hasHierarchy)
             {
                 loadedActors.push_back(loaded);

@@ -1,4 +1,5 @@
 #include "Type.h"
+#include "Object.h"
 #include "SharedRef.h"
 #include <stdexcept>
 
@@ -14,6 +15,11 @@ namespace libe
             }
         }
         return false;
+    }
+
+    bool Type::IsExactNativeType(const Object& object) const noexcept
+    {
+        return m_nativeType && *m_nativeType == typeid(object);
     }
 
     SharedRef<Object> Type::CreateInstance() const

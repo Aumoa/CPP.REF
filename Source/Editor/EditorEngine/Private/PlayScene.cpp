@@ -1,7 +1,9 @@
 #include "PlayScene.h"
+#include "BinarySerializer.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "MovementComponent.h"
+#include "SceneFile.h"
 #include "ScriptActorFactory.h"
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
@@ -50,7 +52,19 @@ namespace libe
                 copy->SetClip(mesh.GetClip());
                 return copy;
             }
-            return nullptr;
+            const auto* reflectedType = source.GetType();
+            if (source.GetManagedType() || !reflectedType->IsExactNativeType(source) ||
+                !IsSceneValueComponentType(*reflectedType))
+            {
+                return nullptr;
+            }
+
+            BinaryWriter values;
+            const_cast<Component&>(source).Serialize(values);
+            const auto copy = target.AddComponent(*reflectedType);
+            BinaryReader input(values.GetSerializer().GetData());
+            copy->Serialize(input);
+            return copy;
         }
 
         String DescribeType(const Object& object, const Type& baseType)

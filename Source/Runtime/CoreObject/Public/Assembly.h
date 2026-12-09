@@ -32,4 +32,10 @@ namespace libe
         String m_name;
         std::span<const Type* const> m_types;
     };
+
+    namespace reflection
+    {
+        // Supplied by the linked target's generated reflection catalog.
+        std::span<const Assembly* const> GetTargetAssemblies();
+    }
 }

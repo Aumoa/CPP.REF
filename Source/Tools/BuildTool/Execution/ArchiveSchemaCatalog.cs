@@ -1,16 +1,50 @@
 using System.Globalization;
 using libe;
 using System.Text.RegularExpressions;
+using BuildTool.ProjectModel;
 using HeaderTool;
 
 namespace BuildTool.Execution;
 
 // Input order is authored field declaration order, never dictionary/file enumeration order.
-internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types)
+internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
+    IReadOnlyDictionary<string, string>? typeModules = null)
 {
     private readonly Dictionary<string, ReflectedType> m_types = types.ToDictionary(type => type.QualifiedName, StringComparer.Ordinal);
     private readonly Dictionary<string, ArchiveLayout> m_cache = new(StringComparer.Ordinal);
     private readonly HashSet<string> m_active = new(StringComparer.Ordinal);
+
+    public static ArchiveSchemaCatalog ForTarget(IEnumerable<EvaluatedModule> modules)
+    {
+        var entries = modules.SelectMany(module => module.ReflectedTypes.Select(type => (Type: type, Module: module.Id))).ToArray();
+        return new(entries.Select(entry => entry.Type),
+            entries.ToDictionary(entry => entry.Type.QualifiedName, entry => entry.Module, StringComparer.Ordinal));
+    }
+
+    public ArchiveLayout ResolveSceneComponent(string module, string name, string scenePath)
+    {
+        if (typeModules?.GetValueOrDefault(name) != module || !m_types.TryGetValue(name, out var type) ||
+            type.IsValueType || type.Enum is not null)
+        {
+            throw new InvalidDataException($"Scene '{scenePath}' references component '{name}' from module '{module}', which is absent from the player target.");
+        }
+
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        for (var ancestor = type.BaseType; ancestor is not null && visited.Add(ancestor);
+             ancestor = m_types.GetValueOrDefault(ancestor)?.BaseType)
+        {
+            if (ancestor is "libe::StaticMeshComponent" or "libe::SkeletalMeshComponent")
+            {
+                break;
+            }
+            if (ancestor == "libe::Component" && name is not ("libe::StaticMeshComponent" or "libe::SkeletalMeshComponent"))
+            {
+                return Resolve(name);
+            }
+        }
+
+        throw new InvalidDataException($"Scene '{scenePath}' cannot restore '{name}' from module '{module}' as a reflected value Component.");
+    }
 
     public ArchiveLayout Resolve(string spelling)
     {
