@@ -48,7 +48,7 @@
 
 ### External Game Projects
 
-- Use `BuildTool init --project <empty directory> [--name <game name>]` to bootstrap a game. Directory-based project selection is root-only and rejects ambiguous manifests. Pass a manifest file explicitly to disambiguate.
+- Use `BuildTool init --project <new or empty directory> [--name <game name>]` to bootstrap a game with an editor target, player target, build settings and project-local generation scripts under `Scripts/`. Resolve the engine in those scripts from an explicit argument, `LIBE_ENGINE_PATH` or a sibling engine checkout. Directory-based project selection is root-only and rejects ambiguous manifests. Pass a manifest file explicitly to disambiguate.
 - Games must be usable outside the engine repository, including on another drive. Do not require a fixed sibling layout or write game-specific generated files into the engine source tree.
 - Track game source, assets, configuration, and authored build definitions in the game repository. Keep generated bindings, IDE projects, and build outputs in the game's own `Artifacts/` directory.
 - Resolve the source engine through `--engine <directory|*.libeproj>`. Keep machine-specific paths out of authored manifests and retain the resolved path in generated build commands. Record engine version requirements in the game definition when versioned engine distributions are supported.

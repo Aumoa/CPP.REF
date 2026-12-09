@@ -54,7 +54,7 @@ internal static class Program
     {
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
-            output.WriteLine("BuildTool init --project <empty directory> [--name <game name>]");
+            output.WriteLine("BuildTool init --project <new or empty game directory> [--name <game name>]");
             output.WriteLine("BuildTool generate|build|rebuild|clean|package --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
             output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
@@ -94,6 +94,7 @@ internal static class Program
                 cancellationToken.ThrowIfCancellationRequested();
                 var manifest = GameProjectInitializer.Initialize(Required("--project"), options.GetValueOrDefault("--name"));
                 output.WriteLine($"Initialized {manifest}.");
+                output.WriteLine("Use Scripts/GenerateProjects.ps1 or Scripts/GenerateProjects.sh in the game directory to generate editing projects.");
                 return 0;
             }
 

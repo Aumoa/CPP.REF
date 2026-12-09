@@ -359,10 +359,15 @@ public sealed class GenerationTests
     }
 
     [Fact]
-    public async Task EmptyFolderCanBeInitializedAndGeneratedAsAGame()
+    public async Task NewGameBootstrapsEditorAndPlayerTargets()
     {
         using var fixture = new GenerationFixture();
-        var directory = Directory.CreateDirectory(Path.Combine(fixture.Root, "External Game")).FullName;
+        fixture.CopyEngineRuntime();
+        fixture.CopyEngineEditor("EditorEngine");
+        fixture.Targets.Clear();
+        fixture.Targets["Targets/Core.Target.json"] = GenerationFixture.Target("Core", "libe.Core");
+        var engine = fixture.WriteDefinitions();
+        var directory = Path.Combine(fixture.Root, "External Game");
         var manifest = Path.Combine(directory, "Sample.libeproj");
         using var log = new StringWriter();
 
@@ -374,10 +379,17 @@ public sealed class GenerationTests
         }
 
         Task<CommandResult> Generate(string project) => Run("generate", "--project", project,
-            "--target", "Sample", "--platform", "Windows", "--architecture", "x64");
+            "--engine", engine, "--target", "Sample", "--platform", "Windows", "--architecture", "x64");
 
         (await Run("init", "--project", directory, "--name", "Sample")).AssertSuccess();
-        (await Run("init", "--project", directory, "--name", "Sample")).AssertFailure("existing empty directory");
+        var powershellScript = Path.Combine(directory, "Scripts", "GenerateProjects.ps1");
+        var shellScript = Path.Combine(directory, "Scripts", "GenerateProjects.sh");
+        var script = File.ReadAllText(powershellScript);
+        Assert.Contains("Sample.libeproj", script);
+        Assert.StartsWith("#!/usr/bin/env bash\n", File.ReadAllText(shellScript));
+        Assert.DoesNotContain('\r', File.ReadAllText(shellScript));
+        (await Run("init", "--project", directory, "--name", "Sample")).AssertFailure("new or empty directory");
+        Assert.Equal(script, File.ReadAllText(powershellScript));
 
         var legacy = Path.Combine(directory, "libe.project.json");
         File.Move(manifest, legacy);
@@ -386,9 +398,14 @@ public sealed class GenerationTests
         File.Move(legacy, manifest);
         (await Generate(directory)).AssertSuccess();
 
-        var solution = File.ReadAllText(Path.Combine(directory, "Sample.slnx"));
-        Assert.Contains("Sample.libeproj", OwnerSection(solution, "Game"));
-        Assert.Contains("DefaultStartup=\"true\"", solution);
+        var solutionPath = Path.Combine(directory, "Sample.slnx");
+        Assert.Contains("Sample.libeproj", OwnerSection(File.ReadAllText(solutionPath), "Game"));
+        var startup = Assert.Single(XDocument.Load(solutionPath).Descendants("Project"),
+            project => (bool?)project.Attribute("DefaultStartup") == true);
+        Assert.EndsWith("Sample.Game.vcxproj", (string)startup.Attribute("Path")!);
+        Assert.Equal("SamplePlayer", ProjectModel.Manifest.Load(manifest).PlayerTarget);
+        (await Run("generate", "--project", manifest, "--engine", engine, "--target", "SamplePlayer",
+            "--platform", "Windows", "--architecture", "x64", "--ide", "plan")).AssertSuccess();
         File.Copy(manifest, Path.Combine(directory, "Other.libeproj"));
         (await Generate(directory)).AssertFailure("Multiple project manifests");
         (await Generate(manifest)).AssertSuccess();

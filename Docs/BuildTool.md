@@ -35,19 +35,20 @@ BuildTool and the generated standalone native and Script projects default to `De
 See [Connect a game's native Play session](PlayInEditor.md) to run game logic
 from an external project's editor target.
 
-Run BuildTool from the engine checkout and give it the path to an existing empty directory. Use `--name` to choose the game name when it differs from the directory name or the directory name contains spaces.
+Run BuildTool from the engine checkout and give it a new or empty directory. Use `--name` when the game name differs from the directory name or the directory name contains spaces.
 
 ```powershell
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- init --project 'D:/Games/My Game' --name MyGame
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project 'D:/Games/My Game' --target MyGame
-dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project 'D:/Games/My Game/MyGame.libeproj' --target MyGame
+& 'D:/Games/My Game/Scripts/GenerateProjects.ps1' -EnginePath .
 ```
 
-Initialization creates `MyGame.libeproj`, a native `MyGame.Game` runtime module, an executable target named `MyGame`, and a `.gitignore` for generated files. Track the authored manifest, module and target. Build outputs stay under the game's `Artifacts/`; editing entry points are generated in the game root. The starter target builds as a standalone application.
+On Linux and macOS, run `bash '/path/to/My Game/Scripts/GenerateProjects.sh' --engine-path '/path/to/libeEngine'` to generate a Development VS Code workspace. The PowerShell script generates a Visual Studio solution on Windows and a VS Code workspace on Linux/macOS. Both scripts find the game from the script location. Engine paths can be provided on the command line or in the local `LIBE_ENGINE_PATH` environment variable. By default they look for a sibling directory named `libeEngine`.
+
+Initialization writes the game manifest, `MyGame.Game` module, `MyGame` editor target, and `MyGamePlayer` standalone target. It also creates the native and managed player entry points, the scripts, an Assets directory, an empty `ProjectSettings/BuildSettings.yaml` scene list and Git rules. Open and save a scene in the editor, then add it to Build Settings to choose the first scene for the standalone game. The game's authored files can be tracked while editing projects and build outputs are generated locally.
 
 ## Build and open a game in the editor
 
-To convert the starter target into an editor target, move the game's native code out of its standalone `main`. Define the product in the game's `Targets/` directory:
+The generated editor target is defined in the game's `Targets/` directory:
 
 ```json
 {
