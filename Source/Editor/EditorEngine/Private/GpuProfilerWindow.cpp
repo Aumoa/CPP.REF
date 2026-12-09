@@ -2,6 +2,7 @@
 #include "Border.h"
 #include "EditorText.h"
 #include "HorizontalBox.h"
+#include "ScrollBox.h"
 #include "VerticalBox.h"
 #include <utility>
 
@@ -57,7 +58,10 @@ namespace libe
         const auto border = MakeShared<Border>();
         border->SetPadding(12, 12);
         border->AddChild(content);
-        return border;
+
+        const auto scroll = MakeShared<ScrollBox>();
+        scroll->AddChild(border);
+        return scroll;
     }
 
     GpuProfilerWindow::~GpuProfilerWindow() noexcept
