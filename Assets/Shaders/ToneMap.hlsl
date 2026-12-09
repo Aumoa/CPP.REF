@@ -11,12 +11,17 @@ struct ToneMapConstants
     float InverseViewHeight;
     float Padding;
     float2 SunCenter;
+    float2 InverseBloomCoverage;
+    float2 BloomViewportOrigin;
+    float BloomIntensity;
 };
 
 LIBE_PUSH_CONSTANT(ToneMapConstants, Pass, 0);
 LIBE_BINDING(0, 0) Texture2D<float4> SceneColor : register(t0);
+LIBE_BINDING(1, 0) SamplerState LinearClamp : register(s0);
 LIBE_BINDING(2, 0) Texture2D<float> Exposure : register(t1);
 LIBE_BINDING(3, 0) Texture2D<float4> Flare : register(t2);
+LIBE_BINDING(4, 0) Texture2D<float4> Bloom : register(t3);
 
 float4 VertexMain(uint vertexId : SV_VertexID) : SV_Position
 {
@@ -77,6 +82,20 @@ float4 LensFlarePixel(float4 position : SV_Position) : SV_Target0
 {
     float4 scene = SceneColor.Load(int3(int2(position.xy), 0));
     scene.rgb += GetLensFlare(position.xy);
+    const float exposureScale = Pass.ExposureScale > 0.0 ? Pass.ExposureScale :
+        exp2(Exposure.Load(int3(int(Pass.ExposureSlot), 0, 0)) - kExposureEncodingOffset);
+    return ToneMap(scene, exposureScale);
+}
+
+float4 BloomPixel(float4 position : SV_Position) : SV_Target0
+{
+    float4 scene = SceneColor.Load(int3(int2(position.xy), 0));
+    const float2 bloomUv = (position.xy - Pass.BloomViewportOrigin) * Pass.InverseBloomCoverage;
+    scene.rgb += Pass.BloomIntensity * Bloom.SampleLevel(LinearClamp, bloomUv, 0.0).rgb;
+    if (Pass.FlareSlot >= 0.0)
+    {
+        scene.rgb += GetLensFlare(position.xy);
+    }
     const float exposureScale = Pass.ExposureScale > 0.0 ? Pass.ExposureScale :
         exp2(Exposure.Load(int3(int(Pass.ExposureSlot), 0, 0)) - kExposureEncodingOffset);
     return ToneMap(scene, exposureScale);

@@ -14,6 +14,8 @@ namespace libe
     class RhiDevice;
     class RhiPipeline;
 
+    using RhiPipelineTextures = std::array<std::shared_ptr<RhiTexture>, 4>;
+
     enum class RhiLightingEffect
     {
         None,
@@ -62,9 +64,9 @@ namespace libe
         bool SamplesTexture = false;
         bool WritesTexture = false; // Color-only attachment, with optional G-buffer sampling in postprocess.
         RhiTextureFormat TextureFormat = RhiTextureFormat::R16Float;
-        // Immutable, contiguous t0..t2 inputs with a linear sampler at s0.
+        // Immutable, contiguous t0..t3 inputs with a linear sampler at s0.
         // A scene color pipeline sampling the G-buffer may also bind one immutable texture at t0.
-        std::array<std::shared_ptr<RhiTexture>, 3> Textures{};
+        RhiPipelineTextures Textures{};
         bool DepthTest = false; // Less comparison with depth writes enabled.
         bool UsesVertexNormal = false;
         bool DepthOnly = false;
@@ -113,7 +115,7 @@ namespace libe
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
-        std::array<std::shared_ptr<RhiTexture>, 3> m_textures{};
+        RhiPipelineTextures m_textures{};
         bool m_samplesTexture = false;
         bool m_writesTexture = false;
         bool m_depthOnly = false;

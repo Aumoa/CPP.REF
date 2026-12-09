@@ -71,6 +71,7 @@ namespace libe
         constexpr std::size_t kExposureStart = kExposureModeStart + kExposureModes.size();
         constexpr float kExposureStepStops = 0.25f;
         constexpr float kLensFlareIntensityStep = 0.1f;
+        constexpr float kBloomIntensityStep = 0.1f;
     }
 
     RenderSettingsWindow::RenderSettingsWindow(Engine& engine, std::shared_ptr<FontFace> font)
@@ -210,6 +211,19 @@ namespace libe
         {
             .Text = TEXT("[+] Increase Lens Flare Intensity"),
         });
+        const auto& bloom = settings.Bloom;
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"Bloom | {} Enabled", bloom.Enabled ? u"[x]" : u"[ ]"),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = String::Format(u"[-] Bloom Intensity: {:.1f}", bloom.Intensity),
+        });
+        rows.push_back(ListView::Row
+        {
+            .Text = TEXT("[+] Increase Bloom Intensity"),
+        });
         m_options->SetRows(std::move(rows));
     }
 
@@ -220,6 +234,7 @@ namespace libe
             const auto index = *row;
             auto settings = m_engine.GetRenderSettings();
             const auto lensFlareStart = kExposureStart + (settings.ToneMapping.Exposure == ExposureMode::Manual ? 2 : 0);
+            const auto bloomStart = lensFlareStart + 3;
             if (index < kAmbientStart)
             {
                 settings.Shadows = static_cast<ShadowMethod>(index);
@@ -284,11 +299,21 @@ namespace libe
             {
                 settings.LensFlare.Enabled = !settings.LensFlare.Enabled;
             }
-            else
+            else if (index < bloomStart)
             {
                 const float step = index == lensFlareStart + 1 ? -kLensFlareIntensityStep : kLensFlareIntensityStep;
                 settings.LensFlare.Intensity = std::clamp(settings.LensFlare.Intensity + step,
                     0.0f, LensFlareSettings::kMaxIntensity);
+            }
+            else if (index == bloomStart)
+            {
+                settings.Bloom.Enabled = !settings.Bloom.Enabled;
+            }
+            else
+            {
+                const float step = index == bloomStart + 1 ? -kBloomIntensityStep : kBloomIntensityStep;
+                settings.Bloom.Intensity = std::clamp(settings.Bloom.Intensity + step,
+                    0.0f, BloomSettings::kMaxIntensity);
             }
             m_engine.SetRenderSettings(settings);
             Refresh();

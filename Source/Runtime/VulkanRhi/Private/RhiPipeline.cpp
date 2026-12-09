@@ -539,14 +539,18 @@ namespace libe
             {
                 3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
             },
+            {
+                4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
+            },
         };
+        static_assert(std::size(immutableBindings) == std::tuple_size_v<RhiPipelineTextures> + 1);
         const bool hasScreenInput = desc.SamplesVisibility || desc.SamplesDepthMap || desc.ColorSource.has_value();
         VkDescriptorSetLayoutCreateInfo setInfo
         {
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = desc.Textures[0] ? 4u : (hasScreenInput ? 1u : 2u),
+            .bindingCount = desc.Textures[0] ? static_cast<uint32_t>(std::size(immutableBindings)) : (hasScreenInput ? 1u : 2u),
             .pBindings = desc.Textures[0] ? immutableBindings : (hasScreenInput ? &kGBufferBinding : bindings),
         };
         Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.TextureLayout), "Create texture layout");
@@ -555,7 +559,7 @@ namespace libe
             const VkDescriptorPoolSize sizes[]
             {
                 {
-                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3,
+                    VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, static_cast<uint32_t>(desc.Textures.size()),
                 },
                 {
                     VK_DESCRIPTOR_TYPE_SAMPLER, 1,
@@ -580,7 +584,7 @@ namespace libe
                 .pSetLayouts = &pipeline.TextureLayout,
             };
             Check(vkAllocateDescriptorSets(native, &allocate, &pipeline.TextureSet), "Allocate immutable texture table");
-            for (uint32_t index = 0; index < 3; ++index)
+            for (uint32_t index = 0; index < desc.Textures.size(); ++index)
             {
                 const auto& texture = desc.Textures[index] ? desc.Textures[index] : desc.Textures[0];
                 const VkDescriptorImageInfo image

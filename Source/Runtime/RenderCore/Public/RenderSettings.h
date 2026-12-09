@@ -98,6 +98,15 @@ namespace libe
         bool operator==(const LensFlareSettings&) const = default;
     };
 
+    struct BloomSettings
+    {
+        static constexpr float kMaxIntensity = 2.0f;
+
+        bool Enabled = true;
+        float Intensity = 0.3f;
+        bool operator==(const BloomSettings&) const = default;
+    };
+
     // Owner-thread settings, copied into each immutable render submission.
     struct RenderSettings
     {
@@ -110,6 +119,7 @@ namespace libe
         ToonOutlineSettings ToonOutline;
         ToneMappingSettings ToneMapping = {};
         LensFlareSettings LensFlare = {};
+        BloomSettings Bloom = {};
         bool operator==(const RenderSettings&) const = default;
     };
 }

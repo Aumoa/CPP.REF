@@ -5,6 +5,7 @@
 #include "RenderSettings.h"
 #include "RhiFrame.h"
 #include <array>
+#include <vector>
 
 namespace libe
 {
@@ -49,12 +50,37 @@ namespace libe
             std::array<std::shared_ptr<RhiPipeline>, 2> ToneMaps = {};
         };
 
+        static constexpr std::size_t kBloomLevels = 4;
+        static constexpr std::size_t kBloomPassCount = kBloomLevels * 2 - 1;
+
+        struct BloomLevel
+        {
+            uint32_t Width = 0;
+            uint32_t Height = 0;
+            std::shared_ptr<RhiTexture> Downsampled;
+            std::shared_ptr<RhiTexture> Upsampled;
+            std::shared_ptr<RhiPipeline> Downsample;
+            std::shared_ptr<RhiPipeline> Upsample;
+        };
+
+        struct BloomResources
+        {
+            uint32_t Width = 0;
+            uint32_t Height = 0;
+            std::array<BloomLevel, kBloomLevels> Levels;
+            std::array<std::shared_ptr<RhiPipeline>, 2> ToneMaps = {};
+        };
+
         void PrepareScene(RhiDevice& device, uint32_t width, uint32_t height);
         void PrepareSmaa(RhiDevice& device);
         void PrepareExposure(RhiDevice& device, std::span<const PostProcessView> views);
         void RecordExposure(std::span<RhiTexturePass, 3> passes, std::span<const PostProcessView> views,
             float manualStops, float deltaTime) const;
-        void PrepareLensFlare(RhiDevice& device, uint32_t slots, bool automatic, bool intermediate);
+        void PrepareLensFlare(RhiDevice& device, uint32_t slots);
+        void PrepareBloom(RhiDevice& device, BloomResources& bloom, const RhiViewport& viewport);
+        static void RecordBloom(std::vector<RhiTexturePass>& passes, const BloomResources& bloom,
+            const PostProcessView& view, float manualScale);
+        void ResetBloomExposureBindings() noexcept;
 
         uint32_t m_width = 0;
         uint32_t m_height = 0;
@@ -69,5 +95,6 @@ namespace libe
         std::array<std::shared_ptr<RhiPipeline>, 3> m_smaaPipelines{};
         ExposureResources m_exposure;
         LensFlareResources m_lensFlare;
+        std::vector<BloomResources> m_bloom;
     };
 }

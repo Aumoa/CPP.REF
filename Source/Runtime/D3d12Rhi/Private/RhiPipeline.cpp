@@ -451,7 +451,7 @@ namespace libe
             const D3D12_DESCRIPTOR_HEAP_DESC heap
             {
                 .Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-                .NumDescriptors = 3,
+                .NumDescriptors = immutableTextureCount,
                 .Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             };
             Check(native->CreateDescriptorHeap(&heap, IID_PPV_ARGS(&result->TextureHeap)), "Create pipeline texture table");

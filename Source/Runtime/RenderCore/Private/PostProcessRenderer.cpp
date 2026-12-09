@@ -5,6 +5,10 @@
 #include "ToneMapPixel.generated.h"
 #include "ToneMapAutomatic.generated.h"
 #include "ToneMapLensFlare.generated.h"
+#include "ToneMapBloom.generated.h"
+#include "BloomPrefilter.generated.h"
+#include "BloomDownsample.generated.h"
+#include "BloomUpsample.generated.h"
 #include "LensFlareVisibility.generated.h"
 #include "ExposureMeter.generated.h"
 #include "ExposureAdapt.generated.h"
@@ -97,11 +101,27 @@ namespace libe
 
         std::shared_ptr<RhiPipeline> CreateToneMapPipeline(RhiDevice& device, const std::shared_ptr<RhiTexture>& hdr,
             bool intermediate, const std::shared_ptr<RhiTexture>& exposure = nullptr,
-            const std::shared_ptr<RhiTexture>& flare = nullptr)
+            const std::shared_ptr<RhiTexture>& flare = nullptr, const std::shared_ptr<RhiTexture>& bloom = nullptr)
         {
-            const auto shader = flare ? std::span<const unsigned char>(shaders::kToneMapLensFlare) :
-                (exposure ? std::span<const unsigned char>(shaders::kToneMapAutomatic) :
-                    std::span<const unsigned char>(shaders::kToneMapPixel));
+            std::span<const unsigned char> shader = shaders::kToneMapPixel;
+            std::string_view entryPoint = "PixelMain";
+            if (bloom)
+            {
+                shader = shaders::kToneMapBloom;
+                entryPoint = "BloomPixel";
+            }
+            else if (flare)
+            {
+                shader = shaders::kToneMapLensFlare;
+                entryPoint = "LensFlarePixel";
+            }
+            else if (exposure)
+            {
+                shader = shaders::kToneMapAutomatic;
+                entryPoint = "AutomaticPixel";
+            }
+            // Effects always occupy the same registers. Fill an unused slot when a later one is bound.
+            const auto& auxiliary = flare ? flare : bloom;
             auto pipeline = std::make_shared<RhiPipeline>();
             pipeline->Initialize(device, RhiPipelineDesc
             {
@@ -111,16 +131,16 @@ namespace libe
                 .TextureFormat = RhiTextureFormat::Rgba8Srgb,
                 .Textures =
                 {
-                    hdr, exposure ? exposure : flare, flare,
+                    hdr, exposure ? exposure : auxiliary, auxiliary, bloom,
                 },
-                .PixelEntryPoint = flare ? "LensFlarePixel" : (exposure ? "AutomaticPixel" : "PixelMain"),
+                .PixelEntryPoint = entryPoint,
             });
             return pipeline;
         }
 
-        std::shared_ptr<RhiPipeline> CreateExposurePipeline(RhiDevice& device, std::span<const unsigned char> shader,
-            std::string_view entryPoint, const std::shared_ptr<RhiTexture>& input,
-            const std::shared_ptr<RhiTexture>& history = nullptr)
+        std::shared_ptr<RhiPipeline> CreateTexturePipeline(RhiDevice& device, std::span<const unsigned char> shader,
+            std::string_view entryPoint, RhiTextureFormat format, const std::shared_ptr<RhiTexture>& input,
+            const std::shared_ptr<RhiTexture>& secondary = nullptr)
         {
             auto pipeline = std::make_shared<RhiPipeline>();
             pipeline->Initialize(device, RhiPipelineDesc
@@ -128,10 +148,10 @@ namespace libe
                 .VertexShader = std::as_bytes(std::span(shaders::kFullscreenVertex)),
                 .PixelShader = std::as_bytes(shader),
                 .WritesTexture = true,
-                .TextureFormat = RhiTextureFormat::R32Float,
+                .TextureFormat = format,
                 .Textures =
                 {
-                    input, history,
+                    input, secondary,
                 },
                 .PixelEntryPoint = entryPoint,
             });
@@ -158,6 +178,7 @@ namespace libe
         m_exposure.ToneMapToOutput.reset();
         m_exposure.ToneMapToSdr.reset();
         m_lensFlare.ToneMaps = {};
+        m_bloom.clear();
         m_toneMapToOutput = std::move(pipeline);
         m_hdrScene = std::move(hdr);
         m_width = width;
@@ -186,17 +207,17 @@ namespace libe
         {
             shaders::kSmaaEdges, shaders::kSmaaWeights, shaders::kSmaaBlend,
         };
-        const std::array<std::array<std::shared_ptr<RhiTexture>, 3>, 3> inputs
+        const std::array<RhiPipelineTextures, 3> inputs
         {
-            std::array<std::shared_ptr<RhiTexture>, 3>
+            RhiPipelineTextures
             {
                 scene, nullptr, nullptr,
             },
-            std::array<std::shared_ptr<RhiTexture>, 3>
+            RhiPipelineTextures
             {
                 edges, m_area, m_search,
             },
-            std::array<std::shared_ptr<RhiTexture>, 3>
+            RhiPipelineTextures
             {
                 scene, weights, nullptr,
             },
@@ -240,15 +261,18 @@ namespace libe
             exposure.Next = CreateTexture(device, slots, 1, RhiTextureFormat::R32Float);
             exposure.History = CreateTexture(device, slots, 1, RhiTextureFormat::R32Float,
                 std::as_bytes(std::span(initialHistory)));
-            exposure.AdaptPipeline = CreateExposurePipeline(device, shaders::kExposureAdapt, "AdaptPixel", exposure.Meter,
-                exposure.History);
-            exposure.StorePipeline = CreateExposurePipeline(device, shaders::kExposureStore, "StorePixel", exposure.Next);
+            exposure.AdaptPipeline = CreateTexturePipeline(device, shaders::kExposureAdapt, "AdaptPixel",
+                RhiTextureFormat::R32Float, exposure.Meter, exposure.History);
+            exposure.StorePipeline = CreateTexturePipeline(device, shaders::kExposureStore, "StorePixel",
+                RhiTextureFormat::R32Float, exposure.Next);
             m_exposure = std::move(exposure);
             m_lensFlare.ToneMaps = {};
+            ResetBloomExposureBindings();
         }
         if (!m_exposure.MeterPipeline)
         {
-            auto meter = CreateExposurePipeline(device, shaders::kExposureMeter, "MeterPixel", m_hdrScene);
+            auto meter = CreateTexturePipeline(device, shaders::kExposureMeter, "MeterPixel",
+                RhiTextureFormat::R32Float, m_hdrScene);
             auto output = CreateToneMapPipeline(device, m_hdrScene, false, m_exposure.History);
             auto intermediate = CreateToneMapPipeline(device, m_hdrScene, true, m_exposure.History);
             m_exposure.MeterPipeline = std::move(meter);
@@ -311,7 +335,7 @@ namespace libe
         });
     }
 
-    void PostProcessRenderer::PrepareLensFlare(RhiDevice& device, uint32_t slots, bool automatic, bool intermediate)
+    void PostProcessRenderer::PrepareLensFlare(RhiDevice& device, uint32_t slots)
     {
         if (slots > m_lensFlare.SlotCount)
         {
@@ -332,13 +356,105 @@ namespace libe
                 .Visibility = std::move(visibility),
                 .VisibilityPipeline = std::move(pipeline),
             };
+            for (auto& bloom : m_bloom)
+            {
+                bloom.ToneMaps = {};
+            }
+        }
+    }
+
+    void PostProcessRenderer::PrepareBloom(RhiDevice& device, BloomResources& bloom, const RhiViewport& viewport)
+    {
+        constexpr auto kFormat = RhiTextureFormat::Rgba16Float;
+        if (bloom.Width != viewport.Width || bloom.Height != viewport.Height)
+        {
+            BloomResources resized;
+            resized.Width = viewport.Width;
+            resized.Height = viewport.Height;
+            auto width = resized.Width;
+            auto height = resized.Height;
+            for (std::size_t index = 0; index < kBloomLevels; ++index)
+            {
+                width = (width + 1) / 2;
+                height = (height + 1) / 2;
+                auto& level = resized.Levels[index];
+                level.Width = width;
+                level.Height = height;
+                level.Downsampled = CreateTexture(device, width, height, kFormat);
+                if (index != 0)
+                {
+                    level.Downsample = CreateTexturePipeline(device, shaders::kBloomDownsample, "DownsamplePixel",
+                        kFormat, resized.Levels[index - 1].Downsampled);
+                }
+            }
+
+            auto coarse = resized.Levels.back().Downsampled;
+            for (std::size_t index = kBloomLevels - 1; index > 0; --index)
+            {
+                auto& level = resized.Levels[index - 1];
+                level.Upsampled = CreateTexture(device, level.Width, level.Height, kFormat);
+                level.Upsample = CreateTexturePipeline(device, shaders::kBloomUpsample, "UpsamplePixel", kFormat,
+                    level.Downsampled, coarse);
+                coarse = level.Upsampled;
+            }
+            bloom = std::move(resized);
         }
 
-        auto& toneMap = m_lensFlare.ToneMaps[intermediate];
-        if (!toneMap)
+        auto& prefilter = bloom.Levels.front().Downsample;
+        if (!prefilter)
         {
-            toneMap = CreateToneMapPipeline(device, m_hdrScene, intermediate, automatic ? m_exposure.History : nullptr,
-                m_lensFlare.Visibility);
+            prefilter = CreateTexturePipeline(device, shaders::kBloomPrefilter, "PrefilterPixel", kFormat,
+                m_hdrScene, m_exposure.History ? m_exposure.History : m_hdrScene);
+        }
+    }
+
+    void PostProcessRenderer::RecordBloom(std::vector<RhiTexturePass>& passes, const BloomResources& bloom,
+        const PostProcessView& view, float manualScale)
+    {
+        const auto& port = view.Viewport;
+        const auto record = [&](const BloomLevel& level, const std::shared_ptr<RhiTexture>& output,
+            const std::shared_ptr<RhiPipeline>& pipeline)
+        {
+            passes.push_back(RhiTexturePass
+            {
+                .Target = output,
+                .Commands =
+                {
+                    RhiDrawCommand
+                    {
+                        .Pipeline = pipeline,
+                        .Constants =
+                        {
+                            static_cast<float>(port.X), static_cast<float>(port.Y),
+                            static_cast<float>(port.Width), static_cast<float>(port.Height),
+                            1.0f / level.Width, 1.0f / level.Height, manualScale, static_cast<float>(view.ExposureSlot),
+                        },
+                        .ConstantCount = 8,
+                        .VertexCount = 3,
+                        .Viewport = RhiViewport(0, 0, level.Width, level.Height),
+                    },
+                },
+                .Timing = RhiGpuPass::ToneMapping,
+            });
+        };
+
+        for (const auto& level : bloom.Levels)
+        {
+            record(level, level.Downsampled, level.Downsample);
+        }
+        for (std::size_t index = kBloomLevels - 1; index > 0; --index)
+        {
+            const auto& level = bloom.Levels[index - 1];
+            record(level, level.Upsampled, level.Upsample);
+        }
+    }
+
+    void PostProcessRenderer::ResetBloomExposureBindings() noexcept
+    {
+        for (auto& bloom : m_bloom)
+        {
+            bloom.Levels.front().Downsample.reset();
+            bloom.ToneMaps = {};
         }
     }
 
@@ -356,17 +472,23 @@ namespace libe
         constexpr std::size_t kExposurePassCount = 3;
         const auto& toneMapping = settings.ToneMapping;
         const bool automatic = toneMapping.Exposure == ExposureMode::Automatic;
-        std::array<RhiTexturePass, kExposurePassCount + 5> passes;
-        std::size_t passCount = 0;
+        const float bloomIntensity = settings.Bloom.Enabled ? settings.Bloom.Intensity : 0.0f;
+        const bool hasBloom = bloomIntensity > 0.0f;
+        std::vector<RhiTexturePass> passes;
+        passes.reserve(kExposurePassCount + 5 + (hasBloom ? views.size() * kBloomPassCount : 0));
         if (automatic)
         {
             PrepareExposure(device, views);
+            passes.resize(kExposurePassCount);
             RecordExposure(std::span(passes).first<kExposurePassCount>(), views, toneMapping.ExposureStops, deltaTime);
-            passCount += kExposurePassCount;
         }
         else if (m_exposure.History)
         {
             ResetExposure();
+        }
+        if (hasBloom)
+        {
+            m_bloom.resize(views.size());
         }
 
         RhiTexturePass visibilityPass
@@ -406,7 +528,7 @@ namespace libe
                 .Pipeline = toneMap,
                 .Constants =
                 {
-                    manualScale, shoulder, static_cast<float>(postView.ExposureSlot),
+                    manualScale, shoulder, static_cast<float>(postView.ExposureSlot), -1.0f,
                 },
                 .ConstantCount = automatic ? 3u : 2u,
                 .VertexCount = 3,
@@ -415,7 +537,7 @@ namespace libe
             const auto sun = hasFlareSource ? ProjectSun(postView, towardSun) : std::nullopt;
             if (sun)
             {
-                PrepareLensFlare(device, static_cast<uint32_t>(views.size()), automatic, settings.SmaaEnabled);
+                PrepareLensFlare(device, static_cast<uint32_t>(views.size()));
                 visibilityPass.Target = m_lensFlare.Visibility;
                 visibilityPass.Commands.push_back(RhiDrawCommand
                 {
@@ -432,7 +554,16 @@ namespace libe
                     .VertexCount = 3,
                     .Viewport = RhiViewport(slot, 0, 1, 1),
                 });
-                draw.Pipeline = m_lensFlare.ToneMaps[settings.SmaaEnabled];
+                if (!hasBloom)
+                {
+                    auto& flareToneMap = m_lensFlare.ToneMaps[settings.SmaaEnabled];
+                    if (!flareToneMap)
+                    {
+                        flareToneMap = CreateToneMapPipeline(device, m_hdrScene, settings.SmaaEnabled,
+                            m_exposure.History, m_lensFlare.Visibility);
+                    }
+                    draw.Pipeline = flareToneMap;
+                }
                 draw.Constants[3] = static_cast<float>(slot);
                 draw.Constants[4] = view.X + view.Width * 0.5f;
                 draw.Constants[5] = view.Y + view.Height * 0.5f;
@@ -440,6 +571,26 @@ namespace libe
                 draw.Constants[8] = sun->Position[0];
                 draw.Constants[9] = sun->Position[1];
                 draw.ConstantCount = 10;
+            }
+            if (hasBloom)
+            {
+                auto& bloom = m_bloom[slot];
+                PrepareBloom(device, bloom, view);
+                RecordBloom(passes, bloom, postView, manualScale);
+                const auto& half = bloom.Levels.front();
+                auto& bloomToneMap = bloom.ToneMaps[settings.SmaaEnabled];
+                if (!bloomToneMap)
+                {
+                    bloomToneMap = CreateToneMapPipeline(device, m_hdrScene, settings.SmaaEnabled, m_exposure.History,
+                        m_lensFlare.Visibility, half.Upsampled);
+                }
+                draw.Pipeline = bloomToneMap;
+                draw.Constants[10] = 0.5f / half.Width;
+                draw.Constants[11] = 0.5f / half.Height;
+                draw.Constants[12] = static_cast<float>(view.X);
+                draw.Constants[13] = static_cast<float>(view.Y);
+                draw.Constants[14] = bloomIntensity;
+                draw.ConstantCount = 15;
             }
             tonePass.Commands.push_back(std::move(draw));
             if (!settings.SmaaEnabled)
@@ -467,29 +618,34 @@ namespace libe
         }
         if (visibilityPass.Target)
         {
-            passes[passCount++] = std::move(visibilityPass);
+            passes.push_back(std::move(visibilityPass));
         }
-        passes[passCount++] = std::move(tonePass);
+        passes.push_back(std::move(tonePass));
         if (settings.SmaaEnabled)
         {
             for (auto& pass : smaa)
             {
-                passes[passCount++] = std::move(pass);
+                passes.push_back(std::move(pass));
             }
         }
-        frame.SetPostProcess(m_hdrScene, std::span(passes).first(passCount));
+        frame.SetPostProcess(m_hdrScene, passes);
     }
 
     void PostProcessRenderer::ResetExposure() noexcept
     {
-        m_exposure = {};
-        m_lensFlare.ToneMaps = {};
+        if (m_exposure.History)
+        {
+            m_exposure = {};
+            m_lensFlare.ToneMaps = {};
+            ResetBloomExposureBindings();
+        }
     }
 
     void PostProcessRenderer::Shutdown() noexcept
     {
         ResetExposure();
         m_lensFlare = {};
+        m_bloom.clear();
         m_smaaPipelines = {};
         m_weights.reset();
         m_edges.reset();

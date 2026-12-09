@@ -1492,14 +1492,21 @@ namespace
         std::vector<PlatformEvent> adjustLensFlare;
         AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 35 * 22);
         AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 38 * 22);
+        AppendClick(adjustLensFlare, MouseButton::Left, kRightHandle + 24, 75 + 40 * 22);
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, adjustLensFlare);
         Require(!engine.GetRenderSettings().LensFlare.Enabled &&
             std::abs(engine.GetRenderSettings().LensFlare.Intensity - 1.1f) < 0.001f,
             "Rendering Settings did not toggle and adjust lens flare while using auto exposure.");
+        Require(engine.GetRenderSettings().Bloom.Enabled &&
+            std::abs(engine.GetRenderSettings().Bloom.Intensity - 0.4f) < 0.001f,
+            "Rendering Settings did not enable Bloom and increase its intensity.");
         std::vector<PlatformEvent> restoreExposure;
         AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 33 * 22);
         AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 37 * 22);
         AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 38 * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 40 * 22);
+        AppendClick(restoreExposure, MouseButton::Left, kRightHandle + 24, 75 + 41 * 22);
         AppendClick(restoreExposure, MouseButton::Middle, kRightHandle + 140, 14);
         (void)TickWorkspace(engine, kWidth, kExposureSettingsHeight, kDeltaTime, restoreExposure);
         Require(engine.GetRenderSettings().ToneMapping.Exposure == ExposureMode::Manual,
@@ -1507,6 +1514,9 @@ namespace
         Require(engine.GetRenderSettings().LensFlare.Enabled &&
             std::abs(engine.GetRenderSettings().LensFlare.Intensity - 1.0f) < 0.001f,
             "Rendering Settings did not restore lens flare while using manual exposure.");
+        Require(!engine.GetRenderSettings().Bloom.Enabled &&
+            std::abs(engine.GetRenderSettings().Bloom.Intensity - 0.3f) < 0.001f,
+            "Rendering Settings did not disable Bloom and decrease its intensity.");
         engine.SetRenderSettings(originalSettings);
 
         // Dock Scene View next to Game View to exercise two G-buffer viewports sharing one shadow source.
@@ -2845,6 +2855,10 @@ namespace
                 .Exposure = ExposureMode::Manual,
                 .ExposureStops = 0.5f,
             },
+            .Bloom =
+            {
+                .Enabled = false,
+            },
         };
         const auto render = [&](float seconds, uint32_t width = 72)
         {
@@ -2925,6 +2939,10 @@ namespace
             {
                 .Exposure = ExposureMode::Manual,
             },
+            .Bloom =
+            {
+                .Enabled = false,
+            },
         };
         const DirectionalLight light
         {
@@ -2966,6 +2984,93 @@ namespace
         settings.ToneMapping.Exposure = ExposureMode::Automatic;
         const auto automatic = render(true);
         Require(manual == automatic, "Lens flare must use the same exposure as the scene before SMAA.");
+    }
+
+    void VerifyBloom(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
+    {
+        constexpr uint32_t kFrameWidth = 197;
+        constexpr uint32_t kFrameHeight = 103;
+        const auto scene = MakeShared<Scene>();
+        const auto highlight = scene->CreateActor();
+        highlight->GetTransform().Position = Vector3f(1.17f, 0.0f, -2.0f);
+        highlight->GetTransform().Scale = Vector3f(0.23f, 0.23f, 1.0f);
+        highlight->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 3.0f,
+        };
+        const std::array views
+        {
+            OverlayView{.View = camera.CreateRenderView(Transformf(), RhiViewport(3, 4, 95, 95))},
+            OverlayView
+            {
+                .View = camera.CreateRenderView(Transformf{.Position = Vector3f(4.0f, 0.0f, 0.0f)},
+                    RhiViewport(98, 4, 93, 95)),
+            },
+        };
+        const std::array overlay
+        {
+            SlateColorRect
+            {
+                .X = 91,
+                .Y = 56,
+                .Width = 4,
+                .Height = 4,
+                .Color = {0.25f, 0.50f, 0.75f, 1.0f},
+            },
+        };
+        const RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+            .ToneMapping =
+            {
+                .Exposure = ExposureMode::Manual,
+            },
+            .Bloom =
+            {
+                .Enabled = false,
+            },
+        };
+        auto frame = CaptureRenderFrame(kFrameWidth, kFrameHeight, *scene, views, overlay, nullptr, settings);
+        frame.Light = DirectionalLight
+        {
+            .TowardLight = Vector3f(0.0f, 0.0f, 1.0f),
+            .Radiance = Vector3f(4.0f),
+        };
+        const auto red = [](const std::vector<uint8_t>& pixels, uint32_t x, uint32_t y) -> int
+        {
+            return pixels[(y * kFrameWidth + x) * 4];
+        };
+
+        const auto off = renderer.RenderOffscreen(frame);
+        frame.Settings.Bloom.Enabled = true;
+        const auto on = renderer.RenderOffscreen(frame);
+        frame.Settings.Bloom.Intensity = 0.9f;
+        const auto stronger = renderer.RenderOffscreen(frame);
+        const auto near = red(on, 96, 51) - red(off, 96, 51);
+        const auto distant = red(on, 57, 51) - red(off, 57, 51);
+        std::cout << "Bloom halo increments (near/far/stronger): " << near << '/' << distant << '/'
+            << red(stronger, 96, 51) - red(off, 96, 51) << '\n';
+        Require(red(off, 87, 51) > 235 && near > 3 && near > distant && red(stronger, 96, 51) > red(on, 96, 51),
+            "HDR bloom must spread beyond the bright pixels, fade with distance, and scale with intensity.");
+        for (uint32_t y = 4; y < 99; ++y)
+        {
+            const auto start = (y * kFrameWidth + 98) * 4;
+            const auto end = start + 93 * 4;
+            Require(std::equal(stronger.begin() + start, stronger.begin() + end, off.begin() + start),
+                "Bloom crossed into an adjacent view with an odd-sized viewport.");
+        }
+        Require(red(on, 93, 57) == red(off, 93, 57), "Bloom affected the Slate overlay.");
+
+        frame.Settings.Bloom.Intensity = 0.0f;
+        Require(renderer.RenderOffscreen(frame) == off, "Zero-intensity Bloom changed the output.");
+        frame.Settings.Bloom.Intensity = 0.3f;
+        frame.Settings.ToneMapping.Exposure = ExposureMode::Automatic;
+        Require(renderer.RenderOffscreen(frame) == on, "Bloom did not use the seeded auto exposure.");
     }
 
     void VerifyTransparency()
@@ -3026,6 +3131,10 @@ namespace
             .AmbientOcclusion = AmbientOcclusionMethod::None,
             .Reflections = ReflectionMethod::None,
             .SmaaEnabled = false,
+            .Bloom =
+            {
+                .Enabled = false,
+            },
         };
         const auto render = [&]
         {
@@ -3127,6 +3236,7 @@ namespace
             "Scene exposure altered Slate colors.");
         VerifyAutomaticExposure(renderer, assets, quad);
         VerifyLensFlare(renderer, quad);
+        VerifyBloom(renderer, quad);
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)
@@ -3554,8 +3664,11 @@ namespace
             auto settings = engine.GetRenderSettings();
             Require(settings.ToneMapping.Exposure == ExposureMode::Automatic,
                 "The editor must start with automatic exposure.");
-            // Keep unrelated workspace pixel comparisons at a fixed exposure.
+            Require(settings.Bloom.Enabled && settings.Bloom.Intensity == 0.3f,
+                "The editor must start with Bloom enabled at its default intensity.");
+            // Keep unrelated workspace pixel comparisons at fixed exposure without bloom.
             settings.ToneMapping.Exposure = ExposureMode::Manual;
+            settings.Bloom.Enabled = false;
             engine.SetRenderSettings(settings);
 
             const auto scene = engine.GetScene();
