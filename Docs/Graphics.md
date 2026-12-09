@@ -99,14 +99,15 @@ opaque lighting, reflections, toon material outlines and transparency in a linea
 attachment. The pass can retain RGB above 1.0, including values blended by
 either transparency path. The G-buffer still encodes material albedo in RGB8.
 
-`RenderSettings.ToneMapping` defaults to Neutral at zero stops. Exposure
-scales scene RGB by `2^ExposureStops`. Neutral keeps exposed colors whose
+`RenderSettings.ToneMapping` defaults to Neutral with automatic exposure
+starting at zero stops. Exposure scales scene RGB by two to the power of the
+current exposure in stops. Neutral keeps exposed colors whose
 largest channel is at or below 0.65 and uses a smooth shoulder above that,
 scaling RGB together to preserve channel ratios. Clamp applies the same
 exposure and clips each channel for comparison. Alpha passes through.
 Window → Rendering Settings applies the tone mapper and Exposure mode to Scene
-View and Game View for the current session. Manual is the default and its
-controls step by 0.25 stops from −8 to +8. Auto starts from the manual value
+View and Game View for the current session. Manual controls step by 0.25 stops
+from −8 to +8. Auto starts from the configured manual value
 and moves toward an exposure that maps measured scene luminance to 0.18.
 Bright-scene adaptation uses a rate of 3 per second, while dark-scene adaptation
 uses 1 per second. The exponential step uses frame delta time, capped at 0.25

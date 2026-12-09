@@ -1327,12 +1327,11 @@ namespace
         }
 
         // Switch independent effect implementations on the same renderer and attachments.
-        RenderSettings settings
-        {
-            .Shadows = ShadowMethod::None,
-            .AmbientOcclusion = AmbientOcclusionMethod::None,
-            .Reflections = ReflectionMethod::None,
-        };
+        auto disabledSettings = originalSettings;
+        disabledSettings.Shadows = ShadowMethod::None;
+        disabledSettings.AmbientOcclusion = AmbientOcclusionMethod::None;
+        disabledSettings.Reflections = ReflectionMethod::None;
+        auto settings = disabledSettings;
         engine.SetRenderSettings(settings);
         boxPosition[1] = 0.5f;
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewLeft + 4, 14));
@@ -1378,12 +1377,7 @@ namespace
         settings.Shadows = ShadowMethod::ShadowMap;
         engine.SetRenderSettings(settings);
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
-        settings = RenderSettings
-        {
-            .Shadows = ShadowMethod::None,
-            .AmbientOcclusion = AmbientOcclusionMethod::None,
-            .Reflections = ReflectionMethod::None,
-        };
+        settings = disabledSettings;
         engine.SetRenderSettings(settings);
         const auto disabledAgain = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         Require(darkerPixels(disabledAgain, baseline) == 0, "Disabling effects retained stale visibility from earlier frames.");
@@ -1545,12 +1539,7 @@ namespace
         receiver->GetTransform().Scale = Vector3f(800.0f, 1.0f, 800.0f);
         camera.GetTransform().Position = Vector3f(0.0f, 80.0f, 160.0f);
         camera.GetTransform().Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -0.45f);
-        settings = RenderSettings
-        {
-            .Shadows = ShadowMethod::None,
-            .AmbientOcclusion = AmbientOcclusionMethod::None,
-            .Reflections = ReflectionMethod::None,
-        };
+        settings = disabledSettings;
         engine.SetRenderSettings(settings);
         const auto distantOpen = TickWorkspace(engine, kWidth, kHeight, kDeltaTime,
             Click(MouseButton::Left, kViewLeft + 4, 14));
@@ -2853,6 +2842,7 @@ namespace
             .ToneMapping =
             {
                 .Method = ToneMappingMethod::Clamp,
+                .Exposure = ExposureMode::Manual,
                 .ExposureStops = 0.5f,
             },
         };
@@ -2931,6 +2921,10 @@ namespace
             .AmbientOcclusion = AmbientOcclusionMethod::None,
             .Reflections = ReflectionMethod::None,
             .SmaaEnabled = false,
+            .ToneMapping =
+            {
+                .Exposure = ExposureMode::Manual,
+            },
         };
         const DirectionalLight light
         {
@@ -3110,6 +3104,7 @@ namespace
             .TowardLight = Vector3f(0.0f, 0.0f, 1.0f),
             .Radiance = Vector3f(2.0f),
         };
+        frame.Settings.ToneMapping.Exposure = ExposureMode::Manual;
         const auto neutralLow = renderer.RenderOffscreen(frame);
         frame.Light.Radiance = Vector3f(4.0f);
         const auto neutralHigh = renderer.RenderOffscreen(frame);
@@ -3556,6 +3551,12 @@ namespace
                 ? ShadowMethod::Adaptive16 : ShadowMethod::RayTraced16Upscaled;
             Require(engine.GetRenderSettings().Shadows == kEditorShadowDefault,
                 "The editor did not select its platform shadow default.");
+            auto settings = engine.GetRenderSettings();
+            Require(settings.ToneMapping.Exposure == ExposureMode::Automatic,
+                "The editor must start with automatic exposure.");
+            // Keep unrelated workspace pixel comparisons at a fixed exposure.
+            settings.ToneMapping.Exposure = ExposureMode::Manual;
+            engine.SetRenderSettings(settings);
 
             const auto scene = engine.GetScene();
             if (probe.Mode == "layout")

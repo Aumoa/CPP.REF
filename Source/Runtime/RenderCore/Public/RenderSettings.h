@@ -84,7 +84,7 @@ namespace libe
         static constexpr float kMaxExposureStops = 8.0f;
 
         ToneMappingMethod Method = ToneMappingMethod::Neutral;
-        ExposureMode Exposure = ExposureMode::Manual;
+        ExposureMode Exposure = ExposureMode::Automatic;
         float ExposureStops = 0.0f;
         bool operator==(const ToneMappingSettings&) const = default;
     };
