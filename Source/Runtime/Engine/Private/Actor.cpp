@@ -265,6 +265,36 @@ namespace libe
         return world;
     }
 
+    Matrix4x4f Actor::GetWorldToParentMatrix() const
+    {
+        auto parent = GetParent();
+        if (!parent)
+        {
+            return Matrix4x4f::Identity();
+        }
+
+        auto parentToWorld = Matrix4x4f::Identity();
+        for (; parent; parent = std::as_const(*parent).GetParent())
+        {
+            const auto& transform = parent->GetTransform();
+            // Rounding during composition can hide an exactly singular ancestor.
+            if (std::ranges::find(transform.Scale.Values, 0.0f) != transform.Scale.Values.end())
+            {
+                throw std::domain_error("Cannot convert world coordinates through an ancestor with zero scale.");
+            }
+
+            parentToWorld = parentToWorld * transform.GetMatrix();
+        }
+
+        return parentToWorld.Inverse();
+    }
+
+    void Actor::TranslateWorld(const Vector3f& displacement)
+    {
+        const auto localDisplacement = GetWorldToParentMatrix().TransformDirection(displacement);
+        m_transform.Position += localDisplacement;
+    }
+
     Actor::ComponentScope::ComponentScope(const Actor& owner) noexcept
         : m_owner(owner)
         , m_ownerLifetime(owner.BorrowLifetime())

@@ -27,8 +27,7 @@ or clearing a parent keeps those local values. Both Actors must be live members
 of the same Scene. Parenting to self or a descendant throws before changing
 either link. C# exposes `Parent`, `ChildCount`, and zero-based `GetChild(index)`.
 Outliner displays descendants under their parents and offers **Set Parent…** and
-**Scene Root** in the parent picker. Properties edits the local pose. Moving a
-child with the Scene View gizmo converts the world delta into parent space.
+**Scene Root** in the parent picker. Properties edits the local pose.
 
 `GetWorldMatrix()` / `WorldMatrix` composes `local * parentWorld` and retains
 shear from rotated, nonuniformly scaled ancestors. Meshes, ray instances, and
@@ -36,6 +35,14 @@ mesh picking use that affine matrix. World position follows the full matrix.
 World rotation composes the ancestor quaternions and supplies the camera and
 directional light orientation. Queries read the current local transforms and
 walk the ancestor chain without a cache.
+
+`TranslateWorld()` moves the Actor by a world-space displacement while preserving
+its local rotation and scale. It uses `GetWorldToParentMatrix()` to convert the
+displacement, including rotation, nonuniform scale and shear from the ancestor
+chain. `MovementComponent::MoveWorld()` uses this path. The Scene View move gizmo
+captures the same conversion at the start of a drag and applies each preview to
+the starting local position. A non-invertible parent chain throws `std::domain_error`
+before changing the Actor and prevents the gizmo from beginning a move drag.
 
 `Active` is the Actor's local switch. `ActiveInHierarchy` is true when the
 Actor and its ancestors are active. Rendering, picking, and ticking use the

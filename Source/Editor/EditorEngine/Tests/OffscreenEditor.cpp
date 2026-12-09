@@ -1020,11 +1020,33 @@ namespace
         box.GetTransform().Rotation = beforeRotate;
         box.GetTransform().Scale = beforeScale;
         (void)tool(Key::W);
-        (void)edit(Drag(MouseButton::Left, pivot.X + 16, pivot.Y - 17, 22, -19));
+        const auto planarDrag = Drag(MouseButton::Left, pivot.X + 16, pivot.Y - 17, 22, -19);
+        (void)edit(planarDrag);
         const auto planar = box.GetTransform().Position;
         Require(planar[0] > start[0] && planar[1] > start[1] && planar[2] == start[2],
             "The Scene View XY handle did not move along both selected axes.");
         box.GetTransform().Position = start;
+
+        const auto scene = engine.GetScene();
+        const auto parent = scene->CreateActor();
+        Transformf parentTransform
+        {
+            .Rotation = Quaternionf::FromAxisAngle(Vector3f(0, 0, 1), std::numbers::pi_v<float> / 3),
+            .Scale = Vector3f(2.0f, 0.5f, 1.5f),
+        };
+        parentTransform.Position = start - parentTransform.TransformVector(start);
+        parent->SetTransform(parentTransform);
+        box.SetParent(parent);
+        const auto parentedStart = box.GetWorldPosition();
+
+        (void)edit({});
+        (void)edit(planarDrag);
+        Require((box.GetWorldPosition() - parentedStart).NearlyEquals(planar - start, 1e-4f),
+            "The same Scene View drag must move the Box by the same world delta under a rotated, scaled parent.");
+
+        box.SetParent(nullptr);
+        box.GetTransform().Position = start;
+        scene->DestroyActor(parent);
         const auto cleared = edit(Click(MouseButton::Left, kViewX, 65));
         Require(countOutline(cleared) == 0, "Clicking empty space did not remove the selection outline.");
 

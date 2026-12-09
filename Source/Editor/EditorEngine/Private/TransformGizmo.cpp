@@ -426,26 +426,27 @@ namespace libe
         const auto tangent = handle.Outline == Handle::Shape::Ring
             ? (handle.Points[hit->Segment + 1] - handle.Points[hit->Segment]) * (kRingSegments / kTurn)
             : Vector2f();
-        std::optional<Matrix4x4f> worldToParent;
+        auto worldToParent = Matrix4x4f::Identity();
         Quaternionf parentRotationInverse;
-        if (const auto parent = actor->GetParent())
+        try
         {
-            try
+            if (m_mode == Mode::Move)
             {
-                if (m_mode == Mode::Move)
-                {
-                    worldToParent = parent->GetWorldMatrix().Inverse();
-                }
-                else if (m_mode == Mode::Rotate)
+                worldToParent = actor->GetWorldToParentMatrix();
+            }
+            else if (m_mode == Mode::Rotate)
+            {
+                if (const auto parent = actor->GetParent())
                 {
                     parentRotationInverse = parent->GetWorldRotation().Conjugate();
                 }
             }
-            catch (const std::domain_error&)
-            {
-                return false;
-            }
         }
+        catch (const std::domain_error&)
+        {
+            return false;
+        }
+
         m_drag = Drag
         {
             .Target = actor,
@@ -505,7 +506,7 @@ namespace libe
             z += a.ClipZ * distance[0] + b.ClipZ * distance[1];
             w += a.ClipW * distance[0] + b.ClipW * distance[1];
         }
-        const auto position = drag.Start.Position + (drag.WorldToParent ? drag.WorldToParent->TransformDirection(delta) : delta);
+        const auto position = drag.Start.Position + drag.WorldToParent.TransformDirection(delta);
         if (w > 0.0f && z >= 0.0f && z < w && std::isfinite(position.LengthSquared()))
         {
             transform.Position = position;

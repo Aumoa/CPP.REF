@@ -90,7 +90,7 @@ namespace libe
             Handle::Shape Shape;
             std::size_t AxisIndex;
             Vector2f RingTangent;
-            std::optional<Matrix4x4f> WorldToParent;
+            Matrix4x4f WorldToParent;
             Quaternionf ParentRotationInverse;
         };
 

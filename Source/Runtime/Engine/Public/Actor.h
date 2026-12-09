@@ -107,6 +107,11 @@ namespace libe
         LIBEFUNCTION(Property)
         Quaternionf GetWorldRotation() const;
 
+        // Converts world coordinates to the space in which this Actor's local position is stored.
+        // Returns identity at the scene root and throws std::domain_error for a non-invertible parent chain.
+        Matrix4x4f GetWorldToParentMatrix() const;
+        void TranslateWorld(const Vector3f& displacement);
+
         SharedRef<Component> AddComponent(const Type& type);
         SharedPtr<Component> GetComponent(const Type& type);
         SharedPtr<const Component> GetComponent(const Type& type) const;
