@@ -110,7 +110,7 @@ internal static class NativeBuilder
             ? await SurfaceShaderAsset.PrepareAsync(project, configurationName, objectRoot,
                 Path.Combine(binaryRoot, project.Target.EntryModule), cancellationToken)
             : [];
-        var shaders = await ShaderCompiler.PlanAsync(project, modules, objectRoot, surfaceAssets, cancellationToken);
+        var shaders = await ShaderCompiler.PlanAsync(project, configuration, modules, objectRoot, surfaceAssets, cancellationToken);
         var shaderHeaders = shaders.Where(shader => shader.Header is not null).ToArray();
         var shaderModules = shaderHeaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
         var sharedSearchIdentity = ActionCache.SearchIdentity(installation.SystemIncludes.Append(Path.Combine(project.Root, "Source")), cancellationToken);
@@ -209,7 +209,7 @@ internal static class NativeBuilder
                 packageFiles?.Add(ManagedHostDeployment.OutputPath(project, configurationName));
             }
 
-            var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var destinations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var executableDirectory = Path.GetDirectoryName(Binary(entry))!;
             var isEditor = modules.Any(module => module.Definition.Role == ModuleRole.Editor);
             if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
@@ -220,7 +220,7 @@ internal static class NativeBuilder
 
             async Task StageRuntimeAssetAsync(string source, string relative)
             {
-                if (!destinations.Add(relative))
+                if (!destinations.TryAdd(relative, source))
                 {
                     throw new InvalidOperationException($"Duplicate runtime asset destination: {relative}");
                 }
@@ -236,21 +236,6 @@ internal static class NativeBuilder
                 if (await FileDeployment.PlanAsync(source, destination, state, cancellationToken) is { } assetDeployment)
                 {
                     deployments.Add(assetDeployment);
-                }
-            }
-
-            if (isEditor)
-            {
-                var engineRoot = project.EngineRoot ?? project.Root;
-                var builtInShaders = Path.Combine("Assets", "BuiltIn", "Shaders") + Path.DirectorySeparatorChar;
-                var sources = surfaceAssets
-                    .Where(shader => Path.GetRelativePath(engineRoot, shader.DescriptorPath)
-                        .StartsWith(builtInShaders, StringComparison.Ordinal))
-                    .SelectMany(shader => new[] { shader.DescriptorPath, shader.DescriptorPath + ".meta", shader.SourcePath })
-                    .Distinct(StringComparer.Ordinal);
-                foreach (var source in sources)
-                {
-                    await StageRuntimeAssetAsync(source, Path.GetRelativePath(engineRoot, source));
                 }
             }
 
@@ -271,6 +256,25 @@ internal static class NativeBuilder
                         throw new InvalidOperationException($"{module.Id}: expected an existing runtime file under Assets/: {source}");
                     }
                     await StageRuntimeAssetAsync(source, relative);
+                }
+            }
+
+            if (isEditor)
+            {
+                var engineRoot = project.EngineRoot ?? project.Root;
+                var builtInShaders = Path.Combine("Assets", "BuiltIn", "Shaders") + Path.DirectorySeparatorChar;
+                var sources = surfaceAssets
+                    .Where(shader => Path.GetRelativePath(engineRoot, shader.DescriptorPath)
+                        .StartsWith(builtInShaders, StringComparison.Ordinal))
+                    .SelectMany(shader => new[] { shader.DescriptorPath, shader.DescriptorPath + ".meta", shader.SourcePath })
+                    .Distinct(StringComparer.Ordinal);
+                foreach (var source in sources)
+                {
+                    var relative = Path.GetRelativePath(engineRoot, source);
+                    if (!destinations.TryGetValue(relative, out var stagedSource) || stagedSource != source)
+                    {
+                        await StageRuntimeAssetAsync(source, relative);
+                    }
                 }
             }
             if (gameContent is not null && packageFiles is not null)

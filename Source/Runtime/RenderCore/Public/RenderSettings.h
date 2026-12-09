@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include "ToonOutline.h"
 
 namespace libe
 {
@@ -34,31 +34,6 @@ namespace libe
     {
         Rasterized,
         RayTraced,
-    };
-
-    enum class ToonOutlineMethod
-    {
-        None,
-        Legacy,
-        GBuffer,
-    };
-
-    enum class ToonOutlineWidthMode
-    {
-        Fixed,
-        ScreenSize,
-    };
-
-    struct ToonOutlineSettings
-    {
-        static constexpr uint32_t kMinWidthHalfPixels = 1;
-        static constexpr uint32_t kMaxWidthHalfPixels = 8;
-
-        ToonOutlineMethod Method = ToonOutlineMethod::GBuffer;
-        uint32_t WidthHalfPixels = 3;
-        uint32_t ColorSrgb = 0x26202Cu;
-        ToonOutlineWidthMode WidthMode = ToonOutlineWidthMode::ScreenSize;
-        bool operator==(const ToonOutlineSettings&) const = default;
     };
 
     constexpr TransparencyMethod ResolveTransparency(TransparencyMethod requested, bool supportsRays) noexcept

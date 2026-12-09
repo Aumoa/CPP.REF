@@ -17,13 +17,13 @@ internal sealed record ShaderAction(string Module, string Source, string EntryPo
 
 internal static class ShaderCompiler
 {
-    public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedModule[] modules,
+    public static async Task<ShaderAction[]> PlanAsync(EvaluatedProject project, EvaluatedConfiguration configuration, EvaluatedModule[] modules,
         string objectRoot, SurfaceShaderAsset[] assets, CancellationToken cancellationToken)
     {
         var raySource = modules.Any(module => module.Id == "libe.RenderCore")
             ? await SurfaceShaderAsset.PrepareRayShaderAsync(project.EngineRoot ?? project.Root, objectRoot, assets, cancellationToken)
             : null;
-        var sources = GetSources(modules, objectRoot, assets, raySource).ToArray();
+        var sources = GetSources(project.Root, configuration, modules, objectRoot, assets, raySource).ToArray();
         if (sources.Length == 0)
         {
             return [];
@@ -36,15 +36,15 @@ internal static class ShaderCompiler
 
         var (tool, identity) = await DiscoverDxcAsync(cancellationToken);
         var pending = new List<ShaderAction>();
-        foreach (var (module, shader, directory, asset) in sources)
+        foreach (var (module, shader, directory, asset, includePaths) in sources)
         {
             Directory.CreateDirectory(directory);
             var source = Path.GetFullPath(shader.Source, module.Directory);
             var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
             var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
-            var command = CreateDxcCommand(project, module, shader, asset?.Configuration ?? module.Configuration,
-                tool, source, binary);
-            var search = SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken);
+            var command = CreateDxcCommand(project, shader, asset?.Configuration ?? module.Configuration,
+                tool, source, binary, includePaths);
+            var search = SearchIdentity(asset?.SourcePath ?? source, includePaths, cancellationToken);
             var signature = ActionCache.Signature(command, identity, search +
                 (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v3:" + asset.RayId + ":" + asset.Output));
             var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, binary + ".d",
@@ -58,12 +58,21 @@ internal static class ShaderCompiler
         return pending.ToArray();
     }
 
-    internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory, SurfaceShaderAsset? Asset);
+    internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory,
+        SurfaceShaderAsset? Asset, string[] IncludePaths);
 
-    private static IEnumerable<SourceDefinition> GetSources(EvaluatedModule[] modules, string objectRoot, SurfaceShaderAsset[] assets, string? raySource)
+    private static IEnumerable<SourceDefinition> GetSources(string projectRoot, EvaluatedConfiguration configuration, EvaluatedModule[] modules,
+        string objectRoot, SurfaceShaderAsset[] assets, string? raySource)
     {
-        foreach (var module in modules)
+        var artifacts = Path.Combine(projectRoot, "Artifacts") + Path.DirectorySeparatorChar;
+        string[] Includes(EvaluatedModule module) => ModuleSettings.For(configuration, module).Includes
+            .Where(path => !path.StartsWith(artifacts, StringComparison.OrdinalIgnoreCase))
+            .Prepend(Path.Combine(module.ProjectRoot, "Assets", "Shaders"))
+            .Distinct(StringComparer.Ordinal).ToArray();
+
+        foreach (var module in modules.Where(module => !module.Definition.Shaders.IsEmpty))
         {
+            var includes = Includes(module);
             foreach (var shader in module.Definition.Shaders)
             {
                 var definition = raySource is not null && module.Id == "libe.RenderCore" &&
@@ -73,16 +82,17 @@ internal static class ShaderCompiler
                         Source = raySource,
                     }
                     : shader;
-                yield return new(module, definition, Path.Combine(objectRoot, module.Id, "Shaders"), null);
+                yield return new(module, definition, Path.Combine(objectRoot, module.Id, "Shaders"), null, includes);
             }
         }
 
         if (assets.Length != 0)
         {
             var renderer = modules.Single(module => module.Id == "libe.RenderCore");
+            var includes = Includes(renderer);
             foreach (var asset in assets)
             {
-                yield return new(renderer, asset.Definition, Path.GetDirectoryName(asset.WrapperPath)!, asset);
+                yield return new(renderer, asset.Definition, Path.GetDirectoryName(asset.WrapperPath)!, asset, includes);
             }
         }
     }
@@ -107,12 +117,11 @@ internal static class ShaderCompiler
         return (tool, ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(tools, cancellationToken))));
     }
 
-    internal static string SearchIdentity(EvaluatedModule module, string source, CancellationToken cancellationToken) =>
-        ActionCache.SearchIdentity([Path.GetDirectoryName(source)!, Path.Combine(module.ProjectRoot, "Assets", "Shaders")],
-            cancellationToken);
+    internal static string SearchIdentity(string source, string[] includePaths, CancellationToken cancellationToken) =>
+        ActionCache.SearchIdentity(includePaths.Prepend(Path.GetDirectoryName(source)!), cancellationToken);
 
-    internal static NativeCommand CreateDxcCommand(EvaluatedProject project, EvaluatedModule module,
-        ShaderDefinition shader, BuildConfiguration configuration, string tool, string source, string output)
+    internal static NativeCommand CreateDxcCommand(EvaluatedProject project, ShaderDefinition shader,
+        BuildConfiguration configuration, string tool, string source, string output, string[] includePaths)
     {
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var arguments = new List<string>
@@ -126,12 +135,15 @@ internal static class ShaderCompiler
         arguments.AddRange([
             "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
             "-Fo", Relative(output),
-            // Older Linux DXC builds reject non-ASCII absolute include paths.
-            "-I", Relative(Path.Combine(module.ProjectRoot, "Assets", "Shaders")),
             "-D", project.Platform == "Windows" ? "LIBE_SHADER_D3D12=1" : "LIBE_SHADER_D3D12=0",
             "-D", project.Platform == "Linux" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
             "-D", project.Platform == "MacOS" ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
         ]);
+        // Older Linux DXC builds reject non-ASCII absolute include paths.
+        foreach (var path in includePaths)
+        {
+            arguments.AddRange(["-I", Relative(path)]);
+        }
         var isRayLibrary = shader.Profile == "lib_6_3";
         if (isRayLibrary)
         {

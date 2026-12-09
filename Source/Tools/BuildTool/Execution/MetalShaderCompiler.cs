@@ -36,7 +36,7 @@ internal static class MetalShaderCompiler
 
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
         var pending = new List<ShaderAction>();
-        foreach (var (module, shader, directory, asset) in sources)
+        foreach (var (module, shader, directory, asset, includePaths) in sources)
         {
             Directory.CreateDirectory(directory);
             var source = Path.GetFullPath(shader.Source, module.Directory);
@@ -64,12 +64,12 @@ internal static class MetalShaderCompiler
             NativeCommand[] followups = [libraryCommand];
             var toolIdentity = identity;
             var search = usesDxc
-                ? ShaderCompiler.SearchIdentity(module, asset?.SourcePath ?? source, cancellationToken)
+                ? ShaderCompiler.SearchIdentity(asset?.SourcePath ?? source, includePaths, cancellationToken)
                 : ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);
             if (usesDxc)
             {
                 var spirv = Path.Combine(directory, shader.Name + ".spv");
-                command = ShaderCompiler.CreateDxcCommand(project, module, shader, configuration, dxc.Tool!, source, spirv);
+                command = ShaderCompiler.CreateDxcCommand(project, shader, configuration, dxc.Tool!, source, spirv, includePaths);
                 followups =
                 [
                     new(spirvCross!,

@@ -47,22 +47,7 @@ float2 TraceShadow(uint2 pixel, float4 surface, float4 clip)
     float2 visibility = 1.0;
     if (faceShadowGroup != 0)
     {
-        // When the key grazes the face, use the face's smooth normals to aim a soft fill from above.
-        const float3 fillLight = normalize(normal + float3(0.0, 0.85, 0.0));
-        const float3 faceLight = normalize(lerp(fillLight, light, smoothstep(0.15, 0.55, facingLight)));
-        const float kFaceShadowConeScale = 0.09;
-        const float kFaceShadowDistance = 0.20;
-        const uint kFaceShadowRayCount = 8;
-        const float3 faceTangent = RayTangent(faceLight) * kFaceShadowConeScale;
-        const float3 faceBitangent = cross(faceLight, faceTangent);
-        uint faceVisible = 0;
-        for (uint i = 0; i < kFaceShadowRayCount; ++i)
-        {
-            const float2 sample = RotateRaySample(kShadowRayDisk[i * (kShadowRayCount / kFaceShadowRayCount)], rotation);
-            const float3 direction = normalize(faceLight + sample.x * faceTangent + sample.y * faceBitangent);
-            faceVisible += FaceShadowRayIsVisible(origin, direction, kFaceShadowDistance, faceShadowGroup) ? 1u : 0u;
-        }
-        visibility.y = float(faceVisible) / float(kFaceShadowRayCount);
+        visibility.y = TraceToonFaceShadow(origin, normal, light, facingLight, rotation, faceShadowGroup);
     }
 
     if (facingLight > 0.0)

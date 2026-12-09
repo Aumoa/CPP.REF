@@ -36,8 +36,6 @@ namespace libe
     {
         constexpr uint32_t kGeometrySelectedBit = 1u << 16;
         constexpr uint32_t kOutlineSizeDeficitShift = 17;
-        constexpr uint32_t kMaxOutlineSizeDeficit = 127;
-        constexpr float kFullOutlineSizePixels = 180.0f;
         // These bits share the composite's packed lighting flags. Keep in sync with StaticMesh.hlsl.
         constexpr uint32_t kLegacyOutlineBit = 1u << 15;
         constexpr uint32_t kOutlineWidthShift = 16;
@@ -200,36 +198,6 @@ namespace libe
             {
                 viewport.X + left, viewport.Y + top, right - left, bottom - top,
             };
-        }
-
-        uint32_t GetOutlineSizeDeficit(const ToonOutlineBounds& bounds, const Matrix4x4f& localToClip,
-            const RhiViewport& viewport)
-        {
-            const float infinity = std::numeric_limits<float>::infinity();
-            Vector2f minimum(infinity);
-            Vector2f maximum(-infinity);
-            for (uint32_t corner = 0; corner < 8; ++corner)
-            {
-                const auto clip = localToClip.TransformVector(Vector4f(
-                    (corner & 1) ? bounds.Maximum[0] : bounds.Minimum[0],
-                    (corner & 2) ? bounds.Maximum[1] : bounds.Minimum[1],
-                    (corner & 4) ? bounds.Maximum[2] : bounds.Minimum[2], 1.0f));
-                if (clip[3] <= 0.0f || clip[2] <= 0.0f)
-                {
-                    // A bounds box crossing the near plane should keep the full outline.
-                    return 0;
-                }
-                for (std::size_t axis = 0; axis < 2; ++axis)
-                {
-                    const float coordinate = clip[axis] / clip[3];
-                    minimum[axis] = std::min(minimum[axis], coordinate);
-                    maximum[axis] = std::max(maximum[axis], coordinate);
-                }
-            }
-            const float width = (maximum[0] - minimum[0]) * static_cast<float>(viewport.Width) * 0.5f;
-            const float height = (maximum[1] - minimum[1]) * static_cast<float>(viewport.Height) * 0.5f;
-            const float scale = std::min(std::max(width, height) / kFullOutlineSizePixels, 1.0f);
-            return static_cast<uint32_t>(std::round((1.0f - scale) * kMaxOutlineSizeDeficit));
         }
 
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw,
@@ -950,8 +918,9 @@ namespace libe
                     auto& size = outlineSizes[draw.OutlineGroup];
                     if (!size)
                     {
-                        size = GetOutlineSizeDeficit(outlineBounds[draw.OutlineGroup],
-                            draw.LocalToWorld * view.WorldToClip, view.Viewport);
+                        const auto& bounds = outlineBounds[draw.OutlineGroup];
+                        size = GetToonOutlineSizeDeficit(bounds.Minimum, bounds.Maximum,
+                            draw.LocalToWorld * view.WorldToClip, view.Viewport.Width, view.Viewport.Height);
                     }
                     outlineSizeDeficit = *size;
                 }

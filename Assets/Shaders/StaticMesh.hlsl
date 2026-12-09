@@ -85,7 +85,7 @@ LIBE_BINDING(0, 0) Texture2D<float4> Geometry : register(t1);
 LIBE_BINDING(0, 1) Texture2D<float4> Geometry : register(t1);
 #endif
 #include "Reflections.inc"
-#include "ToonLighting.inc"
+#include "Toon/Lighting.inc"
 
 bool HasShadow()
 {
@@ -701,112 +701,7 @@ float4 SelectionOutlinePixel(LightingVertexOutput input) : SV_Target0
     return float4(1.0, 0.45, 0.025, 1.0);
 }
 
-bool IsToonSilhouette(int2 pixel, float depth)
-{
-    const int2 first = int2(Pass.Viewport.xy);
-    const int2 last = first + int2(Pass.Viewport.zw) - 1;
-    const int2 offsets[] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
-    for (uint index = 0; index < 4; ++index)
-    {
-        const int2 tap = clamp(pixel + offsets[index], first, last);
-        const float4 neighbor = ReadGeometry(Geometry, tap);
-        if (neighbor.w < 0.0 || (!IsToonSurface(neighbor) && neighbor.w > depth + 4e-6))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool IsToonOutlineEdge(int2 pixel, int2 offset, int2 first, int2 last, float4 surface)
-{
-    const float4 neighbor = ReadGeometry(Geometry, clamp(pixel + offset, first, last));
-    if (neighbor.w < 0.0)
-    {
-        return true;
-    }
-    const bool isFace = IsToonFaceSurface(surface);
-    const bool neighborIsFace = IsToonFaceSurface(neighbor);
-    if (neighbor.w <= surface.w || (isFace && neighborIsFace))
-    {
-        return false;
-    }
-
-    // Device depth is affine on a triangle. Subtract the inward slope so a
-    // smooth, steep surface doesn't turn into a line across the model.
-    const float inwardDepth = ReadGeometry(Geometry, clamp(pixel - offset, first, last)).w;
-    const float slope = inwardDepth >= 0.0 ? max(surface.w - inwardDepth, 0.0) : 0.0;
-    const float depthStep = neighbor.w - surface.w - slope;
-    // Keep shallow eye intersections clean while letting the bangs outline over
-    // the forehead and the face outline in front of the neck and clothes.
-    float threshold = 0.012;
-    if (neighborIsFace)
-    {
-        threshold = IsToonFaceOccluder(surface) ? 0.003 : 0.025;
-    }
-    else if (isFace)
-    {
-        threshold = IsToonSurface(neighbor) ? 0.018 : 0.04;
-    }
-    if (IsPerspectiveView())
-    {
-        const float zSlope = Pass.Rows[2].w;
-        const float nearInverseDepth = surface.w * zSlope + Pass.Rows[3].w;
-        const float farInverseDepth = neighbor.w * zSlope + Pass.Rows[3].w;
-        // Convert the depth step to view units and also keep a relative floor at a distance.
-        return depthStep * abs(zSlope) >
-            threshold * max(nearInverseDepth, 1.0) * farInverseDepth;
-    }
-    return depthStep * length(Pass.Rows[2].xyz) > threshold;
-}
-
-float ToonOutlineCoverage(int2 pixel, float4 surface, float width)
-{
-    const int2 first = int2(Pass.Viewport.xy);
-    const int2 last = first + int2(Pass.Viewport.zw) - 1;
-    float coverage = 0.0;
-    // Walk outwards and stop once the remaining taps cannot increase coverage.
-    for (int step = 1; step <= int(ceil(width)); ++step)
-    {
-        const float axial = saturate(width + 1.0 - float(step));
-        if (axial <= coverage)
-        {
-            break;
-        }
-        const int2 offsets[] =
-        {
-            int2(-step, 0), int2(step, 0), int2(0, -step), int2(0, step),
-        };
-        for (uint index = 0; index < 4; ++index)
-        {
-            if (IsToonOutlineEdge(pixel, offsets[index], first, last, surface))
-            {
-                return axial;
-            }
-        }
-        const float diagonal = saturate(width + 1.0 - float(step) * 1.41421356);
-        if (diagonal > coverage)
-        {
-            for (uint index = 0; index < 4; ++index)
-            {
-                const int2 offset = int2((index & 1) ? step : -step, (index & 2) ? step : -step);
-                if (IsToonOutlineEdge(pixel, offset, first, last, surface))
-                {
-                    coverage = diagonal;
-                    break;
-                }
-            }
-        }
-    }
-    return coverage;
-}
-
-float3 ToonOutlineColor()
-{
-    const uint packed = uint(Pass.CameraPosition.w);
-    const float3 srgb = float3((packed >> 16) & 255u, (packed >> 8) & 255u, packed & 255u) / 255.0;
-    return lerp(srgb / 12.92, pow((srgb + 0.055) / 1.055, 2.4), step(0.04045, srgb));
-}
+#include "Toon/Outline.inc"
 
 float4 CompositeSurface(LightingVertexOutput input, bool adaptive)
 {
@@ -825,29 +720,8 @@ float4 CompositeSurface(LightingVertexOutput input, bool adaptive)
     const float3 base = ShadeLitSurface(pixel, surface, clip, adaptive);
     if (IsToonSurface(surface))
     {
-        const uint flags = uint(Pass.InverseScaleOrRadiance.w);
-        if ((flags & (1u << 15u)) != 0)
-        {
-            return float4(IsToonSilhouette(pixel, surface.w) ? base * 0.38 : base, 1.0);
-        }
-        const float width = float((flags >> 16u) & 15u) * 0.5;
-        if (width > 0.0)
-        {
-            // The group reaches full scale at 180 px, reaches its thinnest
-            // stroke at 54 px, and fades out over the last 36 px.
-            const float size = ToonOutlineProjectedSize(surface);
-            const float opacity = smoothstep(0.1, 0.3, size);
-            if (opacity > 0.0)
-            {
-                const float scaledWidth = lerp(0.5, width, smoothstep(0.3, 1.0, size));
-                const float coverage = ToonOutlineCoverage(pixel, surface, scaledWidth) * opacity;
-                if (coverage > 0.0)
-                {
-                    return float4(lerp(base, ToonOutlineColor(), coverage), 1.0);
-                }
-            }
-        }
-        return float4(base, 1.0);
+        return float4(ApplyToonOutline(Geometry, pixel, surface, base, Pass.Viewport,
+            Pass.Rows[2], Pass.Rows[3].w, uint(Pass.InverseScaleOrRadiance.w), uint(Pass.CameraPosition.w)), 1.0);
     }
     const float3 reflection = HasReflection() ? ResolveReflection(pixel, surface, clip) : 0.0;
     return float4(base + reflection, 1.0);

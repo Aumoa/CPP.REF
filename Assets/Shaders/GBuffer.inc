@@ -1,40 +1,9 @@
 #include "SurfaceTypes.hlsli"
+#include "Toon/GBuffer.inc"
 
-// X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance,
-// Toon Y stores the normal, face bit and outline size with a negative one-based bias.
-// Ordinary Toon X stores the normal, face occluder bit, shadow strength and light feather.
-// ToonFace X also stores its face shadow group.
+// X/Y each carry 16 normal bits. Lit uses the upper bytes for reflectance.
 static const float kUnlitSurface = -1.0;
 static const float kDegenerateSurface = -2.0;
-static const uint kToonFaceBit = 1u << 16;
-static const uint kToonFaceOccluderBit = 1u << 16;
-static const uint kToonShadowStrengthShift = 17;
-static const uint kToonShadowStrengthSteps = 126u;
-static const uint kToonLightFeatherShift = 24;
-static const uint kToonLightFeatherSteps = 127u;
-static const uint kOutlineSizeDeficitShift = 17;
-static const uint kOutlineSizeDeficitMask = 127u;
-static const uint kFaceShadowGroupMask = 32767u;
-static const uint kToonNormalFloatBase = 0x00800000u;
-static const uint kToonNormalMagnitudeMask = 0x3fffffffu;
-
-bool HasToonFaceEncoding(float encodedY)
-{
-    return (uint(max(-encodedY - 1.0, 0.0)) & kToonFaceBit) != 0u;
-}
-
-float PackToonNormal(uint payload)
-{
-    // Store 31 bits in a finite, normal float. Zero remains reserved for a missing normal.
-    const uint magnitude = (payload & kToonNormalMagnitudeMask) + kToonNormalFloatBase;
-    return asfloat(magnitude | ((payload & 0x40000000u) << 1));
-}
-
-uint UnpackToonNormal(float encoded)
-{
-    const uint bits = asuint(encoded);
-    return ((bits & 0x7fffffffu) - kToonNormalFloatBase) | ((bits >> 31) << 30);
-}
 
 float2 OctSign(float2 value)
 {
@@ -80,23 +49,8 @@ float4 PackSurface(float3 normal, float3 color, float depth, float2 reflectance,
     float2 encoded = sum > 0.0 ? float2(encodedNormal | (encodedReflectance << 16)) : float2(kDegenerateSurface, 0.0);
     if (shadingModel == kSurfaceToon || shadingModel == kSurfaceToonFace)
     {
-        const uint face = shadingModel == kSurfaceToonFace ? kToonFaceBit : 0u;
-        const uint outline = outlineSizeDeficit << kOutlineSizeDeficitShift;
-        encoded.y = -float(((uint(encoded.y) & 65535u) | face | outline) + 1u);
-    }
-    if (shadingModel == kSurfaceToonFace)
-    {
-        encoded.x = sum > 0.0 ? PackToonNormal(encodedNormal.x | (faceShadowGroup << 16)) : 0.0;
-    }
-    else if (shadingModel == kSurfaceToon)
-    {
-        const uint occluder = occludesToonFace ? kToonFaceOccluderBit : 0u;
-        // Reserve zero for the legacy ramp; the other codes represent [0, 1].
-        const uint shadow = toonShadowStrength < 0.0 ? 0u :
-            uint(round(saturate(toonShadowStrength) * kToonShadowStrengthSteps)) + 1u;
-        const uint feather = uint(round(saturate(toonLightFeather) * kToonLightFeatherSteps));
-        encoded.x = sum > 0.0 ? PackToonNormal(encodedNormal.x | occluder |
-            (shadow << kToonShadowStrengthShift) | (feather << kToonLightFeatherShift)) : 0.0;
+        encoded = PackToonSurfaceNormal(encodedNormal, sum > 0.0, shadingModel, outlineSizeDeficit,
+            faceShadowGroup, occludesToonFace, toonShadowStrength, toonLightFeather);
     }
     return float4(encoded, PackAlbedo(color, selected), depth);
 }
@@ -109,46 +63,6 @@ float4 PackUnlitSurface(float3 color, float depth, bool selected)
 bool IsUnlitSurface(float4 surface)
 {
     return surface.y == 0.0 && surface.x == kUnlitSurface;
-}
-
-bool IsToonSurface(float4 surface)
-{
-    return surface.y < 0.0;
-}
-
-bool IsToonFaceSurface(float4 surface)
-{
-    return HasToonFaceEncoding(surface.y);
-}
-
-bool IsToonFaceOccluder(float4 surface)
-{
-    return IsToonSurface(surface) && !IsToonFaceSurface(surface) && surface.x != 0.0 &&
-        (UnpackToonNormal(surface.x) & kToonFaceOccluderBit) != 0u;
-}
-
-float2 ToonLightingParameters(float4 surface)
-{
-    const uint payload = surface.x != 0.0 ? UnpackToonNormal(surface.x) : 0u;
-    const uint shadow = (payload >> kToonShadowStrengthShift) & 127u;
-    const uint feather = payload >> kToonLightFeatherShift;
-    return float2(shadow == 0u ? -1.0 : float(shadow - 1u) / float(kToonShadowStrengthSteps),
-        float(feather) / float(kToonLightFeatherSteps));
-}
-
-float ToonOutlineProjectedSize(float4 surface)
-{
-    const uint sizeDeficit = (uint(-surface.y - 1.0) >> kOutlineSizeDeficitShift) & kOutlineSizeDeficitMask;
-    return float(kOutlineSizeDeficitMask - sizeDeficit) / float(kOutlineSizeDeficitMask);
-}
-
-uint FaceShadowGroup(float4 surface)
-{
-    if (!IsToonFaceSurface(surface) || surface.x == 0.0)
-    {
-        return 0u;
-    }
-    return UnpackToonNormal(surface.x) >> 16;
 }
 
 float3 UnpackNormal(float2 encoded)
