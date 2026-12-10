@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -45,6 +46,8 @@ namespace libe
         RhiTextureFormat Format = RhiTextureFormat::Rgba8Unorm;
         // Color attachment, written by a recorded texture or scene pass.
         bool RenderTarget = false;
+        // Optimization hint for render-target clears. Does not initialize pixels.
+        std::array<float, 4> OptimizedClearColor{};
     };
 
     struct RhiTextureRegion

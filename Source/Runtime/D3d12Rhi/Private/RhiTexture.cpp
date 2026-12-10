@@ -75,9 +75,18 @@ namespace libe
             .Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN,
             .Flags = desc.RenderTarget ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE,
         };
+        const D3D12_CLEAR_VALUE clear
+        {
+            .Format = format,
+            .Color =
+            {
+                desc.OptimizedClearColor[0], desc.OptimizedClearColor[1],
+                desc.OptimizedClearColor[2], desc.OptimizedClearColor[3],
+            },
+        };
         Check(native->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &textureDesc,
             desc.Pixels.empty() ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_COPY_DEST,
-            nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
+            desc.RenderTarget ? &clear : nullptr, IID_PPV_ARGS(&result->Texture)), "Create texture");
 
         result->PixelBytes = pixelBytes;
         result->Width = desc.Width;

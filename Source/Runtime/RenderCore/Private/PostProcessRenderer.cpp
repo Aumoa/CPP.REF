@@ -71,7 +71,8 @@ namespace libe
         }
 
         std::shared_ptr<RhiTexture> CreateTexture(RhiDevice& device, uint32_t width, uint32_t height,
-            RhiTextureFormat format, std::span<const std::byte> pixels = {}, bool renderTarget = true)
+            RhiTextureFormat format, std::span<const std::byte> pixels = {}, bool renderTarget = true,
+            const std::array<float, 4>& optimizedClearColor = {})
         {
             auto result = std::make_shared<RhiTexture>();
             result->Initialize(device, RhiTextureDesc
@@ -81,6 +82,7 @@ namespace libe
                 .Pixels = pixels,
                 .Format = format,
                 .RenderTarget = renderTarget,
+                .OptimizedClearColor = optimizedClearColor,
             });
             return result;
         }
@@ -166,7 +168,11 @@ namespace libe
             return;
         }
 
-        auto hdr = CreateTexture(device, width, height, RhiTextureFormat::Rgba16Float);
+        auto hdr = CreateTexture(device, width, height, RhiTextureFormat::Rgba16Float, {}, true,
+            std::array<float, 4>
+            {
+                0, 0, 0, 1,
+            });
         auto pipeline = CreateToneMapPipeline(device, hdr, false);
 
         m_smaaPipelines = {};

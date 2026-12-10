@@ -148,7 +148,8 @@ namespace libe
         void CreateDepthMap();
         void RecordDepthMap(const RhiDepthMapPass& pass);
         void CreateGBuffer();
-        ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags);
+        ComPtr<ID3D12Resource> CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
+            const D3D12_CLEAR_VALUE* clear = nullptr);
         D3D12_CPU_DESCRIPTOR_HANDLE GetFrameDescriptor(UINT index) const;
         D3D12_GPU_DESCRIPTOR_HANDLE GetFrameGpuDescriptor(UINT index) const;
         void PrepareEffectTarget(std::size_t effect, bool dispatch);
@@ -288,7 +289,7 @@ namespace libe
             Device->Device->CreateRenderTargetView(color, &view, handle);
         }
 
-        void ResizeOffscreen(uint32_t width, uint32_t height)
+        void ResizeOffscreen(uint32_t width, uint32_t height, const std::array<float, 4>& color)
         {
             const D3D12_HEAP_PROPERTIES gpuHeap
             {
@@ -308,8 +309,16 @@ namespace libe
                 },
                 .Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             };
+            const D3D12_CLEAR_VALUE clear
+            {
+                .Format = colorDesc.Format,
+                .Color =
+                {
+                    color[0], color[1], color[2], color[3],
+                },
+            };
             Check(Device->Device->CreateCommittedResource(&gpuHeap, D3D12_HEAP_FLAG_NONE, &colorDesc,
-                D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr, IID_PPV_ARGS(OffscreenColor.ReleaseAndGetAddressOf())),
+                D3D12_RESOURCE_STATE_COPY_SOURCE, &clear, IID_PPV_ARGS(OffscreenColor.ReleaseAndGetAddressOf())),
                 "Create offscreen color texture");
             CreateColorView(OffscreenColor.Get(), RtvHeap->GetCPUDescriptorHandleForHeapStart());
 
@@ -337,7 +346,7 @@ namespace libe
                 "Create offscreen readback buffer");
         }
 
-        void Resize(uint32_t width, uint32_t height)
+        void Resize(uint32_t width, uint32_t height, const std::array<float, 4>& color)
         {
             WaitIdle();
             DepthMap.Reset();
@@ -350,7 +359,7 @@ namespace libe
             Height = 0;
             if (IsOffscreen())
             {
-                ResizeOffscreen(width, height);
+                ResizeOffscreen(width, height, color);
             }
             else
             {
@@ -431,7 +440,8 @@ namespace libe
         RtvStride = native->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     }
 
-    ComPtr<ID3D12Resource> D3d12FrameTarget::CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags)
+    ComPtr<ID3D12Resource> D3d12FrameTarget::CreateSampledColor(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags,
+        const D3D12_CLEAR_VALUE* clear)
     {
         auto* native = Device->Device.Get();
         const D3D12_HEAP_PROPERTIES heap
@@ -454,7 +464,9 @@ namespace libe
         };
         ComPtr<ID3D12Resource> result;
         Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture,
-            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&result)), "Create sampled color attachment");
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            clear,
+            IID_PPV_ARGS(&result)), "Create sampled color attachment");
         return result;
     }
 
@@ -554,7 +566,15 @@ namespace libe
             "Create G-buffer RTV heap");
         Check(native->CreateDescriptorHeap(&srv, IID_PPV_ARGS(GBufferSrv.ReleaseAndGetAddressOf())),
             "Create G-buffer SRV heap");
-        GBuffer = CreateSampledColor(DXGI_FORMAT_R32G32B32A32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        const D3D12_CLEAR_VALUE clear
+        {
+            .Format = DXGI_FORMAT_R32G32B32A32_FLOAT,
+            .Color =
+            {
+                0.0f, 0.0f, 0.0f, -1.0f,
+            },
+        };
+        GBuffer = CreateSampledColor(clear.Format, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, &clear);
         native->CreateRenderTargetView(GBuffer.Get(), nullptr, GBufferRtv->GetCPUDescriptorHandleForHeapStart());
         native->CreateShaderResourceView(GBuffer.Get(), nullptr, GetFrameDescriptor(d3d12::kGeometrySrv));
     }
@@ -1068,7 +1088,7 @@ namespace libe
     {
         if (width != Width || height != Height)
         {
-            Resize(width, height);
+            Resize(width, height, color);
         }
 
         if (scene.UsesGBuffer && !GBuffer)
