@@ -222,7 +222,7 @@ internal static class NativeBuilder
         }
 
         OutputAction? gameLink = null;
-        string? gameModulePointer = null;
+        (string Pointer, string Host)? gamePublication = null;
         if (configuration.NativeGameModule is { } gameModuleId && selected.TryGetValue(gameModuleId, out var gameModule))
         {
             var host = Binary(configuration.Modules[project.Target.EntryModule]);
@@ -237,7 +237,8 @@ internal static class NativeBuilder
             var systemLibraries = gameModule.Definition.SystemLibraries.ToArray();
             var systemInputs = await installation.LinkInputsAsync(systemLibraries, [], configurationName, cancellationToken);
             var command = ((VisualStudioInstallation)installation).LinkGameModule(project.Root, dll, objects, importLibrary, systemLibraries);
-            gameModulePointer = GameModulePointer(binaryRoot, gameModule.Id);
+            var gameModulePointer = GameModulePointer(binaryRoot, gameModule.Id);
+            gamePublication = (gameModulePointer, host);
             gameLink = await PlanOutputAsync(command, dll, [.. objects, host, importLibrary, .. systemInputs], true,
                 gameModulePointer: gameModulePointer);
         }
@@ -354,7 +355,7 @@ internal static class NativeBuilder
         var managedCompiled = 0;
         var staged = 0;
 
-        async Task RunOutputAsync(OutputAction action, CancellationToken token, string? publicationPointer = null)
+        async Task RunOutputAsync(OutputAction action, CancellationToken token, (string Pointer, string Host)? publication = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
             File.Delete(action.StatePath);
@@ -364,9 +365,9 @@ internal static class NativeBuilder
                 async () =>
                 {
                     var diagnostics = await RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token);
-                    if (publicationPointer is not null)
+                    if (publication is { } game)
                     {
-                        await PublishGameModuleAsync(action.Output, publicationPointer, token);
+                        await PublishGameModuleAsync(action.Output, game.Pointer, game.Host, token);
                     }
                     return diagnostics;
                 });
@@ -425,7 +426,7 @@ internal static class NativeBuilder
             {
                 actions.Add(new(gameLink.Output, gameLink.Inputs, async token =>
                 {
-                    await RunOutputAsync(gameLink, token, gameModulePointer);
+                    await RunOutputAsync(gameLink, token, gamePublication);
                     Interlocked.Increment(ref linked);
                 }));
             }
@@ -510,10 +511,11 @@ internal static class NativeBuilder
             return false;
         }
         var published = Path.Combine(Path.GetDirectoryName(pointer)!, relative[0], relative[1]);
-        return File.Exists(published) && File.Exists(Path.ChangeExtension(published, ".pdb"));
+        return File.Exists(published) && File.Exists(Path.ChangeExtension(published, ".pdb")) &&
+            File.Exists(Path.Combine(Path.GetDirectoryName(published)!, "host.sha256"));
     }
 
-    private static async Task PublishGameModuleAsync(string dll, string pointer, CancellationToken cancellationToken)
+    private static async Task PublishGameModuleAsync(string dll, string pointer, string host, CancellationToken cancellationToken)
     {
         var root = Path.GetDirectoryName(pointer)!;
         var version = Guid.NewGuid().ToString("N");
@@ -525,6 +527,8 @@ internal static class NativeBuilder
             File.Copy(dll, Path.Combine(versionDirectory, Path.GetFileName(dll)));
             var pdb = Path.ChangeExtension(dll, ".pdb");
             File.Copy(pdb, Path.Combine(versionDirectory, Path.GetFileName(pdb)));
+            var hostIdentity = await ActionCache.SnapshotAsync([host], cancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(versionDirectory, "host.sha256"), hostIdentity[host] + "\n", cancellationToken);
             await File.WriteAllTextAsync(pending, version + "/" + Path.GetFileName(dll) + "\n", cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(pending, pointer, overwrite: true);

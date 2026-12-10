@@ -125,12 +125,58 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project 
 BuildTool publishes successful links under
 `Artifacts/Bin/<Target>/Windows/x64/<Configuration>/NativeGame/<Module>/`.
 `current.txt` gives the relative path to the latest DLL. Each version has a
-distinct directory with a DLL and PDB. Failed compiles and links preserve the
-previous published version. An up-to-date build reuses the existing publication.
+distinct directory with a DLL, PDB, and the host executable's SHA-256 digest.
+Failed compiles and links preserve the previous published version. An
+up-to-date build reuses the existing publication.
 Cleaning the module preserves published versions. A full editor target clean
 removes them.
-Loading the publication in the editor and replacing reflected game types are
-separate from this build path.
+
+#### Play with the native game module
+
+Export one entry point from the DLL and add the initial Actors through the
+Play context. For example, with `WorkshopMachine` declared as an
+`Actor` subclass in the game DLL:
+
+```cpp
+#include "NativeGameModule.h"
+
+namespace
+{
+    void CreateActors(const libe::NativeGameContext& context)
+    {
+        const auto machine = libe::MakeShared<WorkshopMachine>();
+        machine->SetTickEnabled(true);
+        context.AddActor(machine);
+    }
+}
+
+extern "C" __declspec(dllexport) const libe::NativeGameModuleApi* LibeGetNativeGameModuleApi(
+    uint32_t hostAbi) noexcept
+{
+    static const libe::NativeGameModuleApi api
+    {
+        .CreateActors = &CreateActors,
+    };
+    return hostAbi == libe::kNativeGameModuleAbi ? &api : nullptr;
+}
+```
+
+Launch the built editor with `--project <game-manifest>` and open or create a
+scene. Play creates the module Actors in the execution scene. Stop ends the
+simulation and destroys those Actors. Rebuild the module while the editor is
+open, then start Play again. The editor checks the host digest before loading
+the publication and validates the entry ABI before calling it. It falls back
+to the previous DLL if loading or Actor creation fails and a version has
+already played successfully. If the new version fails during BeginPlay, the
+current Play stops and the next Play uses that previous version until a new
+build is published. An outstanding Actor borrow defers another Play until
+physical destruction finishes.
+
+The context and its callbacks are borrowed during `CreateActors`. Submit
+live, detached `MakeShared` Actors and keep the module's work on the editor
+thread. This ABI covers the submitted Actors and their scene lifecycle methods.
+Module-owned background work, callbacks registered outside the Play scene, and
+game-defined reflected types need additional lifetime and registration support.
 
 #### Runtime lifetime probe
 
@@ -157,6 +203,13 @@ editor process was running, and passed the same checks with a different
 The probe exercised a game subclass with inherited Actor metadata. Registering
 and replacing game-owned reflected types, and retiring callbacks or tasks
 before unloading their DLL, require separate validation.
+
+The Windows Development editor's normal F5 Play and Stop path was also
+verified with an external game fixture. A DLL built during Play first ran
+after Stop and the next Play. The test observed each Actor's lifecycle and
+checked the process module list after replacement. It also verified fallback
+after a factory exception, fallback on the Play after a BeginPlay exception,
+and rejection of a DLL published with a different host fingerprint.
 
 BuildTool serializes build/rebuild/clean requests sharing an output partition through a cancellable cross-process file lock. Other configurations and targets use distinct outputs. Windows solution builds enable only the selected entry native project by default; other native projects remain individually buildable. Native projects do not emit ProjectReference items: Visual Studio can schedule those dependencies despite BuildReference=false. IntelliSense consumes the already evaluated include/definition settings directly. The target entry project's commands request the whole target; explicitly building a different module project passes --module and builds that module's closure in one BuildTool invocation. MSBuild may build authored C# tools and dispatch NMake actions; it never schedules native source compilation. No CMake/Make/Ninja executor is involved.
 

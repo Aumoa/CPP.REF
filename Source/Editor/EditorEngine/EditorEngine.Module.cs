@@ -35,6 +35,7 @@ public sealed class EditorEngine : ModuleRules
         ManagedReferences = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
         PublicDependencies = ["libe.Slate", "libe.SlateCore", "libe.Engine"],
         PrivateDependencies = ["libe.Launch", "libe.Font", "ThirdParty.NotoSans"],
+        SystemLibraries = context.Platform == "Windows" ? ["bcrypt.lib"] : [],
         RuntimeAssets =
         [
             "../../../Assets/BuiltIn/Materials/Lit.libeasset",

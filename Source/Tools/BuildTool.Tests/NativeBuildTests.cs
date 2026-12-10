@@ -85,6 +85,7 @@ public sealed class NativeBuildTests
         var first = ReadPublishedDll();
         var executable = Path.Combine(bin, "test.Entry", "test.Entry.exe");
         var hostHash = (await ActionCache.SnapshotAsync([executable], default))[executable];
+        Assert.Equal(hostHash, File.ReadAllText(Path.Combine(Path.GetDirectoryName(first)!, "host.sha256")).Trim());
 
         WriteGame(2);
         Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));

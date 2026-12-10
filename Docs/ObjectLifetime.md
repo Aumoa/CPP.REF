@@ -38,6 +38,11 @@ SharedPtr copies retain a strong reference; moves transfer it. Reset/destruction
 
 `Object::Destroy(shared)`, `shared.Destroy()` or a live object's `Destroy()` invalidate all views regardless of strong count. Invalid strong handles still retain their control block until reset/destruction; they can be copied or moved safely. GetStrongCount includes these handles and counts neither weak handles nor call borrows. The ObjectReferencer remains alive until the physical object, all strong/weak handles and all borrows are gone. GetReferencer returns a borrowed, read-only control-block pointer, valid only while the caller retains its lifetime. There is no global object registry.
 
+`ObjectReferencer::HasFinishedDestruction()` lets an owner-thread caller with
+a retained strong or weak handle observe when the derived destructor has
+returned. The native game DLL loader uses this state before unmapping code
+that can be reached by an active Actor borrow or its destructor.
+
 Converting handles support public pointer-convertible base/const views, including multiple and virtual inheritance. The handles retain both the shared control block and an adjusted typed pointer. Conversion checks liveness before adjusting virtual bases, and no checked access relies on the cached pointer alone. libe::dynamic_pointer_cast<U>(pointer) performs a checked RTTI cast and returns empty for incompatible/invalid input. SharedPtr equality compares control-block identity, including invalid references; empty handles compare equal, while separately destroyed objects remain distinct. Null comparison and bool instead test liveness. Public raw-pointer adoption, independent ownership groups and public aliasing constructors are deliberately absent; cast helpers use private aliases over the existing group.
 
 ## Nonempty strong references

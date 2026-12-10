@@ -27,6 +27,13 @@ namespace libe
         LIBE_GAME_API std::size_t GetStrongCount() const noexcept;
         LIBE_GAME_API std::size_t GetWeakCount() const noexcept;
 
+        // The caller must retain a handle to this control block across the query.
+        bool HasFinishedDestruction() const noexcept
+        {
+            CheckThread();
+            return m_object == nullptr && !m_isDeleting;
+        }
+
     private:
         friend class NativeManagedPeer;
         friend class Object;

@@ -521,15 +521,19 @@ namespace
 
         destroyed = 0;
         object = libe::MakeShared<Value>(destroyed);
+        const libe::WeakPtr<Value> observed = object;
+        const auto* referencer = object->GetReferencer();
         {
             auto first = object.Borrow();
             auto second = object.Borrow();
             auto moved = std::move(first);
             Require(object.Destroy() && destroyed == 0, "All nested borrows delay destruction.");
+            Require(!referencer->HasFinishedDestruction(), "Invalidation does not make module code safe to unload.");
             object.Reset();
             Require(second->Read() == 42 && moved->Read() == 42, "Existing borrows may finish after invalidation.");
         }
-        Require(destroyed == 1, "Final borrow releases physical object and control block.");
+        Require(destroyed == 1 && observed.IsExpired() && referencer->HasFinishedDestruction(),
+            "Final borrow releases the physical object while an expired weak handle retains its control block.");
 
         destroyed = 0;
         object = libe::MakeShared<Value>(destroyed);

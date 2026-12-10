@@ -18,6 +18,7 @@
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "PlayScene.h"
+#include "NativeGamePlay.h"
 #include "ScriptActorFactory.h"
 #include "PlaySession.h"
 #include "PlatformProcess.h"
@@ -1933,6 +1934,7 @@ namespace libe
                     m_engine->SetSimulationScene(nullptr);
                     m_playScene.Destroy();
                     m_playScene.Reset();
+                    m_nativeGamePlay.Stop();
                     m_gameView->ClearInputView();
                     // The runtime viewport is already gone, but Game View still owns its cached HUD draws.
                     m_gameView->InvalidatePaint();
@@ -1995,11 +1997,17 @@ namespace libe
                         m_playSession = s_playSessionFactory(*scene);
                     }
                     scene->SetAssets(m_assets);
+                    const bool usedPreviousGameDll = m_nativeGamePlay.Start(*scene);
                     scene->BeginPlay();
                     m_gameView->ClearInputView();
+                    m_engine->SetSimulationScene(scene);
+                    if (usedPreviousGameDll)
+                    {
+                        m_playErrorLabel->SetText(String(u"Playing with the previous native game DLL"));
+                    }
                     m_playScene = std::move(scene);
                     m_gameViewKeyboardFocused = true;
-                    m_engine->SetSimulationScene(m_playScene);
+                    m_nativeGamePlay.Commit();
                 }
                 catch (const std::exception& error)
                 {
@@ -2010,6 +2018,7 @@ namespace libe
                     m_playSession.reset();
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
+                    m_nativeGamePlay.Stop();
                     std::fprintf(stderr, "Could not start Play In Editor: %s\n", error.what());
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -2022,6 +2031,7 @@ namespace libe
                     m_playSession.reset();
                     m_engine->SetSimulationScene(nullptr);
                     scene.Destroy();
+                    m_nativeGamePlay.Stop();
                     std::fprintf(stderr, "Could not start Play In Editor: unknown exception\n");
                     m_playErrorLabel->SetText(String(u"Could not start Play In Editor"));
                 }
@@ -5069,6 +5079,7 @@ namespace libe
             std::string m_savedScene;
             std::optional<std::filesystem::path> m_pendingSceneChange;
             bool m_sceneStatusIsError = false;
+            NativeGamePlay m_nativeGamePlay;
             SharedPtr<Scene> m_playScene;
             std::unique_ptr<PlaySession> m_playSession;
             SharedPtr<TextBlock> m_playErrorLabel;
