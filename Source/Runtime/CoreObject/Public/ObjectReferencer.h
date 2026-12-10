@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssertionMacros.h"
+#include "NativeGameApi.h"
 #include "Object.h"
 #include <cstddef>
 #include <thread>
@@ -23,8 +24,8 @@ namespace libe
             return m_isAlive;
         }
 
-        std::size_t GetStrongCount() const noexcept;
-        std::size_t GetWeakCount() const noexcept;
+        LIBE_GAME_API std::size_t GetStrongCount() const noexcept;
+        LIBE_GAME_API std::size_t GetWeakCount() const noexcept;
 
     private:
         friend class NativeManagedPeer;
@@ -36,7 +37,7 @@ namespace libe
         template<class T, class... Arguments>
         friend SharedRef<T> MakeShared(Arguments&&... arguments);
 
-        explicit ObjectReferencer(Object& object) noexcept;
+        LIBE_GAME_API explicit ObjectReferencer(Object& object) noexcept;
         ~ObjectReferencer() noexcept = default;
 
         void CheckThread() const noexcept
@@ -44,11 +45,11 @@ namespace libe
             check(m_ownerThread == std::this_thread::get_id());
         }
 
-        void AddStrong() noexcept;
-        bool TryAddStrong() noexcept;
-        void ReleaseStrong() noexcept;
-        void AddWeak() noexcept;
-        void ReleaseWeak() noexcept;
+        LIBE_GAME_API void AddStrong() noexcept;
+        LIBE_GAME_API bool TryAddStrong() noexcept;
+        LIBE_GAME_API void ReleaseStrong() noexcept;
+        LIBE_GAME_API void AddWeak() noexcept;
+        LIBE_GAME_API void ReleaseWeak() noexcept;
 
         void AddBorrow()
         {
@@ -71,9 +72,9 @@ namespace libe
             }
         }
 
-        [[noreturn]] static void ThrowDestroyed();
-        void FinishBorrow() noexcept;
-        bool Destroy() noexcept;
+        [[noreturn]] LIBE_GAME_API static void ThrowDestroyed();
+        LIBE_GAME_API void FinishBorrow() noexcept;
+        LIBE_GAME_API bool Destroy() noexcept;
         void Invalidate() noexcept;
         void DestroyUnborrowed() noexcept;
         void ObjectDestroyed() noexcept;

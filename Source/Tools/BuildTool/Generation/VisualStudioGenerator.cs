@@ -265,8 +265,13 @@ internal static class VisualStudioGenerator
                 (isStartup || string.Equals(id, project.Target.EntryModule, StringComparison.OrdinalIgnoreCase) ? "" : $" --module {id}");
             var launchesEditor = project.OpensGameProject && (isStartup || isExecutable);
             var outputModule = launchesEditor ? project.Configurations[0].Modules[project.Target.EntryModule].Id : id;
-            var binary = Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, "Windows", "x64",
-                configuration.Name.ToString(), outputModule, outputModule + (launchesEditor || isExecutable ? ".exe" : ".lib"));
+            var binaryRoot = Path.Combine(project.Root, "Artifacts", "Bin", project.Target.Name, "Windows", "x64",
+                configuration.Name.ToString());
+            var binary = Path.Combine(binaryRoot, outputModule, outputModule + (launchesEditor || isExecutable ? ".exe" : ".lib"));
+            if (!launchesEditor && configuration.IsNativeGameModule(id))
+            {
+                binary = NativeBuilder.GameModulePointer(binaryRoot, id);
+            }
             var debugger = launchesEditor
                 ? new[]
                 {

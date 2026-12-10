@@ -128,6 +128,12 @@ internal sealed class VisualStudioInstallation : Installation
                 .. libraries.Where(library => library.WholeArchive).Select(library => "/WHOLEARCHIVE:" + library.Path),
                 "kernel32.lib", .. systemLibraries], root, Environment);
 
+    public NativeCommand LinkGameModule(string root, string output, string[] objects,
+        string hostImportLibrary, string[] systemLibraries) => new(Tools[2],
+        ["/NOLOGO", "/DLL", "/MACHINE:X64", "/INCREMENTAL:NO", "/DEBUG:FULL", "/OUT:" + output,
+            "/PDB:" + Path.ChangeExtension(output, ".pdb"), .. objects, hostImportLibrary, "kernel32.lib", .. systemLibraries],
+        root, Environment);
+
     public override Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken)
     {
         // Include implicit CRT archives as well as explicit system libraries.

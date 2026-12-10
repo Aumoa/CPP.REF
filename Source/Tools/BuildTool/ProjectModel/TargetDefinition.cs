@@ -5,7 +5,8 @@ using BuildTool.Rules;
 namespace BuildTool.ProjectModel;
 
 internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOutputKind OutputKind, string EntryModule,
-    string? ScriptEntryPoint = null, ImmutableArray<string> AdditionalModules = default, string? StartupModule = null)
+    string? ScriptEntryPoint = null, ImmutableArray<string> AdditionalModules = default, string? StartupModule = null,
+    string? NativeGameModule = null)
 {
     [JsonIgnore]
     public string FilePath
@@ -37,6 +38,14 @@ internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOu
         foreach (var module in additionalModules)
         {
             Manifest.ValidateName(module);
+        }
+        if (target.NativeGameModule is { } nativeGameModule)
+        {
+            Manifest.ValidateName(nativeGameModule);
+            if (!additionalModules.Contains(nativeGameModule, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"nativeGameModule must be listed in additionalModules: {path}");
+            }
         }
         if (!additionalModules.IsEmpty &&
             (target.OutputKind == TargetOutputKind.StaticLibrary ||

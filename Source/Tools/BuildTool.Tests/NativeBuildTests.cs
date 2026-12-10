@@ -11,6 +11,118 @@ namespace BuildTool.Tests;
 public sealed class NativeBuildTests
 {
     [Fact]
+    public async Task WindowsGameModulePublishesIndependentBuildsAndKeepsLastGoodVersion()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fixture = new GenerationFixture(shortPath: true);
+        fixture.Manifest["owner"] = "Game";
+        var editor = fixture.Module("Entry", role: "Editor");
+        var game = fixture.Module("Game");
+        var target = fixture.Targets["Targets/Test.Target.json"];
+        target["outputKind"] = "Executable";
+        target["additionalModules"] = new System.Text.Json.Nodes.JsonArray("test.Game");
+        target["nativeGameModule"] = "test.Game";
+        var editorSource = Path.Combine(Path.GetDirectoryName(editor)!, "Private", "Entry.cpp");
+        File.WriteAllText(editorSource, """
+            #include <Windows.h>
+
+            #if !LIBE_NATIVE_GAME_HOST
+            #error The editor must export the runtime ABI.
+            #endif
+            extern "C" __declspec(dllexport) int GetRuntimeValue()
+            {
+                return 40;
+            }
+
+            int wmain(int argc, wchar_t** argv)
+            {
+                for (int index = 1; index < argc; ++index)
+                {
+                    const auto module = LoadLibraryW(argv[index]);
+                    if (module == nullptr)
+                    {
+                        return 1;
+                    }
+                    const auto getValue = reinterpret_cast<int (*)()>(GetProcAddress(module, "GetGameValue"));
+                    if (getValue == nullptr || getValue() != 40 + index || !FreeLibrary(module))
+                    {
+                        return 2;
+                    }
+                }
+                return 0;
+            }
+            """);
+        var gameSource = Path.Combine(Path.GetDirectoryName(game)!, "Private", "Game.cpp");
+        void WriteGame(int value) => File.WriteAllText(gameSource, $$"""
+            #ifdef LIBE_NATIVE_GAME_HOST
+            #error The game module must import the runtime ABI.
+            #endif
+            extern "C" int GetRuntimeValue();
+            extern "C" __declspec(dllexport) int GetGameValue()
+            {
+                return GetRuntimeValue() + {{value}};
+            }
+            """);
+
+        WriteGame(1);
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Windows", "x64");
+        Task<BuildResult> Build(string? module = null, string operation = "build") =>
+            NativeBuilder.ExecuteAsync(project, BuildConfiguration.Development, operation, "default", module, 2, default, TextWriter.Null);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Build("test.Game"));
+        Assert.Equal(new BuildResult(2, 0, 2), await Build());
+
+        var bin = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "Windows", "x64", "Development");
+        var publication = Path.Combine(bin, "NativeGame", "test.Game");
+        var pointer = Path.Combine(publication, "current.txt");
+        BuildTool.Generation.VisualStudioGenerator.Generate(project);
+        Assert.All(fixture.Project("Game").Descendants(GenerationFixture.Ns + "NMakeOutput"),
+            element => Assert.EndsWith(Path.Combine("NativeGame", "test.Game", "current.txt"), element.Value, StringComparison.OrdinalIgnoreCase));
+        string ReadPublishedDll() => Path.Combine(publication, File.ReadAllText(pointer).Trim());
+        var first = ReadPublishedDll();
+        var executable = Path.Combine(bin, "test.Entry", "test.Entry.exe");
+        var hostHash = (await ActionCache.SnapshotAsync([executable], default))[executable];
+
+        WriteGame(2);
+        Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));
+        var second = ReadPublishedDll();
+        Assert.NotEqual(first, second);
+        Assert.Equal(new BuildResult(0, 0, 0), await Build("test.Game"));
+        Assert.Equal(second, ReadPublishedDll());
+        Assert.Equal(hostHash, (await ActionCache.SnapshotAsync([executable], default))[executable]);
+        await new NativeCommand(executable, [first, second], fixture.Root, new Dictionary<string, string>()).RunAsync(default);
+
+        File.WriteAllText(gameSource, """
+            extern "C" int MissingRuntimeValue();
+            extern "C" __declspec(dllexport) int GetGameValue()
+            {
+                return MissingRuntimeValue();
+            }
+            """);
+        await Assert.ThrowsAsync<NativeBuildFailedException>(() => Build("test.Game"));
+        Assert.Equal(second, ReadPublishedDll());
+        await new NativeCommand(executable, [first, second], fixture.Root, new Dictionary<string, string>()).RunAsync(default);
+
+        WriteGame(2);
+        Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));
+        var recovered = ReadPublishedDll();
+        File.Delete(Path.ChangeExtension(recovered, ".pdb"));
+        Assert.Equal(new BuildResult(0, 0, 1), await Build("test.Game"));
+        var republished = ReadPublishedDll();
+        Assert.NotEqual(recovered, republished);
+        Assert.True(File.Exists(Path.ChangeExtension(republished, ".pdb")));
+
+        Assert.Equal(new BuildResult(0, 0, 0), await Build("test.Game", "clean"));
+        Assert.Equal(republished, ReadPublishedDll());
+        Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game", "rebuild"));
+        Assert.NotEqual(republished, ReadPublishedDll());
+        Assert.Equal(hostHash, (await ActionCache.SnapshotAsync([executable], default))[executable]);
+    }
+
+    [Fact]
     public async Task DebugGameUsesOneNativeAbiAcrossEngineAndGame()
     {
         using var engine = new GenerationFixture();

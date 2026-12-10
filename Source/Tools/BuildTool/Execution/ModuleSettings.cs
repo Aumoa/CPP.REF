@@ -59,6 +59,8 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
                     "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == ModuleRole.Editor) ? "1" : "0"),
                     configuration.ToonRenderingDefinition,
                 })
+                .Concat(configuration.NativeGameModule is not null && !module.IsThirdParty && !configuration.IsNativeGameModule(module.Id)
+                    ? ["LIBE_NATIVE_GAME_HOST=1"] : Array.Empty<string>())
                 .Concat(exports.SelectMany(value => value.Definition.PublicDefinitions)).Distinct(StringComparer.Ordinal).ToArray(),
             module.Definition.DisabledWarnings.ToArray(), module.Configuration != BuildConfiguration.Debug)
         {

@@ -25,7 +25,7 @@ BuildTool package --project /path/to/Chess/Chess.libeproj --engine . --target Ch
 
 Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hosts and targets are implemented. Windows uses MSVC; Linux accepts default/clang/clang++ or gcc/g++. The Linux default is Clang. A native Linux build requires Clang/GCC, ar and the requested system libraries, plus the .NET 11 runtime for a framework-dependent tool. The Windows bootstrap script publishes BuildTool self-contained into Artifacts/Bin/Tools/BuildTool/Linux/x64/<Configuration>/ so WSL does not need a system-wide .NET installation.
 
-`--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. A clean removes the entire target/platform/architecture/configuration output partition. Module clean/rebuild have the same partition-wide semantics. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
+`--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. Clean and rebuild normally clear the target/platform/architecture/configuration output partition. For an independently linked Windows game DLL, `--module` limits the operation to game module inputs and intermediate outputs. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
 
 ## Standalone game packages
 
@@ -91,7 +91,48 @@ Shaders, native compilation, direct Roslyn managed compilation, archive creation
 
 Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each full-target build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. VS Code generation can emit the same database before compilation. A module-only build leaves it intact instead of replacing it with a partial graph. Database arguments also make SDK/include environment overrides explicit for editor processes. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
 
-### Native game DLL feasibility on Windows
+Visual Studio owns logs and tracking files beneath Artifacts/Obj/VisualStudio/<Target>/<Platform>/x64/<Configuration>/<Module>/. Its generated IntDir must remain outside the native clean partition because Visual Studio may keep its project log open while invoking BuildTool clean/rebuild. Target cleanup removes the corresponding Obj/Bin partition, including managed products, and preserves this IDE state.
+
+### Native game DLLs for a Windows editor target
+
+A Windows game editor target can opt one native runtime module into
+independent DLL builds. List its ID in `additionalModules` and set
+`nativeGameModule` to the same ID. For example, add these properties to
+a game editor target:
+
+```json
+{
+  "additionalModules": ["MyGame.Native"],
+  "nativeGameModule": "MyGame.Native"
+}
+```
+
+The selected module uses engine dependencies. Use separate modules for game
+code that requires native reflection registration or managed binding mappings.
+The DLL is built with the same target configuration and
+toolchain as the editor and imports the editor's `Actor`, `Object`, and
+object ownership functions. Use a full editor build after changing the host
+ABI, toolchain, or build rules that affect the host.
+
+Build the whole target to create the editor and its import library. Subsequent
+source edits to the native game module can use the module build while the editor
+is running:
+
+```powershell
+dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- build --project <game> --engine . --target <editor> --platform Windows --configuration Development --module MyGame.Native
+```
+
+BuildTool publishes successful links under
+`Artifacts/Bin/<Target>/Windows/x64/<Configuration>/NativeGame/<Module>/`.
+`current.txt` gives the relative path to the latest DLL. Each version has a
+distinct directory with a DLL and PDB. Failed compiles and links preserve the
+previous published version. An up-to-date build reuses the existing publication.
+Cleaning the module preserves published versions. A full editor target clean
+removes them.
+Loading the publication in the editor and replacing reflected game types are
+separate from this build path.
+
+#### Runtime lifetime probe
 
 A Windows x64 Development probe confirmed that a game DLL can share the
 editor's engine runtime and unload after the destruction of a native Actor.
@@ -113,16 +154,9 @@ then be released safely. The second DLL was compiled and linked while that same
 editor process was running, and passed the same checks with a different
 `Tick` result.
 
-The symbol list and startup probe were specific to this experiment. Production
-support needs an explicit engine export surface and a BuildTool output for
-independently buildable game DLLs. The export surface must cover the supported
-game API before the editor starts so edits can use additional engine functions
-without relinking the running executable. The probe exercised a game subclass
-with inherited Actor metadata. Registering and replacing game-owned reflected
-types, and retiring callbacks or tasks before unloading their DLL, require
-separate validation.
-
-Visual Studio owns logs and tracking files beneath Artifacts/Obj/VisualStudio/<Target>/<Platform>/x64/<Configuration>/<Module>/. Its generated IntDir must remain outside the native clean partition: Visual Studio may keep its project log open while invoking BuildTool clean/rebuild. Target cleanup removes the corresponding Obj/Bin partition, including managed products, and preserves this IDE state.
+The probe exercised a game subclass with inherited Actor metadata. Registering
+and replacing game-owned reflected types, and retiring callbacks or tasks
+before unloading their DLL, require separate validation.
 
 BuildTool serializes build/rebuild/clean requests sharing an output partition through a cancellable cross-process file lock. Other configurations and targets use distinct outputs. Windows solution builds enable only the selected entry native project by default; other native projects remain individually buildable. Native projects do not emit ProjectReference items: Visual Studio can schedule those dependencies despite BuildReference=false. IntelliSense consumes the already evaluated include/definition settings directly. The target entry project's commands request the whole target; explicitly building a different module project passes --module and builds that module's closure in one BuildTool invocation. MSBuild may build authored C# tools and dispatch NMake actions; it never schedules native source compilation. No CMake/Make/Ninja executor is involved.
 

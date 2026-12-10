@@ -3,6 +3,7 @@
 #include "GameViewport.h"
 
 #include "Component.h"
+#include "NativeGameApi.h"
 #include "ScriptText.h"
 #include "Object.h"
 #include "ReflectionMacros.h"
@@ -27,8 +28,14 @@ namespace libe
     class Scene;
 
     // Spatial object, optionally owned by a Scene. Its transform is relative to its parent.
+    // The module and editor use the same MSVC toolset, configuration ABI and dynamic CRT.
+    // Actor exports its generated virtual methods along with its authored C++ methods.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Actor : public Object
+    class LIBE_GAME_API Actor : public Object
     {
         GENERATED_BODY()
 
@@ -272,4 +279,7 @@ namespace libe
         LIBEPROPERTY()
         Transformf m_transform;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

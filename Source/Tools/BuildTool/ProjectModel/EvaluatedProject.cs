@@ -23,6 +23,10 @@ internal sealed record EvaluatedModule(
 
 internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules)
 {
+    public string? NativeGameModule { get; init; }
+
+    public bool IsNativeGameModule(string id) => id.Equals(NativeGameModule, StringComparison.OrdinalIgnoreCase);
+
     public const string ToonRenderingModule = "libe.ToonRendering";
 
     public bool UsesToonRendering => Modules.ContainsKey(ToonRenderingModule);
@@ -424,7 +428,10 @@ internal sealed record EvaluatedProject(
             {
                 selected[module.Id] = module;
             }
-            configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase)));
+            configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase))
+            {
+                NativeGameModule = target.NativeGameModule,
+            });
         }
 
         var first = configurations[0].Modules;
@@ -448,6 +455,20 @@ internal sealed record EvaluatedProject(
 
         foreach (var configuration in project.Configurations)
         {
+            if (target.NativeGameModule is { } nativeGameModule)
+            {
+                var module = configuration.Modules[nativeGameModule];
+                if (platform != "Windows" || !project.OpensGameProject ||
+                    module.Owner != ProjectOwner.Game || module.IsThirdParty || module.Definition.Role != ModuleRole.Runtime ||
+                    module.Sources.IsEmpty || module.Definition.GenerateReflection || module.Definition.LinkWholeArchive ||
+                    !module.Definition.BindingMappings.IsEmpty ||
+                    module.Dependencies.Any(id => configuration.Modules[id].Owner == ProjectOwner.Game) ||
+                    configuration.Modules.Values.Any(value => value.Dependencies.Contains(nativeGameModule, StringComparer.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidOperationException(
+                        $"nativeGameModule requires a Windows Game editor target and a leaf Game runtime module with native sources, engine dependencies, and no reflection or native binding mappings: {target.FilePath}");
+                }
+            }
             ManagedProjectModel.Create(project, configuration);
         }
 

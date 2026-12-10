@@ -44,6 +44,8 @@ internal static class NativeBuilder
         {
             throw new InvalidOperationException($"Module '{moduleId}' is not in target '{project.Target.Name}'.");
         }
+        var gameModuleOnly = moduleId is not null && configuration.IsNativeGameModule(moduleId)
+            ? configuration.Modules[moduleId] : null;
 
         var partition = Path.Combine(project.Target.Name, project.Platform, project.Architecture, configurationName.ToString());
         var objectRoot = Path.Combine(project.Root, "Artifacts", "Obj", partition);
@@ -60,12 +62,20 @@ internal static class NativeBuilder
         await using var buildLock = await AcquireLockAsync(lockPath, cancellationToken);
         reportPackageStage?.Invoke("PrepareBuild");
 
-        // Clean always scopes to the requested target/configuration, even when invoked from a module project.
         if (operation is "clean" or "rebuild")
         {
-            RemoveOutputTree(project.Root, objectRoot);
-            RemoveOutputTree(project.Root, binaryRoot);
-            output.WriteLine(FormattableString.Invariant($"Cleaned {partition} in {elapsed.Elapsed.TotalSeconds:F2}s."));
+            if (gameModuleOnly is null)
+            {
+                RemoveOutputTree(project.Root, objectRoot);
+                RemoveOutputTree(project.Root, binaryRoot);
+            }
+            else
+            {
+                // Keep the previous publication available while the editor might still be using it.
+                RemoveOutputTree(project.Root, Path.Combine(objectRoot, gameModuleOnly.Id));
+            }
+            var cleaned = gameModuleOnly is null ? partition : Path.Combine(partition, gameModuleOnly.Id);
+            output.WriteLine(FormattableString.Invariant($"Cleaned {cleaned} in {elapsed.Elapsed.TotalSeconds:F2}s."));
             if (operation == "clean")
             {
                 return new(0, 0, 0);
@@ -94,7 +104,14 @@ internal static class NativeBuilder
         }
 
         var buildsTarget = moduleId is null || moduleId.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase);
-        Select(moduleId ?? project.Target.EntryModule);
+        if (gameModuleOnly is not null)
+        {
+            selected.Add(gameModuleOnly.Id, gameModuleOnly);
+        }
+        else
+        {
+            Select(moduleId ?? project.Target.EntryModule);
+        }
         if (buildsTarget)
         {
             foreach (var id in project.Target.AdditionalModules)
@@ -151,13 +168,23 @@ internal static class NativeBuilder
         string[] Objects(EvaluatedModule module) => compilation.Where(action => action.Module == module.Id).Select(action => action.Output).ToArray();
         bool HasObjects(EvaluatedModule module) => compilation.Any(action => action.Module == module.Id);
 
-        async Task<OutputAction?> PlanOutputAsync(NativeCommand command, string path, string[] inputs, bool executable)
+        async Task<OutputAction?> PlanOutputAsync(NativeCommand command, string path, string[] inputs, bool executable,
+            string[]? additionalOutputs = null, string? gameModulePointer = null)
         {
             var statePath = Path.Combine(objectRoot, Path.GetFileName(path) + ".state.json");
             var signature = ActionCache.Signature(command, identity, "");
             string[] outputs = project.Platform == "Windows" && executable ? [path, Path.ChangeExtension(path, ".pdb")] : [path];
+            if (additionalOutputs is not null)
+            {
+                outputs = [.. outputs, .. additionalOutputs];
+            }
+            if (gameModulePointer is not null)
+            {
+                outputs = [.. outputs, gameModulePointer];
+            }
             if (!inputs.Any(changedOutputs.Contains) &&
-                await ActionCache.IsCurrentAsync(statePath, signature, inputs, outputs, cancellationToken))
+                await ActionCache.IsCurrentAsync(statePath, signature, inputs, outputs, cancellationToken) &&
+                (gameModulePointer is null || await HasPublishedGameModuleAsync(gameModulePointer, path, cancellationToken)))
             {
                 return null;
             }
@@ -167,7 +194,7 @@ internal static class NativeBuilder
             return new(command, path, statePath, signature, inputs, outputs);
         }
 
-        foreach (var module in modules.Where(module => HasObjects(module) && !IsExecutable(module)))
+        foreach (var module in modules.Where(module => HasObjects(module) && !IsExecutable(module) && !configuration.IsNativeGameModule(module.Id)))
         {
             var objects = Objects(module);
             var action = await PlanOutputAsync(installation.Archive(project.Root, Binary(module), objects), Binary(module), objects, false);
@@ -182,19 +209,42 @@ internal static class NativeBuilder
         if (entry is not null)
         {
             var objects = Objects(entry);
-            var libraries = modules.Where(module => HasObjects(module) && module.Id != entry.Id)
+            var libraries = modules.Where(module => HasObjects(module) && module.Id != entry.Id && !configuration.IsNativeGameModule(module.Id))
                 .Select(module => (Path: Binary(module), WholeArchive: module.Definition.LinkWholeArchive)).ToArray();
-            var systemLibraries = modules.SelectMany(module => module.Definition.SystemLibraries).Distinct(StringComparer.Ordinal).ToArray();
+            var systemLibraries = modules.Where(module => !configuration.IsNativeGameModule(module.Id))
+                .SelectMany(module => module.Definition.SystemLibraries).Distinct(StringComparer.Ordinal).ToArray();
             var frameworks = modules.SelectMany(module => module.Definition.Frameworks).Distinct(StringComparer.Ordinal).ToArray();
             var linkInputs = await installation.LinkInputsAsync(systemLibraries, frameworks, configurationName, cancellationToken);
             var command = installation.Link(project.Root, Binary(entry), objects, libraries, systemLibraries, frameworks, project.Target.OutputKind, configurationName);
             link = await PlanOutputAsync(command, Binary(entry),
-                objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true);
+                objects.Concat(libraries.Select(library => library.Path)).Concat(linkInputs).ToArray(), true,
+                configuration.NativeGameModule is null ? null : [Path.ChangeExtension(Binary(entry), ".lib")]);
+        }
+
+        OutputAction? gameLink = null;
+        string? gameModulePointer = null;
+        if (configuration.NativeGameModule is { } gameModuleId && selected.TryGetValue(gameModuleId, out var gameModule))
+        {
+            var host = Binary(configuration.Modules[project.Target.EntryModule]);
+            var importLibrary = Path.ChangeExtension(host, ".lib");
+            if (link is null && (!File.Exists(host) || !File.Exists(importLibrary)))
+            {
+                throw new InvalidOperationException("Build the full editor target before rebuilding its nativeGameModule.");
+            }
+
+            var objects = Objects(gameModule);
+            var dll = Path.Combine(objectRoot, gameModule.Id, gameModule.Id + ".dll");
+            var systemLibraries = gameModule.Definition.SystemLibraries.ToArray();
+            var systemInputs = await installation.LinkInputsAsync(systemLibraries, [], configurationName, cancellationToken);
+            var command = ((VisualStudioInstallation)installation).LinkGameModule(project.Root, dll, objects, importLibrary, systemLibraries);
+            gameModulePointer = GameModulePointer(binaryRoot, gameModule.Id);
+            gameLink = await PlanOutputAsync(command, dll, [.. objects, host, importLibrary, .. systemInputs], true,
+                gameModulePointer: gameModulePointer);
         }
 
         List<string>? packageFiles = package ? [] : null;
         List<string>? packageAssemblies = package ? [] : null;
-        var managed = await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles, packageAssemblies);
+        var managed = gameModuleOnly is not null ? [] : await ManagedBuilder.PlanAsync(project, configuration, modules, cancellationToken, packageFiles, packageAssemblies);
         var deployments = new List<FileDeployment>();
         var destinations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         GameContent? gameContent = null;
@@ -293,7 +343,7 @@ internal static class NativeBuilder
             throw new InvalidOperationException("The package target must produce a native executable.");
         }
         var total = shaders.Length + pendingCompilation.Length + archives.Count +
-            (link is null ? 0 : 1) + managed.Length + deployments.Count;
+            (link is null ? 0 : 1) + (gameLink is null ? 0 : 1) + managed.Length + deployments.Count;
         var progress = new BuildProgress(total, output);
         reportPackageStage?.Invoke("BuildPlayer");
         output.WriteLine($"Building {moduleId ?? project.Target.EntryModule} ({project.Platform}/{project.Architecture}/{configurationName}): {progress.Total} tasks.");
@@ -304,14 +354,22 @@ internal static class NativeBuilder
         var managedCompiled = 0;
         var staged = 0;
 
-        async Task RunOutputAsync(OutputAction action, CancellationToken token)
+        async Task RunOutputAsync(OutputAction action, CancellationToken token, string? publicationPointer = null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(action.Output)!);
             File.Delete(action.StatePath);
             // Recreate archives instead of updating them: removed source objects must not survive in an archive.
             File.Delete(action.Output);
             await progress.RunAsync("Link", Path.GetFileName(action.Output),
-                () => RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token));
+                async () =>
+                {
+                    var diagnostics = await RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token);
+                    if (publicationPointer is not null)
+                    {
+                        await PublishGameModuleAsync(action.Output, publicationPointer, token);
+                    }
+                    return diagnostics;
+                });
             await ActionCache.SaveAsync(action.StatePath, action.Signature, action.Inputs, action.Outputs, token);
         }
 
@@ -359,6 +417,15 @@ internal static class NativeBuilder
                 actions.Add(new(link.Output, link.Inputs, async token =>
                 {
                     await RunOutputAsync(link, token);
+                    Interlocked.Increment(ref linked);
+                }));
+            }
+
+            if (gameLink is not null)
+            {
+                actions.Add(new(gameLink.Output, gameLink.Inputs, async token =>
+                {
+                    await RunOutputAsync(gameLink, token, gameModulePointer);
                     Interlocked.Increment(ref linked);
                 }));
             }
@@ -430,6 +497,42 @@ internal static class NativeBuilder
             output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
         }
         return new(compiled, archived, linked, managedCompiled);
+    }
+
+    internal static string GameModulePointer(string binaryRoot, string moduleId) =>
+        Path.Combine(binaryRoot, "NativeGame", moduleId, "current.txt");
+
+    private static async Task<bool> HasPublishedGameModuleAsync(string pointer, string dll, CancellationToken cancellationToken)
+    {
+        var relative = (await File.ReadAllTextAsync(pointer, cancellationToken)).Trim().Split('/');
+        if (relative.Length != 2 || !Guid.TryParseExact(relative[0], "N", out _) || relative[1] != Path.GetFileName(dll))
+        {
+            return false;
+        }
+        var published = Path.Combine(Path.GetDirectoryName(pointer)!, relative[0], relative[1]);
+        return File.Exists(published) && File.Exists(Path.ChangeExtension(published, ".pdb"));
+    }
+
+    private static async Task PublishGameModuleAsync(string dll, string pointer, CancellationToken cancellationToken)
+    {
+        var root = Path.GetDirectoryName(pointer)!;
+        var version = Guid.NewGuid().ToString("N");
+        var versionDirectory = Path.Combine(root, version);
+        var pending = Path.Combine(root, version + ".tmp");
+        Directory.CreateDirectory(versionDirectory);
+        try
+        {
+            File.Copy(dll, Path.Combine(versionDirectory, Path.GetFileName(dll)));
+            var pdb = Path.ChangeExtension(dll, ".pdb");
+            File.Copy(pdb, Path.Combine(versionDirectory, Path.GetFileName(pdb)));
+            await File.WriteAllTextAsync(pending, version + "/" + Path.GetFileName(dll) + "\n", cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(pending, pointer, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(pending);
+        }
     }
 
     private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);
