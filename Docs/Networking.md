@@ -352,7 +352,8 @@ revocation scan the registry.
 
 ### Synchronizing creation and removal
 
-Use `RegisterReplicated` for objects that every connected client should see.
+By default, `RegisterReplicated` makes an object relevant to every connection.
+See [per-connection relevancy](#per-connection-relevancy) for selective replication.
 Plain `Register` stays local. Keep the same server registry and UDP server for
 the lifetime of the simulation. Continue calling `AddConnection` and
 `RemoveConnection` as above.
@@ -383,20 +384,20 @@ A stale peer with work to send can return `not_connected`. Success means
 all current changes fit in the transport queues. It does not confirm
 creation on clients.
 
-- A new connection receives the live set in increasing ID order. Changes are
+- A new connection receives its relevant live set in increasing ID order. Changes are
   compared with the last queued view of each peer. An object removed before
   its creation could be queued for that peer is skipped. Once queued, a create
   precedes its removal. Multiple owner changes between flushes can coalesce.
 - `SetOwner` updates only the local ownership flag for affected recipients.
   `Unregister` schedules removal. `Flush` also collects expired replicated
   objects, including explicit destruction and release of the last owner.
-  The server retains one ID and ownership flag per announced object per peer.
+  The server retains an ID, generation and ownership flag per announced object per peer.
   It scans replicated objects for expiry once per flush.
 - Reserve server-to-client message ID `kNetworkObjectMessageId` (65535).
   Choose stable nonzero 16-bit application type IDs on both ends. Update
   `ProtocolVersion` when adding this protocol or changing the type catalogue.
   Each reliable message carries a one-byte action and a 64-bit network ID.
-  Create (1) adds a type ID and local ownership bool, ownership (2) adds only
+  Create (8) adds a type ID, 64-bit generation and local ownership bool. Ownership (2) adds only
   the bool, and remove (3) adds nothing. Field updates (4) are opt-in as
   described below. There is no snapshot completion event.
 
@@ -435,7 +436,7 @@ while (auto event = client.PollEvent())
 `Handle` returns `Applied` for successful session transitions and lifecycle
 changes. Observe the original event too if the application needs connection
 notifications. Unrelated payloads return `Ignored`. Malformed lifecycle data,
-wrong sessions, replayed IDs, failed factories and capacity violations return
+wrong sessions, duplicate live IDs, replayed generations, failed factories and capacity violations return
 `Rejected`. Treat rejection as a synchronization failure and disconnect,
 drain events and rejoin to rebuild the view. Transport ACKs do not retry a
 rejected change. The default client allows creation up to 4096 total bound
@@ -450,6 +451,56 @@ and calls `destroy` for every still-live automatic replica. Manual bindings
 are forgotten without a callback. Do not call `Unbind` on automatic replicas.
 `Clear()` and registry destruction discard mappings silently. Drain the local
 disconnect event before shutdown if callbacks are needed.
+
+### Per-connection relevancy
+
+The server chooses which connections receive a replica. The application decides
+when visibility changes. Apply the initial policy after `AddConnection` and
+before the first `Flush` for that connection.
+
+```cpp
+// All connections see the public object unless excluded.
+const auto publicId = objects.RegisterReplicated(marker, kMarkerType);
+objects.SetRelevant(publicId, connectionA, false);
+
+// Only connections selected by the application see this object.
+const auto privateId = objects.RegisterReplicated(other, kMarkerType, owner,
+    NetworkRelevancy::Explicit);
+objects.SetRelevant(privateId, connectionA, true);
+```
+
+After flushing this view, move the replica to another connection on a later tick.
+
+```cpp
+objects.SetRelevant(privateId, connectionA, false);
+objects.SetRelevant(privateId, connectionB, true);
+```
+
+- `NetworkRelevancy::All` is the default. `Explicit` starts hidden even for the
+  owner. `SetRelevant` returns false for unknown connections or objects,
+  expired objects and local-only registrations. Repeating a valid setting
+  succeeds. The server stores only exceptions to the registration default.
+  Removing the connection or registration discards its exceptions.
+- `Flush` compares the desired view to the last queued one. Leaving the view
+  queues removal and releases the client's binding and sample history when
+  handled. The server keeps the object, owner and current fields. Re-entry
+  queues creation with the same ID, a fresh generation, current ownership
+  and a full set of latest fields. The normal `create` and `destroy` callbacks
+  can therefore run multiple times for one ID. Discard local prediction
+  history when destroying its replica.
+- Changes can coalesce until queued. Already queued messages can still
+  arrive in reliable order. While removal is blocked, the server suppresses
+  new motion for that object. Resume sending periodic snapshots after entry.
+  A client ignores snapshots from a different generation, even when an
+  unordered packet crosses a removal and a new creation.
+- Ownership and relevancy are independent. Hiding does not revoke
+  `ResolveOwned` or filter application messages. Check authorization separately.
+- **Rebuild both endpoints and increment the application's `ProtocolVersion`**
+  when migrating from the earlier object protocol, including default `All`
+  registrations. Actions 8 and 9 replace 1 and 5. The UDP session format is
+  unchanged. Each successful create advances a per-connection generation
+  starting at one. Ordered ownership, field and removal messages use the
+  active binding for their ID.
 
 ### Replicating object state
 
@@ -516,7 +567,7 @@ const auto result = replicas.Handle<MarkerPosition>(event, create, destroy, appl
   Oversize writes return `message_size` and preserve the previous value.
 - Each object keeps its latest published fields until removal. Publish an
   explicit default to reset a value. The engine never scans Actor properties.
-  Each field counts as one reliable message. New peers receive current values
+  Each field counts as one reliable message. Newly relevant peers receive current values
   after creation. Fields may arrive on different ticks. Already queued values
   precede subsequent updates and removal.
 - `Flush` prioritizes lifecycle changes. For peers with pending changes it
@@ -564,7 +615,7 @@ if (const auto error = objects.SendTransforms(server, serverTime, snapshots))
   registry. Duplicate IDs, invalid registrations, invalid times, nonfinite
   components and zero quaternions return `invalid_argument` before any send.
   Empty frames do nothing. The server sorts a copy, normalizes rotations
-  and encodes each batch once. Each peer gets only entries whose reliable
+  and packs each peer's relevant records into batches after their reliable
   creation has been queued. A full reliable window still allows movement.
 - Ordinary UDP sends happen immediately. A socket error can mean partial
   delivery across batches or peers. The timestamp is consumed. Continue
@@ -589,9 +640,9 @@ the displayed objects and coordinate space. Actor transforms in these
 examples are parent-relative. Keep both hierarchies consistent.
 
 Update `ProtocolVersion` on both ends when enabling this stream. Ordinary
-data uses the same reserved message ID followed by action 5, an `int64_t`
-millisecond timestamp and 1 to 22 whole records in increasing ID order.
-Each 52-byte record carries a network ID, continuity and ten floats in
+data uses the same reserved message ID followed by action 9, an `int64_t`
+millisecond timestamp and 1 to 19 whole records in increasing ID order.
+Each 60-byte record carries a network ID, 64-bit generation, continuity and ten floats in
 position XYZ, rotation XYZW and scale XYZ order. The datagram length gives
 the record count. Budget for the 64-datagram receive limit per session tick,
 including other traffic. Batches from a single frame can arrive independently.

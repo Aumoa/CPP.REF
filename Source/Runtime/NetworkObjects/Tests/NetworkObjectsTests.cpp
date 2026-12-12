@@ -261,6 +261,10 @@ namespace
         const auto manual = MakeShared<Target>();
         Require(objects.RegisterReplicated(manual, 0) == NetworkId::Invalid &&
             objects.Register(manual) != NetworkId::Invalid, "Invalid replica type reserved an identity.");
+        const auto selective = MakeShared<Target>();
+        const auto selectiveId = objects.RegisterReplicated(selective, 42, 0, NetworkRelevancy::Explicit);
+        Require(!objects.SetState(selectiveId, Visibility{true}) &&
+            !objects.SetRelevant(selectiveId, 0, true), "Invalid explicit registration.");
 
         // A late join requires multiple windows. Mutate the world before the first window drains.
         constexpr size_t window = UdpSessionOptions::kReliableWindow;
@@ -336,6 +340,8 @@ namespace
                     {
                         connection = event->Id;
                         Require(objects.AddConnection(connection), "Duplicate connection.");
+                        Require(!objects.SetRelevant(objects.FindId(manual), connection, true) &&
+                            objects.SetOwner(selectiveId, connection), "Invalid relevancy target or owner.");
                         Require(objects.Flush(server) == std::errc::operation_would_block, "Expected a full window.");
                         Require(!objects.SetState(ids.front(), Position{2}) &&
                             objects.SetOwner(ids.front(), connection) && objects.Unregister(ids[1]) &&
@@ -422,9 +428,41 @@ namespace
 
         const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[window], handle);
         TestClock(server, client, objects, replicas, ids.front(), handle, now);
+        Require(!copies.contains(selectiveId) && !visible.contains(selectiveId) &&
+            objects.SetRelevant(selectiveId, connection, true) &&
+            objects.SetRelevant(ids.front(), connection, false), "Explicit visibility followed ownership.");
+        pump([&]
+        {
+            return visible.contains(selectiveId);
+        });
+        Require(!copies.contains(ids.front()) && !replicas.SampleTransform(ids.front(), {}) &&
+            objects.ResolveOwned(ids.front(), connection) == originals.front() && replicas.IsLocalOwner(selectiveId) &&
+            handle(*first) == Result::Rejected, "Hiding lost authority, retained history or allowed a replay.");
+        visible.erase(ids.front());
+        Require(!objects.SetState(ids.front(), Position{6}) &&
+            objects.SetRelevant(selectiveId, connection, false), "Failed to update a hidden object.");
+        pump([&]
+        {
+            return !copies.contains(selectiveId);
+        });
+        Require(positions.size() == 2 && objects.SetRelevant(ids.front(), connection, true) &&
+            objects.SetRelevant(ids.front(), connection, true), "Hidden update escaped or re-entry failed.");
+        pump([&]
+        {
+            return visible.contains(ids.front());
+        });
+        Require(positions == std::vector<float>{2, 4, 6} && replicas.IsLocalOwner(ids.front()) &&
+            handle(movement) == Result::Applied && !replicas.SampleTransform(ids.front(), {}),
+            "Re-entry lost fields or accepted movement from the previous generation.");
+        const std::array frame = {NetworkTransform{.Id = selectiveId}, NetworkTransform{.Id = ids.front()}};
+        Require(!objects.SendTransforms(server, std::chrono::seconds(1), frame) &&
+            handle(TakeData(client, now)) == Result::Applied && replicas.SampleTransform(ids.front(), {}),
+            "Re-entry rejected fresh movement.");
+
         Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();
-        Require(objects.SetState(ids.front(), Position{}) == std::errc::invalid_argument,
+        Require(!objects.SetRelevant(ids.front(), connection, true) &&
+            objects.SetState(ids.front(), Position{}) == std::errc::invalid_argument,
             "Accepted a field on a destroyed object.");
         const auto added = MakeShared<Target>();
         const auto addedId = objects.RegisterReplicated(added, 42, connection);
@@ -432,9 +470,9 @@ namespace
         {
             return copies.contains(addedId);
         });
-        Require(!copies.contains(ids.front()) && removed == 2 && replicas.IsLocalOwner(addedId),
+        Require(!copies.contains(ids.front()) && removed == 4 && replicas.IsLocalOwner(addedId),
             "Destroyed server object survived or new owner was lost.");
-        Require(positions == std::vector<float>{2, 4} && handle(*field) == Result::Rejected,
+        Require(positions == std::vector<float>{2, 4, 6} && handle(*field) == Result::Rejected,
             "Redundant or stale field applied.");
         Require(handle(movement) == Result::Applied && !replicas.SampleTransform(ids.front(), {}) &&
             replicas.SampleTransform(ids[window], {}), "Late movement restored a removed replica.");

@@ -6,27 +6,33 @@ namespace libe::network
 {
     namespace
     {
-        constexpr uint8_t kTransformAction = 5;
+        constexpr uint8_t kTransformAction = 9;
 
-        void Serialize(Archive& archive, Milliseconds& time, std::span<NetworkTransform> records)
+        void Serialize(Archive& archive, TransformBatch& batch)
         {
             uint8_t action = kTransformAction;
-            int64_t timeMs = time.count();
+            int64_t timeMs = batch.Time.count();
             archive << action << timeMs;
             if (action != kTransformAction || timeMs < 0)
             {
                 throw std::runtime_error("Invalid transform frame.");
             }
-            time = Milliseconds(timeMs);
+            batch.Time = Milliseconds(timeMs);
 
-            for (auto& [id, value, continuity] : records)
+            for (size_t i = 0; i < batch.Count; ++i)
             {
+                auto& [id, value, continuity] = batch.Records[i];
+                auto& generation = batch.Generations[i];
                 auto& position = value.Position;
                 auto& rotation = value.Rotation;
                 auto& scale = value.Scale;
-                archive << id << continuity << position[0] << position[1] << position[2]
+                archive << id << generation << continuity << position[0] << position[1] << position[2]
                     << rotation.Vector_[0] << rotation.Vector_[1] << rotation.Vector_[2] << rotation.W
                     << scale[0] << scale[1] << scale[2];
+                if (generation == 0)
+                {
+                    throw std::runtime_error("Invalid replica generation.");
+                }
             }
         }
 
@@ -87,11 +93,11 @@ namespace libe::network
         return true;
     }
 
-    size_t TransformBatch::Encode(std::span<std::byte> buffer, Milliseconds time, std::span<NetworkTransform> records)
+    size_t TransformBatch::Encode(std::span<std::byte> buffer)
     {
         return udp::EncodeMessage(buffer, kNetworkObjectMessageId, [&](Archive& archive)
         {
-            Serialize(archive, time, records);
+            Serialize(archive, *this);
         });
     }
 
@@ -107,7 +113,7 @@ namespace libe::network
         auto records = std::span(Records).first(Count);
         return udp::DecodeMessage(payload.subspan(sizeof(uint16_t)), [&](Archive& archive)
         {
-            Serialize(archive, Time, records);
+            Serialize(archive, *this);
         }) && ValidateAndNormalize(records);
     }
 

@@ -4,6 +4,7 @@
 #include "WeakPtr.h"
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace libe
 {
@@ -11,10 +12,10 @@ namespace libe
     {
         enum class Change : uint8_t
         {
-            Create = 1,
-            Ownership,
+            Ownership = 2,
             Remove,
             Field,
+            Create = 8,
         };
 
         struct ObjectMessage
@@ -25,6 +26,7 @@ namespace libe
             Change Action = {};
             NetworkId Id = NetworkId::Invalid;
             uint16_t TypeId = 0;
+            uint64_t Generation = 0;
             bool LocalOwner = false;
             uint16_t FieldId = 0;
             std::vector<std::byte> Body = {};
@@ -34,7 +36,7 @@ namespace libe
                 archive << Action << Id;
                 if (Action == Change::Create)
                 {
-                    archive << TypeId;
+                    archive << TypeId << Generation;
                 }
                 if (Action == Change::Create || Action == Change::Ownership)
                 {
@@ -87,7 +89,8 @@ namespace libe
         struct ClientOwnership
         {
             bool Local;
-            bool Replicated;
+            // Zero denotes a manual binding.
+            uint64_t Generation;
             std::unique_ptr<network::TransformHistory> History = nullptr;
         };
 
@@ -191,18 +194,38 @@ namespace libe
 
     struct ServerNetworkObjects::State : Bindings<UdpConnectionId>
     {
+        struct Registration
+        {
+            uint16_t TypeId;
+            NetworkRelevancy Relevancy;
+        };
+
+        struct Replica
+        {
+            bool Local;
+            uint64_t Generation;
+        };
+
         struct Peer
         {
             // The reliable stream owns retries once queued. Track the view after all queued changes.
-            std::map<NetworkId, bool> Known;
+            std::map<NetworkId, Replica> Known;
+            std::unordered_set<NetworkId> Overrides;
+            NetworkId NextCreate{1};
+            uint64_t NextGeneration = 1;
             bool CheckExisting = false;
             Fields Queued;
             FieldKey Resume{};
-            bool CheckFields = true;
+            bool CheckFields = false;
+
+            bool IsRelevant(NetworkId id, const Registration& registration) const noexcept
+            {
+                return (registration.Relevancy == NetworkRelevancy::All) != Overrides.contains(id);
+            }
         };
 
         std::unordered_map<UdpConnectionId, Peer> Connections;
-        std::map<NetworkId, uint16_t> Replicated;
+        std::map<NetworkId, Registration> Replicated;
         Fields Current;
         std::chrono::milliseconds LastFrame{-1};
         uint64_t NextId = 1;
@@ -212,30 +235,31 @@ namespace libe
             return owner == 0 || Connections.contains(owner);
         }
 
-        void Changed() noexcept
+        void Forget(NetworkId id) noexcept
         {
+            EraseFields(Current, id);
             for (auto& [connection, peer] : Connections)
             {
-                peer.CheckExisting = true;
+                peer.Overrides.erase(id);
+                if (peer.Known.contains(id))
+                {
+                    peer.CheckExisting = true;
+                }
             }
         }
 
         void CollectDestroyed() noexcept
         {
-            const auto removed = std::erase_if(Replicated, [&](const auto& pair)
+            std::erase_if(Replicated, [&](const auto& pair)
             {
                 if (FindLive(pair.first))
                 {
                     return false;
                 }
                 Erase(pair.first);
-                EraseFields(Current, pair.first);
+                Forget(pair.first);
                 return true;
             });
-            if (removed != 0)
-            {
-                Changed();
-            }
         }
 
         std::error_code FlushFields(UdpServer& server, UdpConnectionId connection, Peer& peer) const
@@ -246,15 +270,15 @@ namespace libe
             }
 
             // Resume at the blocked field and wrap once so frequently changed low IDs cannot starve later ones.
-            auto it = Current.lower_bound(peer.Resume);
-            for (size_t remaining = Current.size(); remaining != 0; --remaining, ++it)
+            auto it = peer.Queued.lower_bound(peer.Resume);
+            for (size_t remaining = peer.Queued.size(); remaining != 0; --remaining, ++it)
             {
-                if (it == Current.end())
+                if (it == peer.Queued.end())
                 {
-                    it = Current.begin();
+                    it = peer.Queued.begin();
                 }
-                const auto& [key, packet] = *it;
-                auto& queued = peer.Queued[key];
+                auto& [key, queued] = *it;
+                const auto& packet = Current.at(key);
                 if (queued == packet)
                 {
                     continue;
@@ -281,10 +305,10 @@ namespace libe
                 for (auto it = peer.Known.begin(); it != peer.Known.end();)
                 {
                     const auto id = it->first;
-                    const auto entry = ById.find(id);
-                    const bool removed = entry == ById.end();
-                    const bool local = !removed && entry->second.Owner == connection;
-                    if (!removed && local == it->second)
+                    const auto entry = Replicated.find(id);
+                    const bool removed = entry == Replicated.end() || !peer.IsRelevant(id, entry->second);
+                    const bool local = !removed && ById.at(id).Owner == connection;
+                    if (!removed && local == it->second.Local)
                     {
                         ++it;
                         continue;
@@ -307,32 +331,50 @@ namespace libe
                     }
                     else
                     {
-                        it->second = local;
+                        it->second.Local = local;
                         ++it;
                     }
                 }
                 peer.CheckExisting = false;
             }
 
-            // Monotonic IDs let late joiners and existing peers share the same resumable traversal.
-            const auto last = peer.Known.empty() ? NetworkId::Invalid : peer.Known.rbegin()->first;
-            for (auto it = Replicated.upper_bound(last); it != Replicated.end(); ++it)
+            // Re-entry can rewind the cursor below already queued IDs.
+            for (auto it = Replicated.lower_bound(peer.NextCreate); it != Replicated.end(); ++it)
             {
-                const auto [id, typeId] = *it;
+                const auto& [id, registration] = *it;
+                if (!peer.IsRelevant(id, registration) || peer.Known.contains(id))
+                {
+                    continue;
+                }
+                if (peer.NextGeneration == 0)
+                {
+                    return std::make_error_code(std::errc::value_too_large);
+                }
                 const bool local = ById.at(id).Owner == connection;
                 const ObjectMessage create
                 {
                     .Action = Change::Create,
                     .Id = id,
-                    .TypeId = typeId,
+                    .TypeId = registration.TypeId,
+                    .Generation = peer.NextGeneration,
                     .LocalOwner = local,
                 };
                 if (const auto error = ObjectMessages::Send(server, connection, create))
                 {
+                    peer.NextCreate = id;
                     return error;
                 }
-                peer.Known.emplace_hint(peer.Known.end(), id, local);
+                peer.Known.emplace_hint(peer.Known.end(), id, Replica{local, peer.NextGeneration++});
+                // A new generation starts with no queued values, including fields unchanged while hidden.
+                auto field = Current.lower_bound(FieldKey{.Id = id});
+                while (field != Current.end() && field->first.Id == id)
+                {
+                    peer.Queued.try_emplace(field->first);
+                    peer.CheckFields = true;
+                    ++field;
+                }
             }
+            peer.NextCreate = static_cast<NetworkId>(NextId);
             return FlushFields(server, connection, peer);
         }
     };
@@ -379,9 +421,9 @@ namespace libe
     }
 
     NetworkId ServerNetworkObjects::RegisterReplicated(const SharedRef<Object>& object,
-        uint16_t typeId, UdpConnectionId owner)
+        uint16_t typeId, UdpConnectionId owner, NetworkRelevancy relevancy)
     {
-        if (typeId == 0)
+        if (typeId == 0 || (relevancy != NetworkRelevancy::All && relevancy != NetworkRelevancy::Explicit))
         {
             return NetworkId::Invalid;
         }
@@ -390,7 +432,7 @@ namespace libe
         {
             try
             {
-                m_state->Replicated.emplace_hint(m_state->Replicated.end(), id, typeId);
+                m_state->Replicated.emplace_hint(m_state->Replicated.end(), id, State::Registration{typeId, relevancy});
             }
             catch (...)
             {
@@ -399,6 +441,35 @@ namespace libe
             }
         }
         return id;
+    }
+
+    bool ServerNetworkObjects::SetRelevant(NetworkId id, UdpConnectionId connection, bool relevant)
+    {
+        const auto registration = m_state->Replicated.find(id);
+        const auto recipient = m_state->Connections.find(connection);
+        if (registration == m_state->Replicated.end() || recipient == m_state->Connections.end() ||
+            !m_state->FindLive(id))
+        {
+            return false;
+        }
+
+        auto& peer = recipient->second;
+        const bool defaultRelevant = registration->second.Relevancy == NetworkRelevancy::All;
+        const bool changed = relevant == defaultRelevant
+            ? peer.Overrides.erase(id) != 0
+            : peer.Overrides.insert(id).second;
+        if (changed)
+        {
+            if (relevant)
+            {
+                peer.NextCreate = std::min(peer.NextCreate, id);
+            }
+            else
+            {
+                peer.CheckExisting = true;
+            }
+        }
+        return true;
     }
 
     std::error_code ServerNetworkObjects::StoreField(NetworkId id, uint16_t fieldId,
@@ -435,7 +506,11 @@ namespace libe
                 std::make_shared<const std::vector<std::byte>>(buffer.data(), buffer.data() + size));
             for (auto& [connection, peer] : m_state->Connections)
             {
-                peer.CheckFields = true;
+                if (peer.Known.contains(id))
+                {
+                    peer.Queued.try_emplace(key);
+                    peer.CheckFields = true;
+                }
             }
         }
         return {};
@@ -483,7 +558,7 @@ namespace libe
             return std::make_error_code(std::errc::invalid_argument);
         }
 
-        // Validate the entire frame before sending. Each peer knows a prefix of the live IDs.
+        // Validate the entire frame before sending to any peer.
         std::vector<NetworkTransform> ordered(snapshots.begin(), snapshots.end());
         if (!std::ranges::is_sorted(ordered, {}, &NetworkTransform::Id))
         {
@@ -501,36 +576,58 @@ namespace libe
         m_state->LastFrame = serverTime;
         std::error_code result;
         std::array<std::byte, UdpSessionOptions::kMaxPayload> buffer;
-        std::span remaining(ordered);
-        while (!remaining.empty())
+        Batch batch;
+        batch.Time = serverTime;
+        for (const auto& [connection, peer] : m_state->Connections)
         {
-            const auto records = remaining.first(std::min(remaining.size(), Batch::kCapacity));
-            remaining = remaining.subspan(records.size());
-            const size_t size = Batch::Encode(buffer, serverTime, records);
-            if (size != Batch::kHeaderBytes + records.size() * Batch::kRecordBytes)
+            auto send = [&]
             {
-                return std::make_error_code(std::errc::message_size);
-            }
-            for (const auto& [connection, peer] : m_state->Connections)
-            {
-                if (peer.Known.empty() || peer.Known.rbegin()->first < records.front().Id)
+                const size_t size = batch.Encode(buffer);
+                const size_t expected = Batch::kHeaderBytes + batch.Count * Batch::kRecordBytes;
+                batch.Count = 0;
+                if (size != expected)
                 {
-                    continue;
+                    result = std::make_error_code(std::errc::message_size);
+                    return;
                 }
-
-                // A joining peer may still be waiting for space in its reliable window.
-                const auto last = peer.Known.rbegin()->first;
-                size_t bytes = size;
-                if (last < records.back().Id)
-                {
-                    const auto end = std::ranges::upper_bound(records, last, {}, &NetworkTransform::Id);
-                    bytes = Batch::kHeaderBytes + static_cast<size_t>(end - records.begin()) * Batch::kRecordBytes;
-                }
-                const auto error = server.Send(connection, std::span(buffer).first(bytes));
+                const auto error = server.Send(connection, std::span(buffer).first(size));
                 if (error && (!result || result == std::errc::operation_would_block))
                 {
                     result = error;
                 }
+            };
+
+            // A full reliable window can leave a hidden object in Known until its removal queues.
+            auto record = ordered.begin();
+            for (auto it = peer.Known.lower_bound(record->Id); it != peer.Known.end(); ++it)
+            {
+                const auto& [id, replica] = *it;
+                if (record->Id < id)
+                {
+                    record = std::ranges::lower_bound(record, ordered.end(), id, {}, &NetworkTransform::Id);
+                    if (record == ordered.end())
+                    {
+                        break;
+                    }
+                }
+                if (record->Id != id || (peer.CheckExisting && !peer.IsRelevant(id, m_state->Replicated.at(id))))
+                {
+                    continue;
+                }
+                batch.Records[batch.Count] = *record;
+                batch.Generations[batch.Count] = replica.Generation;
+                if (++batch.Count == Batch::kCapacity)
+                {
+                    send();
+                }
+                if (++record == ordered.end())
+                {
+                    break;
+                }
+            }
+            if (batch.Count != 0)
+            {
+                send();
             }
         }
         return result;
@@ -540,8 +637,7 @@ namespace libe
     {
         if (m_state->Replicated.erase(id) != 0)
         {
-            EraseFields(m_state->Current, id);
-            m_state->Changed();
+            m_state->Forget(id);
         }
         return m_state->Erase(id);
     }
@@ -555,7 +651,13 @@ namespace libe
         }
         if (entry->Owner != owner && m_state->Replicated.contains(id))
         {
-            m_state->Changed();
+            for (auto& [connection, peer] : m_state->Connections)
+            {
+                if (connection == owner || connection == entry->Owner)
+                {
+                    peer.CheckExisting = true;
+                }
+            }
         }
         entry->Owner = owner;
         return true;
@@ -600,7 +702,7 @@ namespace libe
     struct ClientNetworkObjects::State : Bindings<ClientOwnership>
     {
         UdpConnectionId Connection = 0;
-        NetworkId LastCreated = NetworkId::Invalid;
+        uint64_t LastGeneration = 0;
         std::optional<std::chrono::milliseconds> LatestTime;
         network::ReplicaClock Clock;
         size_t MaxReplicas;
@@ -615,7 +717,8 @@ namespace libe
             const auto id = message.Id;
             if (message.Action == Change::Create)
             {
-                if (id <= LastCreated || message.TypeId == 0 || ById.contains(id) || ById.size() >= MaxReplicas)
+                if (id == NetworkId::Invalid || message.Generation <= LastGeneration || message.TypeId == 0 ||
+                    ById.contains(id) || ById.size() >= MaxReplicas)
                 {
                     return false;
                 }
@@ -629,18 +732,18 @@ namespace libe
                 ClientOwnership ownership
                 {
                     .Local = message.LocalOwner,
-                    .Replicated = true,
+                    .Generation = message.Generation,
                 };
                 if (!Insert(id, replica.AsRef(), std::move(ownership)))
                 {
                     return false;
                 }
-                LastCreated = id;
+                LastGeneration = message.Generation;
                 return true;
             }
 
             const auto it = ById.find(id);
-            if (it == ById.end() || !it->second.Owner.Replicated)
+            if (it == ById.end() || it->second.Owner.Generation == 0)
             {
                 return false;
             }
@@ -675,12 +778,13 @@ namespace libe
                 return false;
             }
 
-            for (const auto& record : std::span(batch.Records).first(batch.Count))
+            for (size_t i = 0; i < batch.Count; ++i)
             {
+                const auto& record = batch.Records[i];
                 auto* entry = FindLive(record.Id);
-                if (!entry || !entry->Owner.Replicated)
+                if (!entry || entry->Owner.Generation != batch.Generations[i])
                 {
-                    // Unordered packets can overtake creation or arrive after removal.
+                    // Unordered packets may cross either end of a relevancy interval.
                     continue;
                 }
                 auto& history = entry->Owner.History;
@@ -700,7 +804,7 @@ namespace libe
         void Disconnect(const DestroyReplica& destroy)
         {
             Connection = 0;
-            LastCreated = NetworkId::Invalid;
+            LastGeneration = 0;
             LatestTime.reset();
             Clock = {};
             ByObject.clear();
@@ -708,7 +812,7 @@ namespace libe
             detached.swap(ById);
             for (const auto& [id, entry] : detached)
             {
-                if (entry.Owner.Replicated)
+                if (entry.Owner.Generation != 0)
                 {
                     if (auto replica = entry.Target.Lock())
                     {
@@ -826,7 +930,7 @@ namespace libe
         return m_state->Insert(id, object, ClientOwnership
         {
             .Local = isLocalOwner,
-            .Replicated = false,
+            .Generation = 0,
         });
     }
 
@@ -870,7 +974,7 @@ namespace libe
     void ClientNetworkObjects::Clear() noexcept
     {
         m_state->Connection = 0;
-        m_state->LastCreated = NetworkId::Invalid;
+        m_state->LastGeneration = 0;
         m_state->LatestTime.reset();
         m_state->Clock = {};
         m_state->ByObject.clear();

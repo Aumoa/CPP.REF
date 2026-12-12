@@ -27,6 +27,12 @@ namespace libe
         Rejected,
     };
 
+    enum class NetworkRelevancy
+    {
+        All,
+        Explicit,
+    };
+
     struct NetworkTransform
     {
         NetworkId Id = NetworkId::Invalid;
@@ -52,9 +58,12 @@ namespace libe
         [[nodiscard]] LIBE_GAME_API NetworkId Register(const SharedRef<Object>& object, UdpConnectionId owner = 0);
         // A nonzero application type selects the client factory. Register alone stays local.
         [[nodiscard]] LIBE_GAME_API NetworkId RegisterReplicated(const SharedRef<Object>& object,
-            uint16_t typeId, UdpConnectionId owner = 0);
+            uint16_t typeId, UdpConnectionId owner = 0, NetworkRelevancy relevancy = NetworkRelevancy::All);
 
-        // Save a field for all current and future peers. The previous value survives a failed write.
+        // Change one connected peer's view on the next Flush. Ownership is independent of relevancy.
+        LIBE_GAME_API bool SetRelevant(NetworkId id, UdpConnectionId connection, bool relevant);
+
+        // Save a field for current and future relevant peers. The previous value survives a failed write.
         template<class Field>
         [[nodiscard]] std::error_code SetState(NetworkId id, Field value)
         {
