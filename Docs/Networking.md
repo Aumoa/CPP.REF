@@ -397,8 +397,8 @@ creation on clients.
   `ProtocolVersion` when adding this protocol or changing the type catalogue.
   Each reliable message carries a one-byte action and a 64-bit network ID.
   Create (1) adds a type ID and local ownership bool, ownership (2) adds only
-  the bool, and remove (3) adds nothing. Object fields and transforms require
-  separate application messages. There is no snapshot completion event.
+  the bool, and remove (3) adds nothing. Field updates (4) are opt-in as
+  described below. There is no snapshot completion event.
 
 On the client, pass **all** events from one session to `Handle` in polling
 order, including `Connected` and `Disconnected`. For example, a Scene can
@@ -450,6 +450,88 @@ and calls `destroy` for every still-live automatic replica. Manual bindings
 are forgotten without a callback. Do not call `Unbind` on automatic replicas.
 `Clear()` and registry destruction discard mappings silently. Drain the local
 disconnect event before shutdown if callbacks are needed.
+
+### Replicating object state
+
+Use a field for a value that should survive a late join, such as the last
+position of a marker. Give each field type a stable nonzero `uint16_t`
+`kFieldId` unique across the receiving catalogue. A field can group values
+that must be applied together. Its default-constructed value must be readable
+with the same sequential archive layout used to write it. Use fixed widths
+and keep serializers free of side effects. Update the session
+`ProtocolVersion` when enabling fields or changing the catalogue or layout.
+
+```cpp
+struct MarkerPosition
+{
+    static constexpr uint16_t kFieldId = 1;
+    Vector3f Position;
+
+    void Serialize(Archive& archive)
+    {
+        archive << Position[0] << Position[1] << Position[2];
+    }
+};
+```
+
+On the server, publish an initial value after `RegisterReplicated` and update
+it as the simulation changes. Continue calling `Flush(server)` each tick.
+
+```cpp
+const MarkerPosition position
+{
+    .Position = marker->GetTransform().Position,
+};
+if (const auto error = objects.SetState(id, position))
+{
+    report(error);
+}
+```
+
+On the client, use the typed `Handle` overload for every event in the same
+loop as above. It also handles creation, ownership and removal. List additional
+types as `Handle<MarkerPosition, OtherField>` and supply an overloaded or
+generic callback. The application validates which fields belong to each
+object and any domain constraints before mutation.
+
+```cpp
+auto apply = [](NetworkId, const SharedRef<Object>& object, const MarkerPosition& value)
+{
+    const auto actor = libe::dynamic_pointer_cast<Actor>(object);
+    const auto& p = value.Position;
+    if (!actor || !std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]))
+    {
+        return false;
+    }
+    actor->GetTransform().Position = p;
+    return true;
+};
+const auto result = replicas.Handle<MarkerPosition>(event, create, destroy, apply);
+```
+
+- `SetState` copies the serialized value immediately and returns an error
+  code. Unknown, local-only and expired objects return `invalid_argument`.
+  A field message uses the existing reliable object ID prefix, action 4,
+  the network ID, a 16-bit field ID and up to 1155 bytes of value data.
+  Oversize writes return `message_size` and preserve the previous value.
+- Each object keeps its latest published fields until removal. Publish an
+  explicit default to reset a value. The engine never scans Actor properties.
+  Each field counts as one reliable message. New peers receive current values
+  after creation. Fields may arrive on different ticks. Already queued values
+  precede subsequent updates and removal.
+- `Flush` prioritizes lifecycle changes. For peers with pending changes it
+  compares serialized fields against the last values queued for that peer,
+  resuming at the blocked field when the send window fills. Identical bytes
+  are skipped, including changes reverted before queueing. The server shares
+  immutable packets between peers on the same version. Intermediate writes
+  can coalesce. Use explicit messages for events that must all be observed.
+  This path shares the reliable stream's capacity and delays. It provides
+  no movement prediction or interpolation.
+- The callback runs synchronously for a live automatic replica after complete
+  decoding into a temporary. Return `true` on success. A false return, missing
+  binding, unlisted field, malformed payload or use of the lifecycle-only
+  overload for a field yields `Rejected`. Handle this as a synchronization
+  failure as above.
 
 ## Raw datagram loopback example
 

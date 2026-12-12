@@ -12,6 +12,28 @@ namespace
     {
     };
 
+    struct Position
+    {
+        static constexpr uint16_t kFieldId = 1;
+        float X = 0;
+
+        void Serialize(Archive& archive)
+        {
+            archive << X;
+        }
+    };
+
+    struct Visibility
+    {
+        static constexpr uint16_t kFieldId = 2;
+        bool Visible = false;
+
+        void Serialize(Archive& archive)
+        {
+            archive << Visible;
+        }
+    };
+
     void Require(bool condition, const char* message)
     {
         if (!condition)
@@ -83,7 +105,12 @@ namespace
         {
             originals.push_back(MakeShared<Target>());
             ids.push_back(objects.RegisterReplicated(originals.back(), 42));
+            Require(!objects.SetState(ids.back(), Visibility{true}), "Initial visibility failed.");
         }
+
+        Require(objects.SetState(objects.FindId(manual), Position{}) == std::errc::invalid_argument &&
+            !objects.SetState(ids.front(), Position{1}),
+            "Incorrect initial field registration.");
 
         std::map<NetworkId, SharedRef<Target>> copies;
         size_t created = 0;
@@ -100,13 +127,32 @@ namespace
             copies.erase(id);
             ++removed;
         };
+        std::vector<float> positions;
+        std::map<NetworkId, bool> visible;
+        auto apply = [&](NetworkId id, const SharedRef<Object>& target, const auto& value)
+        {
+            Require(copies.at(id) == target && replicas.Resolve(id) == target,
+                "Field applied outside the replica lifetime.");
+            if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, Position>)
+            {
+                Require(id == ids.front(), "Wrong position target.");
+                positions.push_back(value.X);
+            }
+            else
+            {
+                Require(value.Visible && visible.emplace(id, value.Visible).second,
+                    "Stale or redundant visibility field.");
+            }
+            return true;
+        };
         auto handle = [&](const UdpEvent& event)
         {
-            return replicas.Handle(event, create, destroy);
+            return replicas.Handle<Position, Visibility>(event, create, destroy, apply);
         };
 
         UdpConnectionId connection = 0;
         std::optional<UdpEvent> first;
+        std::optional<UdpEvent> field;
         const Clock::time_point now{};
         auto pump = [&](auto done)
         {
@@ -126,7 +172,8 @@ namespace
                         connection = event->Id;
                         Require(objects.AddConnection(connection), "Duplicate connection.");
                         Require(objects.Flush(server) == std::errc::operation_would_block, "Expected a full window.");
-                        Require(objects.SetOwner(ids.front(), connection) && objects.Unregister(ids[1]) &&
+                        Require(!objects.SetState(ids.front(), Position{2}) &&
+                            objects.SetOwner(ids.front(), connection) && objects.Unregister(ids[1]) &&
                             objects.Unregister(ids.back()), "Failed to change the pending snapshot.");
                     }
                     else
@@ -141,7 +188,12 @@ namespace
                 Require(!client.Tick(now), "Client tick failed.");
                 while (auto event = client.PollEvent())
                 {
+                    const auto before = positions.size();
                     Require(handle(*event) == Result::Applied, "Failed to apply a lifecycle event.");
+                    if (positions.size() != before)
+                    {
+                        field = *event;
+                    }
                     if (!first && event->Type == Event::ReliableData)
                     {
                         first = *event;
@@ -153,8 +205,29 @@ namespace
         Require(!client.Connect(server.GetLocalEndpoint()), "Connect failed.");
         pump([&]
         {
-            return copies.contains(ids[window]);
+            return copies.contains(ids[window]) && field && visible.size() == window;
         });
+        Require(positions == std::vector<float>{2} && !visible.contains(ids[1]) && !visible.contains(ids.back()),
+            "Stale initial field reached late joiner.");
+        auto invalid = *field;
+        invalid.Payload.pop_back();
+        Require(handle(invalid) == Result::Rejected, "Accepted a truncated field.");
+        invalid = *field;
+        invalid.Payload.push_back(std::byte{});
+        Require(handle(invalid) == Result::Rejected &&
+            replicas.Handle<Visibility>(*field, create, destroy, apply) == Result::Rejected &&
+            replicas.Handle(*field, create, destroy) == Result::Rejected && positions.size() == 1,
+            "Invalid or unlisted field reached the callback.");
+
+        Require(!objects.SetState(ids.front(), Position{3}) && !objects.SetState(ids.front(), Position{4}) &&
+            !objects.SetState(ids.front(), Visibility{false}) && !objects.SetState(ids.front(), Visibility{true}),
+            "Could not update fields.");
+        pump([&]
+        {
+            return positions.size() >= 2;
+        });
+        Require(!objects.SetState(ids.front(), Position{4}) && !objects.Flush(server),
+            "Repeated field write failed.");
         Require(created == window + 1 && removed == 1 && replicas.IsLocalOwner(ids.front()) &&
             !copies.contains(ids[1]) && !copies.contains(ids.back()), "Late join diverged from server.");
 
@@ -182,7 +255,10 @@ namespace
         malformed.Payload.front() = std::byte{};
         Require(handle(malformed) == Result::Ignored, "Consumed application traffic.");
 
+        Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();
+        Require(objects.SetState(ids.front(), Position{}) == std::errc::invalid_argument,
+            "Accepted a field on a destroyed object.");
         const auto added = MakeShared<Target>();
         const auto addedId = objects.RegisterReplicated(added, 42, connection);
         pump([&]
@@ -191,6 +267,8 @@ namespace
         });
         Require(!copies.contains(ids.front()) && removed == 2 && replicas.IsLocalOwner(addedId),
             "Destroyed server object survived or new owner was lost.");
+        Require(positions == std::vector<float>{2, 4} && handle(*field) == Result::Rejected,
+            "Redundant or stale field applied.");
         Require(!client.Disconnect(), "Disconnect failed.");
         const auto closed = client.PollEvent();
         Require(closed && handle(*closed) == Result::Applied, "Local disconnect not applied.");

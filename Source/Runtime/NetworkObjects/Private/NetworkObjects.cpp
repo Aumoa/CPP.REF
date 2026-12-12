@@ -1,5 +1,4 @@
 #include "NetworkObjects.h"
-#include "UdpMessages.h"
 #include "WeakPtr.h"
 #include <map>
 #include <unordered_map>
@@ -13,9 +12,10 @@ namespace libe
             Create = 1,
             Ownership,
             Remove,
+            Field,
         };
 
-        struct Lifecycle
+        struct ObjectMessage
         {
             static constexpr uint16_t kMessageId = kNetworkObjectMessageId;
             static constexpr bool kReliable = true;
@@ -24,6 +24,8 @@ namespace libe
             NetworkId Id = NetworkId::Invalid;
             uint16_t TypeId = 0;
             bool LocalOwner = false;
+            uint16_t FieldId = 0;
+            std::vector<std::byte> Body = {};
 
             void Serialize(Archive& archive)
             {
@@ -36,10 +38,41 @@ namespace libe
                 {
                     archive << LocalOwner;
                 }
+                if (Action == Change::Field)
+                {
+                    archive << FieldId;
+                    if (archive.IsLoading())
+                    {
+                        Body.resize(archive.GetRemainingBytes().value());
+                    }
+                    archive.SerializeBytes(Body);
+                }
             }
         };
 
-        using LifecycleMessages = UdpMessages<Lifecycle>;
+        using ObjectMessages = UdpMessages<ObjectMessage>;
+
+        // Each peer retains its last queued packet. Identical versions share immutable storage.
+        using Packet = std::shared_ptr<const std::vector<std::byte>>;
+
+        struct FieldKey
+        {
+            NetworkId Id = NetworkId::Invalid;
+            uint16_t FieldId = 0;
+
+            auto operator<=>(const FieldKey&) const = default;
+        };
+
+        using Fields = std::map<FieldKey, Packet>;
+
+        void EraseFields(Fields& fields, NetworkId id) noexcept
+        {
+            auto it = fields.lower_bound(FieldKey{.Id = id});
+            while (it != fields.end() && it->first.Id == id)
+            {
+                it = fields.erase(it);
+            }
+        }
 
         struct ClientOwnership
         {
@@ -152,10 +185,14 @@ namespace libe
             // The reliable stream owns retries once queued. Track the view after all queued changes.
             std::map<NetworkId, bool> Known;
             bool CheckExisting = false;
+            Fields Queued;
+            FieldKey Resume{};
+            bool CheckFields = true;
         };
 
         std::unordered_map<UdpConnectionId, Peer> Connections;
         std::map<NetworkId, uint16_t> Replicated;
+        Fields Current;
         uint64_t NextId = 1;
 
         bool AllowsOwner(UdpConnectionId owner) const noexcept
@@ -180,12 +217,49 @@ namespace libe
                     return false;
                 }
                 Erase(pair.first);
+                EraseFields(Current, pair.first);
                 return true;
             });
             if (removed != 0)
             {
                 Changed();
             }
+        }
+
+        std::error_code FlushFields(UdpServer& server, UdpConnectionId connection, Peer& peer) const
+        {
+            if (!peer.CheckFields)
+            {
+                return {};
+            }
+
+            // Resume at the blocked field and wrap once so frequently changed low IDs cannot starve later ones.
+            auto it = Current.lower_bound(peer.Resume);
+            for (size_t remaining = Current.size(); remaining != 0; --remaining, ++it)
+            {
+                if (it == Current.end())
+                {
+                    it = Current.begin();
+                }
+                const auto& [key, packet] = *it;
+                auto& queued = peer.Queued[key];
+                if (queued == packet)
+                {
+                    continue;
+                }
+                // A field may have changed and reverted before this peer could queue it.
+                if (!queued || *queued != *packet)
+                {
+                    if (const auto error = server.SendReliable(connection, *packet))
+                    {
+                        peer.Resume = key;
+                        return error;
+                    }
+                }
+                queued = packet;
+            }
+            peer.CheckFields = false;
+            return {};
         }
 
         std::error_code FlushPeer(UdpServer& server, UdpConnectionId connection, Peer& peer) const
@@ -204,18 +278,19 @@ namespace libe
                         continue;
                     }
 
-                    const Lifecycle change
+                    const ObjectMessage change
                     {
                         .Action = removed ? Change::Remove : Change::Ownership,
                         .Id = id,
                         .LocalOwner = local,
                     };
-                    if (const auto error = LifecycleMessages::Send(server, connection, change))
+                    if (const auto error = ObjectMessages::Send(server, connection, change))
                     {
                         return error;
                     }
                     if (removed)
                     {
+                        EraseFields(peer.Queued, id);
                         it = peer.Known.erase(it);
                     }
                     else
@@ -233,20 +308,20 @@ namespace libe
             {
                 const auto [id, typeId] = *it;
                 const bool local = ById.at(id).Owner == connection;
-                const Lifecycle create
+                const ObjectMessage create
                 {
                     .Action = Change::Create,
                     .Id = id,
                     .TypeId = typeId,
                     .LocalOwner = local,
                 };
-                if (const auto error = LifecycleMessages::Send(server, connection, create))
+                if (const auto error = ObjectMessages::Send(server, connection, create))
                 {
                     return error;
                 }
                 peer.Known.emplace_hint(peer.Known.end(), id, local);
             }
-            return {};
+            return FlushFields(server, connection, peer);
         }
     };
 
@@ -314,6 +389,46 @@ namespace libe
         return id;
     }
 
+    std::error_code ServerNetworkObjects::StoreField(NetworkId id, uint16_t fieldId,
+        const std::function<void(Archive&)>& serialize)
+    {
+        if (!m_state->Replicated.contains(id) || !m_state->FindLive(id))
+        {
+            return std::make_error_code(std::errc::invalid_argument);
+        }
+
+        // Encode once for all peers, directly into the remaining space after the field header.
+        std::array<std::byte, UdpSessionOptions::kMaxReliablePayload> buffer;
+        const auto size = udp::EncodeMessage(buffer, kNetworkObjectMessageId, [&](Archive& archive)
+        {
+            ObjectMessage header
+            {
+                .Action = Change::Field,
+                .Id = id,
+                .FieldId = fieldId,
+            };
+            header.Serialize(archive);
+            serialize(archive);
+        });
+        if (size == 0)
+        {
+            return std::make_error_code(std::errc::message_size);
+        }
+
+        const FieldKey key{id, fieldId};
+        const auto current = m_state->Current.find(key);
+        if (current == m_state->Current.end() || !std::ranges::equal(*current->second, std::span(buffer).first(size)))
+        {
+            m_state->Current.insert_or_assign(key,
+                std::make_shared<const std::vector<std::byte>>(buffer.data(), buffer.data() + size));
+            for (auto& [connection, peer] : m_state->Connections)
+            {
+                peer.CheckFields = true;
+            }
+        }
+        return {};
+    }
+
     std::error_code ServerNetworkObjects::Flush(UdpServer& server)
     {
         m_state->CollectDestroyed();
@@ -333,6 +448,7 @@ namespace libe
     {
         if (m_state->Replicated.erase(id) != 0)
         {
+            EraseFields(m_state->Current, id);
             m_state->Changed();
         }
         return m_state->Erase(id);
@@ -399,7 +515,8 @@ namespace libe
         {
         }
 
-        bool Apply(const Lifecycle& message, const CreateReplica& create, const DestroyReplica& destroy)
+        bool Apply(const ObjectMessage& message, const CreateReplica& create, const DestroyReplica& destroy,
+            const ApplyField& apply)
         {
             const auto id = message.Id;
             if (message.Action == Change::Create)
@@ -437,6 +554,11 @@ namespace libe
             {
                 it->second.Owner.Local = message.LocalOwner;
                 return true;
+            }
+            if (message.Action == Change::Field)
+            {
+                auto replica = it->second.Target.Lock();
+                return replica && apply && apply(id, replica.AsRef(), message.FieldId, message.Body);
             }
             if (message.Action == Change::Remove)
             {
@@ -484,6 +606,12 @@ namespace libe
     NetworkObjectResult ClientNetworkObjects::Handle(const UdpEvent& event,
         const CreateReplica& create, const DestroyReplica& destroy)
     {
+        return HandleEvent(event, create, destroy, {});
+    }
+
+    NetworkObjectResult ClientNetworkObjects::HandleEvent(const UdpEvent& event,
+        const CreateReplica& create, const DestroyReplica& destroy, const ApplyField& apply)
+    {
         using Result = NetworkObjectResult;
         if (event.Type == UdpEventType::Connected)
         {
@@ -516,9 +644,9 @@ namespace libe
         }
 
         bool applied = false;
-        const bool decoded = LifecycleMessages::Dispatch(event, [&](UdpConnectionId, const Lifecycle& message)
+        const bool decoded = ObjectMessages::Dispatch(event, [&](UdpConnectionId, const ObjectMessage& message)
         {
-            applied = m_state->Apply(message, create, destroy);
+            applied = m_state->Apply(message, create, destroy, apply);
         });
         return decoded && applied ? Result::Applied : Result::Rejected;
     }

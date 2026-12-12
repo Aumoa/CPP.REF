@@ -1,7 +1,9 @@
 #pragma once
 
 #include "SharedRef.h"
-#include "UdpSession.h"
+#include "UdpMessages.h"
+#include <algorithm>
+#include <array>
 #include <functional>
 
 namespace libe
@@ -40,7 +42,19 @@ namespace libe
         // A nonzero application type selects the client factory. Register alone stays local.
         [[nodiscard]] LIBE_GAME_API NetworkId RegisterReplicated(const SharedRef<Object>& object,
             uint16_t typeId, UdpConnectionId owner = 0);
-        // Queue current lifecycle changes for all connections. Retry on the next tick if a window fills.
+
+        // Save a field for all current and future peers. The previous value survives a failed write.
+        template<class Field>
+        [[nodiscard]] std::error_code SetState(NetworkId id, Field value)
+        {
+            static_assert(std::same_as<decltype(Field::kFieldId), const uint16_t> && Field::kFieldId != 0);
+            return StoreField(id, Field::kFieldId, [&](Archive& archive)
+            {
+                value.Serialize(archive);
+            });
+        }
+
+        // Queue lifecycle changes and current fields. Retry on the next tick if a window fills.
         [[nodiscard]] LIBE_GAME_API std::error_code Flush(UdpServer& server);
         LIBE_GAME_API bool Unregister(NetworkId id) noexcept;
         LIBE_GAME_API bool SetOwner(NetworkId id, UdpConnectionId owner) noexcept;
@@ -53,6 +67,8 @@ namespace libe
         LIBE_GAME_API size_t PruneExpired() noexcept;
 
     private:
+        LIBE_GAME_API std::error_code StoreField(NetworkId id, uint16_t fieldId,
+            const std::function<void(Archive&)>& serialize);
         struct State;
         std::unique_ptr<State> m_state;
     };
@@ -74,6 +90,26 @@ namespace libe
         [[nodiscard]] LIBE_GAME_API NetworkObjectResult Handle(const UdpEvent& event,
             const CreateReplica& create, const DestroyReplica& destroy);
 
+        // Accept only the listed fields. Apply returns true after validating and applying the value.
+        template<class... Fields, class Apply> requires (sizeof...(Fields) > 0)
+        [[nodiscard]] NetworkObjectResult Handle(const UdpEvent& event,
+            const CreateReplica& create, const DestroyReplica& destroy, Apply&& apply)
+        {
+            static_assert(((std::same_as<decltype(Fields::kFieldId), const uint16_t> && Fields::kFieldId != 0) && ...));
+            static_assert([]
+            {
+                std::array ids = {Fields::kFieldId...};
+                std::ranges::sort(ids);
+                return std::ranges::adjacent_find(ids) == ids.end();
+            }(), "Replicated field IDs must be unique.");
+
+            return HandleEvent(event, create, destroy, [&](NetworkId id, const SharedRef<Object>& object,
+                uint16_t fieldId, std::span<const std::byte> body)
+            {
+                return ((fieldId == Fields::kFieldId && Deliver<Fields>(id, object, body, apply)) || ...);
+            });
+        }
+
         [[nodiscard]] LIBE_GAME_API bool Bind(NetworkId id, const SharedRef<Object>& object, bool isLocalOwner);
         LIBE_GAME_API bool Unbind(NetworkId id) noexcept;
         LIBE_GAME_API bool SetLocalOwner(NetworkId id, bool isLocalOwner) noexcept;
@@ -84,6 +120,25 @@ namespace libe
         LIBE_GAME_API void Clear() noexcept;
 
     private:
+        using ApplyField = std::function<bool(NetworkId, const SharedRef<Object>&, uint16_t,
+            std::span<const std::byte>)>;
+        LIBE_GAME_API NetworkObjectResult HandleEvent(const UdpEvent& event,
+            const CreateReplica& create, const DestroyReplica& destroy, const ApplyField& apply);
+
+        template<class Field, class Apply>
+        static bool Deliver(NetworkId id, const SharedRef<Object>& object, std::span<const std::byte> body, Apply& apply)
+        {
+            Field value{};
+            if (!udp::DecodeMessage(body, [&](Archive& archive)
+            {
+                value.Serialize(archive);
+            }))
+            {
+                return false;
+            }
+            return std::invoke(apply, id, object, std::move(value));
+        }
+
         struct State;
         std::unique_ptr<State> m_state;
     };
