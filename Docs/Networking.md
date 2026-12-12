@@ -337,6 +337,40 @@ part of session traffic. Adding them to socket totals would count bytes twice.
   An invalid frame leaves the counters unchanged. Sleeping objects omitted
   by the caller never reach the profiler.
 
+## Dedicated server process test
+
+Run [TestDedicatedServer.py](../Scripts/TestDedicatedServer.py) from the
+engine root with Python 3.9+, the native build prerequisites and .NET 11.
+Use `python3` on Linux. The first invocation builds both Release targets
+of the [test project](../Tests/DedicatedServer/ServerProcess.libeproj).
+
+```sh
+python Scripts/TestDedicatedServer.py
+python Scripts/TestDedicatedServer.py --skip-build
+```
+
+On Windows and Linux x64 the driver starts one `ProbeServer` process and
+two independent `ProbeClient` processes. The Server target uses the normal
+[Launch entry point](PlatformBootstrap.md#dedicated-server) and managed
+startup. Its Configure hook adds a tick-enabled actor to the default scene.
+The actor publishes its ephemeral loopback port in BeginPlay. The clients
+use only the native networking and object APIs and require no display.
+
+The first connection owns the actor and the other observes it. Both must
+report the replicated revision and see movement across two ticks before
+the server advances. At revision 1 the server disconnects the owner while
+the observer stays connected. The owner rejoins on the same socket with a
+fresh session ID and recovers the same actor ID, revision, ownership and
+advancing position. Both clients must confirm revision 2.
+
+The actor calls `Engine::RequestExit()` with both peers connected. Linux
+also runs a second session where the driver sends SIGTERM at that point.
+EndPlay disconnects both peers and unregisters the actor. Success requires
+remote disconnects, cleared replicas, completion of EndPlay and zero exit
+codes from all three processes. Each run has a 30-second deadline after
+the build. The actor, role assignment and port belong to this fixture.
+Launch opens no sockets itself.
+
 ## Dedicated server load benchmark
 
 Run [BenchmarkNetwork.py](../Scripts/BenchmarkNetwork.py) with Python 3.9+

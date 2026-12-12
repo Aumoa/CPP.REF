@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "name": "ProbeServer",
+  "type": "Server",
+  "scriptEntryPoint": "ServerProcess.Startup",
+  "outputKind": "Executable",
+  "entryModule": "Probe.Server"
+}
