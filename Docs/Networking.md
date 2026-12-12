@@ -259,6 +259,79 @@ protection. The fixed retry interval and bounded window provide no adaptive
 congestion control. Keep credentials out of these packets. Application
 admission policy, replication and Steam integration remain outside this module.
 
+## Local network simulation
+
+Include `"UdpSimulator.h"` to exercise real UDP sessions over an impaired
+loopback link. Bind both ends to `127.0.0.1` and create one relay per client.
+Each relay owns an ephemeral socket. The server sees that relay as the peer
+for the lifetime of the connection. Ordinary connections use the server
+address directly and have no simulator work or wire changes.
+
+```cpp
+using namespace libe;
+using namespace std::chrono_literals;
+
+UdpServer server(Ipv4Endpoint::Loopback(0), 1);
+UdpClient client(Ipv4Endpoint::Loopback(0));
+const UdpSimulationOptions options
+{
+    .ClientToServer =
+    {
+        .Delay = 35ms,
+        .Jitter = 15ms,
+        .LossRate = 0.10f,
+    },
+    .ServerToClient =
+    {
+        .Delay = 50ms,
+        .DuplicateRate = 0.05f,
+        .ReorderRate = 0.15f,
+        .ReorderDelay = 90ms,
+    },
+    .Seed = 42,
+};
+UdpSimulator sim(client.GetLocalEndpoint(), server.GetLocalEndpoint(), options);
+if (const auto error = client.Connect(sim.GetLocalEndpoint()))
+{
+    throw std::system_error(error);
+}
+```
+
+On the owning thread, tick the client, drain its events, call
+`sim.Tick(now)`, tick the server, drain its events (including admission)
+and call `sim.Tick(now)` again. Check each error code. Use the same
+nondecreasing steady clock for all three. A backward simulator tick returns
+`invalid_argument` without consuming traffic. Delays start when the relay
+reads the datagram. Delivery happens on the first tick at or after the
+deadline with remaining send capacity. Destroying the relay discards queued
+packets. Keep it alive while testing disconnects.
+
+- The default link forwards without impairment. Rates are probabilities
+  from 0 to 1 and durations are whole milliseconds from zero to one hour.
+  Invalid options, identical endpoints, zero ports and addresses other than
+  `127.0.0.1` throw `std::invalid_argument`.
+- Each direction draws independently. After loss, surviving packets get
+  `Delay` plus uniform jitter in `[-Jitter, +Jitter]`, clamped at zero.
+  `ReorderRate` selects packets to hold for another `ReorderDelay` so that
+  later packets can pass them. Overtaking depends on packet spacing.
+  `DuplicateRate` adds one copy with the same deadline. Equal deadlines
+  preserve receive order. This applies to handshake, data, acknowledgments
+  and control traffic alike.
+- For a given seed and receive sequence per direction, the relay repeats
+  its decisions. Real OS delivery and polling cadence still affect the
+  sequence. For reproducible tests, wait for `Received` at a fixed logical
+  time before advancing it.
+- Each tick reads at most 64 datagrams including ignored sources and
+  oversized packets (over 1200 bytes). Each direction queues up to 512
+  copies and forwards up to 128 per tick. Full queues drop incoming copies.
+  A socket send error leaves the packet queued for the next tick.
+- `sim.GetStats().ClientToServer` and `.ServerToClient` report totals since
+  construction. `Received` counts valid source and size, `Lost` counts
+  simulated loss, `ExtraDelayed` counts selections for reordering and
+  `Duplicated` counts extra copies before queue limits. For each direction,
+  `Received + Duplicated == Lost + QueueDrops + Forwarded + Pending`.
+  `Forwarded` counts successful socket sends.
+
 ## Network object identity and authority
 
 Add `"libe.NetworkObjects"` to the consuming module and include

@@ -1,4 +1,5 @@
 #include "UdpMessages.h"
+#include "UdpSimulator.h"
 #include "String_.h"
 #include <chrono>
 #include <stdexcept>
@@ -271,6 +272,78 @@ namespace
         Require(server.Accept(pending) == std::errc::not_connected, "Accepted expired connection.");
     }
 
+    void TestSimulator()
+    {
+        UdpSocket client(kLocal);
+        UdpSocket server(kLocal);
+        UdpSocket other(kLocal);
+        const UdpSimulationOptions options
+        {
+            .ClientToServer =
+            {
+                .Delay = 10ms,
+                .Jitter = 2ms,
+                .DuplicateRate = 1,
+                .ReorderRate = 0.15f,
+            },
+            .ServerToClient =
+            {
+                .LossRate = 1,
+            },
+            .Seed = 1,
+        };
+        UdpSimulator relay(client.GetLocalEndpoint(), server.GetLocalEndpoint(), options);
+        const auto address = relay.GetLocalEndpoint();
+        const Clock::time_point start{};
+        Check(other.SendTo(address, {}));
+        Check(server.SendTo(address, {}));
+        for (uint8_t i = 1; i <= 4; ++i)
+        {
+            const std::array payload = {std::byte{i}};
+            Check(client.SendTo(address, payload));
+            WaitUntil([&]()
+            {
+                Check(relay.Tick(start));
+                const auto stats = relay.GetStats();
+                return stats.ClientToServer.Received == i && stats.ServerToClient.Received == 1;
+            });
+        }
+
+        const auto stats = relay.GetStats();
+        Require(stats.ServerToClient.Lost == 1 && stats.ServerToClient.Forwarded == 0 &&
+            stats.ClientToServer.Pending == 8 && stats.ClientToServer.Duplicated == 4 &&
+            stats.ClientToServer.ExtraDelayed == 1, "Unexpected simulation decisions.");
+
+        // Pin the per-direction seed sequence and use wall time only for loopback delivery.
+        auto expectPair = [&](std::chrono::milliseconds delay, uint8_t value)
+        {
+            const auto before = relay.GetStats().ClientToServer.Forwarded;
+            Check(relay.Tick(start + delay - 1ms));
+            Require(relay.GetStats().ClientToServer.Forwarded == before, "Forwarded a packet early.");
+            Check(relay.Tick(start + delay));
+            Require(relay.GetStats().ClientToServer.Forwarded == before + 2, "Missed a simulated deadline.");
+            for (int i = 0; i < 2; ++i)
+            {
+                std::array<std::byte, 1> buffer;
+                UdpReceiveResult result;
+                WaitUntil([&]()
+                {
+                    result = server.ReceiveFrom(buffer);
+                    return result.Error != std::errc::operation_would_block;
+                });
+                Check(result.Error);
+                Require(result.Sender == address && result.Size == 1 && buffer[0] == std::byte{value},
+                    "Changed simulated delivery order or payload.");
+            }
+        };
+        expectPair(8ms, 2);
+        expectPair(9ms, 4);
+        expectPair(12ms, 1);
+        expectPair(59ms, 3);
+        Require(relay.GetStats().ClientToServer.Pending == 0 && relay.Tick(start) == std::errc::invalid_argument,
+            "Failed to drain simulated traffic or accepted a clock reversal.");
+    }
+
     // Forward packets manually to control loss, duplication and stale traffic without depending on header offsets.
     void TestRetries()
     {
@@ -398,6 +471,7 @@ namespace
 int RunUdpSessionTests()
 {
     TestAdmission();
+    TestSimulator();
     TestRetries();
     return 0;
 }
