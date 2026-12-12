@@ -15,6 +15,7 @@ struct VertexOutput
 struct SurfaceInput
 {
     float3 WorldNormal;
+    float2 Uv;
 };
 
 struct SurfaceOutput

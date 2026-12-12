@@ -778,7 +778,7 @@ namespace libe
                     .SkinRevision = pose ? pose->Revision : 0,
                     .SkinVertexCount = pose ? mesh.VertexCount : 0,
                     .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
-                    .VertexUvs = overlay || hasRayColor ? mesh.VertexUvs : nullptr,
+                    .VertexUvs = surface && (translucent || usesRayColors) ? mesh.VertexUvs : nullptr,
                 };
                 const auto textureRegion = hasRayColor ? colorRegion->second : std::array<uint32_t, 3>();
 

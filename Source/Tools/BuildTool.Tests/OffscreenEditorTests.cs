@@ -475,6 +475,25 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await WriteAssetAsync(Path.Combine(assets, "TestSurface.shader.libeasset"), shader, "Shader", descriptor, jsonMetadata: true);
 
         var builtInShaders = Path.Combine(engineDirectory, "Assets", "BuiltIn", "Shaders");
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "UvProbe.hlsl"), """
+            float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+            {
+                return float4(input.Uv, 0.0, 1.0);
+            }
+            """);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "UvProbe.shader.libeasset"),
+            "ca8c8002-c38e-4890-bd3b-390397e7a712", "Shader", """
+            {
+                "version": 1,
+                "name": "UV Probe",
+                "domain": "TranslucentSurface",
+                "shadingModel": "Unlit",
+                "source": "UvProbe.hlsl",
+                "entry": "EvaluateTransparency",
+                "properties": {}
+            }
+            """, jsonMetadata: true);
+
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {

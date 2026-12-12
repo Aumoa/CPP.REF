@@ -470,6 +470,23 @@ SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
 }
 ```
 
+`SurfaceInput.Uv` is the interpolated mesh UV0 (`float2`, bottom-left origin).
+Opaque, translucent and overlay entries and the optional Lit reflectance
+function receive the same coordinates in rasterization and at ray hits.
+The renderer leaves the values unclamped and unflipped, including on meshes
+without a base-color texture. Missing UV0 yields `float2(0.0, 0.0)`.
+Only the built-in image sampling step converts V to `1.0 - V`.
+
+For example, a `TranslucentSurface` entry can display UV0 as a gradient
+with a `Float` property named `Opacity`.
+
+```hlsl
+float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+{
+    return float4(input.Uv, 0.0, material.Opacity);
+}
+```
+
 Create a `.libeasset` with metadata type `Material` and a unique GUID. Omitted
 properties take their Shader defaults. Drag the Material from the Project
 panel onto a mesh in Scene View, then save the scene to persist the assignment.
@@ -557,7 +574,7 @@ receiver's plane, normal and material. Smooth surfaces keep a single sharp
 reflection, and rough surfaces fade toward an approximate sky reflection.
 
 Rasterization and ray hits execute the same authored `EvaluateSurface` function.
-Both receive a normalized, interpolated world normal and the same Material
+Both receive a normalized, interpolated world normal, UV0 and the same Material
 parameter layout. The ray surface table carries the compiled Shader ID and
 actual Material values. BuildTool includes each discovered Shader function in
 the target's ray shader catalog, with namespaces isolating shader declarations.
@@ -585,11 +602,9 @@ build and reopening the editor to reload compiled Shader objects. The compiled a
 replaced only after compilation succeeds.
 
 Edit Tint and other overrides in Properties or the Material file; see [asset editing](AssetEditing.md).
-The first surface contract
-supports two `Float` or `Color` properties in the
-existing 128-byte draw constants. The user function receives the interpolated
-world normal. Additional vertex inputs and custom passes require separate
-renderer contracts. Draws using the same mesh
+The surface contract supports two `Float` or `Color` properties in the
+existing 128-byte draw constants. Additional vertex inputs and custom passes
+require separate renderer contracts. Draws using the same mesh
 and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
 pass and ray geometry reuse the mesh's immutable vertex data.
 

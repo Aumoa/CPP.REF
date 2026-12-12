@@ -26,7 +26,7 @@ float4 TraceTransparency(uint2 pixel)
 
         const uint header = hit.Instance * kRaySurfaceHeaderRows;
         const uint id = uint(RaySurfaces[header].x);
-        const SurfaceInput input = {ReadRaySurfaceNormal(hit, header)};
+        const SurfaceInput input = ReadRaySurfaceInput(hit, header);
         const float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
         const float4 tint = saturate(EvaluateRayTransparency(id, input, values));
         const float coverage = (1.0 - accumulated.a) * tint.a;

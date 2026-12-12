@@ -3514,6 +3514,40 @@ namespace
         VerifyAutomaticExposure(renderer, assets, quad);
         VerifyLensFlare(renderer, quad);
         VerifyBloom(renderer, quad);
+
+        // Output UV0 directly, with neither a base-color texture nor a reflection pass.
+        occluder->SetActive(false);
+        red->SetActive(true);
+        red->GetTransform().Rotation = Quaternionf();
+        const auto sheet = red->GetComponent<StaticMeshComponent>();
+        sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"UV Probe"),
+            assets.LoadShader("ca8c8002-c38e-4890-bd3b-390397e7a712"), SurfacePropertyValues{}));
+        auto mapped = *quad->GetData();
+        mapped.Uv0 =
+        {
+            Vector2f(0.0f, 0.0f), Vector2f(1.0f, 0.0f), Vector2f(1.0f, 1.0f), Vector2f(0.0f, 1.0f),
+        };
+        const auto mappedQuad = MakeShared<StaticMesh>(std::move(mapped));
+        settings.ToneMapping.Method = ToneMappingMethod::Clamp;
+        settings.ToneMapping.Exposure = ExposureMode::Manual;
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            if (method == TransparencyMethod::RayTraced && !renderer.SupportsRayTracing())
+            {
+                continue;
+            }
+            settings.Transparency = method;
+            sheet->SetMesh(quad);
+            Require(sample(render(), 32, 32) == std::array<uint8_t, 3>{}, "Missing UV0 should evaluate to zero.");
+            sheet->SetMesh(mappedQuad);
+            const auto gradient = render();
+            const auto upperLeft = sample(gradient, 32, 32);
+            const auto lowerRight = sample(gradient, 63, 63);
+            // The orthographic quad covers 64 pixels. Linear 0.258 and 0.742 encode to sRGB 139 and 224.
+            Require(std::abs(upperLeft[0] - 139) <= 2 && std::abs(upperLeft[1] - 224) <= 2 &&
+                std::abs(lowerRight[0] - 224) <= 2 && std::abs(lowerRight[1] - 139) <= 2,
+                "The translucent shader did not receive interpolated, bottom-left mesh UV0.");
+        }
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

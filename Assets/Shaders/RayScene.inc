@@ -97,3 +97,28 @@ float3 ReadRaySurfaceNormal(RayHit hit, uint header)
         dot(RaySurfaces[header + 2u].xyz, localNormal), dot(RaySurfaces[header + 3u].xyz, localNormal)));
 }
 
+float2 ReadRayVertexUv(uint firstRow, uint vertex)
+{
+    const float4 row = RaySurfaces[firstRow + vertex / 2u];
+    return (vertex & 1u) == 0u ? row.xy : row.zw;
+}
+
+float2 ReadRaySurfaceUv(RayHit hit, uint firstRow)
+{
+    if (firstRow == 0u)
+    {
+        return 0.0;
+    }
+    const uint vertex = hit.Primitive * 3u;
+    const float2 bary = hit.Barycentrics;
+    return ReadRayVertexUv(firstRow, vertex) * (1.0 - bary.x - bary.y) +
+        ReadRayVertexUv(firstRow, vertex + 1u) * bary.x + ReadRayVertexUv(firstRow, vertex + 2u) * bary.y;
+}
+
+SurfaceInput ReadRaySurfaceInput(RayHit hit, uint header)
+{
+    const uint uvOffset = uint(RaySurfaces[header + 6u].w);
+    const SurfaceInput input = {ReadRaySurfaceNormal(hit, header), ReadRaySurfaceUv(hit, uvOffset)};
+    return input;
+}
+

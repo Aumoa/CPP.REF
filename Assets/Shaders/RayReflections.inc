@@ -4,24 +4,6 @@ LIBE_BINDING(4, 0) Texture2D<float4> RayBaseColors : register(t0);
 LIBE_BINDING(0, 0) Texture2D<float4> RayBaseColors : register(t0);
 #endif
 
-float2 ReadRayVertexUv(uint firstRow, uint vertex)
-{
-    const float4 row = RaySurfaces[firstRow + vertex / 2u];
-    return (vertex & 1u) == 0u ? row.xy : row.zw;
-}
-
-float2 ReadRaySurfaceUv(RayHit hit, uint firstRow)
-{
-    if (firstRow == 0u)
-    {
-        return 0.0;
-    }
-    const uint vertex = hit.Primitive * 3u;
-    const float2 bary = hit.Barycentrics;
-    return ReadRayVertexUv(firstRow, vertex) * (1.0 - bary.x - bary.y) +
-        ReadRayVertexUv(firstRow, vertex + 1u) * bary.x + ReadRayVertexUv(firstRow, vertex + 2u) * bary.y;
-}
-
 float4 ReadRayColorTexel(uint texel, uint atlasWidth)
 {
     return RayBaseColors.Load(int3(texel % atlasWidth, texel / atlasWidth, 0));
@@ -66,12 +48,11 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
     float2 reflectance = info.yz;
     uint shadingModel;
     float2 toonLighting;
-    const SurfaceInput surfaceInput = {ReadRaySurfaceNormal(intersection, header)};
+    const SurfaceInput surfaceInput = ReadRaySurfaceInput(intersection, header);
     const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel,
         toonLighting);
     const float4 texture = RaySurfaces[header + 6u];
-    const float2 uv = ReadRaySurfaceUv(intersection, uint(texture.w));
-    const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(uv, texture).rgb);
+    const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(surfaceInput.Uv, texture).rgb);
     const float3 normal = NormalizeSurfaceNormal(surface.WorldNormal);
     const float metallic = saturate(reflectance.y);
     const float3 hit = origin + direction * intersection.Distance;
@@ -110,8 +91,7 @@ float4 CompositeRayOverlayLayers(RayHit hit)
     const float4 geometry = RaySurfaces[header + 6u];
     const uint first = uint(geometry.x);
     const uint count = uint(-RaySurfaces[header].w);
-    const float2 uv = ReadRaySurfaceUv(hit, uint(geometry.w));
-    const SurfaceInput input = {ReadRaySurfaceNormal(hit, header)};
+    const SurfaceInput input = ReadRaySurfaceInput(hit, header);
 
     float4 result = 0.0;
     for (uint layer = 0u; layer < count; ++layer)
@@ -120,7 +100,7 @@ float4 CompositeRayOverlayLayers(RayHit hit)
         const float4 texture = RaySurfaces[row];
         const float4 values[2] = {RaySurfaces[row + 1u], RaySurfaces[row + 2u]};
         const float4 color = saturate(EvaluateRayTransparency(uint(texture.w), input, values) *
-            SampleRayBaseColor(uv, texture));
+            SampleRayBaseColor(input.Uv, texture));
         result = float4(color.rgb * color.a, color.a) + (1.0 - color.a) * result;
     }
     return result;
