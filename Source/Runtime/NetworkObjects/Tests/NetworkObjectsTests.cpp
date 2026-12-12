@@ -1,6 +1,8 @@
 #include "NetworkObjects.h"
 #include "WeakPtr.h"
+#include <map>
 #include <stdexcept>
+#include <thread>
 
 namespace
 {
@@ -59,6 +61,147 @@ namespace
             "Logical destruction left an authorized object.");
     }
 
+    void TestLifecycle()
+    {
+        using Result = NetworkObjectResult;
+        using Event = UdpEventType;
+        using Clock = std::chrono::steady_clock;
+        constexpr auto local = Ipv4Endpoint::Loopback(0);
+        UdpServer server(local, 1);
+        UdpClient client(local);
+        ServerNetworkObjects objects;
+        ClientNetworkObjects replicas;
+        const auto manual = MakeShared<Target>();
+        Require(objects.RegisterReplicated(manual, 0) == NetworkId::Invalid &&
+            objects.Register(manual) != NetworkId::Invalid, "Invalid replica type reserved an identity.");
+
+        // A late join requires multiple windows. Mutate the world before the first window drains.
+        constexpr size_t window = UdpSessionOptions::kReliableWindow;
+        std::vector<SharedRef<Target>> originals;
+        std::vector<NetworkId> ids;
+        for (size_t i = 0; i < window + 2; ++i)
+        {
+            originals.push_back(MakeShared<Target>());
+            ids.push_back(objects.RegisterReplicated(originals.back(), 42));
+        }
+
+        std::map<NetworkId, SharedRef<Target>> copies;
+        size_t created = 0;
+        size_t removed = 0;
+        auto create = [&](NetworkId id, uint16_t type) -> SharedPtr<Object>
+        {
+            Require(type == 42 && !copies.contains(id), "Invalid or repeated spawn.");
+            ++created;
+            return copies.emplace(id, MakeShared<Target>()).first->second;
+        };
+        auto destroy = [&](NetworkId id, const SharedRef<Object>& target)
+        {
+            Require(!replicas.Resolve(id) && copies.at(id) == target, "Replica still bound during removal.");
+            copies.erase(id);
+            ++removed;
+        };
+        auto handle = [&](const UdpEvent& event)
+        {
+            return replicas.Handle(event, create, destroy);
+        };
+
+        UdpConnectionId connection = 0;
+        std::optional<UdpEvent> first;
+        const Clock::time_point now{};
+        auto pump = [&](auto done)
+        {
+            const auto deadline = Clock::now() + std::chrono::seconds(3);
+            while (!done())
+            {
+                Require(Clock::now() < deadline, "Timed out waiting for lifecycle changes.");
+                Require(!server.Tick(now), "Server tick failed.");
+                while (auto event = server.PollEvent())
+                {
+                    if (event->Type == Event::ConnectionRequested)
+                    {
+                        Require(!server.Accept(event->Id), "Failed to accept.");
+                    }
+                    else if (event->Type == Event::Connected)
+                    {
+                        connection = event->Id;
+                        Require(objects.AddConnection(connection), "Duplicate connection.");
+                        Require(objects.Flush(server) == std::errc::operation_would_block, "Expected a full window.");
+                        Require(objects.SetOwner(ids.front(), connection) && objects.Unregister(ids[1]) &&
+                            objects.Unregister(ids.back()), "Failed to change the pending snapshot.");
+                    }
+                    else
+                    {
+                        Require(event->Type == Event::Disconnected && objects.RemoveConnection(event->Id),
+                            "Unexpected server event.");
+                        connection = 0;
+                    }
+                }
+                const auto error = objects.Flush(server);
+                Require(!error || error == std::errc::operation_would_block, "Lifecycle flush failed.");
+                Require(!client.Tick(now), "Client tick failed.");
+                while (auto event = client.PollEvent())
+                {
+                    Require(handle(*event) == Result::Applied, "Failed to apply a lifecycle event.");
+                    if (!first && event->Type == Event::ReliableData)
+                    {
+                        first = *event;
+                    }
+                }
+                std::this_thread::yield();
+            }
+        };
+        Require(!client.Connect(server.GetLocalEndpoint()), "Connect failed.");
+        pump([&]
+        {
+            return copies.contains(ids[window]);
+        });
+        Require(created == window + 1 && removed == 1 && replicas.IsLocalOwner(ids.front()) &&
+            !copies.contains(ids[1]) && !copies.contains(ids.back()), "Late join diverged from server.");
+
+        Require(first && handle(*first) == Result::Rejected && created == window + 1, "Replayed a spawn.");
+        ClientNetworkObjects limited(1);
+        const UdpEvent joined
+        {
+            .Type = Event::Connected,
+            .Id = connection,
+            .Peer = first->Peer,
+        };
+        Require(limited.Handle(joined, create, destroy) == Result::Applied, "Missing connection.");
+        auto temporary = [](NetworkId, uint16_t) -> SharedPtr<Object>
+        {
+            return MakeShared<Target>();
+        };
+        Require(limited.Handle(*first, temporary, destroy) == Result::Rejected && !limited.Resolve(ids.front()),
+            "Accepted a replica without a local owner.");
+        Require(limited.Bind(ids.back(), manual, false) &&
+            limited.Handle(*first, create, destroy) == Result::Rejected, "Exceeded the client binding limit.");
+
+        auto malformed = *first;
+        malformed.Payload.pop_back();
+        Require(handle(malformed) == Result::Rejected, "Accepted a truncated spawn.");
+        malformed.Payload.front() = std::byte{};
+        Require(handle(malformed) == Result::Ignored, "Consumed application traffic.");
+
+        originals.front().Destroy();
+        const auto added = MakeShared<Target>();
+        const auto addedId = objects.RegisterReplicated(added, 42, connection);
+        pump([&]
+        {
+            return copies.contains(addedId);
+        });
+        Require(!copies.contains(ids.front()) && removed == 2 && replicas.IsLocalOwner(addedId),
+            "Destroyed server object survived or new owner was lost.");
+        Require(!client.Disconnect(), "Disconnect failed.");
+        const auto closed = client.PollEvent();
+        Require(closed && handle(*closed) == Result::Applied, "Local disconnect not applied.");
+        pump([&]
+        {
+            return connection == 0;
+        });
+        Require(copies.empty() && removed == created && !objects.GetOwner(addedId) &&
+            handle(*first) == Result::Rejected, "Replica crossed the session boundary.");
+    }
+
     void TestReplicas()
     {
         ServerNetworkObjects server;
@@ -95,6 +238,7 @@ int RunNetworkObjectsTests()
 {
     TestAuthority();
     TestReplicas();
+    TestLifecycle();
     return 0;
 }
 

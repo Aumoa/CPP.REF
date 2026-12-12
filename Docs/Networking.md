@@ -328,15 +328,16 @@ bool HandleCommand(ServerNetworkObjects& objects, const UdpEvent& event, auto&& 
 
 ### Client and shared lifetime
 
-Keep one `ClientNetworkObjects replicas` per server session. Send the ID and
-whether the recipient owns the object in an application-defined reliable
-message. The client supplies the corresponding local object and calls
+Keep one `ClientNetworkObjects replicas` per server session. For manual
+registrations, send the ID and the recipient's ownership flag in an
+application-defined reliable message. The client supplies the local object and calls
 `replicas.Bind(id, actor, isLocalOwner)`. Zero IDs, destroyed objects, occupied
 IDs and already-bound objects are rejected without replacing any mapping.
 Apply ordered server changes with `SetLocalOwner(id, isLocalOwner)` and
-`Unbind(id)`. Call `Clear()` on disconnect. Use `IsLocalOwner(id)` to choose
+`Unbind(id)`. In a manual-only session call `Clear()` on disconnect.
+Use `IsLocalOwner(id)` to choose
 local input or presentation. Only the server can authorize a request.
-The registries do not spawn objects, send updates or validate message order.
+For automatic lifecycle delivery use the opt-in API below.
 Ordinary traffic may arrive before a reliable binding. Discard or defer
 unresolved updates according to application policy.
 
@@ -348,6 +349,107 @@ objects leave the simulation. Call `PruneExpired()` after batches of
 destructions to reclaim any remaining expired entries. It returns the
 number removed. Lookups are average constant time. Pruning and disconnect
 revocation scan the registry.
+
+### Synchronizing creation and removal
+
+Use `RegisterReplicated` for objects that every connected client should see.
+Plain `Register` stays local. Keep the same server registry and UDP server for
+the lifetime of the simulation. Continue calling `AddConnection` and
+`RemoveConnection` as above.
+
+```cpp
+constexpr uint16_t kMarkerType = 1;
+const auto id = objects.RegisterReplicated(marker, kMarkerType, connection);
+if (id == NetworkId::Invalid)
+{
+    throw std::runtime_error("Cannot register marker.");
+}
+```
+
+Call `objects.Flush(server)` on every update after draining server events and
+applying simulation changes. It queues reliable messages for the next UDP
+tick. When a window fills, other connections still progress. Keep ticking
+and flushing to resume delivery.
+
+```cpp
+const auto error = objects.Flush(server);
+if (error && error != std::errc::operation_would_block)
+{
+    report(error);
+}
+```
+
+A stale peer with work to send can return `not_connected`. Success means
+all current changes fit in the transport queues. It does not confirm
+creation on clients.
+
+- A new connection receives the live set in increasing ID order. Changes are
+  compared with the last queued view of each peer. An object removed before
+  its creation could be queued for that peer is skipped. Once queued, a create
+  precedes its removal. Multiple owner changes between flushes can coalesce.
+- `SetOwner` updates only the local ownership flag for affected recipients.
+  `Unregister` schedules removal. `Flush` also collects expired replicated
+  objects, including explicit destruction and release of the last owner.
+  The server retains one ID and ownership flag per announced object per peer.
+  It scans replicated objects for expiry once per flush.
+- Reserve server-to-client message ID `kNetworkObjectMessageId` (65535).
+  Choose stable nonzero 16-bit application type IDs on both ends. Update
+  `ProtocolVersion` when adding this protocol or changing the type catalogue.
+  Each reliable message carries a one-byte action and a 64-bit network ID.
+  Create (1) adds a type ID and local ownership bool, ownership (2) adds only
+  the bool, and remove (3) adds nothing. Object fields and transforms require
+  separate application messages. There is no snapshot completion event.
+
+On the client, pass **all** events from one session to `Handle` in polling
+order, including `Connected` and `Disconnected`. For example, a Scene can
+retain the local Actors and release them on removal.
+
+```cpp
+auto create = [&](NetworkId, uint16_t typeId) -> SharedPtr<Object>
+{
+    if (typeId != kMarkerType)
+    {
+        return nullptr;
+    }
+    return scene->CreateActor();
+};
+auto destroy = [&](NetworkId, const SharedRef<Object>& object)
+{
+    scene->DestroyActor(libe::dynamic_pointer_cast<Actor>(object));
+};
+
+while (auto event = client.PollEvent())
+{
+    const auto result = replicas.Handle(*event, create, destroy);
+    if (result == NetworkObjectResult::Ignored)
+    {
+        handleApplicationEvent(*event);
+    }
+    else if (result == NetworkObjectResult::Rejected)
+    {
+        reportProtocolError();
+    }
+}
+```
+
+`Handle` returns `Applied` for successful session transitions and lifecycle
+changes. Observe the original event too if the application needs connection
+notifications. Unrelated payloads return `Ignored`. Malformed lifecycle data,
+wrong sessions, replayed IDs, failed factories and capacity violations return
+`Rejected`. Treat rejection as a synchronization failure and disconnect,
+drain events and rejoin to rebuild the view. Transport ACKs do not retry a
+rejected change. The default client allows creation up to 4096 total bound
+objects including manual bindings. Pass a different limit to the constructor.
+
+Callbacks run synchronously. Return a fresh live object retained by the
+application, or null for an unsupported type. A sole temporary strong reference
+is rejected because it would expire on return. Keep callbacks nonthrowing and
+avoid mutating the registry from inside them. The registry binds after
+creation and unbinds before destruction. On disconnect it clears the session
+and calls `destroy` for every still-live automatic replica. Manual bindings
+are forgotten without a callback. Do not call `Unbind` on automatic replicas.
+`Clear()` and registry destruction discard mappings silently. Drain the local
+disconnect event before shutdown if callbacks are needed.
 
 ## Raw datagram loopback example
 
