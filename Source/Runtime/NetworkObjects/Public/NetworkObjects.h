@@ -41,6 +41,13 @@ namespace libe
         uint32_t Continuity = 0;
     };
 
+    // Positive finite steps in the application's coordinate and scale units.
+    struct TransformQuantization
+    {
+        float PositionStep = 0.01f;
+        float ScaleStep = 0.001f;
+    };
+
     // One authority per simulation. Registrations are weak and confined to the Object owner thread.
     class ServerNetworkObjects final
     {
@@ -91,6 +98,10 @@ namespace libe
         // After Flush, send one frame at a strictly increasing simulation time. No retries or retained values.
         [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);
+        // Quantize ordinary motion only. Out-of-range poses use the full-precision format.
+        [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
+            std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots,
+            TransformQuantization quantization);
 
         // Pass server events before application dispatch. Use the same time base as SendTransforms.
         [[nodiscard]] LIBE_GAME_API NetworkObjectResult HandleTimeRequest(UdpServer& server,
@@ -107,6 +118,8 @@ namespace libe
         LIBE_GAME_API size_t PruneExpired() noexcept;
 
     private:
+        std::error_code SendTransformFrame(UdpServer& server, std::chrono::milliseconds serverTime,
+            std::span<const NetworkTransform> snapshots, const TransformQuantization* quantization);
         LIBE_GAME_API std::error_code StoreField(NetworkId id, uint16_t fieldId,
             const std::function<void(Archive&)>& serialize);
         struct State;

@@ -6,6 +6,42 @@ namespace libe::network
 {
     using Milliseconds = std::chrono::milliseconds;
 
+    struct QuantizedPose
+    {
+        std::array<int32_t, 3> Position;
+        std::array<uint16_t, 3> Rotation;
+        std::array<int16_t, 3> Scale;
+
+        static std::optional<QuantizedPose> Pack(const Transformf& value, TransformQuantization steps);
+        bool Unpack(Transformf& value, TransformQuantization steps) const;
+    };
+
+    struct QuantizedBatch
+    {
+        struct Record
+        {
+            NetworkId Id;
+            uint64_t Generation;
+            uint32_t Continuity;
+            QuantizedPose Pose;
+        };
+
+        static constexpr uint8_t kAction = 11;
+        static constexpr size_t kHeaderBytes = sizeof(uint16_t) + sizeof(uint8_t) + sizeof(int64_t) + 2 * sizeof(float);
+        static constexpr size_t kRecordBytes = sizeof(NetworkId) + sizeof(uint64_t) + sizeof(uint32_t) +
+            3 * (sizeof(int32_t) + sizeof(uint16_t) + sizeof(int16_t));
+        static constexpr size_t kCapacity = (UdpSessionOptions::kMaxPayload - kHeaderBytes) / kRecordBytes;
+
+        Milliseconds Time{};
+        TransformQuantization Steps{};
+        std::array<Record, kCapacity> Records;
+        size_t Count = 0;
+
+        static bool ValidSteps(TransformQuantization steps) noexcept;
+        size_t Encode(std::span<std::byte> buffer);
+        void Serialize(Archive& archive);
+    };
+
     // Each recipient gets a dense batch of the records in its current view.
     struct TransformBatch
     {
@@ -14,8 +50,10 @@ namespace libe::network
         static constexpr size_t kCapacity = (UdpSessionOptions::kMaxPayload - kHeaderBytes) / kRecordBytes;
 
         Milliseconds Time{};
-        std::array<NetworkTransform, kCapacity> Records;
-        std::array<uint64_t, kCapacity> Generations;
+        // Decoding expands either format here before any history is updated.
+        static constexpr size_t kMaxRecords = std::max(kCapacity, QuantizedBatch::kCapacity);
+        std::array<NetworkTransform, kMaxRecords> Records;
+        std::array<uint64_t, kMaxRecords> Generations;
         size_t Count = 0;
 
         static bool ValidateAndNormalize(std::span<NetworkTransform> records);

@@ -189,6 +189,48 @@ namespace
         return teleport;
     }
 
+    void TestQuantization(UdpServer& server, UdpClient& client, ServerNetworkObjects& objects,
+        ClientNetworkObjects& replicas, NetworkId id, NetworkId other, auto&& handle,
+        std::chrono::steady_clock::time_point now)
+    {
+        using namespace std::chrono_literals;
+        using Result = NetworkObjectResult;
+        const TransformQuantization steps
+        {
+            .PositionStep = 0.25f,
+            .ScaleStep = 0.125f,
+        };
+        std::array frame = {NetworkTransform{.Id = other}, NetworkTransform{.Id = id}};
+        auto& pose = frame.back().Value;
+        pose.Position = Vector3f(-1.4f, 100, 2.6f);
+        pose.Scale = Vector3f(-1.2f, 0, 1);
+        pose.Rotation = Quaternionf(1, -4, 2, 3);
+        ++frame.back().Continuity;
+        Require(objects.SendTransforms(server, 1100ms, frame, TransformQuantization{.ScaleStep = 0}) ==
+            std::errc::invalid_argument && !objects.SendTransforms(server, 1100ms, frame, steps),
+            "Invalid steps consumed the frame.");
+        const auto packet = TakeData(client, now);
+        Require(packet.Payload.size() == 19 + 2 * 44, "Unexpected compressed batch size.");
+        auto bad = packet;
+        // Set the reserved high bit in the last quaternion. Neither record may be applied.
+        bad.Payload[bad.Payload.size() - 7] |= std::byte{0x80};
+        Require(handle(bad) == Result::Rejected && replicas.LatestTransformTime() == 1s &&
+            handle(packet) == Result::Applied, "Invalid packed rotation changed the replica history.");
+        const auto sample = replicas.SampleTransform(id, 1100ms).value();
+        const Vector3f axis(1, 0, 0);
+        Require(sample.Position == Vector3f(-1.5f, 100, 2.5f) && sample.Scale == Vector3f(-1.25f, 0, 1) &&
+            (sample.Rotation.RotateVector(axis) - pose.Rotation.RotateVector(axis)).Length() < 0.0002f &&
+            replicas.SampleTransform(id, 1099ms).value().Position[0] == 0,
+            "Quantization changed the rotation, continuity or rounding rule.");
+
+        pose.Scale[0] = 4096;
+        Require(!objects.SendTransforms(server, 1200ms, std::span(frame).last(1), steps) &&
+            handle(TakeData(client, now)) == Result::Applied &&
+            replicas.SampleTransform(id, 1200ms).value().Position == pose.Position &&
+            replicas.SampleTransform(id, 1200ms).value().Scale == pose.Scale,
+            "Out-of-range scale did not preserve the full pose.");
+    }
+
     void TestClock(UdpServer& server, UdpClient& client, ServerNetworkObjects& objects,
         ClientNetworkObjects& replicas, NetworkId id, auto&& handle, std::chrono::steady_clock::time_point& now)
     {
@@ -528,6 +570,7 @@ namespace
             !objects.SendTransforms(server, std::chrono::seconds(1), frame) &&
             handle(TakeData(client, now)) == Result::Applied && replicas.SampleTransform(ids.front(), {}),
             "Re-entry rejected fresh movement.");
+        TestQuantization(server, client, objects, replicas, ids.front(), ids[window], handle, now);
 
         Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();

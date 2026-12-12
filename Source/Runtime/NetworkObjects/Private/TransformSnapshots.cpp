@@ -1,5 +1,7 @@
 #include "TransformSnapshots.h"
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace libe::network
@@ -7,6 +9,102 @@ namespace libe::network
     namespace
     {
         constexpr uint8_t kTransformAction = 9;
+
+        template<class Integer>
+        bool Quantize(float value, float step, Integer& result)
+        {
+            const double units = std::round(static_cast<double>(value) / step);
+            if (units < std::numeric_limits<Integer>::min() || units > std::numeric_limits<Integer>::max() ||
+                std::abs(units * step) > std::numeric_limits<float>::max())
+            {
+                return false;
+            }
+            result = static_cast<Integer>(units);
+            return true;
+        }
+
+        template<class Integer>
+        bool Expand(Integer units, float step, float& result)
+        {
+            const double value = static_cast<double>(units) * step;
+            if (std::abs(value) > std::numeric_limits<float>::max())
+            {
+                return false;
+            }
+            result = static_cast<float>(value);
+            return true;
+        }
+
+        // Omit the largest absolute component. The other three lie in [-1/sqrt(2), 1/sqrt(2)].
+        constexpr int kRotationBias = 16383;
+        constexpr double kRotationScale = kRotationBias * std::numbers::sqrt2;
+
+        std::array<uint16_t, 3> PackRotation(const Quaternionf& rotation)
+        {
+            const std::array components = {rotation.Vector_[0], rotation.Vector_[1], rotation.Vector_[2], rotation.W};
+            size_t largest = 0;
+            for (size_t i = 1; i < components.size(); ++i)
+            {
+                if (std::abs(components[i]) > std::abs(components[largest]))
+                {
+                    largest = i;
+                }
+            }
+
+            // q and -q represent the same rotation. Always reconstruct a positive omitted component.
+            const double scale = components[largest] < 0 ? -kRotationScale : kRotationScale;
+            std::array<uint16_t, 3> words;
+            size_t next = 0;
+            for (size_t i = 0; i < components.size(); ++i)
+            {
+                if (i != largest)
+                {
+                    words[next++] = static_cast<uint16_t>(std::round(components[i] * scale) + kRotationBias);
+                }
+            }
+            words[0] |= static_cast<uint16_t>((largest & 1) << 15);
+            words[1] |= static_cast<uint16_t>((largest >> 1) << 15);
+            return words;
+        }
+
+        bool UnpackRotation(const std::array<uint16_t, 3>& words, Quaternionf& rotation)
+        {
+            const size_t largest = (words[0] >> 15) | ((words[1] >> 15) << 1);
+            std::array<float, 4> components{};
+            double remaining = 1;
+            size_t next = 0;
+            for (size_t i = 0; i < components.size(); ++i)
+            {
+                if (i == largest)
+                {
+                    continue;
+                }
+                const int code = words[next++] & 0x7fff;
+                if (code > 2 * kRotationBias)
+                {
+                    return false;
+                }
+                const double value = (code - kRotationBias) / kRotationScale;
+                components[i] = static_cast<float>(value);
+                remaining -= value * value;
+            }
+            if ((words[2] & 0x8000) != 0 || remaining <= 0)
+            {
+                return false;
+            }
+            const double omitted = std::sqrt(remaining);
+            // Allow rounding near ties, but reject an impossible choice of largest component.
+            for (const float component : components)
+            {
+                if (std::abs(component) > omitted + 3 / kRotationScale)
+                {
+                    return false;
+                }
+            }
+            components[largest] = static_cast<float>(omitted);
+            rotation = Quaternionf(components[0], components[1], components[2], components[3]);
+            return true;
+        }
 
         void SerializeRecord(Archive& archive, NetworkTransform& record, uint64_t& generation)
         {
@@ -68,6 +166,73 @@ namespace libe::network
         }
     }
 
+    std::optional<QuantizedPose> QuantizedPose::Pack(const Transformf& value, TransformQuantization steps)
+    {
+        QuantizedPose pose;
+        for (size_t i = 0; i < 3; ++i)
+        {
+            if (!Quantize(value.Position[i], steps.PositionStep, pose.Position[i]) ||
+                !Quantize(value.Scale[i], steps.ScaleStep, pose.Scale[i]))
+            {
+                return std::nullopt;
+            }
+        }
+        pose.Rotation = PackRotation(value.Rotation);
+        return pose;
+    }
+
+    bool QuantizedPose::Unpack(Transformf& value, TransformQuantization steps) const
+    {
+        for (size_t i = 0; i < 3; ++i)
+        {
+            if (!Expand(Position[i], steps.PositionStep, value.Position[i]) ||
+                !Expand(Scale[i], steps.ScaleStep, value.Scale[i]))
+            {
+                return false;
+            }
+        }
+        return UnpackRotation(Rotation, value.Rotation);
+    }
+
+    bool QuantizedBatch::ValidSteps(TransformQuantization steps) noexcept
+    {
+        return steps.PositionStep > 0 && std::isfinite(steps.PositionStep) &&
+            steps.ScaleStep > 0 && std::isfinite(steps.ScaleStep);
+    }
+
+    void QuantizedBatch::Serialize(Archive& archive)
+    {
+        uint8_t action = kAction;
+        int64_t timeMs = Time.count();
+        archive << action << timeMs << Steps.PositionStep << Steps.ScaleStep;
+        if (action != kAction || timeMs < 0 || !ValidSteps(Steps))
+        {
+            throw std::runtime_error("Invalid quantized frame.");
+        }
+        Time = Milliseconds(timeMs);
+
+        for (auto& record : std::span(Records).first(Count))
+        {
+            auto& [id, generation, continuity, pose] = record;
+            archive << id << generation << continuity
+                << pose.Position[0] << pose.Position[1] << pose.Position[2]
+                << pose.Rotation[0] << pose.Rotation[1] << pose.Rotation[2]
+                << pose.Scale[0] << pose.Scale[1] << pose.Scale[2];
+            if (generation == 0)
+            {
+                throw std::runtime_error("Invalid replica generation.");
+            }
+        }
+    }
+
+    size_t QuantizedBatch::Encode(std::span<std::byte> buffer)
+    {
+        return udp::EncodeMessage(buffer, kNetworkObjectMessageId, [&](Archive& archive)
+        {
+            Serialize(archive);
+        });
+    }
+
     bool TransformBatch::ValidateAndNormalize(std::span<NetworkTransform> records)
     {
         NetworkId previous = NetworkId::Invalid;
@@ -108,14 +273,49 @@ namespace libe::network
     bool TransformBatch::Decode(std::span<const std::byte> payload)
     {
         // HandleEvent has checked the message ID. Infer the count from complete fixed-width records.
-        if (payload.size() <= kHeaderBytes || payload.size() > UdpSessionOptions::kMaxPayload ||
-            (payload.size() - kHeaderBytes) % kRecordBytes != 0)
+        if (payload.size() <= kHeaderBytes || payload.size() > UdpSessionOptions::kMaxPayload)
+        {
+            return false;
+        }
+        const auto body = payload.subspan(sizeof(uint16_t));
+        if (body.front() == static_cast<std::byte>(QuantizedBatch::kAction))
+        {
+            if (payload.size() <= QuantizedBatch::kHeaderBytes ||
+                (payload.size() - QuantizedBatch::kHeaderBytes) % QuantizedBatch::kRecordBytes != 0)
+            {
+                return false;
+            }
+            QuantizedBatch packed;
+            packed.Count = (payload.size() - QuantizedBatch::kHeaderBytes) / QuantizedBatch::kRecordBytes;
+            if (!udp::DecodeMessage(body, [&](Archive& archive)
+            {
+                packed.Serialize(archive);
+            }))
+            {
+                return false;
+            }
+            Time = packed.Time;
+            Count = packed.Count;
+            for (size_t i = 0; i < Count; ++i)
+            {
+                const auto& record = packed.Records[i];
+                Records[i].Id = record.Id;
+                Records[i].Continuity = record.Continuity;
+                Generations[i] = record.Generation;
+                if (!record.Pose.Unpack(Records[i].Value, packed.Steps))
+                {
+                    return false;
+                }
+            }
+            return ValidateAndNormalize(std::span(Records).first(Count));
+        }
+        if ((payload.size() - kHeaderBytes) % kRecordBytes != 0)
         {
             return false;
         }
         Count = (payload.size() - kHeaderBytes) / kRecordBytes;
         auto records = std::span(Records).first(Count);
-        return udp::DecodeMessage(payload.subspan(sizeof(uint16_t)), [&](Archive& archive)
+        return udp::DecodeMessage(body, [&](Archive& archive)
         {
             Serialize(archive, *this);
         }) && ValidateAndNormalize(records);

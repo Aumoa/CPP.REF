@@ -642,13 +642,67 @@ accepted for a live replica during this session. The application selects
 the displayed objects and coordinate space. Actor transforms in these
 examples are parent-relative. Keep both hierarchies consistent.
 
-Update `ProtocolVersion` on both ends when enabling this stream. Ordinary
-data uses the same reserved message ID followed by action 9, an `int64_t`
+Update `ProtocolVersion` on both ends when enabling this stream. By default
+ordinary data uses the same reserved message ID followed by action 9, an `int64_t`
 millisecond timestamp and 1 to 19 whole records in increasing ID order.
 Each 60-byte record carries a network ID, 64-bit generation, continuity and ten floats in
 position XYZ, rotation XYZW and scale XYZ order. The datagram length gives
 the record count. Budget for the 64-datagram receive limit per session tick,
 including other traffic. Batches from a single frame can arrive independently.
+
+### Optional transform quantization
+
+Use the four-argument overload to reduce the size of ordinary motion updates.
+Choose steps in the units of the supplied transforms. The following example
+uses the defaults of `TransformQuantization{}`.
+
+```cpp
+const TransformQuantization steps
+{
+    .PositionStep = 0.01f,
+    .ScaleStep = 0.001f,
+};
+if (const auto error = objects.SendTransforms(server, serverTime, snapshots, steps))
+{
+    report(error);
+}
+```
+
+The three-argument overload and reliable [resting poses](#transform-dormancy)
+retain full precision. Both client `Handle` overloads decode either ordinary
+format into the same sample history. Each packet carries its own steps and
+can be used independently after loss or reordering. Rebuild both endpoints
+and increment the application's `ProtocolVersion` before enabling compression.
+
+| Ordinary format | Header | Record | Maximum records per packet |
+| --- | ---: | ---: | ---: |
+| Full precision (action 9) | 11 bytes | 60 bytes | 19 |
+| Quantized (action 11) | 19 bytes | 44 bytes | 26 |
+
+- Both steps must be finite and positive. Invalid steps return `invalid_argument`
+  before consuming the frame time. Position and scale components are divided
+  by their step and rounded to the nearest integer, with ties away from zero.
+  Expect up to half a step of error per component plus floating-point rounding.
+  A step of 0.01 in meters gives a half-step of 5 mm. A scale step of 0.001
+  covers approximately -32.768 to 32.767. Choose steps that preserve small
+  nonzero scales and avoid rounding them to zero.
+- If any rounded component exceeds its integer range or reconstruction would
+  overflow a float, the **whole pose** uses action 9. Selection and
+  [budgets](#transform-budgets-and-priorities) still run once across the frame.
+  Each recipient gets separate batches of the two formats with the same time.
+  A mixed frame can require an extra packet. The number of records in a budget
+  stays the same when switching formats.
+- Action 11 adds two binary32 steps (position, scale) after the timestamp.
+  The record keeps the ID, generation and continuity unchanged, followed by
+  three signed 32-bit position indices, three 16-bit rotation words and three
+  signed 16-bit scale indices. Each triple uses XYZ order except rotation.
+- For a normalized XYZW quaternion, omit the first component of greatest
+  magnitude, flipping all signs if needed to make it positive. In component
+  order, store the remaining three as `round(value * sqrt(2) * 16383) + 16383`
+  in the low 15 bits of each word. The high bits of the first two words hold
+  the low and high bits of the omitted index. The last high bit must be zero.
+  Reconstruct the missing component from unit length. Invalid steps, reserved
+  codes, impossible rotations and invalid records reject the entire packet.
 
 ### Transform budgets and priorities
 
@@ -657,7 +711,7 @@ set a limit for one peer and assign weights to objects the application wants
 to update more often. Both settings take effect on the next `SendTransforms`.
 
 ```cpp
-// Allow up to two full batches per call with the current 19-record format.
+// Allow up to two full batches per call with the default 19-record format.
 if (!objects.SetTransformBudget(connection, 38) ||
     !objects.SetTransformPriority(id, connection, 4))
 {

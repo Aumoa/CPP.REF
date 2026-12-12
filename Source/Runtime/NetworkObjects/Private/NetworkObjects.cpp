@@ -782,6 +782,24 @@ namespace libe
     std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
         std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots)
     {
+        return SendTransformFrame(server, serverTime, snapshots, nullptr);
+    }
+
+    std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
+        std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots,
+        TransformQuantization quantization)
+    {
+        if (!network::QuantizedBatch::ValidSteps(quantization))
+        {
+            return std::make_error_code(std::errc::invalid_argument);
+        }
+        return SendTransformFrame(server, serverTime, snapshots, &quantization);
+    }
+
+    std::error_code ServerNetworkObjects::SendTransformFrame(UdpServer& server,
+        std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots,
+        const TransformQuantization* quantization)
+    {
         using Batch = network::TransformBatch;
         if (snapshots.empty())
         {
@@ -833,6 +851,20 @@ namespace libe
             return {};
         }
 
+        // Quantize once per active snapshot. Per-peer selection still sees one ordered frame.
+        network::QuantizedBatch packed;
+        std::vector<std::optional<network::QuantizedPose>> poses;
+        if (quantization)
+        {
+            packed.Time = serverTime;
+            packed.Steps = *quantization;
+            poses.reserve(ordered.size());
+            for (const auto& record : ordered)
+            {
+                poses.push_back(network::QuantizedPose::Pack(record.Value, *quantization));
+            }
+        }
+
         std::error_code result;
         std::array<std::byte, UdpSessionOptions::kMaxPayload> buffer;
         Batch batch;
@@ -845,11 +877,11 @@ namespace libe
                 continue;
             }
 
-            auto send = [&]
+            auto send = [&]<class PacketBatch>(PacketBatch& outgoing)
             {
-                const size_t size = batch.Encode(buffer);
-                const size_t expected = Batch::kHeaderBytes + batch.Count * Batch::kRecordBytes;
-                batch.Count = 0;
+                const size_t size = outgoing.Encode(buffer);
+                const size_t expected = PacketBatch::kHeaderBytes + outgoing.Count * PacketBatch::kRecordBytes;
+                outgoing.Count = 0;
                 if (size != expected)
                 {
                     result = std::make_error_code(std::errc::message_size);
@@ -866,18 +898,41 @@ namespace libe
             {
                 // A send attempt consumes a slot even when the socket drops the batch.
                 replica.SkippedFrames = 0;
+                if (quantization)
+                {
+                    const auto& pose = poses[&record - ordered.data()];
+                    if (pose)
+                    {
+                        packed.Records[packed.Count++] = network::QuantizedBatch::Record
+                        {
+                            .Id = record.Id,
+                            .Generation = replica.Generation,
+                            .Continuity = record.Continuity,
+                            .Pose = *pose,
+                        };
+                        if (packed.Count == network::QuantizedBatch::kCapacity)
+                        {
+                            send(packed);
+                        }
+                        return;
+                    }
+                }
                 batch.Records[batch.Count] = record;
                 batch.Generations[batch.Count] = replica.Generation;
                 if (++batch.Count == Batch::kCapacity)
                 {
-                    send();
+                    send(batch);
                 }
             };
 
             m_state->ForEachTransform(peer, ordered, candidates, append);
+            if (packed.Count != 0)
+            {
+                send(packed);
+            }
             if (batch.Count != 0)
             {
-                send();
+                send(batch);
             }
         }
         return result;
