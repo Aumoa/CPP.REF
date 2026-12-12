@@ -151,7 +151,8 @@ namespace libe
         // Each effect owns a separate output.
         std::array<std::vector<RhiDrawCommand>, kLightingEffectCount> LightingEffects;
         // Resolve opaque lighting and surface overlays before camera transparency when sampling the scene.
-        RhiTexturePass OpaqueScene;
+        std::array<RhiTexturePass, 2> OpaqueScenePasses;
+        std::size_t OpaqueScenePassCount = 0;
         static constexpr std::array EffectOrder
         {
             RhiLightingEffect::Shadow, RhiLightingEffect::AmbientOcclusion, RhiLightingEffect::Reflection,
@@ -168,6 +169,11 @@ namespace libe
         std::vector<RhiRayInstance> RayInstances;
         std::vector<RhiSkinningJob> Skinning;
         std::shared_ptr<RhiGpuProfiler> Profiler;
+
+        std::span<const RhiTexturePass> GetOpaqueScenePasses() const noexcept
+        {
+            return std::span(OpaqueScenePasses).first(OpaqueScenePassCount);
+        }
 
         // Adjacent passes with the same label share a GPU interval.
         bool StartsPostProcessTiming(std::size_t index) const noexcept
@@ -193,7 +199,8 @@ namespace libe
             return RhiViewport{0, 0, m_width, m_height};
         }
 
-        // Redirect previously recorded scene draws into a read-only HDR input for subsequent draws.
+        // Redirect pending scene draws into a read-only HDR input. Snapshots run in recording
+        // order before camera transparency, up to two per frame with distinct targets.
         void FinishOpaqueScene(const std::shared_ptr<RhiTexture>& snapshot);
 
         // Redirect scene color and execute ordered color-only passes before display overlays.

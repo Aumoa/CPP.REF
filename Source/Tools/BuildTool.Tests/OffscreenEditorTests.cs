@@ -678,6 +678,30 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
             """, jsonMetadata: true);
 
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "OpaqueSceneOverlayProbe.hlsl"), """
+            #define ViewOffset(uv, material) (0.01 * Pass.Rows[0].xyz)
+
+            float4 EvaluateOverlay(SurfaceInput input, MaterialParameters material)
+            {
+                const SceneSample scene = SampleOpaqueScene(input, input.ScreenUv);
+                return scene.Valid ? float4(0, scene.Color.r, 0, 1) : 0;
+            }
+            """);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "OpaqueSceneOverlayProbe.shader.libeasset"),
+            "859d063e-ae64-43a4-b850-477336d77330", "Shader", """
+            {
+                "version": 1,
+                "name": "Opaque Scene Overlay Probe",
+                "domain": "OpaqueSceneOverlay",
+                "shadingModel": "Unlit",
+                "samplesOpaqueScene": true,
+                "source": "OpaqueSceneOverlayProbe.hlsl",
+                "vertexOffsetEntry": "ViewOffset",
+                "entry": "EvaluateOverlay",
+                "properties": {}
+            }
+            """, jsonMetadata: true);
+
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {

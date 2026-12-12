@@ -245,11 +245,17 @@ namespace libe
 
     void RhiFrame::FinishOpaqueScene(const std::shared_ptr<RhiTexture>& snapshot)
     {
-        check(m_recording && !m_framePasses.OpaqueScene.Target && snapshot && snapshot->m_renderTarget);
+        check(m_recording && snapshot && snapshot->m_renderTarget);
         check(snapshot->m_deviceIdentity == m_deviceIdentity && snapshot->m_format == RhiTextureFormat::Rgba16Float);
         check(snapshot->m_width == m_width && snapshot->m_height == m_height);
-        m_framePasses.OpaqueScene.Target = snapshot;
-        m_framePasses.OpaqueScene.Commands.swap(m_framePasses.SceneColor);
+        check(m_framePasses.OpaqueScenePassCount < m_framePasses.OpaqueScenePasses.size());
+        check(std::ranges::none_of(m_framePasses.GetOpaqueScenePasses(), [&](const auto& pass)
+        {
+            return pass.Target == snapshot;
+        }));
+        auto& pass = m_framePasses.OpaqueScenePasses[m_framePasses.OpaqueScenePassCount++];
+        pass.Target = snapshot;
+        pass.Commands.swap(m_framePasses.SceneColor);
     }
 
     void RhiFrame::SetPostProcess(const std::shared_ptr<RhiTexture>& sceneColor,
@@ -295,10 +301,13 @@ namespace libe
 #if DO_CHECK
         const bool hdr = m_framePasses.SceneColorTarget &&
             m_framePasses.SceneColorTarget->m_format == RhiTextureFormat::Rgba16Float;
-        check(!m_framePasses.OpaqueScene.Target || (hdr && m_framePasses.OpaqueScene.Target != m_framePasses.SceneColorTarget));
-        for (const auto& draw : m_framePasses.OpaqueScene.Commands)
+        for (const auto& pass : m_framePasses.GetOpaqueScenePasses())
         {
-            check(draw.Pipeline->m_writesHdrSceneColor && draw.Texture != m_framePasses.OpaqueScene.Target);
+            check(hdr && pass.Target != m_framePasses.SceneColorTarget);
+            for (const auto& draw : pass.Commands)
+            {
+                check(draw.Pipeline->m_writesHdrSceneColor && draw.Texture != pass.Target);
+            }
         }
         for (const auto& draw : m_framePasses.SceneColor)
         {
@@ -337,8 +346,12 @@ namespace libe
     void RhiFrame::CancelFrame() noexcept
     {
         m_framePasses.DepthMap.Commands.clear();
-        m_framePasses.OpaqueScene.Target.reset();
-        m_framePasses.OpaqueScene.Commands.clear();
+        for (auto& pass : m_framePasses.OpaqueScenePasses)
+        {
+            pass.Target.reset();
+            pass.Commands.clear();
+        }
+        m_framePasses.OpaqueScenePassCount = 0;
         m_framePasses.SceneColor.clear();
         m_framePasses.SceneColorTarget.reset();
         m_framePasses.PostProcess.clear();

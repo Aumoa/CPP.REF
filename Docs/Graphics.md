@@ -278,13 +278,15 @@ float3 Offset(float2 uv, MaterialParameters material)
   translucency pass uses sorted raster. The renderer logs `Translucency` with
   the active path and its reason. Previously compiled vertex-only assets
   use this fallback until rebuilt. Opaque ray effects retain their own
-  settings and masks. Opaque and overlay Shaders reject `vertexOffsetEntry`.
+  settings and masks. `OpaqueSurface` and textured `SurfaceOverlay` Shaders
+  reject `vertexOffsetEntry`.
 
 #### Sampling the opaque scene
 
 Set `"samplesOpaqueScene": true` on an Unlit `TranslucentSurface` Shader asset.
 Rebuild the full target to update the compiled Shader and the embedded ray
-catalog. This option is unavailable on opaque surfaces and surface overlays.
+catalog. This option is unavailable on `OpaqueSurface` and textured
+`SurfaceOverlay` Shaders.
 
 ```hlsl
 float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
@@ -312,7 +314,7 @@ float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
   output RGB already includes the background. This replaces any translucent
   layers behind this fragment. For ordinary straight-alpha blending, return
   the foreground color and its opacity instead.
-- Raster and ray transparency share one immutable RGBA16F snapshot per target.
+- Raster and ray transparency share an immutable RGBA16F snapshot per target.
   With a requesting mesh in the frame the renderer resolves the opaque draws
   into that texture first, then copies it into scene color and blends the
   transparent layers. It reuses the allocation until the target size changes
@@ -385,6 +387,39 @@ same straight-alpha textures and surface entries against the closest opaque
 hit. The ray path groups layers with the same mesh, transform and skin pose,
 blends each group in raster submission order, then composites up to 16 separate
 overlay hits by depth. The overlay mask is visible only to reflection rays.
+
+#### Opaque scene overlays
+
+Use the `OpaqueSceneOverlay` domain for a mesh-bounded effect that reads
+and recolors the lit opaque scene, such as an authored lighting correction.
+Set `"shadingModel": "Unlit"` and `"samplesOpaqueScene": true`. Assign the
+material to the mesh that bounds the effect and rebuild the full target.
+An optional `vertexOffsetEntry` runs in the raster vertex shader for each
+view. The surface entry uses standard scene sampling:
+
+```hlsl
+float4 CorrectLighting(SurfaceInput input, MaterialParameters material)
+{
+    const SceneSample scene = SampleOpaqueScene(input, input.ScreenUv);
+    return scene.Valid ? float4(scene.Color * material.Tint.rgb, material.Tint.a) : 0.0;
+}
+```
+
+- The overlay follows the same forward-depth test as raster translucency
+  and writes straight-alpha HDR color. Use the sampled depth and viewport
+  to restrict which opaque pixels the proxy affects. Depth stays unchanged.
+- All opaque scene overlays in the view read the same pre-overlay snapshot,
+  including any textured `SurfaceOverlay` draws. They blend in stable
+  back-to-front mesh order. The renderer then captures the combined color
+  for any world translucent material that samples the opaque scene.
+- The overlay only contributes to the camera image and the composed opaque
+  snapshot, which screen-space receivers can sample. Its proxy is excluded
+  from ray geometry, and scene reflection sampling is disabled for the
+  overlay shader. Its vertex offset leaves the world transparency path
+  choice unchanged.
+- One additional full-target RGBA16F attachment and copy are needed when
+  both an opaque scene overlay and a scene-sampling world translucent
+  material are present. Other frames use at most one snapshot.
 
 Shadow Map uses a 2048-square depth map fitted to transformed cached mesh bounds,
 shared across the target's views, receiver bias and 3×3 PCF. GPU Profiler's Shadow

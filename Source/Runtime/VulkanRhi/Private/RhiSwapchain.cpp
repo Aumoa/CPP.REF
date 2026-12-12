@@ -1260,16 +1260,20 @@ namespace libe
     void VulkanFrameTarget::RecordSceneEffects(uint32_t index, const std::array<float, 4>& clearColor,
         const RhiFramePasses& scene)
     {
+        const auto opaqueScenePasses = scene.GetOpaqueScenePasses();
         for (const auto kind : RhiFramePasses::EffectOrder)
         {
-            if (kind == RhiLightingEffect::Transparency && scene.OpaqueScene.Target)
+            if (kind == RhiLightingEffect::Transparency && !opaqueScenePasses.empty())
             {
                 GpuTimer.Start(Commands, RhiGpuPass::SceneColor);
-                Record(index, clearColor, scene.OpaqueScene.Commands, false, scene.OpaqueScene.Target.get(), false);
+                for (const auto& pass : opaqueScenePasses)
+                {
+                    Record(index, clearColor, pass.Commands, false, pass.Target.get(), false);
+                }
             }
             RecordLightingEffects(scene.LightingEffects[LightingEffectIndex(kind)], scene.DepthMap);
         }
-        if (!scene.OpaqueScene.Target)
+        if (opaqueScenePasses.empty())
         {
             GpuTimer.Start(Commands, RhiGpuPass::SceneColor);
         }
@@ -1702,10 +1706,10 @@ namespace libe
             PrepareDraws(pass.Commands, texture.Format, texture.Pass,
                 VkExtent2D(texture.Width, texture.Height));
         }
-        if (scene.OpaqueScene.Target)
+        for (const auto& pass : scene.GetOpaqueScenePasses())
         {
-            const auto& texture = *scene.OpaqueScene.Target->m_state;
-            PrepareDraws(scene.OpaqueScene.Commands, texture.Format, texture.Pass, Extent);
+            const auto& texture = *pass.Target->m_state;
+            PrepareDraws(pass.Commands, texture.Format, texture.Pass, Extent);
         }
         if (scene.SceneColorTarget)
         {

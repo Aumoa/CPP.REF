@@ -149,6 +149,7 @@ namespace libe
                             .BaseColorTexture = shader->SamplesBaseColorTexture() ? material->GetBaseColorTexture() : nullptr,
                             .IsTranslucent = shader->IsTranslucent(),
                             .SamplesOpaqueScene = shader->SamplesOpaqueScene(),
+                            .IsOpaqueSceneOverlay = shader->IsOpaqueSceneOverlay(),
                             .CastsFaceShadow = shader->CastsFaceShadow(),
                             .ReceivesFaceShadow = shader->ReceivesFaceShadow(),
                         };

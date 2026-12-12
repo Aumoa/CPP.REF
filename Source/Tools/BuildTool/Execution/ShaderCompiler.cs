@@ -15,12 +15,13 @@ internal sealed record ShaderAction(string Module, ShaderStage Main, ShaderStage
     public string Output => Header ?? Asset!.Output;
     public string StatePath => Main.Binary + ".state.json";
     public string Signature => Vertex is null ? Main.Signature :
-        ActionCache.Hash(Main.Signature + Vertex.Signature + Deformation!.Signature);
+        ActionCache.Hash(Main.Signature + Vertex.Signature + Deformation?.Signature);
     // The compute intermediate is only consumed here. The compiled surface owns the published stage.
     public string[] Outputs => Vertex is null ? [Main.Binary, Output] : [Main.Binary, Vertex.Binary, Output];
     public string[] Inputs => Asset is null ? [Main.Source] :
         [Main.Source, Asset.SourcePath, Asset.DescriptorPath, Asset.DescriptorPath + ".meta",
-            .. Vertex is null ? Array.Empty<string>() : [Vertex.Source, Deformation!.Source]];
+            .. Vertex is null ? Array.Empty<string>() : [Vertex.Source],
+            .. Deformation is null ? Array.Empty<string>() : [Deformation.Source]];
 }
 
 internal static class ShaderCompiler
@@ -286,9 +287,12 @@ internal static class ShaderCompiler
                 var result = await CompileStageAsync(stage, inputs, cancellationToken);
                 vertex = result.Bytes;
                 diagnostics += result.Diagnostics;
+            }
+            if (action.Deformation is { } computeStage)
+            {
                 try
                 {
-                    var compute = await CompileStageAsync(action.Deformation!, inputs, cancellationToken);
+                    var compute = await CompileStageAsync(computeStage, inputs, cancellationToken);
                     deformation = compute.Bytes;
                     diagnostics += compute.Diagnostics;
                 }

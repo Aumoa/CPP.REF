@@ -11,7 +11,7 @@ namespace BuildTool.Execution;
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
-    bool SamplesOpaqueScene, string? VertexWrapperPath, string? DeformationWrapperPath)
+    bool SamplesOpaqueScene, bool IsOpaqueSceneOverlay, string? VertexWrapperPath, string? DeformationWrapperPath)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
@@ -92,7 +92,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     if (metadata.Version != 1 || metadata.Type != "Shader" ||
                         !Guid.TryParseExact(metadata.Guid, "D", out var guid) || guid == Guid.Empty ||
                         metadata.Guid != guid.ToString("D") ||
-                        descriptor.Version != 1 || descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface" or "SurfaceOverlay") ||
+                        descriptor.Version != 1 ||
+                        descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface" or "SurfaceOverlay" or "OpaqueSceneOverlay") ||
                         string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
                         !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > 2)
                     {
@@ -112,21 +113,27 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
                     var translucent = descriptor.Domain != "OpaqueSurface";
                     var overlay = descriptor.Domain == "SurfaceOverlay";
+                    var opaqueSceneOverlay = descriptor.Domain == "OpaqueSceneOverlay";
                     if (translucent && (descriptor.ShadingModel != "Unlit" || descriptor.SamplesBaseColorTexture != overlay))
                     {
-                        throw new InvalidDataException("TranslucentSurface requires Unlit shading without a base color texture. " +
+                        throw new InvalidDataException("TranslucentSurface and OpaqueSceneOverlay require Unlit shading without a base color texture. " +
                             "SurfaceOverlay requires Unlit shading with a base color texture.");
                     }
 
-                    if (descriptor.SamplesOpaqueScene && descriptor.Domain != "TranslucentSurface")
+                    if (descriptor.SamplesOpaqueScene && descriptor.Domain != "TranslucentSurface" && !opaqueSceneOverlay)
                     {
-                        throw new InvalidDataException("samplesOpaqueScene requires TranslucentSurface.");
+                        throw new InvalidDataException("samplesOpaqueScene requires TranslucentSurface or OpaqueSceneOverlay.");
+                    }
+
+                    if (opaqueSceneOverlay && !descriptor.SamplesOpaqueScene)
+                    {
+                        throw new InvalidDataException("OpaqueSceneOverlay requires samplesOpaqueScene.");
                     }
 
                     if (descriptor.VertexOffsetEntry is { } offset &&
-                        (descriptor.Domain != "TranslucentSurface" || !IsIdentifier(offset)))
+                        ((descriptor.Domain != "TranslucentSurface" && !opaqueSceneOverlay) || !IsIdentifier(offset)))
                     {
-                        throw new InvalidDataException("vertexOffsetEntry requires TranslucentSurface and a valid function name.");
+                        throw new InvalidDataException("vertexOffsetEntry requires TranslucentSurface or OpaqueSceneOverlay and a valid function name.");
                     }
 
                     if (translucent && descriptor.CastsFaceShadow)
@@ -183,19 +190,22 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             var vertexText = offsetSource +
                                 MakeInclude(directory, Path.Combine(engineShaders, "StaticMeshVertex.hlsli")) + "\n";
                             await WriteWrapperAsync(vertexWrapper, vertexText, cancellationToken);
-                            deformationWrapper = Path.Combine(directory, "SurfaceDeformation.hlsl");
-                            // Some raster offsets expand a macro that reads the raster Pass.
-                            // The shared ray scene has no per-view constants.
-                            await WriteWrapperAsync(deformationWrapper, offsetSource +
-                                "#define Pass LIBE_DEFORMATION_REQUIRES_RASTER_VIEW\n" +
-                                MakeInclude(directory, Path.Combine(engineShaders, "Skinning.hlsl")) + "\n", cancellationToken);
+                            if (!opaqueSceneOverlay)
+                            {
+                                deformationWrapper = Path.Combine(directory, "SurfaceDeformation.hlsl");
+                                // Some raster offsets expand a macro that reads the raster Pass.
+                                // The shared ray scene has no per-view constants.
+                                await WriteWrapperAsync(deformationWrapper, offsetSource +
+                                    "#define Pass LIBE_DEFORMATION_REQUIRES_RASTER_VIEW\n" +
+                                    MakeInclude(directory, Path.Combine(engineShaders, "Skinning.hlsl")) + "\n", cancellationToken);
+                            }
                         }
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
-                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, vertexWrapper, deformationWrapper));
+                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, opaqueSceneOverlay, vertexWrapper, deformationWrapper));
                         continue;
                     }
 
@@ -219,6 +229,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         string Include(string path) => MakeInclude(directory, path);
         var text = new StringBuilder();
         text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
+        assets = assets.Where(asset => !asset.IsOpaqueSceneOverlay).ToArray();
         if (assets.Any(asset => asset.SamplesOpaqueScene))
         {
             text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/OpaqueScene.hlsli")));
@@ -312,7 +323,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 writer.Write(RayId);
                 writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
                     (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
-                    (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128));
+                    (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128) |
+                    (IsOpaqueSceneOverlay ? 256 : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);

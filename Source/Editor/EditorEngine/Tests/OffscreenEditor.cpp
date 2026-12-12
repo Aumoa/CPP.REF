@@ -3629,6 +3629,36 @@ namespace
             occluder->GetTransform().Position[2] = -4.0f;
         }
 
+        const auto overlayShader = assets.LoadShader("859d063e-ae64-43a4-b850-477336d77330");
+        Require(overlayShader->IsOpaqueSceneOverlay() && overlayShader->GetVertexShaderData() &&
+            !overlayShader->GetDeformationShaderData(), "The opaque scene overlay must load as a raster-only surface.");
+        const auto sceneOverlay = scene->CreateActor();
+        sceneOverlay->GetTransform().Position[2] = -3.5f;
+        const auto overlayMesh = sceneOverlay->AddComponent<StaticMeshComponent>();
+        overlayMesh->SetMesh(mappedQuad);
+        overlayMesh->SetMaterial(MakeShared<Material>(std::string(), String(u"Opaque Scene Overlay Probe"),
+            overlayShader, SurfacePropertyValues{}));
+        red->SetActive(false);
+        const auto overlayOnly = renderProbe(kSize * 2);
+        red->SetActive(true);
+        const auto verifyOverlay = [&](TransparencyMethod method)
+        {
+            settings.Transparency = method;
+            const auto composited = renderProbe(kSize * 2);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const auto corrected = sample(overlayOnly, x, 48);
+                Require(corrected[0] == 0 && corrected[1] == sample(background, x, 48)[0] && corrected[2] == 0 &&
+                    sample(composited, x, 48) == corrected && sample(composited, x, 60) == corrected,
+                    "World transparency did not sample the opaque scene with the overlay already applied.");
+            }
+        };
+        verifyOverlay(TransparencyMethod::Rasterized);
+        renderProbe(kSize * 2 + 8);
+        verifyOverlay(TransparencyMethod::RayTraced);
+        sceneOverlay->SetActive(false);
+
         // A tilted shading normal sends the center ray diagonally toward an off-center strip.
         const auto mirror = assets.LoadShader("a089a019-202f-4fce-8775-afa1b77f60ab");
         const auto tilt = [&](float sign)
@@ -3750,6 +3780,7 @@ namespace
         if (renderer.SupportsRayTracing())
         {
             occluder->SetActive(false);
+            sceneOverlay->SetActive(true);
             green->GetTransform() = red->GetTransform();
             green->SetActive(true);
             const auto secondSheet = green->GetComponent<StaticMeshComponent>();

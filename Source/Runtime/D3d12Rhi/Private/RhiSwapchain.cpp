@@ -1113,8 +1113,12 @@ namespace libe
             return draw.Pipeline->m_samplesGBuffer && !draw.Pipeline->m_samplesRayScene &&
                 (draw.Texture || draw.Pipeline->m_textures[0]);
         };
-        const auto texturedSceneDraws = std::ranges::count_if(commands, textured) +
-            std::ranges::count_if(scene.OpaqueScene.Commands, textured);
+        auto texturedSceneDraws = std::ranges::count_if(commands, textured);
+        const auto opaqueScenePasses = scene.GetOpaqueScenePasses();
+        for (const auto& pass : opaqueScenePasses)
+        {
+            texturedSceneDraws += std::ranges::count_if(pass.Commands, textured);
+        }
         TexturedSceneSrvOffset = 0;
         if (texturedSceneDraws > TexturedSceneSrvCapacity / 2)
         {
@@ -1141,7 +1145,8 @@ namespace libe
                 const auto& reflections = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Reflection)];
                 const auto* atlas = !reflections.empty() && reflections.front().Texture ? reflections.front().Texture.get() :
                     transparency.empty() ? nullptr : transparency.front().Texture.get();
-                const auto* snapshot = transparency.empty() ? scene.OpaqueScene.Target.get() :
+                const auto* snapshot = transparency.empty() ?
+                    (opaqueScenePasses.empty() ? nullptr : opaqueScenePasses.back().Target.get()) :
                     transparency.front().RayTransparency->SceneColor.get();
                 auto* native = Device->Device.Get();
                 native->CreateShaderResourceView(atlas ? atlas->m_state->Texture.Get() : GBuffer.Get(), nullptr,
@@ -1181,22 +1186,25 @@ namespace libe
         }
         for (const auto kind : RhiFramePasses::EffectOrder)
         {
-            if (kind == RhiLightingEffect::Transparency && scene.OpaqueScene.Target)
+            if (kind == RhiLightingEffect::Transparency && !opaqueScenePasses.empty())
             {
                 GpuTimer.Start(Commands.Get(), RhiGpuPass::SceneColor);
-                const auto& snapshot = *scene.OpaqueScene.Target->m_state;
-                auto barrier = Transition(snapshot.Texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_RENDER_TARGET);
-                Commands->ResourceBarrier(1, &barrier);
-                const auto output = snapshot.Rtv->GetCPUDescriptorHandleForHeapStart();
-                Commands->ClearRenderTargetView(output, color.data(), 0, nullptr);
-                Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
-                for (const auto& draw : scene.OpaqueScene.Commands)
+                for (const auto& pass : opaqueScenePasses)
                 {
-                    EncodeDraw(draw, rayScene.get());
+                    const auto& snapshot = *pass.Target->m_state;
+                    auto barrier = Transition(snapshot.Texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                        D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    Commands->ResourceBarrier(1, &barrier);
+                    const auto output = snapshot.Rtv->GetCPUDescriptorHandleForHeapStart();
+                    Commands->ClearRenderTargetView(output, color.data(), 0, nullptr);
+                    Commands->OMSetRenderTargets(1, &output, FALSE, nullptr);
+                    for (const auto& draw : pass.Commands)
+                    {
+                        EncodeDraw(draw, rayScene.get());
+                    }
+                    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+                    Commands->ResourceBarrier(1, &barrier);
                 }
-                std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
-                Commands->ResourceBarrier(1, &barrier);
             }
             const auto& effect = scene.LightingEffects[LightingEffectIndex(kind)];
             if (effect.empty())
@@ -1220,7 +1228,7 @@ namespace libe
             GpuTimer.End(Commands.Get(), pass);
         }
 
-        if (!scene.OpaqueScene.Target)
+        if (opaqueScenePasses.empty())
         {
             GpuTimer.Start(Commands.Get(), RhiGpuPass::SceneColor);
         }

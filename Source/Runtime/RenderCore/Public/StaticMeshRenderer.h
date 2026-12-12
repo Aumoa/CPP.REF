@@ -52,6 +52,7 @@ namespace libe
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
         bool IsTranslucent = false;
         bool SamplesOpaqueScene = false;
+        bool IsOpaqueSceneOverlay = false;
         bool CastsFaceShadow = false;
         bool ReceivesFaceShadow = false;
     };
@@ -135,6 +136,7 @@ namespace libe
         std::shared_ptr<RhiPipeline> m_shadowRefinement;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
         std::shared_ptr<RhiTexture> m_opaqueScene;
+        std::shared_ptr<RhiTexture> m_opaqueSceneBeforeOverlays;
         RhiViewport m_opaqueExtent;
         std::shared_ptr<RhiPipeline> m_copyOpaque;
         std::shared_ptr<RhiPipeline> m_rayTransparency;

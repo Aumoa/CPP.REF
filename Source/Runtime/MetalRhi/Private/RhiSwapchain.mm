@@ -358,21 +358,25 @@ namespace libe
                 timer.Attach(mapPass, RhiGpuPass::Shadow, true, false);
                 EncodeDraws(buffer, mapPass, scene.DepthMap.Commands, nil);
             }
+            const auto opaqueScenePasses = scene.GetOpaqueScenePasses();
             for (const auto kind : RhiFramePasses::EffectOrder)
             {
-                if (kind == RhiLightingEffect::Transparency && scene.OpaqueScene.Target)
+                if (kind == RhiLightingEffect::Transparency)
                 {
-                    auto* opaque = [MTLRenderPassDescriptor renderPassDescriptor];
-                    opaque.colorAttachments[0].texture = scene.OpaqueScene.Target->m_state->Texture;
-                    opaque.colorAttachments[0].loadAction = MTLLoadActionClear;
-                    opaque.colorAttachments[0].storeAction = MTLStoreActionStore;
-                    opaque.colorAttachments[0].clearColor = MTLClearColorMake(color[0], color[1], color[2], color[3]);
-                    opaque.depthAttachment.texture = depth;
-                    opaque.depthAttachment.loadAction = MTLLoadActionClear;
-                    opaque.depthAttachment.storeAction = MTLStoreActionDontCare;
-                    timer.Attach(opaque, RhiGpuPass::SceneColor, true, false);
-                    EncodeDraws(buffer, opaque, scene.OpaqueScene.Commands, gBuffer, rayCache.get(),
-                        rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
+                    for (const auto& pass : opaqueScenePasses)
+                    {
+                        auto* opaque = [MTLRenderPassDescriptor renderPassDescriptor];
+                        opaque.colorAttachments[0].texture = pass.Target->m_state->Texture;
+                        opaque.colorAttachments[0].loadAction = MTLLoadActionClear;
+                        opaque.colorAttachments[0].storeAction = MTLStoreActionStore;
+                        opaque.colorAttachments[0].clearColor = MTLClearColorMake(color[0], color[1], color[2], color[3]);
+                        opaque.depthAttachment.texture = depth;
+                        opaque.depthAttachment.loadAction = MTLLoadActionClear;
+                        opaque.depthAttachment.storeAction = MTLStoreActionDontCare;
+                        timer.Attach(opaque, RhiGpuPass::SceneColor, &pass == &opaqueScenePasses.front(), false);
+                        EncodeDraws(buffer, opaque, pass.Commands, gBuffer, rayCache.get(),
+                            rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
+                    }
                 }
                 const auto effect = LightingEffectIndex(kind);
                 const auto& draws = scene.LightingEffects[effect];
@@ -417,7 +421,7 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
-            timer.Attach(pass, RhiGpuPass::SceneColor, !scene.OpaqueScene.Target);
+            timer.Attach(pass, RhiGpuPass::SceneColor, opaqueScenePasses.empty());
             EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
             if (scene.SceneColorTarget)
             {

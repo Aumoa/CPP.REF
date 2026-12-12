@@ -782,23 +782,45 @@ namespace libe
         }
 
         PreparePipelines(device, settings);
+        const bool hasSceneOverlays = std::ranges::any_of(instances, [](const auto& instance)
+        {
+            return instance.Surface && instance.Surface->IsOpaqueSceneOverlay;
+        });
         const bool samplesScene = std::ranges::any_of(instances, [](const auto& instance)
         {
-            return instance.Surface && instance.Surface->SamplesOpaqueScene;
+            return instance.Surface && instance.Surface->SamplesOpaqueScene && !instance.Surface->IsOpaqueSceneOverlay;
         });
         const auto extent = target.GetExtent();
-        if (samplesScene && (!m_opaqueScene || m_opaqueExtent.Width != extent.Width || m_opaqueExtent.Height != extent.Height))
+        if (samplesScene || hasSceneOverlays)
         {
-            auto snapshot = std::make_shared<RhiTexture>();
-            snapshot->Initialize(device, RhiTextureDesc
+            if (m_opaqueExtent.Width != extent.Width || m_opaqueExtent.Height != extent.Height)
             {
-                .Width = extent.Width,
-                .Height = extent.Height,
-                .Pixels = {},
-                .Format = RhiTextureFormat::Rgba16Float,
-                .RenderTarget = true,
-                .OptimizedClearColor = {0, 0, 0, 1},
-            });
+                m_opaqueScene.reset();
+                m_opaqueSceneBeforeOverlays.reset();
+                m_opaqueExtent = extent;
+            }
+            const auto makeSnapshot = [&]()
+            {
+                auto snapshot = std::make_shared<RhiTexture>();
+                snapshot->Initialize(device, RhiTextureDesc
+                {
+                    .Width = extent.Width,
+                    .Height = extent.Height,
+                    .Pixels = {},
+                    .Format = RhiTextureFormat::Rgba16Float,
+                    .RenderTarget = true,
+                    .OptimizedClearColor = {0, 0, 0, 1},
+                });
+                return snapshot;
+            };
+            if (!m_opaqueScene)
+            {
+                m_opaqueScene = makeSnapshot();
+            }
+            if (samplesScene && hasSceneOverlays && !m_opaqueSceneBeforeOverlays)
+            {
+                m_opaqueSceneBeforeOverlays = makeSnapshot();
+            }
             if (!m_copyOpaque)
             {
                 auto copy = std::make_shared<RhiPipeline>();
@@ -813,9 +835,8 @@ namespace libe
                 });
                 m_copyOpaque = std::move(copy);
             }
-            m_opaqueScene = std::move(snapshot);
-            m_opaqueExtent = extent;
         }
+        const auto& overlayInput = samplesScene ? m_opaqueSceneBeforeOverlays : m_opaqueScene;
 
         const auto& light = sourceLight;
         const float shadowConeScale = std::tan(settings.RayShadowAngularRadiusDegrees *
@@ -875,7 +896,7 @@ namespace libe
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
-            return IsTranslucent(instance) && !IsSurfaceOverlay(instance);
+            return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay;
         };
         const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
         bool rayTransparency = false;
@@ -964,6 +985,7 @@ namespace libe
         std::vector<MeshDraw> draws;
         draws.reserve(instances.size());
         std::vector<TranslucentDraw> surfaceOverlays;
+        std::vector<TranslucentDraw> opaqueSceneOverlays;
         std::vector<TranslucentDraw> translucentDraws;
         std::vector<RayOverlayGroup> rayOverlays;
 #if LIBE_WITH_TOON_RENDERING
@@ -1005,11 +1027,13 @@ namespace libe
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
             const bool overlay = IsSurfaceOverlay(instance);
+            const bool opaqueSceneOverlay = surface && surface->IsOpaqueSceneOverlay;
             const auto* colorTexture = surface && surface->SamplesBaseColorTexture ? surface->BaseColorTexture.get() : nullptr;
             const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
             const bool hasRayColor = colorRegion != m_rayColorRegions.end();
             const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
-            const bool tracesInstance = overlay ? tracesOverlay : (translucent ? rayTransparency : useRayTracing);
+            const bool tracesInstance = !opaqueSceneOverlay &&
+                (overlay ? tracesOverlay : (translucent ? rayTransparency : useRayTracing));
             if (tracesInstance && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
@@ -1109,14 +1133,14 @@ namespace libe
 
             if (translucent)
             {
-                if (overlay || !rayTransparency)
+                if (overlay || opaqueSceneOverlay || !rayTransparency)
                 {
                     const auto minimum = pose ? pose->Minimum : mesh.Minimum;
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
                     const auto center = ((minimum + maximum) * 0.5f).Values;
                     const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
-                    const bool raySurface = traceReflections && surface->SamplesOpaqueScene && !overlay;
-                    auto& rasterDraws = overlay ? surfaceOverlays : translucentDraws;
+                    const bool raySurface = traceReflections && surface->SamplesOpaqueScene && !opaqueSceneOverlay;
+                    auto& rasterDraws = opaqueSceneOverlay ? opaqueSceneOverlays : (overlay ? surfaceOverlays : translucentDraws);
                     rasterDraws.push_back(TranslucentDraw
                     {
                         .Draw = MeshDraw
@@ -1128,7 +1152,8 @@ namespace libe
                             .Surface = surface,
                             .IsSelected = false,
                             .NormalToWorld = normalToWorld,
-                            .SceneTexture = surface->SamplesOpaqueScene ? m_opaqueScene : nullptr,
+                            .SceneTexture = opaqueSceneOverlay ? overlayInput :
+                                surface->SamplesOpaqueScene ? m_opaqueScene : nullptr,
                             .RayColors = raySurface ? m_rayColors : nullptr,
                         },
                         .Center = Vector3f(world[0], world[1], world[2]),
@@ -1357,9 +1382,9 @@ namespace libe
         {
             RecordRasterTransparency(target, views, surfaceOverlays, viewConstants, false);
         }
-        if (samplesScene)
+        const auto captureScene = [&](const std::shared_ptr<RhiTexture>& snapshot)
         {
-            target.FinishOpaqueScene(m_opaqueScene);
+            target.FinishOpaqueScene(snapshot);
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = m_copyOpaque,
@@ -1367,8 +1392,17 @@ namespace libe
                 .ConstantCount = 0,
                 .VertexCount = 3,
                 .Viewport = extent,
-                .Texture = m_opaqueScene,
+                .Texture = snapshot,
             });
+        };
+        if (!opaqueSceneOverlays.empty())
+        {
+            captureScene(overlayInput);
+            RecordRasterTransparency(target, views, opaqueSceneOverlays, viewConstants, false);
+        }
+        if (samplesScene)
+        {
+            captureScene(m_opaqueScene);
         }
         if (rayTransparency)
         {
@@ -1561,6 +1595,7 @@ namespace libe
         m_selectionOutline.reset();
         m_copyOpaque.reset();
         m_opaqueScene.reset();
+        m_opaqueSceneBeforeOverlays.reset();
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
         m_offsetMeshes.clear();
