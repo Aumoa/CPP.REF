@@ -1,5 +1,6 @@
 #include "UdpSession.h"
 #include "UdpPacket.h"
+#include "UdpReliableStream.h"
 #include <deque>
 #include <map>
 #include <random>
@@ -34,6 +35,12 @@ namespace libe
             Phase Status;
             TimePoint LastReceived = {};
             TimePoint LastControl = {};
+            UdpReliableStream Reliable = {};
+
+            bool HasExpired(TimePoint now, std::chrono::milliseconds timeout) const
+            {
+                return now - LastReceived >= timeout || Reliable.HasExpired(now, timeout);
+            }
 
             bool Matches(Ipv4Endpoint sender, const Packet& packet) const
             {
@@ -88,9 +95,13 @@ namespace libe
                 return event;
             }
 
-            std::error_code SendPacket(const Peer& peer, Kind type, std::span<const std::byte> bytes = {})
+            std::error_code SendPacket(const Peer& peer, Kind type, std::span<const std::byte> bytes = {},
+                uint64_t sequence = 0)
             {
-                if (bytes.size() > UdpSessionOptions::kMaxPayload)
+                const auto maxSize = HasSequence(type)
+                    ? UdpSessionOptions::kMaxReliablePayload
+                    : UdpSessionOptions::kMaxPayload;
+                if (bytes.size() > maxSize)
                 {
                     return std::make_error_code(std::errc::message_size);
                 }
@@ -103,8 +114,17 @@ namespace libe
                     .Attempt = peer.Attempt,
                     .Id = peer.Id,
                     .Payload = bytes,
+                    .Sequence = sequence,
                 };
                 return Socket.SendTo(peer.Address, Encode(buffer, packet));
+            }
+
+            std::error_code FlushReliable(Peer& peer, TimePoint now)
+            {
+                return peer.Reliable.Flush(now, Options.RetryInterval, [&](uint64_t sequence, const auto& bytes)
+                {
+                    return SendPacket(peer, Kind::ReliableData, bytes, sequence);
+                });
             }
 
             void Receive(std::error_code& error, auto&& handle)
@@ -144,7 +164,7 @@ namespace libe
                 }
             }
 
-            void OnTraffic(Peer& peer, const Packet& packet, TimePoint now)
+            void Confirm(Peer& peer, TimePoint now)
             {
                 peer.LastReceived = now;
                 if (peer.Status != Phase::Connected)
@@ -153,10 +173,46 @@ namespace libe
                     peer.LastControl = now;
                     Emit(peer, Event::Connected);
                 }
-                if (packet.Type == Kind::Data)
+            }
+
+            std::error_code OnTraffic(Peer& peer, const Packet& packet, TimePoint now)
+            {
+                if (packet.Type == Kind::Ack)
                 {
-                    Emit(peer, Event::Data, packet.Payload);
+                    if (peer.Status == Phase::Connected && peer.Reliable.Acknowledge(packet.Sequence))
+                    {
+                        peer.LastReceived = now;
+                    }
+                    return {};
                 }
+                if (packet.Type == Kind::ReliableData)
+                {
+                    using Receipt = UdpReliableStream::Receipt;
+                    const auto receipt = peer.Reliable.Classify(packet.Sequence);
+                    if (receipt == Receipt::OutsideWindow || (receipt == Receipt::Duplicate && peer.Status != Phase::Connected))
+                    {
+                        return {};
+                    }
+                    if (receipt == Receipt::New)
+                    {
+                        Confirm(peer, now);
+                        peer.Reliable.Receive(packet.Sequence, packet.Payload, [&](std::span<const std::byte> bytes)
+                        {
+                            Emit(peer, Event::ReliableData, bytes);
+                        });
+                    }
+                    // A lost ACK must not cause a second delivery or refresh the inactivity timer.
+                    return SendPacket(peer, Kind::Ack, {}, packet.Sequence);
+                }
+                if (packet.Type == Kind::Heartbeat || packet.Type == Kind::Data)
+                {
+                    Confirm(peer, now);
+                    if (packet.Type == Kind::Data)
+                    {
+                        Emit(peer, Event::Data, packet.Payload);
+                    }
+                }
+                return {};
             }
         };
     }
@@ -275,10 +331,9 @@ namespace libe
                 Emit(peer, Event::Disconnected, {}, Reason::Remote);
                 Peers.erase(it);
             }
-            else if ((packet.Type == Kind::Heartbeat || packet.Type == Kind::Data) &&
-                (peer.Status == Phase::AwaitingConfirmation || peer.Status == Phase::Connected))
+            else if (peer.Status == Phase::AwaitingConfirmation || peer.Status == Phase::Connected)
             {
-                OnTraffic(peer, packet, now);
+                return OnTraffic(peer, packet, now);
             }
             return {};
         }
@@ -333,7 +388,7 @@ namespace libe
         for (auto it = state.Peers.begin(); it != state.Peers.end();)
         {
             auto& peer = it->second;
-            if (now - peer.LastReceived >= state.Options.Timeout)
+            if (peer.HasExpired(now, state.Options.Timeout))
             {
                 state.Emit(peer, Event::Disconnected, {}, Reason::Timeout);
                 it = state.Peers.erase(it);
@@ -354,6 +409,10 @@ namespace libe
         {
             return state.Handle(sender, packet, now);
         });
+        for (auto& [id, peer] : state.Peers)
+        {
+            Session::Record(error, state.FlushReliable(peer, now));
+        }
         return error;
     }
 
@@ -384,6 +443,16 @@ namespace libe
             return std::make_error_code(std::errc::not_connected);
         }
         return m_state->SendPacket(it->second, Kind::Data, bytes);
+    }
+
+    std::error_code UdpServer::SendReliable(UdpConnectionId id, std::span<const std::byte> bytes)
+    {
+        const auto it = m_state->Peers.find(id);
+        if (it == m_state->Peers.end() || it->second.Status != Phase::Connected)
+        {
+            return std::make_error_code(std::errc::not_connected);
+        }
+        return it->second.Reliable.Queue(bytes);
     }
 
     std::error_code UdpServer::Disconnect(UdpConnectionId id)
@@ -456,14 +525,14 @@ namespace libe
                 if (peer.Status == Phase::Joining)
                 {
                     Request.clear();
-                    OnTraffic(peer, packet, now);
+                    Confirm(peer, now);
                 }
                 // Repeat confirmation if our first heartbeat was lost.
                 return SendPacket(peer, Kind::Heartbeat);
             }
-            else if (peer.Status == Phase::Connected && (packet.Type == Kind::Heartbeat || packet.Type == Kind::Data))
+            else if (peer.Status == Phase::Connected)
             {
-                OnTraffic(peer, packet, now);
+                return OnTraffic(peer, packet, now);
             }
             return {};
         }
@@ -481,7 +550,7 @@ namespace libe
                 peer.Status = Phase::AwaitingChallenge;
                 peer.LastReceived = now;
             }
-            else if (now - peer.LastReceived >= Options.Timeout)
+            else if (peer.HasExpired(now, Options.Timeout))
             {
                 End(Reason::Timeout);
                 return {};
@@ -530,6 +599,10 @@ namespace libe
         {
             return state.Handle(sender, packet, now);
         });
+        if (state.Server)
+        {
+            Session::Record(error, state.FlushReliable(*state.Server, now));
+        }
         return error;
     }
 
@@ -567,6 +640,15 @@ namespace libe
             return std::make_error_code(std::errc::not_connected);
         }
         return m_state->SendPacket(*m_state->Server, Kind::Data, bytes);
+    }
+
+    std::error_code UdpClient::SendReliable(std::span<const std::byte> bytes)
+    {
+        if (!m_state->Server || m_state->Server->Status != Phase::Connected)
+        {
+            return std::make_error_code(std::errc::not_connected);
+        }
+        return m_state->Server->Reliable.Queue(bytes);
     }
 
     std::error_code UdpClient::Disconnect()

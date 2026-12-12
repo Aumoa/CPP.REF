@@ -17,7 +17,14 @@ namespace libe::udp
         Heartbeat,
         Data,
         Close,
+        ReliableData,
+        Ack,
     };
+
+    constexpr bool HasSequence(Kind type)
+    {
+        return type == Kind::ReliableData || type == Kind::Ack;
+    }
 
     struct Packet
     {
@@ -26,11 +33,12 @@ namespace libe::udp
         uint64_t Attempt;
         UdpConnectionId Id;
         std::span<const std::byte> Payload = {};
+        uint64_t Sequence = 0;
     };
 
     // Fixed network byte order. Never copy a native struct onto the wire.
     constexpr size_t kHeaderSize = 24;
-    constexpr std::array kPrefix = {std::byte{'L'}, std::byte{'I'}, std::byte{'B'}, std::byte{'E'}, std::byte{1}};
+    constexpr std::array kPrefix = {std::byte{'L'}, std::byte{'I'}, std::byte{'B'}, std::byte{'E'}, std::byte{2}};
     using Buffer = std::array<std::byte, kHeaderSize + UdpSessionOptions::kMaxPayload>;
 
     inline void Write64(std::span<std::byte, 8> bytes, uint64_t value)
@@ -60,8 +68,15 @@ namespace libe::udp
         buffer[7] = static_cast<std::byte>(packet.Version & 0xff);
         Write64(std::span(buffer).subspan<8, 8>(), packet.Attempt);
         Write64(std::span(buffer).subspan<16, 8>(), packet.Id);
-        std::ranges::copy(packet.Payload, buffer.begin() + kHeaderSize);
-        return std::span(buffer).first(kHeaderSize + packet.Payload.size());
+
+        size_t offset = kHeaderSize;
+        if (HasSequence(packet.Type))
+        {
+            Write64(std::span(buffer).subspan<kHeaderSize, 8>(), packet.Sequence);
+            offset += sizeof(packet.Sequence);
+        }
+        std::ranges::copy(packet.Payload, buffer.begin() + offset);
+        return std::span(buffer).first(offset + packet.Payload.size());
     }
 
     inline std::optional<Packet> Decode(std::span<const std::byte> bytes)
@@ -71,7 +86,7 @@ namespace libe::udp
             return std::nullopt;
         }
 
-        const Packet packet
+        Packet packet
         {
             .Type = static_cast<Kind>(bytes[5]),
             .Version = static_cast<uint16_t>((std::to_integer<int>(bytes[6]) << 8) | std::to_integer<int>(bytes[7])),
@@ -79,10 +94,22 @@ namespace libe::udp
             .Id = Read64(bytes.subspan<16, 8>()),
             .Payload = bytes.subspan(kHeaderSize),
         };
+        if (HasSequence(packet.Type))
+        {
+            if (packet.Payload.size() < sizeof(packet.Sequence))
+            {
+                return std::nullopt;
+            }
+            packet.Sequence = Read64(packet.Payload.first<8>());
+            packet.Payload = packet.Payload.subspan<8>();
+        }
+
         const bool hasNoId = packet.Type == Kind::Hello || packet.Type == Kind::Full || packet.Type == Kind::Incompatible;
-        if (packet.Type < Kind::Hello || packet.Type > Kind::Close || packet.Attempt == 0 ||
+        const bool allowsPayload = packet.Type == Kind::Data || packet.Type == Kind::Join ||
+            packet.Type == Kind::ReliableData;
+        if (packet.Type < Kind::Hello || packet.Type > Kind::Ack || packet.Attempt == 0 ||
             (packet.Id == 0) != hasNoId ||
-            (!packet.Payload.empty() && packet.Type != Kind::Data && packet.Type != Kind::Join))
+            (!packet.Payload.empty() && !allowsPayload))
         {
             return std::nullopt;
         }

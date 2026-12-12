@@ -12,6 +12,8 @@ namespace libe
     struct UdpSessionOptions
     {
         static constexpr size_t kMaxPayload = 1176;
+        static constexpr size_t kMaxReliablePayload = kMaxPayload - sizeof(uint64_t);
+        static constexpr size_t kReliableWindow = 16;
 
         uint16_t ProtocolVersion = 1;
         std::chrono::milliseconds RetryInterval{250};
@@ -25,6 +27,7 @@ namespace libe
         Connected,
         Data,
         Disconnected,
+        ReliableData,
     };
 
     enum class UdpDisconnectReason
@@ -65,6 +68,8 @@ namespace libe
         [[nodiscard]] LIBE_GAME_API std::error_code Accept(UdpConnectionId id);
         [[nodiscard]] LIBE_GAME_API std::error_code Reject(UdpConnectionId id);
         [[nodiscard]] LIBE_GAME_API std::error_code Send(UdpConnectionId id, std::span<const std::byte> bytes);
+        // Copies into the peer's ordered window for Tick. A full window returns operation_would_block.
+        [[nodiscard]] LIBE_GAME_API std::error_code SendReliable(UdpConnectionId id, std::span<const std::byte> bytes);
         [[nodiscard]] LIBE_GAME_API std::error_code Disconnect(UdpConnectionId id);
 
     private:
@@ -88,6 +93,8 @@ namespace libe
 
         [[nodiscard]] LIBE_GAME_API std::error_code Connect(Ipv4Endpoint server, std::span<const std::byte> request = {});
         [[nodiscard]] LIBE_GAME_API std::error_code Send(std::span<const std::byte> bytes);
+        // Copies into the ordered window for Tick. A full window returns operation_would_block.
+        [[nodiscard]] LIBE_GAME_API std::error_code SendReliable(std::span<const std::byte> bytes);
         [[nodiscard]] LIBE_GAME_API std::error_code Disconnect();
 
     private:

@@ -71,9 +71,10 @@ void UpdateServer(UdpServer& server, auto&& allow, auto&& handle, auto&& report)
   not repeat the event or renew the handshake deadline. Decisions may span ticks.
 - `Accept(id)` starts sending the welcome packet. The client emits `Connected`
   and confirms receipt. The server emits `Connected` on confirmation or the
-  first data packet, before any `Data` event. Both ends use the same ID.
+  first data packet, before any `Data` or `ReliableData` event. Both ends use
+  the same ID.
   After their own `Connected`, use `server.Send(id, bytes)` and `client.Send(bytes)`.
-  The request and each data payload may contain 0 to
+  The request and each ordinary data payload may contain 0 to
   `UdpSessionOptions::kMaxPayload` (1176) bytes. Each event owns its payload.
 - `Reject(id)`, `server.Disconnect(id)` and `client.Disconnect()` release local
   state and queue `Disconnected` immediately. The peer may see a timeout if
@@ -87,6 +88,60 @@ void UpdateServer(UdpServer& server, auto&& allow, auto&& handle, auto&& report)
   A socket error does not undo a local decision. Check the returned error
   code and keep polling for subsequent transitions.
 
+### Choosing delivery
+
+Use `Send` for an independent update that can be lost, duplicated or received
+out of order. It sends immediately and produces a `Data` event. Use
+`SendReliable` for a message that must be delivered in order while connected.
+The receiver gets a `ReliableData` event with the same owned payload format.
+Each connection has one ordered stream in each direction. A gap holds back
+later reliable events in that direction only. Ordinary updates can overtake
+reliable messages.
+
+After `Connected`, a caller with a pending message can use this pattern on
+each update. Retain the message and retry later when the function returns
+`false`. Remove it from the application's queue on success.
+
+```cpp
+bool TryQueue(UdpClient& client, std::span<const std::byte> message)
+{
+    const auto error = client.SendReliable(message);
+    if (error == std::errc::operation_would_block)
+    {
+        return false;
+    }
+    if (error)
+    {
+        throw std::system_error(error);
+    }
+    return true;
+}
+```
+
+Use `server.SendReliable(id, message)` for the reverse direction. Success
+means the session copied the bytes. The first send is on the next `Tick`.
+Continue ticking and polling both ends. Acknowledgments are internal and
+confirm receipt into the peer's stream, which may still be waiting for an
+earlier message. Application processing requires its own confirmation when
+that distinction matters.
+
+- A reliable message contains 0 to `UdpSessionOptions::kMaxReliablePayload`
+  (1168) bytes. Larger messages return `message_size`. There is no fragmentation.
+- The send window spans `UdpSessionOptions::kReliableWindow` (16) sequence
+  numbers. Each message is acknowledged separately. A gap at the front
+  holds the window in place even when later messages are acknowledged.
+  A full window returns `operation_would_block` without taking the message.
+- Each tick processes incoming acknowledgments before sending outstanding
+  messages. Unacknowledged messages retry at `RetryInterval`. A socket error
+  is reported by `Tick` and the message remains queued for retry. A receiver
+  acknowledges retries without emitting duplicate events.
+- If a message remains unacknowledged for `Timeout` from its first attempt,
+  the sender ends that connection with `Disconnected` and reason `Timeout`,
+  even if heartbeats still arrive. Each end observes its own deadline and may
+  disconnect before the other. Disconnect and destruction discard pending
+  messages immediately. A message may have arrived even if its acknowledgment
+  was lost. Reconnecting starts fresh streams with no cross-session deduplication.
+
 ### Timing and limits
 
 Both constructors take an optional trailing `UdpSessionOptions`. Set
@@ -95,7 +150,8 @@ The default retry interval is 250 ms, the heartbeat interval is 1 second
 and the timeout is 10 seconds. Intervals must be positive and shorter than
 the timeout. Invalid options or zero capacity throw `std::invalid_argument`.
 The timeout bounds the whole handshake on each end. After connection it
-measures time since the last matching heartbeat or data packet.
+measures time since the last matching heartbeat, ordinary data packet, new
+reliable message or new acknowledgment. The send deadline above is independent.
 
 Use the default steady clock or supply a nondecreasing time point to
 `Tick(now)` consistently. Each tick expires old state before reading up to 64
@@ -105,13 +161,18 @@ without advancing. This keeps a stalled consumer from accumulating events.
 
 The session header occupies 24 bytes of a 1200-byte datagram. It includes a
 wire format marker, message kind, application protocol version, attempt and
-connection ID in network byte order. Peer endpoint, attempt and connection ID
-must match after the challenge. This separates old connections on reused ports.
+connection ID in network byte order. Reliable data and its acknowledgment
+add an 8-byte sequence number. The wire marker is now version 2. Upgrade both
+ends together. Version 1 peers silently discard the new format and time out,
+regardless of the application `ProtocolVersion`.
+
+Peer endpoint, attempt and connection ID must match after the challenge.
+This separates old connections on reused ports.
 These values are visible on the wire. The protocol provides no account
-authentication, encryption, packet integrity or replay protection within a
-connection. Application data can be lost, duplicated or reordered. Keep
-credentials out of these packets. Application admission policy, replication
-and Steam integration remain outside this module.
+authentication, encryption, packet integrity or cryptographic replay
+protection. The fixed retry interval and bounded window provide no adaptive
+congestion control. Keep credentials out of these packets. Application
+admission policy, replication and Steam integration remain outside this module.
 
 ## Raw datagram loopback example
 

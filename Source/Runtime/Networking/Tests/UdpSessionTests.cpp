@@ -76,6 +76,7 @@ namespace
         {
             Check(client.Connect(address, request));
             Require(client.Send({}) == std::errc::not_connected, "Sent before approval.");
+            Require(client.SendReliable({}) == std::errc::not_connected, "Queued before approval.");
             std::optional<UdpEvent> event;
             WaitUntil([&]()
             {
@@ -98,6 +99,7 @@ namespace
         Require(id != rejected && server.Accept(rejected) == std::errc::not_connected, "Reused rejected request.");
         Check(server.Accept(id));
         Require(server.Send(id, {}) == std::errc::not_connected, "Sent before confirmation.");
+        Require(server.SendReliable(id, {}) == std::errc::not_connected, "Queued before confirmation.");
         Require(Next(client, now, Event::Connected).Id == id && Next(server, now, Event::Connected).Id == id,
             "Mismatched connection IDs.");
 
@@ -129,6 +131,35 @@ namespace
         Require(client.Send(large) == std::errc::message_size, "Sent oversized packet.");
         Check(client.Send({}));
         Require(Next(server, now, Event::Data).Payload.empty(), "Lost empty datagram.");
+
+        large.resize(UdpSessionOptions::kMaxReliablePayload + 1);
+        Require(server.SendReliable(id, large) == std::errc::message_size, "Queued oversized reliable message.");
+        large.pop_back();
+        Check(server.SendReliable(id, large));
+        for (size_t i = 1; i < UdpSessionOptions::kReliableWindow; ++i)
+        {
+            Check(server.SendReliable(id, {}));
+        }
+        Require(server.SendReliable(id, {}) == std::errc::operation_would_block, "Exceeded send window.");
+        Check(server.Tick(now));
+        Require(Next(client, now, Event::ReliableData).Payload == large, "Lost maximum reliable payload.");
+        for (size_t i = 1; i < UdpSessionOptions::kReliableWindow; ++i)
+        {
+            Require(Next(client, now, Event::ReliableData).Payload.empty(), "Lost empty reliable message.");
+        }
+        WaitUntil([&]()
+        {
+            Check(server.Tick(now));
+            const auto result = server.SendReliable(id, {});
+            if (result == std::errc::operation_would_block)
+            {
+                return false;
+            }
+            Check(result);
+            return true;
+        });
+        Check(server.Tick(now));
+        Next(client, now, Event::ReliableData);
 
         for (int i = 0; i < 8; ++i)
         {
@@ -196,8 +227,34 @@ namespace
         Check(relay.SendTo(toServer, confirmation));
         Require(Next(server, now, Event::Connected).Id == id, "Duplicate admission.");
 
+        // Drop the first message. Its successor must wait, but ordinary data must pass.
+        std::vector payload = {std::byte{42}};
+        Check(client.SendReliable(payload));
+        payload.clear();
+        Check(client.SendReliable({}));
+        const auto first = capture(client);
+        const auto later = capture(client);
+        Check(relay.SendTo(toServer, later));
+        const auto laterAck = capture(server);
+        Check(relay.SendTo(toServer, later));
+        Require(capture(server) == laterAck, "Buffered duplicate was not acknowledged.");
+        Check(relay.SendTo(toClient, laterAck));
         Check(client.Send({}));
-        const auto stale = capture(client);
+        Check(relay.SendTo(toServer, capture(client)));
+        Next(server, now, Event::Data);
+
+        now += kOptions.RetryInterval;
+        Require(capture(client) == first, "Missing message was not retried.");
+        Check(relay.SendTo(toServer, first));
+        Require(Next(server, now, Event::ReliableData).Payload == std::vector{std::byte{42}}, "Lost queued copy.");
+        Require(Next(server, now, Event::ReliableData).Payload.empty(), "Failed to release the buffered message.");
+        const auto lostAck = capture(server);
+        now += kOptions.RetryInterval;
+        Require(capture(client) == first, "Lost ACK did not cause a selective retry.");
+        Check(relay.SendTo(toServer, first));
+        Require(capture(server) == lostAck && !server.PollEvent(), "Delivered a retransmission twice.");
+        Check(relay.SendTo(toClient, lostAck));
+        Check(client.Tick(now));
         Check(client.Disconnect());
         Next(client, now, Event::Disconnected, Reason::Local);
         Check(relay.SendTo(toServer, capture(client)));
@@ -212,15 +269,32 @@ namespace
         Check(server.Accept(second));
         Check(relay.SendTo(toClient, capture(server)));
         Next(client, now, Event::Connected);
-        Check(relay.SendTo(toServer, capture(client)));
-        Next(server, now, Event::Connected);
-        Check(client.Send({}));
-        const auto current = capture(client);
 
+        // Lose the confirmation. Reliable traffic can also confirm the welcome.
+        capture(client);
+        Check(client.SendReliable({}));
+        const auto current = capture(client);
+        Check(relay.SendTo(toServer, first));
+        Check(relay.SendTo(toServer, std::span(current).first(current.size() - 1)));
+        Check(relay.SendTo(toServer, current));
+        Require(Next(server, now, Event::Connected).Id == second, "Failed to confirm the new connection.");
+        Require(Next(server, now, Event::ReliableData).Payload.empty(), "Stale reliable data crossed sessions.");
+        const auto ack = capture(server);
+
+        // Neither a stale ACK nor a malformed ACK may clear the new session's deadline.
+        auto malformed = ack;
+        malformed.push_back(std::byte{});
+        Check(relay.SendTo(toClient, malformed));
+        Check(relay.SendTo(toClient, lostAck));
         now += kOptions.Timeout / 2;
+        Check(server.Send(second, {}));
+        Check(relay.SendTo(toClient, capture(server)));
+        Next(client, now, Event::Data);
+
         UdpSocket unrelated(kLocal);
         Check(unrelated.SendTo(toServer, current));
-        Check(relay.SendTo(toServer, stale));
+        Check(relay.SendTo(toServer, first));
+        Check(relay.SendTo(toServer, current));
         Check(relay.SendTo(toServer, std::span(current).first(10)));
         Check(server.Tick(now));
         now += kOptions.Timeout / 2;
