@@ -125,10 +125,13 @@ namespace libe
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture, bool isTranslucent,
-        bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene, std::vector<std::byte> vertexShader)
+        bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene, std::vector<std::byte> vertexShader,
+        std::vector<std::byte> deformationShader)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
         m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))),
         m_vertexShader(vertexShader.empty() ? nullptr : std::make_shared<const std::vector<std::byte>>(std::move(vertexShader))),
+        m_deformationShader(deformationShader.empty() ? nullptr :
+            std::make_shared<const std::vector<std::byte>>(std::move(deformationShader))),
         m_isUnlit(isUnlit),
         m_samplesBaseColorTexture(samplesBaseColorTexture), m_isTranslucent(isTranslucent), m_samplesOpaqueScene(samplesOpaqueScene),
         m_castsFaceShadow(castsFaceShadow), m_receivesFaceShadow(receivesFaceShadow), m_rayId(rayId),
@@ -194,6 +197,11 @@ namespace libe
     const std::shared_ptr<const std::vector<std::byte>>& Shader::GetVertexShaderData() const noexcept
     {
         return m_vertexShader;
+    }
+
+    const std::shared_ptr<const std::vector<std::byte>>& Shader::GetDeformationShaderData() const noexcept
+    {
+        return m_deformationShader;
     }
 
     const std::shared_ptr<const std::vector<std::byte>>& Shader::GetPixelShaderData() const noexcept
@@ -299,7 +307,9 @@ namespace libe
         const auto flags = reader.Word();
         constexpr uint32_t kSamplesOpaqueScene = 32u;
         constexpr uint32_t kVertexOffset = 64u;
-        if (flags > 127 || ((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u))
+        constexpr uint32_t kDeformation = 128u;
+        if (flags > 255 || ((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u) ||
+            ((flags & kDeformation) != 0 && (flags & kVertexOffset) == 0))
         {
             throw AssetError(path, "invalid compiled Shader flags.");
         }
@@ -350,13 +360,14 @@ namespace libe
         };
         auto pixel = readStage();
         auto vertex = (flags & kVertexOffset) != 0 ? readStage() : std::vector<std::byte>();
+        auto deformation = (flags & kDeformation) != 0 ? readStage() : std::vector<std::byte>();
         if (!reader.IsAtEnd())
         {
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
         return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(pixel), (flags & 1u) != 0,
             rayId, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0, (flags & 16u) != 0,
-            (flags & kSamplesOpaqueScene) != 0, std::move(vertex));
+            (flags & kSamplesOpaqueScene) != 0, std::move(vertex), std::move(deformation));
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,

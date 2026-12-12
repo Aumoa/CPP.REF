@@ -631,11 +631,15 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "OffsetProbe.hlsl"), """
             float3 Offset(float2 uv, MaterialParameters material)
             {
-                return material.Shift.xyz + float3(0, (2 * uv.x - 1) * material.Slope, 0);
+                const float slope = (2 * uv.x - 1) * material.Slope;
+                return material.Shift.xyz + (material.Shift.w == 0 ? float3(0, slope, 0) : float3(0, 0, slope));
             }
+            #define ViewOffset(uv, material) (Offset(uv, material) + 0.001 * Pass.Rows[0].xyz)
 
             float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
             {
+                if (material.Shift.w != 0)
+                    return material.Shift.w < 0 ? float4(0, 0, 1, 1) : float4(1, 0, 0, 1);
                 return abs(input.SurfaceDepth - 2.0) < 0.01 ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);
             }
             """);
@@ -649,6 +653,23 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "samplesOpaqueScene": true,
                 "source": "OffsetProbe.hlsl",
                 "vertexOffsetEntry": "Offset",
+                "entry": "EvaluateTransparency",
+                "properties": {
+                    "Shift": { "type": "Color", "default": [0, 0, 0, 0] },
+                    "Slope": { "type": "Float", "default": 0 }
+                }
+            }
+            """, jsonMetadata: true);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "ViewOffsetProbe.shader.libeasset"),
+            "f4731b42-466d-44e8-a768-2ef3a05f71ed", "Shader", """
+            {
+                "version": 1,
+                "name": "View-dependent Vertex Offset Probe",
+                "domain": "TranslucentSurface",
+                "shadingModel": "Unlit",
+                "samplesOpaqueScene": true,
+                "source": "OffsetProbe.hlsl",
+                "vertexOffsetEntry": "ViewOffset",
                 "entry": "EvaluateTransparency",
                 "properties": {
                     "Shift": { "type": "Color", "default": [0, 0, 0, 0] },

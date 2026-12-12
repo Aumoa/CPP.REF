@@ -11,7 +11,7 @@ namespace BuildTool.Execution;
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
-    bool SamplesOpaqueScene, string? VertexWrapperPath)
+    bool SamplesOpaqueScene, string? VertexWrapperPath, string? DeformationWrapperPath)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
@@ -175,19 +175,27 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             descriptor.ToonLightFeather);
                         await WriteWrapperAsync(wrapper, text, cancellationToken);
                         string? vertexWrapper = null;
+                        string? deformationWrapper = null;
                         if (descriptor.VertexOffsetEntry is { } vertexEntry)
                         {
                             vertexWrapper = Path.Combine(directory, "SurfaceVertex.hlsl");
-                            var vertexText = common + $"#define LIBE_SURFACE_VERTEX_OFFSET {vertexEntry}\n" +
+                            var offsetSource = common + $"#define LIBE_SURFACE_VERTEX_OFFSET {vertexEntry}\n";
+                            var vertexText = offsetSource +
                                 MakeInclude(directory, Path.Combine(engineShaders, "StaticMeshVertex.hlsli")) + "\n";
                             await WriteWrapperAsync(vertexWrapper, vertexText, cancellationToken);
+                            deformationWrapper = Path.Combine(directory, "SurfaceDeformation.hlsl");
+                            // Some raster offsets expand a macro that reads the raster Pass.
+                            // The shared ray scene has no per-view constants.
+                            await WriteWrapperAsync(deformationWrapper, offsetSource +
+                                "#define Pass LIBE_DEFORMATION_REQUIRES_RASTER_VIEW\n" +
+                                MakeInclude(directory, Path.Combine(engineShaders, "Skinning.hlsl")) + "\n", cancellationToken);
                         }
 
                         var output = Path.Combine(executableDirectory, "Shaders", guid.ToString("D") + ".bin");
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
-                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, vertexWrapper));
+                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, vertexWrapper, deformationWrapper));
                         continue;
                     }
 
@@ -291,7 +299,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     public ShaderDefinition Definition => new(WrapperPath, IsTranslucent ? "TranslucentPixel" : "GBufferPixel", "ps_6_0", "Surface");
 
-    public async Task WriteCompiledAsync(byte[] bytecode, byte[]? vertex, CancellationToken cancellationToken)
+    public async Task WriteCompiledAsync(byte[] bytecode, byte[]? vertex, byte[]? deformation, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Output)!);
         var temporary = Output + ".tmp";
@@ -304,7 +312,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 writer.Write(RayId);
                 writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
                     (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
-                    (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64));
+                    (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -329,6 +337,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 {
                     writer.Write(vertex.Length);
                     await file.WriteAsync(vertex, cancellationToken);
+                }
+                if (deformation is not null)
+                {
+                    writer.Write(deformation.Length);
+                    await file.WriteAsync(deformation, cancellationToken);
                 }
             }
             File.Move(temporary, Output, overwrite: true);

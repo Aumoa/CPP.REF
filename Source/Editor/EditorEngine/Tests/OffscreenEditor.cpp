@@ -3729,20 +3729,65 @@ namespace
             }, {});
             return render();
         };
-        settings.Transparency = TransparencyMethod::RayTraced;
-        const auto raised = shift(1.0f, 1.0f);
-        settings.Transparency = TransparencyMethod::Rasterized;
-        Require(raised == render(), "Vertex offsets must select raster transparency for the entire frame.");
-        const auto reversed = shift(-1.0f, 1.0f);
-        const auto behind = shift(0.0f, 0.0f);
-        for (const auto& view : views)
+        Require(offsetShader->GetDeformationShaderData() != nullptr, "The offset shader is missing its compute stage.");
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
         {
-            const auto x = view.View.GetViewport().X + 48;
-            const std::array<uint8_t, 3> greenPixel{0, 255, 0};
-            Require(sample(raised, x + 11, 26) == greenPixel && sample(raised, x - 11, 26) == sample(unshifted, x - 11, 26) &&
-                sample(reversed, x - 11, 26) == greenPixel && sample(reversed, x + 11, 26) == sample(unshifted, x + 11, 26) &&
-                sample(raised, x, 48) == greenPixel && sample(behind, x, 48) == sample(unshifted, x, 48),
-                "Local vertex offsets lost UV0, live property changes, projected depth or opaque occlusion.");
+            settings.Transparency = method;
+            const auto raised = shift(1.0f, 1.0f);
+            const auto reversed = shift(-1.0f, 1.0f);
+            const auto behind = shift(0.0f, 0.0f);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const std::array<uint8_t, 3> greenPixel{0, 255, 0};
+                Require(sample(raised, x + 11, 26) == greenPixel && sample(raised, x - 11, 26) == sample(unshifted, x - 11, 26) &&
+                    sample(reversed, x - 11, 26) == greenPixel && sample(reversed, x + 11, 26) == sample(unshifted, x + 11, 26) &&
+                    sample(raised, x, 48) == greenPixel && sample(behind, x, 48) == sample(unshifted, x, 48),
+                    "Local vertex offsets lost UV0, live property changes, projected depth or opaque occlusion.");
+            }
+        }
+
+        if (renderer.SupportsRayTracing())
+        {
+            occluder->SetActive(false);
+            green->GetTransform() = red->GetTransform();
+            green->SetActive(true);
+            const auto secondSheet = green->GetComponent<StaticMeshComponent>();
+            secondSheet->SetMesh(mappedQuad);
+            const auto second = MakeShared<Material>(std::string(), String(u"Second Offset Probe"), offsetShader, SurfacePropertyValues{});
+            secondSheet->SetMaterial(second);
+            const auto cross = [&](float direction)
+            {
+                material->SetSurface(offsetShader, SurfacePropertyValues
+                {
+                    std::array{-7.0f, 0.0f, 1.0f, 1.0f}, std::array{direction, 0.0f, 0.0f, 0.0f},
+                }, {});
+                second->SetSurface(offsetShader, SurfacePropertyValues
+                {
+                    std::array{-7.0f, 0.0f, 1.0f, -1.0f}, std::array{-direction, 0.0f, 0.0f, 0.0f},
+                }, {});
+                return render();
+            };
+            const auto crossed = cross(1.0f);
+            const auto swapped = cross(-1.0f);
+            Require(swapped == render(), "An unchanged deformation changed the cached ray intersections.");
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const std::array<uint8_t, 3> redPixel{255, 0, 0};
+                const std::array<uint8_t, 3> bluePixel{0, 0, 255};
+                Require(sample(crossed, x - 10, 48) == bluePixel && sample(crossed, x + 10, 48) == redPixel &&
+                    sample(swapped, x - 10, 48) == redPixel && sample(swapped, x + 10, 48) == bluePixel,
+                    "Shared geometry with distinct material offsets lost per-instance depth ordering or the current frame pose.");
+            }
+
+            const auto viewOffset = assets.LoadShader("f4731b42-466d-44e8-a768-2ef3a05f71ed");
+            Require(viewOffset->GetVertexShaderData() && !viewOffset->GetDeformationShaderData(),
+                "A camera-dependent offset must retain its raster vertex stage.");
+            second->SetSurface(viewOffset, second->GetValues(), {});
+            const auto fallback = render();
+            settings.Transparency = TransparencyMethod::Rasterized;
+            Require(fallback == render(), "A camera-dependent offset did not keep the frame's layers in the raster pass.");
         }
     }
 

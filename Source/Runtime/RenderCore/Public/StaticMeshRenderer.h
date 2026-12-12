@@ -44,6 +44,7 @@ namespace libe
     {
         std::shared_ptr<const std::vector<std::byte>> PixelShader;
         std::shared_ptr<const std::vector<std::byte>> VertexShader = nullptr;
+        std::shared_ptr<const std::vector<std::byte>> DeformationShader = nullptr;
         SurfacePropertyValues Values;
         SurfaceReflectance Reflectance;
         uint32_t RayId = 0;
@@ -101,15 +102,28 @@ namespace libe
             Vector3f Maximum;
         };
 
+        struct OffsetMesh
+        {
+            std::weak_ptr<const void> Source;
+            std::weak_ptr<const std::vector<std::byte>> Shader;
+            std::shared_ptr<RhiPipeline> Pipeline;
+            std::shared_ptr<const std::vector<Matrix4x4f>> Input;
+            SurfacePropertyValues Values = {};
+            uint64_t PoseRevision = 0;
+            uint64_t Revision = 0;
+        };
+
         void PreparePipelines(RhiDevice& device, const RenderSettings& settings);
         void PrepareTransparencyPipelines(RhiDevice& device);
         MeshEntry& GetMesh(RhiDevice& device, const StaticMeshInstance& instance);
+        bool PrepareOffsetMesh(RhiDevice& device, const StaticMeshInstance& instance, OffsetMesh& offset);
         const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const StaticMeshSurface& surface, bool raySurface = false);
         std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
         void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances);
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
+        std::vector<OffsetMesh> m_offsetMeshes;
         std::vector<RhiVertex> m_vertices;
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
@@ -128,5 +142,6 @@ namespace libe
         std::array<std::unique_ptr<LightingEffectPass>, kOpaqueLightingEffectCount> m_effects;
         std::optional<RenderSettings> m_settings;
         const char* m_translucentReflectionPath = nullptr;
+        const char* m_transparencyPath = nullptr;
     };
 }

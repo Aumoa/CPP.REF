@@ -141,6 +141,7 @@ namespace libe
                         {
                             .PixelShader = shader->GetPixelShaderData(),
                             .VertexShader = shader->GetVertexShaderData(),
+                            .DeformationShader = shader->GetDeformationShaderData(),
                             .Values = material->GetValues(),
                             .Reflectance = material->GetReflectance(),
                             .RayId = shader->GetRayId(),

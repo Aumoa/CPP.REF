@@ -55,6 +55,28 @@ namespace libe
             0.72f, 0.22f, 0.055f,
         };
 
+        std::vector<RhiSkinVertex> MakeSkinVertices(const SkeletalMeshData& skin, std::span<const uint32_t> indices)
+        {
+            std::vector<RhiSkinVertex> vertices;
+            const auto& geometry = skin.Geometry;
+            vertices.reserve(indices.size());
+            for (const auto index : indices)
+            {
+                const auto uv = geometry.Uv0.empty() ? Vector2f() : geometry.Uv0[index];
+                const auto& influence = skin.Influences[index];
+                vertices.push_back(RhiSkinVertex
+                {
+                    .Position = geometry.Positions[index].Values,
+                    .U = uv[0],
+                    .Normal = geometry.Normals[index].Values,
+                    .V = uv[1],
+                    .Joints = influence.Joints,
+                    .Weights = influence.Weights.Values,
+                });
+            }
+            return vertices;
+        }
+
         struct MeshDraw
         {
             Matrix4x4f LocalToWorld;
@@ -403,25 +425,7 @@ namespace libe
 
         if (pose)
         {
-            const auto& skin = *instance.DeformationSource->Skin;
-            std::vector<RhiSkinVertex> vertices;
-            vertices.reserve(indices.size());
-            for (const auto index : indices)
-            {
-                const auto& position = skin.Geometry.Positions[index];
-                const auto& normal = skin.Geometry.Normals[index];
-                const auto uv = skin.Geometry.Uv0.empty() ? Vector2f() : skin.Geometry.Uv0[index];
-                const auto& influence = skin.Influences[index];
-                vertices.push_back(RhiSkinVertex
-                {
-                    .Position = position.Values,
-                    .U = uv[0],
-                    .Normal = normal.Values,
-                    .V = uv[1],
-                    .Joints = influence.Joints,
-                    .Weights = influence.Weights.Values,
-                });
-            }
+            const auto vertices = MakeSkinVertices(*instance.DeformationSource->Skin, indices);
 
             static_assert(sizeof(Matrix4x4f) == 64);
             auto pipeline = std::make_shared<RhiPipeline>();
@@ -524,6 +528,97 @@ namespace libe
             .Minimum = minimum,
             .Maximum = maximum,
         }).first->second;
+    }
+
+    bool StaticMeshRenderer::PrepareOffsetMesh(RhiDevice& device, const StaticMeshInstance& instance, OffsetMesh& offset)
+    {
+        const auto& surface = *instance.Surface;
+        const auto& pose = instance.Deformation;
+        const auto source = pose ? std::shared_ptr<const void>(instance.DeformationSource) : instance.Mesh;
+        const auto poseRows = pose ? pose->Palette.size() : 0;
+        if (offset.Source.lock() != source || offset.Shader.lock() != surface.DeformationShader)
+        {
+            offset = OffsetMesh
+            {
+                .Source = source,
+                .Shader = surface.DeformationShader,
+                .Pipeline = nullptr,
+                .Input = nullptr,
+            };
+            try
+            {
+                const auto& mesh = GetMesh(device, instance);
+                std::vector<RhiSkinVertex> vertices;
+                if (pose)
+                {
+                    vertices = MakeSkinVertices(*instance.DeformationSource->Skin, instance.Mesh->Indices);
+                }
+                else
+                {
+                    const auto& geometry = *instance.Mesh;
+                    vertices.reserve(geometry.Indices.size());
+                    for (const auto index : geometry.Indices)
+                    {
+                        const auto uv = geometry.Uv0.empty() ? Vector2f() : geometry.Uv0[index];
+                        const auto& normal = (*mesh.VertexNormals)[vertices.size()];
+                        vertices.push_back(RhiSkinVertex
+                        {
+                            .Position = geometry.Positions[index].Values,
+                            .U = uv[0],
+                            .Normal = {normal[0], normal[1], normal[2]},
+                            .V = uv[1],
+                            .Joints = {},
+                            .Weights = {},
+                        });
+                    }
+                }
+
+                auto pipeline = std::make_shared<RhiPipeline>();
+                pipeline->Initialize(device, RhiPipelineDesc
+                {
+                    .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+                    .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
+                    .DepthTest = true,
+                    .UsesVertexNormal = true,
+                    .WritesGBuffer = true,
+                    .Skinning =
+                    {
+                        .Vertices = vertices,
+                        .Shader = *surface.DeformationShader,
+                        .PaletteBytes = static_cast<uint32_t>((poseRows + 1) * sizeof(Matrix4x4f)),
+                    },
+                });
+                offset.Pipeline = std::move(pipeline);
+            }
+            catch (const std::exception& exception)
+            {
+                std::clog << "Translucent deformation pipeline: " << exception.what() << '\n';
+            }
+        }
+        if (!offset.Pipeline)
+        {
+            return false;
+        }
+
+        const auto poseRevision = pose ? pose->Revision : 0;
+        if (!offset.Input || offset.Values != surface.Values || offset.PoseRevision != poseRevision)
+        {
+            auto input = std::make_shared<std::vector<Matrix4x4f>>(poseRows + 1);
+            // Skinning.hlsl reserves the first four rows for the material and pose flag in this variant.
+            auto& material = input->front();
+            material[0].Values = surface.Values[0];
+            material[1].Values = surface.Values[1];
+            material[2][0] = pose ? 1.0f : 0.0f;
+            if (pose)
+            {
+                std::ranges::copy(pose->Palette, input->begin() + 1);
+            }
+            offset.Input = std::move(input);
+            offset.Values = surface.Values;
+            offset.PoseRevision = poseRevision;
+            ++offset.Revision;
+        }
+        return true;
     }
 
     std::shared_ptr<RhiTexture> StaticMeshRenderer::GetBaseColorTexture(RhiDevice& device,
@@ -782,14 +877,69 @@ namespace libe
         {
             return IsTranslucent(instance) && !IsSurfaceOverlay(instance);
         };
-        const bool rayTransparency = ResolveTransparency(settings.Transparency,
-            deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) == TransparencyMethod::RayTraced &&
-            std::ranges::any_of(instances, isWorldTranslucent) && std::ranges::none_of(instances, [&](const auto& instance)
+        const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
+        bool rayTransparency = false;
+        const char* transparencyPath = nullptr;
+        std::size_t offsetCount = 0;
+        if (hasTransparency)
+        {
+            if (settings.Transparency != TransparencyMethod::RayTraced)
             {
-                // The ray scene has the original triangles. Keep all layers in one sorted pass
-                // when a vertex shader changes their intersections.
-                return isWorldTranslucent(instance) && (instance.Surface->VertexShader || !HasInvertibleScale(instance));
-            });
+                transparencyPath = "raster (requested)";
+            }
+            else if (!deviceInfo.SupportsRayQuery && !deviceInfo.SupportsRayDispatch)
+            {
+                transparencyPath = "raster (no device ray tracing)";
+            }
+            else
+            {
+                for (const auto& instance : instances)
+                {
+                    if (!isWorldTranslucent(instance))
+                    {
+                        continue;
+                    }
+                    if (!HasInvertibleScale(instance))
+                    {
+                        transparencyPath = "raster (non-invertible translucent transform)";
+                        break;
+                    }
+                    if (instance.Surface->VertexShader)
+                    {
+                        if (!instance.Surface->DeformationShader)
+                        {
+                            transparencyPath = "raster (missing vertex deformation compute shader)";
+                            break;
+                        }
+                        if (offsetCount == m_offsetMeshes.size())
+                        {
+                            m_offsetMeshes.emplace_back();
+                        }
+                        if (!PrepareOffsetMesh(device, instance, m_offsetMeshes[offsetCount++]))
+                        {
+                            transparencyPath = "raster (vertex deformation pipeline unavailable)";
+                            break;
+                        }
+                    }
+                }
+                if (!transparencyPath)
+                {
+                    rayTransparency = true;
+                    transparencyPath = deviceInfo.SupportsRayQuery ?
+                        (offsetCount != 0 ? "RT (camera query, vertex deformation)" : "RT (camera query)") :
+                        (offsetCount != 0 ? "RT (camera dispatch, vertex deformation)" : "RT (camera dispatch)");
+                }
+            }
+        }
+        m_offsetMeshes.resize(offsetCount);
+        if (transparencyPath != m_transparencyPath)
+        {
+            if (transparencyPath)
+            {
+                std::clog << "Translucency: " << transparencyPath << '\n';
+            }
+            m_transparencyPath = transparencyPath;
+        }
 
         const bool rasterQueries = deviceInfo.SupportsRayQuery && deviceInfo.SupportsRaySurfaceConstants;
         const bool traceReflections = samplesScene && usesRayColors && (rayTransparency || rasterQueries);
@@ -822,12 +972,25 @@ namespace libe
             outline.WidthMode == ToonOutlineWidthMode::ScreenSize;
         std::vector<ToonOutlineBounds> outlineBounds(scaleOutline ? instances.size() : 0);
 #endif
+        std::size_t offsetIndex = 0;
         for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
         {
             const auto& instance = instances[instanceIndex];
             auto& mesh = GetMesh(device, instance);
             const auto& pose = instance.Deformation;
-            if (pose)
+            const auto* offset = rayTransparency && isWorldTranslucent(instance) && instance.Surface->VertexShader ?
+                &m_offsetMeshes[offsetIndex++] : nullptr;
+            if (offset)
+            {
+                target.AddSkinning(RhiSkinningJob
+                {
+                    .Geometry = offset->Pipeline,
+                    .PaletteOwner = offset->Input,
+                    .Palette = std::as_bytes(std::span(*offset->Input)),
+                    .Revision = offset->Revision,
+                });
+            }
+            else if (pose)
             {
                 target.AddSkinning(RhiSkinningJob
                 {
@@ -856,9 +1019,9 @@ namespace libe
                     (castsFaceShadow ? kRhiOpaqueRayMask | kRhiFaceShadowRayMask : kRhiOpaqueRayMask);
                 RhiRayInstance ray
                 {
-                    .Geometry = mesh.Pipeline,
+                    .Geometry = offset ? offset->Pipeline : mesh.Pipeline,
                     .Transform = {},
-                    .VertexNormals = mesh.VertexNormals,
+                    .VertexNormals = offset ? nullptr : mesh.VertexNormals,
                     .NormalToWorld = {},
                     .SurfaceValues = surface ? surface->Values : SurfacePropertyValues
                     {
@@ -872,8 +1035,8 @@ namespace libe
                         surface ? surface->Reflectance.Metallic : 0.0f,
                         castsFaceShadow ? static_cast<float>(instance.FaceShadowGroup) : 0.0f,
                     },
-                    .SkinRevision = pose ? pose->Revision : 0,
-                    .SkinVertexCount = pose ? mesh.VertexCount : 0,
+                    .SkinRevision = offset ? offset->Revision : (pose ? pose->Revision : 0),
+                    .SkinVertexCount = offset || pose ? mesh.VertexCount : 0,
                     .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
                     .VertexUvs = surface && (translucent || usesRayColors) ? mesh.VertexUvs : nullptr,
                 };
@@ -1400,8 +1563,10 @@ namespace libe
         m_opaqueScene.reset();
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
+        m_offsetMeshes.clear();
         m_settings.reset();
         m_translucentReflectionPath = nullptr;
+        m_transparencyPath = nullptr;
         for (auto& effect : m_effects)
         {
             effect.reset();

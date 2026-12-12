@@ -257,11 +257,28 @@ float3 Offset(float2 uv, MaterialParameters material)
   submits meshes even when their original bounds are outside the view.
   CPU bounds, picking, collision and the per-mesh transparency sort center
   remain unchanged. Intersecting transparent layers can sort incorrectly.
-- The ray scene contains the original triangles. Submitting any offset Shader
-  selects sorted raster transparency for **all world translucent surfaces**
-  in that frame, even if the function currently returns zero. Opaque ray
-  effects retain their own settings. Opaque and overlay Shaders reject
-  `vertexOffsetEntry`.
+- Rebuild the target to compile the offset function for both the vertex stage
+  and the GPU geometry pass. Ray Traced transparency evaluates the offset on
+  the same submitted material values before building the camera ray scene.
+  Each displaced submission has its own vertex output and BLAS, including
+  instances sharing a mesh. The GPU geometry pass applies the current pose
+  before the offset. The instance transform is applied by the ray scene.
+  Hit depth and barycentric UVs come from the displaced triangles.
+- A view-independent offset uses only its UV and material inputs. Legacy offsets
+  reading the raster `Pass` view constants retain their raster shader.
+  BuildTool reports the view dependency and the renderer uses the fallback
+  when such a mesh is submitted.
+- With matching geometry, pose and properties, the renderer reuses the
+  displaced geometry. A pose or property change reruns the compute pass and
+  updates the BLAS in place when the backend supports the existing geometry
+  update path. Entries that change mesh or shader build new geometry.
+- Camera transparency keeps all world translucent layers together. When ray
+  tracing or the compute stage is unavailable, a deformation pipeline cannot
+  be created, or a translucent transform is singular, the entire world
+  translucency pass uses sorted raster. The renderer logs `Translucency` with
+  the active path and its reason. Previously compiled vertex-only assets
+  use this fallback until rebuilt. Opaque ray effects retain their own
+  settings and masks. Opaque and overlay Shaders reject `vertexOffsetEntry`.
 
 #### Sampling the opaque scene
 
@@ -333,6 +350,10 @@ Both orthographic and perspective views use the frame's Reflection setting.
   base color atlas and direct lighting, including a shadow test when enabled.
   It skips surface overlays and other translucent layers. A miss leaves the
   environment entirely to the caller, with no second attempt in screen space.
+- Scene refraction continues to sample the opaque snapshot. No secondary ray
+  path traces through translucent layers. With vertex displacement, the
+  reflection origin and the receiver depth for refraction follow the moved
+  surface.
 - Camera ray transparency can use inline queries or dispatch. Sorted raster
   transparency, including displaced meshes, uses inline queries in its pixel
   shader. It needs 176 bytes of draw constants (the usual 128 plus light,

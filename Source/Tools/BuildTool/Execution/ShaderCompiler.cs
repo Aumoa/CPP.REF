@@ -9,15 +9,18 @@ namespace BuildTool.Execution;
 internal sealed record ShaderStage(string Source, string EntryPoint, string Binary, string Dependencies,
     string Signature, NativeCommand Command, bool UsesDxc, NativeCommand[] FollowupCommands);
 
-internal sealed record ShaderAction(string Module, ShaderStage Main, ShaderStage? Vertex, string? Header, SurfaceShaderAsset? Asset)
+internal sealed record ShaderAction(string Module, ShaderStage Main, ShaderStage? Vertex, ShaderStage? Deformation,
+    string? Header, SurfaceShaderAsset? Asset)
 {
     public string Output => Header ?? Asset!.Output;
     public string StatePath => Main.Binary + ".state.json";
-    public string Signature => Vertex is null ? Main.Signature : ActionCache.Hash(Main.Signature + Vertex.Signature);
+    public string Signature => Vertex is null ? Main.Signature :
+        ActionCache.Hash(Main.Signature + Vertex.Signature + Deformation!.Signature);
+    // The compute intermediate is only consumed here. The compiled surface owns the published stage.
     public string[] Outputs => Vertex is null ? [Main.Binary, Output] : [Main.Binary, Vertex.Binary, Output];
     public string[] Inputs => Asset is null ? [Main.Source] :
         [Main.Source, Asset.SourcePath, Asset.DescriptorPath, Asset.DescriptorPath + ".meta",
-            .. Vertex is null ? Array.Empty<string>() : [Vertex.Source]];
+            .. Vertex is null ? Array.Empty<string>() : [Vertex.Source, Deformation!.Source]];
 }
 
 internal static class ShaderCompiler
@@ -67,12 +70,16 @@ internal static class ShaderCompiler
         {
             Directory.CreateDirectory(source.Directory);
             var header = source.Asset is null ? Path.Combine(source.Directory, source.Shader.Name + ".generated.h") : null;
-            // One cache entry and one atomic publication for both stages of a surface.
+            // The surface and its optional deformation stages share one publication.
             var vertex = source.Asset?.VertexWrapperPath is { } wrapper ? planStage(source with
             {
                 Shader = new ShaderDefinition(wrapper, "VertexMain", "vs_6_0", "SurfaceVertex"),
             }) : null;
-            var action = new ShaderAction(source.Module.Id, planStage(source), vertex, header, source.Asset);
+            var deformation = source.Asset?.DeformationWrapperPath is { } deformationWrapper ? planStage(source with
+            {
+                Shader = new ShaderDefinition(deformationWrapper, "SkinVertices", "cs_6_0", "SurfaceDeformation"),
+            }) : null;
+            var action = new ShaderAction(source.Module.Id, planStage(source), vertex, deformation, header, source.Asset);
             if (!await ActionCache.IsCurrentAsync(action.StatePath, action.Signature, action.Inputs, action.Outputs, cancellationToken))
             {
                 pending.Add(action);
@@ -273,13 +280,26 @@ internal static class ShaderCompiler
         if (action.Asset is { } asset)
         {
             byte[]? vertex = null;
+            byte[]? deformation = null;
             if (action.Vertex is { } stage)
             {
                 var result = await CompileStageAsync(stage, inputs, cancellationToken);
                 vertex = result.Bytes;
                 diagnostics += result.Diagnostics;
+                try
+                {
+                    var compute = await CompileStageAsync(action.Deformation!, inputs, cancellationToken);
+                    deformation = compute.Bytes;
+                    diagnostics += compute.Diagnostics;
+                }
+                catch (InvalidOperationException exception) when (
+                    exception.Message.Contains("undeclared identifier 'LIBE_DEFORMATION_REQUIRES_RASTER_VIEW'", StringComparison.Ordinal))
+                {
+                    diagnostics += $"Shader '{asset.DescriptorPath}': vertex offset reads raster view constants; " +
+                        "camera ray transparency will fall back to raster.\n";
+                }
             }
-            await asset.WriteCompiledAsync(bytes, vertex, cancellationToken);
+            await asset.WriteCompiledAsync(bytes, vertex, deformation, cancellationToken);
         }
         else
         {
