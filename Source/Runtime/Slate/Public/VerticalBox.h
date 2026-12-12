@@ -1,12 +1,13 @@
 #pragma once
 
 #include "BoxPanel.h"
+#include "NativeGameApi.h"
 #include "VerticalBox.generated.h"
 
 namespace libe
 {
     LIBECLASS()
-    class VerticalBox final : public BoxPanel
+    class LIBE_GAME_API VerticalBox final : public BoxPanel
     {
         GENERATED_BODY()
 

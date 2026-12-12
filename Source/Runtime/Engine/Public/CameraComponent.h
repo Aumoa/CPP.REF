@@ -2,12 +2,13 @@
 
 #include "Camera.h"
 #include "Component.h"
+#include "NativeGameApi.h"
 #include "CameraComponent.generated.h"
 
 namespace libe
 {
     LIBECLASS()
-    class CameraComponent : public Component
+    class LIBE_GAME_API CameraComponent : public Component
     {
         GENERATED_BODY()
 

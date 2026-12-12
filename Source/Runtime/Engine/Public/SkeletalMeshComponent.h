@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "AnimationClip.h"
 #include "Component.h"
 #include "Material.h"
@@ -10,8 +11,12 @@
 
 namespace libe
 {
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class SkeletalMeshComponent final : public Component
+    class LIBE_GAME_API SkeletalMeshComponent final : public Component
     {
         GENERATED_BODY()
 
@@ -101,4 +106,7 @@ namespace libe
         float m_blendDuration = 0.0f;
         float m_blendElapsed = 0.0f;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

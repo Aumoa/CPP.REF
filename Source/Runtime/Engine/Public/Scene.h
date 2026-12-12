@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "AnimationClip.h"
 #include "GameViewport.h"
 
@@ -24,8 +25,12 @@ namespace libe
     class StaticMesh;
 
     // Single-threaded native owner of a flat actor list.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Scene final : public Object
+    class LIBE_GAME_API Scene final : public Object
     {
         GENERATED_BODY()
 
@@ -140,8 +145,8 @@ namespace libe
         class IterationScope final
         {
         public:
-            explicit IterationScope(const Scene& scene);
-            ~IterationScope() noexcept;
+            LIBE_GAME_API explicit IterationScope(const Scene& scene);
+            LIBE_GAME_API ~IterationScope() noexcept;
             IterationScope(const IterationScope&) = delete;
             IterationScope& operator=(const IterationScope&) = delete;
 
@@ -157,4 +162,7 @@ namespace libe
 
         std::unique_ptr<State> m_state;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

@@ -56,6 +56,12 @@ public sealed record BuildContext(
         get;
         init;
     } = Configuration;
+
+    public string? NativeGameModule
+    {
+        get;
+        init;
+    }
 }
 
 // Rules return data only. No compilation or generation during evaluation.

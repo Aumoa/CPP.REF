@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "MeshAsset.h"
 #include "Vector.h"
 #include <cstdint>
@@ -12,8 +13,12 @@ namespace libe
 {
     using StaticMeshData = MeshGeometry;
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class StaticMesh final : public MeshAsset
+    class LIBE_GAME_API StaticMesh final : public MeshAsset
     {
         GENERATED_BODY()
 
@@ -33,4 +38,7 @@ namespace libe
     private:
         std::shared_ptr<const StaticMeshData> m_data;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

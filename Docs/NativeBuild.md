@@ -192,11 +192,29 @@ after replacement. Stop Play before refreshing and wait for completion before
 starting Play again. See [asset refresh](AssetEditing.md#refresh) for draft,
 scene and undo behavior.
 
-The DLL shares the editor's C++ runtime and the exported engine API. This
-includes Actor, Component, StaticMeshComponent, Asset, Material and Shader.
-Other native engine symbols may need additional exports. C# scripts, engine
-code, embedded ray shaders, player and dedicated server binaries require
-their normal builds. Refresh does not restart the CLR or preserve Play state.
+The DLL links to the editor's import library and shares its C++ runtime,
+reflection types and object ownership. Native game exports include Actor and
+Component, Scene queries and asset loading, GameViewport input and HUD
+attachment, CameraComponent, static and skeletal mesh components, StaticMesh,
+HeightField, Asset, Material, Shader, and the Slate widget bases, Overlay,
+Border, VerticalBox, ColorBlock, TextBlock and FontFace. The DLL can use
+`PlatformProcess::GetExecutablePath()` to locate resources staged beside the
+editor. The host retains the Assets archive members that export functions
+used only by the DLL.
+Check `NativeGameApi.h` and the declarations marked `LIBE_GAME_API` for native
+exports. The DLL and host must be built for the same target and toolchain.
+
+Use `MakeShared` for widgets and pass them to the viewport or parent as
+`SharedRef<Widget>`. These containers own their children. Keep game-side
+observations as `WeakPtr`, release input registrations in EndPlay, and let
+Play teardown destroy the viewport tree. Take care with type-erased callbacks
+or standard-library holders created by game code. Unregister and release them
+from host-owned or external services before the DLL retires. The Object
+lifetime pin covers a live object's most-derived destructor.
+
+C# scripts, engine code, embedded ray shaders, player and dedicated server
+binaries require their normal builds. Refresh does not restart the CLR or
+preserve Play state.
 
 #### Play with the native game module
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Vector.h"
 #include <array>
 #include <cstddef>
@@ -83,8 +84,12 @@ namespace libe
         std::vector<HeightFieldChunkId> ChangedChunks;
     };
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     // CPU geometry in local X/Y/Z coordinates. Serialize access on the owning thread.
-    class HeightField
+    class LIBE_GAME_API HeightField
     {
     public:
         HeightField() noexcept;
@@ -117,4 +122,7 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

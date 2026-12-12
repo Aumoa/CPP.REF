@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Panel.h"
+#include "NativeGameApi.h"
 #include <array>
 #include "Border.generated.h"
 
@@ -8,7 +9,7 @@ namespace libe
 {
     // One content child, an optional background and symmetric logical padding.
     LIBECLASS()
-    class Border : public Panel
+    class LIBE_GAME_API Border : public Panel
     {
         GENERATED_BODY()
 

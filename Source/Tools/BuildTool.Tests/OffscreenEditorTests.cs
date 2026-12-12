@@ -64,8 +64,10 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             await File.WriteAllTextAsync(Path.ChangeExtension(refreshHeader, ".cpp"), """
                 #include "LiveComponent.h"
                 #include "Actor.h"
+                #include "HeightField.h"
                 #include "StaticMeshComponent.h"
                 #include <fstream>
+                #include <stdexcept>
 
                 extern "C" __declspec(dllexport) void LibeBeforeNativeGameUnload() noexcept
                 {
@@ -74,6 +76,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
                 void refresh_probe::LiveComponent::Tick(float deltaTime)
                 {
+                    // The editor host has no direct HeightField call to retain this archive member.
+                    const libe::HeightField heightField;
+                    if (heightField.GetPlan() != nullptr)
+                    {
+                        throw std::logic_error("A fresh height field has a plan.");
+                    }
+
                     auto mesh = GetOwner()->GetComponent<libe::StaticMeshComponent>();
                     if (mesh && mesh->GetMaterial())
                     {

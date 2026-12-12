@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Widget.h"
 #include <any>
 #include <cstddef>
@@ -9,8 +10,12 @@
 namespace libe
 {
     // Owns ordered children. Borrowed pointers are invalidated by child destruction.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Panel : public Widget
+    class LIBE_GAME_API Panel : public Widget
     {
         GENERATED_BODY()
 
@@ -74,4 +79,7 @@ namespace libe
         bool m_isClearing = false;
         bool m_isDestroying = false;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

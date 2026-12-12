@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "WeakPtr.h"
 #include "PlatformEvent.h"
@@ -18,8 +19,12 @@ namespace libe
     };
 
     // One runtime UI tree shared by the editor game surface and the standalone screen.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class GameViewport final : public Panel
+    class LIBE_GAME_API GameViewport final : public Panel
     {
         GENERATED_BODY()
 
@@ -87,4 +92,7 @@ namespace libe
         float m_mouseLookWheelDelta = 0;
         MouseLookMode m_mouseLookMode = MouseLookMode::Disabled;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

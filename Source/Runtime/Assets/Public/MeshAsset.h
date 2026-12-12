@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Asset.h"
 #include "Vector.h"
 #include <cstdint>
@@ -19,7 +20,7 @@ namespace libe
     };
 
     LIBECLASS()
-    class MeshAsset : public Asset
+    class LIBE_GAME_API MeshAsset : public Asset
     {
         GENERATED_BODY()
 

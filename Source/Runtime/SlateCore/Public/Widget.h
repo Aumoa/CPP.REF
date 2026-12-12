@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "SharedRef.h"
 #include "SlateGeometry.h"
 #include "SlatePaintContext.h"
@@ -11,8 +12,12 @@ namespace libe
     class Panel;
 
     // Managed identity with shared ownership and one non-owning tree parent.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Widget : public Object
+    class LIBE_GAME_API Widget : public Object
     {
         GENERATED_BODY()
 
@@ -104,4 +109,7 @@ namespace libe
         bool m_measureDirty = true;
         bool m_arrangeDirty = true;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

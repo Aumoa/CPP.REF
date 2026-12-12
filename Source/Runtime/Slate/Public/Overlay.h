@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "Panel.h"
 #include "Overlay.generated.h"
 
@@ -16,7 +17,7 @@ namespace libe
 
     // Layers children in insertion order. Slots fill by default.
     LIBECLASS()
-    class Overlay final : public Panel
+    class LIBE_GAME_API Overlay final : public Panel
     {
         GENERATED_BODY()
 

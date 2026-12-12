@@ -11,6 +11,7 @@ public sealed class Font : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PublicDependencies = ["libe.Core"],
         PrivateDependencies = ["ThirdParty.FreeType"],
     };
 }

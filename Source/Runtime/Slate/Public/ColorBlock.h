@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "SlatePaintContext.h"
 #include "LeafWidget.h"
 #include <array>
@@ -8,8 +9,12 @@
 
 namespace libe
 {
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class ColorBlock : public LeafWidget
+    class LIBE_GAME_API ColorBlock : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -33,4 +38,7 @@ namespace libe
         uint32_t m_height;
         std::array<float, 4> m_color;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

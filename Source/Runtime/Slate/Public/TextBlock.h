@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NativeGameApi.h"
 #include "LeafWidget.h"
 #include "String_.h"
 #include "ScriptText.h"
@@ -15,8 +16,12 @@ namespace libe
 
     // UI-thread-confined simple left-to-right text with cached layout and paint data.
     // Retains the face for subsequent edits. Optional ordered fallback faces. No shaping or wrapping yet.
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class TextBlock final : public LeafWidget
+    class LIBE_GAME_API TextBlock final : public LeafWidget
     {
         GENERATED_BODY()
 
@@ -82,4 +87,7 @@ namespace libe
         mutable int32_t m_paintY = 0;
         mutable bool m_paintValid = false;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

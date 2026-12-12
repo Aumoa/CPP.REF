@@ -104,6 +104,7 @@ internal sealed record EvaluatedProject(
                     {
                         TargetType = target.Type,
                         TargetConfiguration = configuration,
+                        NativeGameModule = target.NativeGameModule,
                     })
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
                 definition = definition with

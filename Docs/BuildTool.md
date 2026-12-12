@@ -224,7 +224,7 @@ public sealed class Core : ModuleRules
 }
 ```
 
-`BuildContext` carries the project directory, module directory, target name, platform, architecture, configuration, and the selected target type (`TargetType`) and output kind (`OutputKind`). Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
+`BuildContext` carries the project directory, module directory, target name, platform, architecture, configuration, and the selected target type (`TargetType`) and output kind (`OutputKind`). `NativeGameModule` gives the target's reloadable module ID when configured. Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
 
 | Property | Default | Purpose |
 | --- | --- | --- |

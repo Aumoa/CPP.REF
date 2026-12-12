@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GlyphOutline.h"
+#include "NativeGameApi.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -30,8 +31,12 @@ namespace libe
         std::vector<std::byte> Coverage;
     };
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251)
+#endif
     // CPU-only Unicode outline font face. Owns its encoded font data; UI-thread confined.
-    class FontFace final
+    class LIBE_GAME_API FontFace final
     {
     public:
         explicit FontFace(std::span<const std::byte> data);
@@ -59,4 +64,7 @@ namespace libe
         struct State;
         std::unique_ptr<State> m_state;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

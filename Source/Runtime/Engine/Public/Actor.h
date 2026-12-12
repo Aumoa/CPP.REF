@@ -238,8 +238,8 @@ namespace libe
         class ComponentScope final
         {
         public:
-            explicit ComponentScope(const Actor& owner) noexcept;
-            ~ComponentScope() noexcept;
+            LIBE_GAME_API explicit ComponentScope(const Actor& owner) noexcept;
+            LIBE_GAME_API ~ComponentScope() noexcept;
             ComponentScope(const ComponentScope&) = delete;
             ComponentScope& operator=(const ComponentScope&) = delete;
 
