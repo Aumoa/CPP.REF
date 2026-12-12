@@ -3,6 +3,7 @@
 #include <mach-o/dyld.h>
 #include <cstdio>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace libe
@@ -18,6 +19,11 @@ namespace libe
         }
 
         return std::filesystem::canonical(path.data());
+    }
+
+    void PlatformProcess::SleepUntil(std::chrono::steady_clock::time_point deadline)
+    {
+        std::this_thread::sleep_until(deadline);
     }
 
     void PlatformProcess::WriteError(std::string_view message) noexcept

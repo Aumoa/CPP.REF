@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <system_error>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -26,6 +27,11 @@ namespace libe
 
             buffer.resize(buffer.size() * 2);
         }
+    }
+
+    void PlatformProcess::SleepUntil(std::chrono::steady_clock::time_point deadline)
+    {
+        std::this_thread::sleep_until(deadline);
     }
 
     void PlatformProcess::WriteError(std::string_view message) noexcept

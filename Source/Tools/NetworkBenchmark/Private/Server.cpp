@@ -2,11 +2,11 @@
 #include "Engine.h"
 #include "NetworkObjects.h"
 #include "PlatformDefines.h"
+#include "PlatformProcess.h"
 #include <fmt/format.h>
 #include <algorithm>
 #include <cstdio>
 #include <numeric>
-#include <thread>
 #include <unordered_map>
 
 #if PLATFORM_WINDOWS
@@ -165,7 +165,7 @@ namespace benchmark
                         }
                         return;
                     }
-                    std::this_thread::sleep_until(now + kInterval);
+                    PlatformProcess::SleepUntil(now + kInterval);
                 }
                 throw std::runtime_error("Initial replication did not finish within 60 seconds.");
             }
@@ -201,7 +201,7 @@ namespace benchmark
         Clock::duration late{};
         UdpTrafficStats baseline;
         auto previous = joined;
-        std::this_thread::sleep_until(joined + kInterval);
+        PlatformProcess::SleepUntil(joined + kInterval);
         auto now = Clock::now();
         Clock::time_point begin;
         for (size_t index = 0; index < kWarmupTicks + ticks; ++index)
@@ -221,7 +221,7 @@ namespace benchmark
             server.Tick(now, now - previous, std::chrono::duration_cast<std::chrono::milliseconds>(now - start), quantized);
             const auto done = Clock::now();
             previous = now;
-            std::this_thread::sleep_until(deadline);
+            PlatformProcess::SleepUntil(deadline);
             now = Clock::now();
             if (index >= kWarmupTicks)
             {

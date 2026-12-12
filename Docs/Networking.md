@@ -352,9 +352,10 @@ python Scripts/BenchmarkNetwork.py --skip-build --clients 16 --actors 256 --budg
 
 Each combination starts a fresh native server and a separate process running
 all clients on ephemeral IPv4 loopback sockets. The server uses a native
-entry point to time the complete update around `Engine::Tick`. It mirrors
-the [Launch pacing policy](PlatformBootstrap.md#dedicated-server) at 30 Hz
-without starting Launch, managed scripts or physics. Every actor ticks,
+entry point to time the complete update around `Engine::Tick`. During join,
+warmup and measurement the server uses the same `PlatformProcess::SleepUntil`
+and [30 Hz cap](PlatformBootstrap.md#dedicated-server) as the default Launch
+loop. The benchmark runs without Launch, managed scripts or physics. Every actor ticks,
 moves along one axis and is relevant to every client. Each client retains
 and decodes replicas and sends a synthetic 16-byte input at most 30 times
 per second once its view is complete. The server validates and counts inputs.

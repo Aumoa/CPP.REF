@@ -1,11 +1,11 @@
 #pragma once
 
 #include "Engine.h"
+#include "PlatformProcess.h"
 #include <atomic>
 #include <chrono>
 #include <csignal>
 #include <stdexcept>
-#include <thread>
 
 namespace libe
 {
@@ -58,7 +58,7 @@ namespace libe
                 return false;
             }
 
-            std::this_thread::sleep_until(m_previous + m_interval);
+            PlatformProcess::SleepUntil(m_previous + m_interval);
             if (s_stop.test())
             {
                 return false;

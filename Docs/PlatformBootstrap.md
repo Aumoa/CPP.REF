@@ -67,10 +67,19 @@ Launch runs managed startup when configured, loads the first scene from Build
 Settings, then calls the native application descriptor's Configure hook. The
 hook can populate the default scene if the scene list is empty. BeginPlay runs
 before timing starts. Set the positive `ApplicationDesc::ServerTickRate` in
-`GetApplicationDesc()` to cap ticks per second (default 30). Launch sleeps
-until the next tick and passes elapsed monotonic seconds to the simulation.
-Scheduling delays and slow ticks can reduce the actual rate. No catch-up ticks
-are injected. Physics keeps its own stepping policy.
+`GetApplicationDesc()` to cap ticks per second (default 30). Launch calls
+`PlatformProcess::SleepUntil(previousTickStart + interval)` and passes actual
+elapsed monotonic seconds to the simulation. A missed deadline returns
+immediately. Each new deadline starts from the actual tick start, so scheduling
+delays and slow ticks can reduce the rate without causing catch-up ticks.
+Physics keeps its own stepping policy.
+
+`SleepUntil` takes a `std::chrono::steady_clock::time_point`. On Windows each
+calling thread reuses a high-resolution one-shot timer until thread exit.
+The wait blocks without spinning or changing the system timer resolution.
+If timer creation, arming or waiting fails, the thread uses
+`std::this_thread::sleep_until` for the same deadline. Linux and macOS use
+the standard wait directly.
 
 Call `Engine::RequestExit()` on the owner thread or send SIGINT or SIGTERM
 to the running server. Launch checks for shutdown between ticks, runs EndPlay

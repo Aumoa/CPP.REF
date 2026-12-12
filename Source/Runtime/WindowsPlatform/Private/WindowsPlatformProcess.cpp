@@ -6,7 +6,9 @@
 #pragma pop_macro("TEXT")
 #include <algorithm>
 #include <cstdio>
+#include <memory>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace libe
@@ -28,6 +30,29 @@ namespace libe
             }
 
             buffer.resize(buffer.size() * 2);
+        }
+    }
+
+    void PlatformProcess::SleepUntil(std::chrono::steady_clock::time_point deadline)
+    {
+        // Each thread arms its own one-shot timer so concurrent sleeps cannot reschedule each other.
+        thread_local const std::unique_ptr<void, decltype(&CloseHandle)> timer(
+            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_MODIFY_STATE | SYNCHRONIZE), &CloseHandle);
+
+        using Clock = std::chrono::steady_clock;
+        using TimerUnit = std::chrono::duration<LONGLONG, std::ratio<1, 10'000'000>>;
+        for (auto now = Clock::now(); now < deadline; now = Clock::now())
+        {
+            // A negative due time is relative, in 100 ns units. Recheck the deadline after waking.
+            LARGE_INTEGER due;
+            due.QuadPart = -std::chrono::ceil<TimerUnit>(deadline - now).count();
+            if (!timer || !SetWaitableTimer(timer.get(), &due, 0, nullptr, nullptr, FALSE) ||
+                WaitForSingleObject(timer.get(), INFINITE) != WAIT_OBJECT_0)
+            {
+                std::this_thread::sleep_until(deadline);
+                return;
+            }
         }
     }
 
