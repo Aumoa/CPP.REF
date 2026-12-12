@@ -259,6 +259,96 @@ protection. The fixed retry interval and bounded window provide no adaptive
 congestion control. Keep credentials out of these packets. Application
 admission policy, replication and Steam integration remain outside this module.
 
+## Network object identity and authority
+
+Add `"libe.NetworkObjects"` to the consuming module and include
+`"NetworkObjects.h"`. This optional native module depends on CoreObject and
+Networking. UDP sessions can still run independently. An Actor, Component
+or other live `Object` created with `MakeShared` can have one ID per registry.
+Use the registries on the Object owner thread.
+
+### Server
+
+Keep one `ServerNetworkObjects objects` for the simulation. Feed it the
+server's events in order. Call `objects.AddConnection(event.Id)` on
+`Connected` and `objects.RemoveConnection(event.Id)` on `Disconnected`.
+Admission alone grants no ownership. Removal revokes every assignment to
+that connection while preserving the objects and their IDs. The application
+decides whether to keep, transfer or destroy them.
+
+```cpp
+#include "NetworkObjects.h"
+#include "UdpMessages.h"
+
+using namespace libe;
+
+struct Command
+{
+    static constexpr uint16_t kMessageId = 3;
+    static constexpr bool kReliable = true;
+    NetworkId Target = NetworkId::Invalid;
+
+    void Serialize(Archive& archive)
+    {
+        archive << Target;
+    }
+};
+
+bool HandleCommand(ServerNetworkObjects& objects, const UdpEvent& event, auto&& apply)
+{
+    bool authorized = false;
+    const bool decoded = UdpMessages<Command>::Dispatch(event, [&](UdpConnectionId sender, const Command& command)
+    {
+        if (auto target = objects.ResolveOwned(command.Target, sender))
+        {
+            authorized = true;
+            apply(sender, target);
+        }
+    });
+    return decoded && authorized;
+}
+```
+
+- `const auto id = objects.Register(actor, connection)` assigns an ID to
+  a live object. Omit the connection for an object with no client owner.
+  Registration returns `NetworkId::Invalid` for destroyed objects, duplicates,
+  unknown nonzero owners or exhausted IDs. IDs are nonzero 64-bit values,
+  never recycled within this registry. Keep the registry alive while
+  connections can still send references to its IDs.
+- `objects.SetOwner(id, connection)` transfers ownership immediately.
+  Pass zero to revoke it. `GetOwner(id)` returns zero for absent, destroyed
+  or unowned objects. Only a nonzero current owner can pass `ResolveOwned`.
+  Use the sender supplied by dispatch. Never accept a claimed sender in
+  message bytes. Check type, permissions and input ranges in `apply`.
+  Recheck ownership when executing deferred work. A successful decode
+  alone says nothing about authorization.
+- `objects.Unregister(id)` forgets a mapping. Registering the same live
+  object again issues a fresh ID. IDs belong to a running simulation and
+  are unsuitable as persistent asset or account identifiers.
+
+### Client and shared lifetime
+
+Keep one `ClientNetworkObjects replicas` per server session. Send the ID and
+whether the recipient owns the object in an application-defined reliable
+message. The client supplies the corresponding local object and calls
+`replicas.Bind(id, actor, isLocalOwner)`. Zero IDs, destroyed objects, occupied
+IDs and already-bound objects are rejected without replacing any mapping.
+Apply ordered server changes with `SetLocalOwner(id, isLocalOwner)` and
+`Unbind(id)`. Call `Clear()` on disconnect. Use `IsLocalOwner(id)` to choose
+local input or presentation. Only the server can authorize a request.
+The registries do not spawn objects, send updates or validate message order.
+Ordinary traffic may arrive before a reliable binding. Discard or defer
+unresolved updates according to application policy.
+
+Both registries use [weak references](ObjectLifetime.md). `FindId(actor)`
+returns the local mapping or `NetworkId::Invalid`. `Resolve(id)` returns a
+retained `SharedPtr<Object>` or an empty handle. Destruction immediately
+blocks resolution and ownership checks. Explicitly remove bindings when
+objects leave the simulation. Call `PruneExpired()` after batches of
+destructions to reclaim any remaining expired entries. It returns the
+number removed. Lookups are average constant time. Pruning and disconnect
+revocation scan the registry.
+
 ## Raw datagram loopback example
 
 Keep the sockets alive across ticks. For a local test in one process, let the OS
