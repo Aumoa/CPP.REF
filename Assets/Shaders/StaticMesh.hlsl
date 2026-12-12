@@ -25,20 +25,34 @@ float2 UnpackNormalPair(float packed)
     return float2(int2(lanes ^ 2048u) - 2048) / 2047.0;
 }
 
-float3 UnpackNormalRow(float packed)
+// Scene-sampling draws share 128 push-constant bytes between geometry, camera and material.
+// The first three clip W coefficients are proportional to Z in perspective and zero in ortho.
+// Their slots and the normal slots hold the inverse projection axes instead.
+float3 SceneGeometryRow(float3 row, float3 right, float3 up, float3 forward)
 {
-    const uint3 lanes = (asuint(packed) >> uint3(0, 10, 20)) & 1023u;
-    return float3(int3(lanes ^ 512u) - 512) / 511.0;
+    return row.x * right + row.y * up + row.z * forward;
+}
+
+VertexOutput SceneVertex(float3 position, float2 uv, float3 normal)
+{
+    const float3 right = float3(Pass.Rows[0].w, Pass.Rows[1].w, Pass.Rows[2].w);
+    const float3 up = Pass.RotationOrLight.xyz;
+    const float3 forward = -normalize(cross(right, up)) / Pass.InverseScaleOrRadiance.z;
+    const float3 x = SceneGeometryRow(Pass.Rows[0].xyz, right, up, forward);
+    const float3 y = SceneGeometryRow(Pass.Rows[1].xyz, right, up, forward);
+    const float3 z = SceneGeometryRow(Pass.Rows[2].xyz, right, up, forward);
+    const float3 cofactor = cross(y, z);
+    const float3 transformed = normal.x * cofactor + normal.y * cross(z, x) + normal.z * cross(x, y);
+    float4 clip = TransformPosition(float4(position, 1.0), Pass.Rows);
+    const float3 depth = float3(Pass.Rows[0].z, Pass.Rows[1].z, Pass.Rows[2].z);
+    clip.w = abs(Pass.RotationOrLight.w) == 4.0
+        ? dot(position, depth) / Pass.InverseScaleOrRadiance.z + Pass.Rows[3].w : 1.0;
+    const VertexOutput output = {clip, uv, dot(x, cofactor) < 0.0 ? -transformed : transformed};
+    return output;
 }
 
 float3 TransformGeometryNormal(float3 normal)
 {
-    if (Pass.RotationOrLight.w >= 3.0)
-    {
-        return normal.x * UnpackNormalRow(Pass.RotationOrLight.x) +
-            normal.y * UnpackNormalRow(Pass.RotationOrLight.y) +
-            normal.z * UnpackNormalRow(Pass.RotationOrLight.z);
-    }
     if (Pass.RotationOrLight.w == 2.0)
     {
         const float3 diagonal = Pass.RotationOrLight.xyz;
@@ -56,6 +70,10 @@ float3 TransformGeometryNormal(float3 normal)
 
 VertexOutput VertexMain(float3 position : POSITION, float3 uv : COLOR, float3 normal : NORMAL)
 {
+    if (abs(Pass.RotationOrLight.w) >= 3.0)
+    {
+        return SceneVertex(position, uv.xy, normal);
+    }
     VertexOutput output =
     {
         TransformPosition(float4(position, 1.0), Pass.Rows),

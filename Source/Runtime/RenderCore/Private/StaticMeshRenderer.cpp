@@ -210,20 +210,8 @@ namespace libe
             };
         }
 
-        // Three signed 10-bit coefficients leave room for viewport and projection in 128 bytes.
-        float PackNormalRow(const Vector3f& row)
-        {
-            uint32_t bits = 0;
-            for (uint32_t axis = 0; axis < 3; ++axis)
-            {
-                const auto value = static_cast<int32_t>(std::lround(row[axis] * 511.0f));
-                bits |= (static_cast<uint32_t>(value) & 1023u) << (axis * 10);
-            }
-            return std::bit_cast<float>(bits);
-        }
-
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw,
-            uint32_t outlineSizeDeficit = 0)
+            uint32_t outlineSizeDeficit = 0, const RhiDrawConstants* camera = nullptr, bool reflectionsEnabled = false)
         {
             RhiDrawConstants constants
             {
@@ -232,14 +220,17 @@ namespace libe
             const bool samplesScene = draw.Surface && draw.Surface->SamplesOpaqueScene;
             if (samplesScene)
             {
-                const auto normal = draw.NormalToWorld ? *draw.NormalToWorld : GetNormalToWorld(draw.LocalToWorld);
+                // SceneVertex reconstructs the redundant clip W coefficients and the normal
+                // transform. Store both inverse view-projection axes at full precision.
+                check(camera);
                 for (std::size_t row = 0; row < 3; ++row)
                 {
-                    constants[16 + row] = PackNormalRow(normal[row]);
+                    constants[row * 4 + 3] = (*camera)[row];
+                    constants[16 + row] = (*camera)[4 + row];
                 }
                 const auto& viewport = view.Viewport;
                 check(viewport.X < 32768 && viewport.Y < 32768 && viewport.Width < 32768 && viewport.Height < 32768);
-                constants[19] = 3.0f + view.DepthProjection[2];
+                constants[19] = (reflectionsEnabled ? 1.0f : -1.0f) * (3.0f + view.DepthProjection[2]);
                 constants[20] = std::bit_cast<float>(viewport.X | (viewport.Width << 15));
                 constants[21] = std::bit_cast<float>(viewport.Y | (viewport.Height << 15));
                 constants[22] = view.DepthProjection[0];
@@ -307,12 +298,13 @@ namespace libe
         }
 
         void RecordRasterTransparency(RhiFrame& target, std::span<const StaticMeshView> views,
-            std::span<const TranslucentDraw> draws)
+            std::span<const TranslucentDraw> draws, std::span<const RhiDrawConstants> cameras, bool reflectionsEnabled)
         {
             std::vector<std::pair<float, const MeshDraw*>> order;
             order.reserve(draws.size());
-            for (const auto& view : views)
+            for (std::size_t index = 0; index < views.size(); ++index)
             {
+                const auto& view = views[index];
                 order.clear();
                 for (const auto& item : draws)
                 {
@@ -323,7 +315,7 @@ namespace libe
                 std::ranges::stable_sort(order, std::ranges::greater(), &std::pair<float, const MeshDraw*>::first);
                 for (const auto& item : order)
                 {
-                    RecordGeometry(target, view, *item.second);
+                    RecordGeometry(target, view, *item.second, 0, &cameras[index], reflectionsEnabled);
                 }
             }
         }
@@ -1156,9 +1148,10 @@ namespace libe
             }
         }
 
+        const bool reflectionsEnabled = settings.Reflections != ReflectionMethod::None;
         if (!surfaceOverlays.empty())
         {
-            RecordRasterTransparency(target, views, surfaceOverlays);
+            RecordRasterTransparency(target, views, surfaceOverlays, viewConstants, false);
         }
         if (samplesScene)
         {
@@ -1182,6 +1175,7 @@ namespace libe
             {
                 auto constants = viewConstants[index];
                 std::ranges::copy(views[index].DepthProjection, constants.begin() + 16);
+                constants[19] = reflectionsEnabled ? 1.0f : 0.0f;
                 const RhiDrawCommand rayDraw
                 {
                     .Pipeline = m_rayTransparency,
@@ -1204,7 +1198,7 @@ namespace libe
         }
         else if (!translucentDraws.empty())
         {
-            RecordRasterTransparency(target, views, translucentDraws);
+            RecordRasterTransparency(target, views, translucentDraws, viewConstants, reflectionsEnabled);
         }
     }
 

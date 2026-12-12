@@ -20,6 +20,9 @@ struct SurfaceInput
     float SurfaceDepth;
     float4 SceneViewport;
     float3 DepthProjection;
+    float3 SceneRight;
+    float3 SceneUp;
+    uint ReflectionsEnabled;
 };
 
 SurfaceInput MakeSurfaceInput(float3 normal, float2 uv)

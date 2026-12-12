@@ -1,3 +1,4 @@
+#pragma once
 #include "SurfaceTypes.hlsli"
 #if LIBE_WITH_TOON_RENDERING
 #include "Toon/GBuffer.inc"

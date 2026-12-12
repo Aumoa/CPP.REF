@@ -598,6 +598,30 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
             """, jsonMetadata: true);
 
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "MirrorProbe.hlsl"), """
+            float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+            {
+                const float3 normal = normalize(float3(material.Tilt, 0.0, 0.41421356));
+                const SceneReflection hit = SampleSceneReflection(input, normal, 0.1);
+                return float4(lerp(float3(0, 0, 1), hit.Radiance, hit.Confidence), 0.75);
+            }
+            """);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "MirrorProbe.shader.libeasset"),
+            "a089a019-202f-4fce-8775-afa1b77f60ab", "Shader", """
+            {
+                "version": 1,
+                "name": "Reflection Probe",
+                "domain": "TranslucentSurface",
+                "shadingModel": "Unlit",
+                "samplesOpaqueScene": true,
+                "source": "MirrorProbe.hlsl",
+                "entry": "EvaluateTransparency",
+                "properties": {
+                    "Tilt": { "type": "Float", "default": 1 }
+                }
+            }
+            """, jsonMetadata: true);
+
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {

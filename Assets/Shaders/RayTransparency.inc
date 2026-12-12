@@ -34,6 +34,9 @@ float4 TraceTransparency(uint2 pixel)
         input.SceneViewport = Pass.Viewport;
         input.ScreenUv = (float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw;
         input.DepthProjection = projection;
+        input.SceneRight = Pass.Rows[0].xyz;
+        input.SceneUp = Pass.Rows[1].xyz;
+        input.ReflectionsEnabled = uint(Pass.RotationOrLight.w > 0.0);
         input.SurfaceDepth = nearDepth + hit.Distance * forwardRate;
         const float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
         const float4 tint = EvaluateRayTransparency(id, input, values);

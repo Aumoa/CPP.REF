@@ -3596,6 +3596,41 @@ namespace
                 "Scene sampling leaked over a foreground object after a resize.");
             occluder->GetTransform().Position[2] = -4.0f;
         }
+
+        // A tilted shading normal sends the center ray diagonally toward an off-center strip.
+        const auto mirror = assets.LoadShader("a089a019-202f-4fce-8775-afa1b77f60ab");
+        const auto tilt = [&](float sign)
+        {
+            sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"Reflection Probe"), mirror,
+                SurfacePropertyValues{std::array{sign, 0.0f, 0.0f, 0.0f}, std::array<float, 4>{}}));
+        };
+        occluder->GetTransform().Scale = Vector3f(0.15f, 0.5f, 1.0f);
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            if (method == TransparencyMethod::RayTraced && !renderer.SupportsRayTracing())
+            {
+                continue;
+            }
+            settings.Transparency = method;
+            settings.Reflections = ReflectionMethod::None;
+            tilt(1.0f);
+            occluder->GetTransform().Position = Vector3f(0.52f, 0.0f, -3.5f);
+            const auto disabled = renderProbe(kSize * 2);
+            settings.Reflections = method == TransparencyMethod::Rasterized ? ReflectionMethod::Ssr : ReflectionMethod::RayTraced;
+            const auto right = renderProbe(kSize * 2);
+            occluder->GetTransform().Position[0] = -0.52f;
+            const auto missed = renderProbe(kSize * 2);
+            tilt(-1.0f);
+            const auto left = renderProbe(kSize * 2);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const auto fallback = sample(disabled, x, 48);
+                Require(sample(missed, x, 48) == fallback && sample(right, x, 48)[0] > fallback[0] + 90 &&
+                    sample(left, x, 48)[0] > fallback[0] + 90,
+                    "Translucent reflection ignored object motion, shading normal, viewport or disabled fallback.");
+            }
+        }
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

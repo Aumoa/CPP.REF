@@ -268,6 +268,41 @@ float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
   render target pass and copy. When enabled, the SceneColor timing interval
   also includes any intervening camera ray transparency work.
 
+#### Screen reflections on translucent surfaces
+
+The same `"samplesOpaqueScene": true` opt-in exposes
+`SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float roughness)`.
+Call it from an Unlit `TranslucentSurface` entry. Keep `reflectionEntry` for
+opaque Lit reflectance. An entry can use either scene function independently.
+
+```hlsl
+float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+{
+    const SceneReflection hit = SampleSceneReflection(input, input.WorldNormal, 0.12);
+    const float3 reflected = lerp(material.Tint.rgb, hit.Radiance, hit.Confidence);
+    return float4(reflected, material.Tint.a);
+}
+```
+
+Supply a world-space normal facing the viewer. The input may vary per pixel.
+`Radiance` is the confidence-weighted mean of valid hits in scene-linear HDR,
+before Fresnel, tint and surface opacity. `Confidence` ranges from zero to one.
+Blend an authored environment toward `Radiance` by `Confidence`, then apply
+the desired Fresnel and opacity. A miss returns zero for both fields.
+
+- Rasterized and ray-traced transparency both trace in screen space for the
+  current orthographic or perspective viewport. No Reflection disables the
+  lookup. SSR and Ray Traced both enable it. Choosing Ray Traced for opaque
+  lighting does not extend translucent lookups to hidden or offscreen objects.
+- The lookup traces once against opaque depth and reads the resolved color
+  at the hit, including surface overlays. The input may already contain
+  opaque lighting and reflections. There is no recursion through translucent
+  layers. Confidence fades at viewport edges.
+- The opaque SSR traversal limits apply (40 world units and 512 pixel
+  boundaries per ray). Roughness through 0.15 uses one ray. Higher values
+  use three cone samples, with confidence fading from 0.40 to zero at 0.70.
+  Avoid the call for materials that only need background color or depth.
+
 Use `SurfaceOverlay` for an unlit layer attached to an opaque surface, such as
 an eye catchlight. Set `shadingModel` to `Unlit` and `samplesBaseColorTexture`
 to `true`. The raster pass multiplies the surface entry's RGB and opacity by

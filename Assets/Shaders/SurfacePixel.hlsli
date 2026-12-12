@@ -30,7 +30,10 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
 #if LIBE_SAMPLE_OPAQUE_SCENE
     const uint2 packed = asuint(SurfaceDraw.Geometry[5].xy);
     const float4 viewport = float4(packed & 32767u, packed >> 15u);
-    const float3 projection = float3(SurfaceDraw.Geometry[5].zw, SurfaceDraw.Geometry[4].w - 3.0);
+    const float3 projection = float3(SurfaceDraw.Geometry[5].zw, abs(SurfaceDraw.Geometry[4].w) - 3.0);
+    surfaceInput.SceneRight = float3(SurfaceDraw.Geometry[0].w, SurfaceDraw.Geometry[1].w, SurfaceDraw.Geometry[2].w);
+    surfaceInput.SceneUp = SurfaceDraw.Geometry[4].xyz;
+    surfaceInput.ReflectionsEnabled = uint(SurfaceDraw.Geometry[4].w > 0.0);
     surfaceInput.SceneViewport = viewport;
     surfaceInput.DepthProjection = projection;
     surfaceInput.ScreenUv = (input.Position.xy - viewport.xy) / viewport.zw;
