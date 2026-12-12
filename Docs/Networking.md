@@ -262,8 +262,8 @@ admission policy, replication and Steam integration remain outside this module.
 ## Network object identity and authority
 
 Add `"libe.NetworkObjects"` to the consuming module and include
-`"NetworkObjects.h"`. This optional native module depends on CoreObject and
-Networking. UDP sessions can still run independently. An Actor, Component
+`"NetworkObjects.h"`. This optional native module depends on CoreObject,
+Networking and Numerics. UDP sessions can still run independently. An Actor, Component
 or other live `Object` created with `MakeShared` can have one ID per registry.
 Use the registries on the Object owner thread.
 
@@ -532,6 +532,102 @@ const auto result = replicas.Handle<MarkerPosition>(event, create, destroy, appl
   binding, unlisted field, malformed payload or use of the lifecycle-only
   overload for a field yields `Rejected`. Handle this as a synchronization
   failure as above.
+
+### Streaming transforms
+
+Use `SendTransforms` for frequently refreshed motion. On the server call
+`Flush(server)` first, then send one frame at the application's chosen rate.
+The frame can contain any subset of live `RegisterReplicated` objects. Include
+stationary objects periodically so late joiners and clients that missed the
+last update can recover their current pose.
+Keep authoritative simulation and presentation separate. Avoid writing the
+same property from a reliable field and the motion stream.
+
+```cpp
+// serverTime is elapsed simulation time in whole milliseconds.
+const std::array snapshots =
+{
+    NetworkTransform
+    {
+        .Id = id,
+        .Value = actor->GetTransform(),
+        .Continuity = continuity,
+    },
+};
+if (const auto error = objects.SendTransforms(server, serverTime, snapshots))
+{
+    report(error);
+}
+```
+
+- Use a nonnegative, strictly increasing time per nonempty call on this
+  registry. Duplicate IDs, invalid registrations, invalid times, nonfinite
+  components and zero quaternions return `invalid_argument` before any send.
+  Empty frames do nothing. The server sorts a copy, normalizes rotations
+  and encodes each batch once. Each peer gets only entries whose reliable
+  creation has been queued. A full reliable window still allows movement.
+- Ordinary UDP sends happen immediately. A socket error can mean partial
+  delivery across batches or peers. The timestamp is consumed. Continue
+  with the next frame. The server retains no samples or retransmission queue.
+- Both `Handle` overloads buffer movement automatically. A valid packet
+  returns `Applied` even if every record was skipped. The client skips
+  unknown, manual or expired objects and timestamps at or before the newest
+  sample **for that object**. A packet arriving before creation is discarded
+  for that object. Invalid batches return `Rejected` without partial updates.
+- Each live moving replica keeps up to 32 samples. `SampleTransform` returns
+  an empty optional until a sample arrives or after removal. It holds the
+  nearest endpoint outside the buffered range. Within the range it linearly
+  interpolates position and scale and takes the shorter quaternion arc.
+  Increment the object's `uint32_t Continuity` on each teleport or coordinate
+  space change. Keep that value on subsequent frames. Between different
+  values the previous pose holds until the newer sample's time.
+
+For rendering, advance a shared playback clock between packets. The example
+below anchors it once per connection using `LatestTransformTime()`, the
+greatest server timestamp accepted for a live replica during the session.
+The 100 ms delay is an example. Choose it for the send interval and jitter.
+Reset the local anchor on disconnect or `Clear()`. Both operations clear the
+registry's histories and timestamp. A long pause or clock drift may require
+adjusting the playback clock. The registry provides no clock synchronization,
+prediction or extrapolation.
+
+```cpp
+using namespace std::chrono;
+// Keep this state across frames for one connection.
+std::optional<steady_clock::time_point> anchor;
+milliseconds startTime{};
+
+// Once per frame after handling the client's events.
+const auto now = steady_clock::now();
+if (const auto latest = replicas.LatestTransformTime())
+{
+    if (!anchor)
+    {
+        anchor = now;
+        startTime = *latest - milliseconds(100);
+    }
+    const auto renderTime = startTime + duration_cast<milliseconds>(now - *anchor);
+    for (const auto& [id, actor] : remoteActors)
+    {
+        if (const auto pose = replicas.SampleTransform(id, renderTime))
+        {
+            actor->SetTransform(*pose);
+        }
+    }
+}
+```
+
+The application selects the displayed objects and coordinate space. Actor
+transforms in these examples are parent-relative. Keep both hierarchies
+consistent. The registry never changes an Actor directly.
+
+Update `ProtocolVersion` on both ends when enabling this stream. Ordinary
+data uses the same reserved message ID followed by action 5, an `int64_t`
+millisecond timestamp and 1 to 22 whole records in increasing ID order.
+Each 52-byte record carries a network ID, continuity and ten floats in
+position XYZ, rotation XYZW and scale XYZ order. The datagram length gives
+the record count. Budget for the 64-datagram receive limit per session tick,
+including other traffic. Batches from a single frame can arrive independently.
 
 ## Raw datagram loopback example
 

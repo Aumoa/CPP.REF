@@ -1,5 +1,7 @@
 #include "NetworkObjects.h"
 #include "WeakPtr.h"
+#include <cmath>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -81,6 +83,72 @@ namespace
             server.GetOwner(replacement) == 0 && server.FindId(first) == NetworkId::Invalid &&
             server.Register(first) == NetworkId::Invalid && server.PruneExpired() == 1,
             "Logical destruction left an authorized object.");
+    }
+
+    UdpEvent TestTransforms(UdpServer& server, UdpClient& client, ServerNetworkObjects& objects,
+        ClientNetworkObjects& replicas, NetworkId id, NetworkId other, auto&& handle)
+    {
+        using namespace std::chrono_literals;
+        using Clock = std::chrono::steady_clock;
+        using Result = NetworkObjectResult;
+        std::array frame = {NetworkTransform{.Id = other}, NetworkTransform{.Id = id}};
+        auto& moving = frame.back();
+        auto capture = [&](std::chrono::milliseconds time)
+        {
+            Require(!objects.SendTransforms(server, time, frame), "Transform send failed.");
+            const auto deadline = Clock::now() + 3s;
+            while (Clock::now() < deadline)
+            {
+                Require(!client.Tick(Clock::time_point{}), "Transform tick failed.");
+                if (auto event = client.PollEvent())
+                {
+                    Require(event->Type == UdpEventType::Data, "Transform used the ordered window.");
+                    return std::move(*event);
+                }
+                std::this_thread::yield();
+            }
+            throw std::runtime_error("Missing transform batch.");
+        };
+
+        moving.Value.Position[0] = std::numeric_limits<float>::infinity();
+        Require(objects.SendTransforms(server, 0ms, frame) == std::errc::invalid_argument,
+            "Accepted non-finite movement.");
+        moving.Value.Position[0] = 0;
+        const auto initial = capture(0ms);
+        Require(!replicas.LatestTransformTime() && !replicas.SampleTransform(id, 0ms) &&
+            handle(initial) == Result::Applied && replicas.SampleTransform(other, 0ms) &&
+            objects.SendTransforms(server, 0ms, frame) == std::errc::invalid_argument,
+            "Incorrect initial transform batch or timestamp.");
+
+        moving.Value.Position[0] = 50;
+        const auto delayed = capture(50ms);
+        moving.Value.Position[0] = 10;
+        moving.Value.Scale = Vector3f(3);
+        moving.Value.Rotation = Quaternionf(0, -3, 0, -4);
+        const auto next = capture(100ms);
+        auto bad = next;
+        bad.Payload.pop_back();
+        Require(handle(bad) == Result::Rejected, "Accepted incomplete transform data.");
+        bad = next;
+        // Zero the second record's quaternion. Even the first record must remain unapplied.
+        std::fill(bad.Payload.end() - 7 * sizeof(float), bad.Payload.end() - 3 * sizeof(float), std::byte{});
+        Require(handle(bad) == Result::Rejected && replicas.LatestTransformTime() == 0ms &&
+            replicas.SampleTransform(id, 100ms).value().Position[0] == 0, "Partially applied a corrupt batch.");
+        Require(handle(next) == Result::Applied && handle(delayed) == Result::Applied &&
+            handle(initial) == Result::Applied && replicas.LatestTransformTime() == 100ms,
+            "Reordered traffic changed the playback clock.");
+        const auto middle = replicas.SampleTransform(id, 50ms);
+        Require(middle && middle->Position[0] == 5 && middle->Scale == Vector3f(2) &&
+            std::abs(middle->Rotation.Vector_[1] - 0.31622777f) < 0.00001f &&
+            replicas.SampleTransform(id, -1ms).value().Position[0] == 0 &&
+            replicas.SampleTransform(id, 1s).value().Position[0] == 10, "Incorrect interpolation across a gap.");
+
+        ++moving.Continuity;
+        moving.Value.Position[0] = 1000;
+        const auto teleport = capture(200ms);
+        Require(handle(teleport) == Result::Applied && replicas.SampleTransform(id, 199ms).value().Position[0] == 10 &&
+            replicas.SampleTransform(id, 200ms).value().Position[0] == 1000, "Interpolated through a teleport.");
+        return teleport;
     }
 
     void TestLifecycle()
@@ -255,6 +323,7 @@ namespace
         malformed.Payload.front() = std::byte{};
         Require(handle(malformed) == Result::Ignored, "Consumed application traffic.");
 
+        const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[window], handle);
         Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();
         Require(objects.SetState(ids.front(), Position{}) == std::errc::invalid_argument,
@@ -269,6 +338,8 @@ namespace
             "Destroyed server object survived or new owner was lost.");
         Require(positions == std::vector<float>{2, 4} && handle(*field) == Result::Rejected,
             "Redundant or stale field applied.");
+        Require(handle(movement) == Result::Applied && !replicas.SampleTransform(ids.front(), {}) &&
+            replicas.SampleTransform(ids[window], {}), "Late movement restored a removed replica.");
         Require(!client.Disconnect(), "Disconnect failed.");
         const auto closed = client.PollEvent();
         Require(closed && handle(*closed) == Result::Applied, "Local disconnect not applied.");
@@ -277,7 +348,9 @@ namespace
             return connection == 0;
         });
         Require(copies.empty() && removed == created && !objects.GetOwner(addedId) &&
-            handle(*first) == Result::Rejected, "Replica crossed the session boundary.");
+            handle(*first) == Result::Rejected && handle(movement) == Result::Rejected &&
+            !replicas.LatestTransformTime() && !replicas.SampleTransform(ids[window], {}),
+            "Replica crossed the session boundary.");
     }
 
     void TestReplicas()

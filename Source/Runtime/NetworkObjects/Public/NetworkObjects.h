@@ -1,10 +1,13 @@
 #pragma once
 
 #include "SharedRef.h"
+#include "Transform.h"
 #include "UdpMessages.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <functional>
+#include <optional>
 
 namespace libe
 {
@@ -22,6 +25,14 @@ namespace libe
         Ignored,
         Applied,
         Rejected,
+    };
+
+    struct NetworkTransform
+    {
+        NetworkId Id = NetworkId::Invalid;
+        Transformf Value{};
+        // Change on teleport and keep the new value in subsequent snapshots.
+        uint32_t Continuity = 0;
     };
 
     // One authority per simulation. Registrations are weak and confined to the Object owner thread.
@@ -56,6 +67,11 @@ namespace libe
 
         // Queue lifecycle changes and current fields. Retry on the next tick if a window fills.
         [[nodiscard]] LIBE_GAME_API std::error_code Flush(UdpServer& server);
+
+        // After Flush, send one frame at a strictly increasing simulation time. No retries or retained values.
+        [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
+            std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);
+
         LIBE_GAME_API bool Unregister(NetworkId id) noexcept;
         LIBE_GAME_API bool SetOwner(NetworkId id, UdpConnectionId owner) noexcept;
         [[nodiscard]] LIBE_GAME_API UdpConnectionId GetOwner(NetworkId id) const noexcept;
@@ -109,6 +125,11 @@ namespace libe
                 return ((fieldId == Fields::kFieldId && Deliver<Fields>(id, object, body, apply)) || ...);
             });
         }
+
+        // Sample in server time. Hold endpoints outside the buffered range. Empty until a live replica has data.
+        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> LatestTransformTime() const noexcept;
+        [[nodiscard]] LIBE_GAME_API std::optional<Transformf> SampleTransform(NetworkId id,
+            std::chrono::milliseconds renderTime) const;
 
         [[nodiscard]] LIBE_GAME_API bool Bind(NetworkId id, const SharedRef<Object>& object, bool isLocalOwner);
         LIBE_GAME_API bool Unbind(NetworkId id) noexcept;

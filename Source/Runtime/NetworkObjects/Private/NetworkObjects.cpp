@@ -1,4 +1,5 @@
 #include "NetworkObjects.h"
+#include "TransformSnapshots.h"
 #include "WeakPtr.h"
 #include <map>
 #include <unordered_map>
@@ -78,6 +79,7 @@ namespace libe
         {
             bool Local;
             bool Replicated;
+            std::unique_ptr<network::TransformHistory> History = nullptr;
         };
 
         template<class OwnerType>
@@ -114,7 +116,7 @@ namespace libe
                     {
                         .Target = object,
                         .Identity = identity,
-                        .Owner = owner,
+                        .Owner = std::move(owner),
                     }).second)
                     {
                         return true;
@@ -193,6 +195,7 @@ namespace libe
         std::unordered_map<UdpConnectionId, Peer> Connections;
         std::map<NetworkId, uint16_t> Replicated;
         Fields Current;
+        std::chrono::milliseconds LastFrame{-1};
         uint64_t NextId = 1;
 
         bool AllowsOwner(UdpConnectionId owner) const noexcept
@@ -444,6 +447,72 @@ namespace libe
         return result;
     }
 
+    std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
+        std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots)
+    {
+        using Batch = network::TransformBatch;
+        if (snapshots.empty())
+        {
+            return {};
+        }
+        if (serverTime <= m_state->LastFrame || snapshots.size() > m_state->Replicated.size())
+        {
+            return std::make_error_code(std::errc::invalid_argument);
+        }
+
+        // Validate the entire frame before sending. Each peer knows a prefix of the live IDs.
+        std::vector<NetworkTransform> ordered(snapshots.begin(), snapshots.end());
+        if (!std::ranges::is_sorted(ordered, {}, &NetworkTransform::Id))
+        {
+            std::ranges::sort(ordered, {}, &NetworkTransform::Id);
+        }
+        const auto isReplicated = [&](const NetworkTransform& record)
+        {
+            return m_state->Replicated.contains(record.Id) && m_state->FindLive(record.Id);
+        };
+        if (!Batch::ValidateAndNormalize(ordered) || !std::ranges::all_of(ordered, isReplicated))
+        {
+            return std::make_error_code(std::errc::invalid_argument);
+        }
+
+        m_state->LastFrame = serverTime;
+        std::error_code result;
+        std::array<std::byte, UdpSessionOptions::kMaxPayload> buffer;
+        std::span remaining(ordered);
+        while (!remaining.empty())
+        {
+            const auto records = remaining.first(std::min(remaining.size(), Batch::kCapacity));
+            remaining = remaining.subspan(records.size());
+            const size_t size = Batch::Encode(buffer, serverTime, records);
+            if (size != Batch::kHeaderBytes + records.size() * Batch::kRecordBytes)
+            {
+                return std::make_error_code(std::errc::message_size);
+            }
+            for (const auto& [connection, peer] : m_state->Connections)
+            {
+                if (peer.Known.empty() || peer.Known.rbegin()->first < records.front().Id)
+                {
+                    continue;
+                }
+
+                // A joining peer may still be waiting for space in its reliable window.
+                const auto last = peer.Known.rbegin()->first;
+                size_t bytes = size;
+                if (last < records.back().Id)
+                {
+                    const auto end = std::ranges::upper_bound(records, last, {}, &NetworkTransform::Id);
+                    bytes = Batch::kHeaderBytes + static_cast<size_t>(end - records.begin()) * Batch::kRecordBytes;
+                }
+                const auto error = server.Send(connection, std::span(buffer).first(bytes));
+                if (error && (!result || result == std::errc::operation_would_block))
+                {
+                    result = error;
+                }
+            }
+        }
+        return result;
+    }
+
     bool ServerNetworkObjects::Unregister(NetworkId id) noexcept
     {
         if (m_state->Replicated.erase(id) != 0)
@@ -509,6 +578,7 @@ namespace libe
     {
         UdpConnectionId Connection = 0;
         NetworkId LastCreated = NetworkId::Invalid;
+        std::optional<std::chrono::milliseconds> LatestTime;
         size_t MaxReplicas;
 
         explicit State(size_t maxReplicas) : MaxReplicas(maxReplicas)
@@ -532,12 +602,12 @@ namespace libe
                 {
                     return false;
                 }
-                const ClientOwnership ownership
+                ClientOwnership ownership
                 {
                     .Local = message.LocalOwner,
                     .Replicated = true,
                 };
-                if (!Insert(id, replica.AsRef(), ownership))
+                if (!Insert(id, replica.AsRef(), std::move(ownership)))
                 {
                     return false;
                 }
@@ -573,10 +643,41 @@ namespace libe
             return false;
         }
 
+        bool ReceiveTransforms(std::span<const std::byte> payload)
+        {
+            network::TransformBatch batch;
+            if (!batch.Decode(payload))
+            {
+                return false;
+            }
+
+            for (const auto& record : std::span(batch.Records).first(batch.Count))
+            {
+                auto* entry = FindLive(record.Id);
+                if (!entry || !entry->Owner.Replicated)
+                {
+                    // Unordered packets can overtake creation or arrive after removal.
+                    continue;
+                }
+                auto& history = entry->Owner.History;
+                if (!history)
+                {
+                    history = std::make_unique<network::TransformHistory>();
+                }
+                history->Push(batch.Time, record);
+                if (!LatestTime || batch.Time > *LatestTime)
+                {
+                    LatestTime = batch.Time;
+                }
+            }
+            return true;
+        }
+
         void Disconnect(const DestroyReplica& destroy)
         {
             Connection = 0;
             LastCreated = NetworkId::Invalid;
+            LatestTime.reset();
             ByObject.clear();
             decltype(ById) detached;
             detached.swap(ById);
@@ -643,12 +744,33 @@ namespace libe
             return Result::Rejected;
         }
 
+        if (event.Type == UdpEventType::Data)
+        {
+            return m_state->ReceiveTransforms(event.Payload) ? Result::Applied : Result::Rejected;
+        }
+
         bool applied = false;
         const bool decoded = ObjectMessages::Dispatch(event, [&](UdpConnectionId, const ObjectMessage& message)
         {
             applied = m_state->Apply(message, create, destroy, apply);
         });
         return decoded && applied ? Result::Applied : Result::Rejected;
+    }
+
+    std::optional<std::chrono::milliseconds> ClientNetworkObjects::LatestTransformTime() const noexcept
+    {
+        return m_state->LatestTime;
+    }
+
+    std::optional<Transformf> ClientNetworkObjects::SampleTransform(NetworkId id,
+        std::chrono::milliseconds renderTime) const
+    {
+        const auto* entry = m_state->FindLive(id);
+        if (!entry || !entry->Owner.History)
+        {
+            return std::nullopt;
+        }
+        return entry->Owner.History->Sample(renderTime);
     }
 
     bool ClientNetworkObjects::Bind(NetworkId id, const SharedRef<Object>& object, bool isLocalOwner)
@@ -701,6 +823,7 @@ namespace libe
     {
         m_state->Connection = 0;
         m_state->LastCreated = NetworkId::Invalid;
+        m_state->LatestTime.reset();
         m_state->ByObject.clear();
         m_state->ById.clear();
     }

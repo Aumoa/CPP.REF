@@ -11,7 +11,7 @@ public sealed class NetworkObjects : ModuleRules
         PublicIncludePaths = ["Public"],
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
-        PublicDependencies = ["libe.CoreObject", "libe.Networking"],
+        PublicDependencies = ["libe.CoreObject", "libe.Networking", "libe.Numerics"],
         LinkWholeArchive = context.Platform == "Windows" && context.OutputKind == TargetOutputKind.WindowedExecutable,
     };
 }
