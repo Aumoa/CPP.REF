@@ -676,6 +676,88 @@ if (const auto renderTime = replicas.RenderTime(now))
   `SampleTransform` still clamps each object's history independently.
   The registry performs no prediction, extrapolation or Actor updates.
 
+### Client prediction and server reconciliation
+
+Include `"ClientPrediction.h"` from `libe.NetworkObjects`. Keep one
+`ClientPrediction<Input, State>` for each locally controlled object, starting
+from the server's initial state. Use its `Current()` for local presentation.
+Keep sampling remote objects on the delayed `RenderTime` timeline.
+
+For example, the application can predict one fixed step with a small input
+and a complete simulation state. Include everything the next step depends
+on, such as velocity as well as position.
+
+```cpp
+#include "ClientPrediction.h"
+
+struct Input
+{
+    int Axis;
+};
+
+struct State
+{
+    float X;
+    float Velocity;
+};
+
+State Simulate(State state, const Input& input)
+{
+    constexpr float kStep = 1.0f / 60.0f;
+    state.Velocity += static_cast<float>(input.Axis) * kStep;
+    state.X += state.Velocity * kStep;
+    return state;
+}
+
+using Prediction = libe::ClientPrediction<Input, State>;
+
+void Step(Prediction& prediction, Input input, auto&& present, auto&& sendBatch)
+{
+    if (prediction.Predict(input, Simulate))
+    {
+        present(prediction.Current());
+    }
+    sendBatch(prediction.Pending());
+}
+
+void Correct(Prediction& prediction, uint64_t serverTick, uint64_t lastProcessed,
+    State authoritative, auto&& present)
+{
+    if (prediction.Reconcile(serverTick, lastProcessed, authoritative, Simulate))
+    {
+        present(prediction.Current());
+    }
+}
+```
+
+- Construct with `Prediction prediction(initialState)`. The optional second
+  argument limits pending inputs to 128 by default. Zero throws
+  `std::invalid_argument`. Use small values with nonthrowing moves.
+  Simulation runs synchronously and can repeat. Keep it deterministic,
+  with no sends, one-shot effects or calls back into the predictor.
+- `Predict` returns a 64-bit sequence starting at 1. A full history or
+  exhausted sequence space returns an empty optional without advancing.
+  `Pending()` borrows the unconfirmed `Sequence` and `Value` pairs in order
+  until the next update. Continue sending outstanding inputs while stalled.
+- Implement `sendBatch` with application `UdpMessages`. For ordinary UDP,
+  repeat a bounded prefix of the oldest pending inputs that fits a packet.
+  Include the object ID and a server-issued identifier for the current
+  ownership interval in both directions. Discard the predictor when that
+  interval ends, the object disappears or the session closes. Reject late
+  traffic from earlier intervals even if the same player regains control.
+- On the server, call `objects.ResolveOwned(id, sender)` with the event
+  sender. Check the interval, input ranges and simulation budget. Process
+  each sequence once in order. Return the server tick, the last contiguous
+  sequence settled (initially 0) and the corresponding complete state to
+  that owner. Send fresh corrections periodically so a lost reply can
+  recover. A transport acknowledgment alone cannot retire input.
+- After validating the correction, call `Reconcile`. If the server settled
+  input 1 while 1–3 were pending, the new state starts at the server result
+  and runs inputs 2 and 3 again. A newer tick can update the state with the
+  same acknowledgment. Duplicate or older ticks, decreasing acknowledgments
+  and unissued sequences return false without changing state or history.
+  Use an increasing simulation tick independent of the playback clock.
+
 ## Raw datagram loopback example
 
 Keep the sockets alive across ticks. For a local test in one process, let the OS

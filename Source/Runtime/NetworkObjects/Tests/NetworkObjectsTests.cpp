@@ -1,3 +1,4 @@
+#include "ClientPrediction.h"
 #include "NetworkObjects.h"
 #include "WeakPtr.h"
 #include <cmath>
@@ -42,6 +43,37 @@ namespace
         {
             throw std::runtime_error(message);
         }
+    }
+
+    void TestPrediction()
+    {
+        // Appending digits makes both replay order and the choice of starting state observable.
+        ClientPrediction<int, int> prediction(0, 3);
+        int steps = 0;
+        auto simulate = [&](int state, int digit)
+        {
+            ++steps;
+            return state * 10 + digit;
+        };
+        Require(prediction.Predict(1, simulate) == 1 && prediction.Predict(2, simulate) == 2 &&
+            prediction.Predict(3, simulate) == 3 && !prediction.Predict(4, simulate) &&
+            prediction.Current() == 123 && steps == 3, "Full history advanced prediction.");
+
+        Require(prediction.Reconcile(0, 1, 4, simulate) && prediction.Current() == 423 && steps == 5,
+            "Correction did not replay exactly the unprocessed inputs.");
+        const auto pending = prediction.Pending();
+        Require(pending.size() == 2 && pending.front().Sequence == 2 && pending.front().Value == 2 &&
+            pending.back().Sequence == 3 && pending.back().Value == 3, "Lost pending input identity.");
+        Require(prediction.Predict(4, simulate) == 4 && prediction.Reconcile(2, 1, 5, simulate) &&
+            prediction.Current() == 5234 && steps == 9, "A new tick with the same acknowledgment was ignored.");
+
+        Require(!prediction.Reconcile(1, 2, 0, simulate) && !prediction.Reconcile(2, 2, 0, simulate) &&
+            !prediction.Reconcile(3, 0, 0, simulate) && !prediction.Reconcile(3, 5, 0, simulate) &&
+            prediction.Current() == 5234 && prediction.Pending().size() == 3 && steps == 9,
+            "Stale or impossible correction changed prediction.");
+        Require(prediction.Reconcile(3, 4, 6, simulate) && prediction.Current() == 6 &&
+            prediction.Pending().empty() && steps == 9 && prediction.Predict(7, simulate) == 5 &&
+            prediction.Current() == 67, "Full acknowledgment broke input sequencing.");
     }
 
     void TestAuthority()
@@ -455,6 +487,7 @@ namespace
 
 int RunNetworkObjectsTests()
 {
+    TestPrediction();
     TestAuthority();
     TestReplicas();
     TestLifecycle();
