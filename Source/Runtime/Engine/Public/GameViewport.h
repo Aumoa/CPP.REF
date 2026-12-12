@@ -33,6 +33,8 @@ namespace libe
         }
         LIBEFUNCTION()
         void RemoveWidget(const SharedRef<Widget>& widget);
+        // Held logical keys delivered to gameplay after input routing.
+        bool IsKeyDown(Key key) const noexcept;
         // Uppercase ASCII letters refer to logical gameplay keys.
         LIBEFUNCTION()
         bool IsLetterKeyDown(int letter) const noexcept;

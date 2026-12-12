@@ -176,11 +176,16 @@ namespace libe
         m_paintedChildCount = GetChildCount();
     }
 
+    bool GameViewport::IsKeyDown(Key key) const noexcept
+    {
+        return m_gameplayKeyboard.IsDown(key);
+    }
+
     bool GameViewport::IsLetterKeyDown(int letter) const noexcept
     {
         static_assert(static_cast<int>(Key::Z) - static_cast<int>(Key::A) == 'Z' - 'A');
         return letter >= 'A' && letter <= 'Z' &&
-            m_gameplayKeyboard.IsDown(static_cast<Key>(static_cast<int>(Key::A) + letter - 'A'));
+            IsKeyDown(static_cast<Key>(static_cast<int>(Key::A) + letter - 'A'));
     }
 
     void GameViewport::SetMouseLookEnabled(bool enabled) noexcept
@@ -228,7 +233,8 @@ namespace libe
         {
             m_gameplayKeyboard.SetDown(key.KeyCode, false);
         }
-        else if (!key.IsRepeat && !key.HasShortcutModifier)
+        else if (!key.IsRepeat && (!key.HasShortcutModifier ||
+            key.KeyCode == Key::LeftControl || key.KeyCode == Key::RightControl))
         {
             m_gameplayKeyboard.SetDown(key.KeyCode, true);
         }

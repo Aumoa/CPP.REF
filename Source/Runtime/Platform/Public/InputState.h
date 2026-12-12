@@ -32,6 +32,11 @@ namespace libe
                     if (index < m_pressed.size())
                     {
                         const bool wasDown = m_keyboard.IsDown(key->KeyCode);
+                        // A repeat after focus loss cannot restore a released gameplay key.
+                        if (key->IsDown && key->IsRepeat && !wasDown)
+                        {
+                            continue;
+                        }
                         m_pressed[index] |= key->IsDown && !wasDown;
                         m_released[index] |= !key->IsDown && wasDown;
                         m_keyboard.SetDown(key->KeyCode, key->IsDown);

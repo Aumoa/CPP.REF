@@ -191,16 +191,35 @@ namespace
         {
             MouseButton::Left, false, 100, 50,
         }) && checkBox->IsChecked(), "DPI-scaled native checkbox activation failed.");
-        viewport->RouteInput(KeyEvent
+        const std::array<PlatformEvent, 1> pressSpace
         {
-            Key::Space, true,
-        });
-        viewport->RouteInput(KeyEvent
+            KeyEvent{Key::Space, true},
+        };
+        player.TickOffscreen(320, 180, kDeltaTime, pressSpace, 2);
+        Require(!viewport->IsKeyDown(Key::Space), "The focused checkbox leaked Space to gameplay.");
+        const std::array<PlatformEvent, 1> releaseSpace
         {
-            Key::Space, false,
-        });
+            KeyEvent{Key::Space, false},
+        };
+        player.TickOffscreen(320, 180, kDeltaTime, releaseSpace, 2);
         Require(!checkBox->IsChecked(), "Focused native checkbox keyboard activation failed.");
         viewport->RemoveWidget(checkBox);
+        const std::array<PlatformEvent, 2> shifts
+        {
+            KeyEvent{Key::LeftShift, true},
+            KeyEvent{Key::RightShift, true},
+        };
+        player.TickOffscreen(320, 180, kDeltaTime, shifts, 2);
+        Require(viewport->IsKeyDown(Key::LeftShift) && viewport->IsKeyDown(Key::RightShift),
+            "Standalone gameplay did not receive both Shift keys.");
+        const std::array<PlatformEvent, 2> blur
+        {
+            FocusEvent{false},
+            KeyEvent{Key::LeftShift, true, true},
+        };
+        player.TickOffscreen(320, 180, kDeltaTime, blur, 2);
+        Require(!viewport->IsKeyDown(Key::LeftShift) && !viewport->IsKeyDown(Key::RightShift),
+            "Standalone gameplay retained Shift after focus loss.");
         const auto slider = MakeShared<Slider>();
         viewport->AddWidgetAtOrder(slider, 2);
         player.TickOffscreen(320, 180, kDeltaTime, {}, 2);
@@ -2410,8 +2429,10 @@ namespace
             "The external game did not start with an independent scene.");
         const auto gameplay = playScene->GetGameViewport();
         gameplay->SetMouseLookMode(MouseLookMode::ClickToCapture);
-        const std::array<PlatformEvent, 5> pressW
+        const std::array<PlatformEvent, 7> pressW
         {
+            KeyEvent{Key::LeftShift, true},
+            KeyEvent{Key::RightShift, true},
             KeyEvent
             {
                 .KeyCode = Key::W,
@@ -2423,16 +2444,21 @@ namespace
             MouseWheelEvent{0.0f, 1.0f},
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, pressW);
-        Require(gameplay->IsLetterKeyDown('W'), "A gameplay letter did not reach the active Game View.");
+        Require(gameplay->IsLetterKeyDown('W') && gameplay->IsKeyDown(Key::W) &&
+            gameplay->IsKeyDown(Key::LeftShift) && gameplay->IsKeyDown(Key::RightShift),
+            "Game View did not receive both Shift keys together with a movement key.");
         Require(gameplay->GetMouseLookCapturePoint() && gameplay->ConsumeMouseLookDelta() == Vector2f(24.0f, -8.0f) &&
             gameplay->ConsumeMouseLookWheelDelta() == 1.0f, "Play In Editor did not route captured motion and wheel input.");
-        const std::array<PlatformEvent, 3> escape
+        const std::array<PlatformEvent, 4> escape
         {
+            KeyEvent{Key::LeftShift, false},
             KeyEvent{Key::Escape, true},
             MouseDeltaEvent{12.0f, 3.0f},
             MouseWheelEvent{0.0f, -2.0f},
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, escape);
+        Require(!gameplay->IsKeyDown(Key::LeftShift) && gameplay->IsKeyDown(Key::RightShift) &&
+            !gameplay->IsKeyDown(Key::Escape), "Game View lost the other Shift key or leaked a consumed Escape.");
         Require(!gameplay->GetMouseLookAnchor() && gameplay->IsLetterKeyDown('W') &&
             gameplay->ConsumeMouseLookDelta() == Vector2f() && gameplay->ConsumeMouseLookWheelDelta() == 0.0f,
             "Escape did not release camera control independently of movement.");
@@ -2452,7 +2478,8 @@ namespace
             },
         };
         engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, loseFocus);
-        Require(!gameplay->IsLetterKeyDown('W'), "Game View kept a held key after losing focus.");
+        Require(!gameplay->IsLetterKeyDown('W') && !gameplay->IsKeyDown(Key::RightShift),
+            "Game View kept a held key after losing focus.");
         Require(!gameplay->GetMouseLookAnchor(), "Game View kept mouse look after losing focus.");
         gameplay->SetMouseLookMode(MouseLookMode::Disabled);
 

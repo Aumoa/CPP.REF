@@ -1875,8 +1875,7 @@ namespace libe
                 try
                 {
                     const bool handledByUi = m_gameView->RouteUiInput(*m_playScene, event);
-                    if (const auto* key = std::get_if<KeyEvent>(&event);
-                        key && m_gameViewKeyboardFocused && key->KeyCode >= Key::A && key->KeyCode <= Key::Z)
+                    if (const auto* key = std::get_if<KeyEvent>(&event); key && m_gameViewKeyboardFocused)
                     {
                         if (auto viewport = m_playScene->GetGameViewport())
                         {

@@ -149,6 +149,8 @@ namespace libe
         char16_t HighSurrogate = 0;
         std::optional<TextInputArea> InputArea;
         bool IsComposing = false;
+        bool LeftShiftDown = false;
+        bool RightShiftDown = false;
 
         void PushTextUnit(char16_t value) noexcept
         {
@@ -355,6 +357,8 @@ namespace libe
                     {
                         state->StopMouseLook();
                         state->IsComposing = false;
+                        state->LeftShiftDown = false;
+                        state->RightShiftDown = false;
                         state->MouseButtons.fill(false);
                         if (GetCapture() == window)
                         {
@@ -397,11 +401,26 @@ namespace libe
                     const Key key = TranslateKey(wParam, lParam);
                     if (key != Key::Count && (!down || !state->IsComposing || !state->InputArea))
                     {
+                        bool repeat = down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0;
+                        if (key == Key::LeftShift || key == Key::RightShift)
+                        {
+                            // Disambiguate VK_SHIFT's previous-state bit only while a side is held.
+                            // Otherwise keep the repeat flag, including after a focus change.
+                            auto& held = key == Key::LeftShift ? state->LeftShiftDown : state->RightShiftDown;
+                            if (state->LeftShiftDown || state->RightShiftDown)
+                            {
+                                repeat = down && held;
+                            }
+                            if (!repeat)
+                            {
+                                held = down;
+                            }
+                        }
                         state->Push(KeyEvent
                         {
                             .KeyCode = key,
                             .IsDown = down,
-                            .IsRepeat = down && (lParam & (static_cast<LPARAM>(1) << 30)) != 0,
+                            .IsRepeat = repeat,
                             .HasShortcutModifier = (GetKeyState(VK_CONTROL) & 0x8000) != 0 &&
                                 (GetKeyState(VK_MENU) & 0x8000) == 0,
                         });
@@ -964,6 +983,19 @@ namespace libe
         if (!m_state)
         {
             throw std::logic_error("No window exists.");
+        }
+
+        // Windows can omit the first key-up when both Shift keys are held.
+        // Only repair releases for presses already delivered to this window.
+        if (m_state->LeftShiftDown && !(GetKeyState(VK_LSHIFT) & 0x8000))
+        {
+            m_state->LeftShiftDown = false;
+            m_state->Push(KeyEvent{Key::LeftShift, false});
+        }
+        if (m_state->RightShiftDown && !(GetKeyState(VK_RSHIFT) & 0x8000))
+        {
+            m_state->RightShiftDown = false;
+            m_state->Push(KeyEvent{Key::RightShift, false});
         }
 
         if (m_state->MouseLookOrigin)
