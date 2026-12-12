@@ -140,6 +140,7 @@ namespace libe
                         surface = StaticMeshSurface
                         {
                             .PixelShader = shader->GetPixelShaderData(),
+                            .VertexShader = shader->GetVertexShaderData(),
                             .Values = material->GetValues(),
                             .Reflectance = material->GetReflectance(),
                             .RayId = shader->GetRayId(),

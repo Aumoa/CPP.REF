@@ -228,6 +228,41 @@ depth. A noninvertible translucent instance selects raster for that frame.
 Translucent surfaces are excluded from the existing shadow, AO and reflection
 rays. Lit translucency remains outside this contract.
 
+#### Local vertex offsets
+
+An Unlit `TranslucentSurface` Shader can set `"vertexOffsetEntry": "Offset"`
+alongside its pixel `entry`. Define both functions in the same HLSL file.
+For example, declare a Float property named `Phase` and animate it on the
+Material to move the top edge of a subdivided mesh.
+
+```hlsl
+float3 Offset(float2 uv, MaterialParameters material)
+{
+    float bend = uv.y * sin(6.283185 * uv.x + material.Phase);
+    return float3(0.0, 0.0, 0.08 * bend);
+}
+```
+
+- The function receives vertex UV0 (zero when absent) and the same two
+  property slots as the pixel function. Return a finite displacement in mesh
+  units. It is added after any skinning and before the local-to-world transform,
+  so instance scale and rotation also apply to the displacement. Omitting
+  `vertexOffsetEntry` keeps the shared vertex shader.
+- Only existing vertices move. Supply sufficient subdivisions. UVs and mesh
+  normals are preserved. Compute any change to the shading normal in the
+  surface function. Keep scene texture lookups and screen derivatives in the
+  pixel function. With `samplesOpaqueScene`, `SurfaceDepth` and `ScreenUv`
+  describe the displaced triangles.
+- Raster clipping and opaque occlusion use displaced positions. This path
+  submits meshes even when their original bounds are outside the view.
+  CPU bounds, picking, collision and the per-mesh transparency sort center
+  remain unchanged. Intersecting transparent layers can sort incorrectly.
+- The ray scene contains the original triangles. Submitting any offset Shader
+  selects sorted raster transparency for **all world translucent surfaces**
+  in that frame, even if the function currently returns zero. Opaque ray
+  effects retain their own settings. Opaque and overlay Shaders reject
+  `vertexOffsetEntry`.
+
 #### Sampling the opaque scene
 
 Set `"samplesOpaqueScene": true` on an Unlit `TranslucentSurface` Shader asset.
@@ -674,7 +709,9 @@ Debug and engine-owned Shaders as Development. The cache tracks the descriptor, 
 includes, template and tool identities. Material values edited through Properties
 update live. [Refresh](AssetEditing.md#refresh) reloads rebuilt Shader assets.
 Windows editors with a native game DLL incrementally compile surface pixel
-shaders during Refresh. The ray shader code is embedded in the executable.
+and optional vertex shaders during Refresh. Both stages share a cache entry
+and are published together after successful compilation. The ray shader code
+is embedded in the executable.
 Rebuild the target and reopen the editor to update that code or change the
 ray shader catalog. A changed catalog blocks the independent build to keep
 surface IDs and layouts consistent. Other editor targets require a target
@@ -686,7 +723,7 @@ The surface contract supports two `Float` or `Color` properties in the
 existing 128-byte draw constants. Additional vertex inputs and custom passes
 require separate renderer contracts. Draws using the same mesh
 and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
-pass and ray geometry reuse the mesh's immutable vertex data.
+pass and ray geometry use the mesh before any local vertex offset.
 
 ## Image decoding and texture upload
 

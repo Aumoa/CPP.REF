@@ -34,7 +34,8 @@ namespace libe
     public:
         Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader, bool isUnlit = false,
             uint32_t rayId = 0, bool samplesBaseColorTexture = false, bool isTranslucent = false,
-            bool castsFaceShadow = false, bool receivesFaceShadow = false, bool samplesOpaqueScene = false);
+            bool castsFaceShadow = false, bool receivesFaceShadow = false, bool samplesOpaqueScene = false,
+            std::vector<std::byte> vertexShader = {});
 
         uint32_t GetRayId() const noexcept;
         uint64_t GetParameterSchemaIdentity() const noexcept;
@@ -47,12 +48,14 @@ namespace libe
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
         std::span<const std::byte> GetPixelShader() const noexcept;
+        const std::shared_ptr<const std::vector<std::byte>>& GetVertexShaderData() const noexcept;
         const std::shared_ptr<const std::vector<std::byte>>& GetPixelShaderData() const noexcept;
 
     private:
         std::string m_name;
         std::vector<SurfaceProperty> m_properties;
         std::shared_ptr<const std::vector<std::byte>> m_pixelShader;
+        std::shared_ptr<const std::vector<std::byte>> m_vertexShader;
         bool m_isUnlit;
         bool m_samplesBaseColorTexture;
         bool m_isTranslucent;

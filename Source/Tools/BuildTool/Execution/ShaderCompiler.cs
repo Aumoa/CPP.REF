@@ -6,13 +6,18 @@ using BuildTool.Rules;
 
 namespace BuildTool.Execution;
 
-internal sealed record ShaderAction(string Module, string Source, string EntryPoint, string Binary, string? Header,
-    string Dependencies, string StatePath, string Signature, NativeCommand Command, bool UsesDxc,
-    NativeCommand[] FollowupCommands, SurfaceShaderAsset? Asset)
+internal sealed record ShaderStage(string Source, string EntryPoint, string Binary, string Dependencies,
+    string Signature, NativeCommand Command, bool UsesDxc, NativeCommand[] FollowupCommands);
+
+internal sealed record ShaderAction(string Module, ShaderStage Main, ShaderStage? Vertex, string? Header, SurfaceShaderAsset? Asset)
 {
     public string Output => Header ?? Asset!.Output;
-    public string[] Outputs => [Binary, Output];
-    public string[] Inputs => Asset is null ? [Source] : [Source, Asset.SourcePath, Asset.DescriptorPath, Asset.DescriptorPath + ".meta"];
+    public string StatePath => Main.Binary + ".state.json";
+    public string Signature => Vertex is null ? Main.Signature : ActionCache.Hash(Main.Signature + Vertex.Signature);
+    public string[] Outputs => Vertex is null ? [Main.Binary, Output] : [Main.Binary, Vertex.Binary, Output];
+    public string[] Inputs => Asset is null ? [Main.Source] :
+        [Main.Source, Asset.SourcePath, Asset.DescriptorPath, Asset.DescriptorPath + ".meta",
+            .. Vertex is null ? Array.Empty<string>() : [Vertex.Source]];
 }
 
 internal static class ShaderCompiler
@@ -35,21 +40,40 @@ internal static class ShaderCompiler
         }
 
         var (tool, identity) = await DiscoverDxcAsync(cancellationToken);
-        var pending = new List<ShaderAction>();
-        foreach (var (module, shader, directory, asset, includePaths) in sources)
+        ShaderStage PlanStage(SourceDefinition definition)
         {
-            Directory.CreateDirectory(directory);
+            var (module, shader, directory, asset, includePaths, authoredSource) = definition;
             var source = Path.GetFullPath(shader.Source, module.Directory);
             var binary = Path.Combine(directory, shader.Name + (project.Platform == "Windows" ? ".dxil" : ".spv"));
-            var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
             var command = CreateDxcCommand(project, shader, asset?.Configuration ?? module.Configuration,
                 tool, source, binary, includePaths, configuration.ToonRenderingDefinition);
-            var search = SearchIdentity(asset?.SourcePath ?? source, includePaths, cancellationToken);
+            var search = SearchIdentity(authoredSource, includePaths, cancellationToken);
             var signature = ActionCache.Signature(command, identity, search +
                 (asset is null ? "embedded-header-v2:" + shader.Name : "surface-shader-v3:" + asset.RayId + ":" + asset.Output));
-            var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, binary + ".d",
-                binary + ".state.json", signature, command, true, [], asset);
-            if (!await ActionCache.IsCurrentAsync(action.StatePath, signature, action.Inputs, action.Outputs, cancellationToken))
+            return new(source, shader.EntryPoint, binary, binary + ".d", signature, command, true, []);
+        }
+
+        return await PlanActionsAsync(sources, PlanStage, cancellationToken);
+    }
+
+    internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory,
+        SurfaceShaderAsset? Asset, string[] IncludePaths, string AuthoredSource);
+
+    internal static async Task<ShaderAction[]> PlanActionsAsync(SourceDefinition[] sources,
+        Func<SourceDefinition, ShaderStage> planStage, CancellationToken cancellationToken)
+    {
+        var pending = new List<ShaderAction>();
+        foreach (var source in sources)
+        {
+            Directory.CreateDirectory(source.Directory);
+            var header = source.Asset is null ? Path.Combine(source.Directory, source.Shader.Name + ".generated.h") : null;
+            // One cache entry and one atomic publication for both stages of a surface.
+            var vertex = source.Asset?.VertexWrapperPath is { } wrapper ? planStage(source with
+            {
+                Shader = new ShaderDefinition(wrapper, "VertexMain", "vs_6_0", "SurfaceVertex"),
+            }) : null;
+            var action = new ShaderAction(source.Module.Id, planStage(source), vertex, header, source.Asset);
+            if (!await ActionCache.IsCurrentAsync(action.StatePath, action.Signature, action.Inputs, action.Outputs, cancellationToken))
             {
                 pending.Add(action);
             }
@@ -57,9 +81,6 @@ internal static class ShaderCompiler
 
         return pending.ToArray();
     }
-
-    internal sealed record SourceDefinition(EvaluatedModule Module, ShaderDefinition Shader, string Directory,
-        SurfaceShaderAsset? Asset, string[] IncludePaths);
 
     private static IEnumerable<SourceDefinition> GetSources(string projectRoot, EvaluatedConfiguration configuration, EvaluatedModule[] modules,
         string objectRoot, SurfaceShaderAsset[] assets, string? raySource)
@@ -82,7 +103,10 @@ internal static class ShaderCompiler
                         Source = raySource,
                     }
                     : shader;
-                yield return new(module, definition, Path.Combine(objectRoot, module.Id, "Shaders"), null, includes);
+                // Generated wrappers include explicit paths tracked by DXC. Their directory also
+                // holds transient stage binaries and cache state, which cannot shadow source files.
+                yield return new(module, definition, Path.Combine(objectRoot, module.Id, "Shaders"), null, includes,
+                    Path.GetFullPath(shader.Source, module.Directory));
             }
         }
 
@@ -92,7 +116,7 @@ internal static class ShaderCompiler
             var includes = Includes(renderer);
             foreach (var asset in assets)
             {
-                yield return new(renderer, asset.Definition, Path.GetDirectoryName(asset.WrapperPath)!, asset, includes);
+                yield return new(renderer, asset.Definition, Path.GetDirectoryName(asset.WrapperPath)!, asset, includes, asset.SourcePath);
             }
         }
     }
@@ -238,51 +262,66 @@ internal static class ShaderCompiler
         {
             File.Delete(header);
         }
-        File.Delete(action.Binary);
-        File.Delete(action.Dependencies);
-        var diagnostics = await action.Command.RunAsync(cancellationToken);
-        if (action.UsesDxc)
+        var inputs = new List<string>(action.Inputs);
+        var (bytes, diagnostics) = await CompileStageAsync(action.Main, inputs, cancellationToken);
+        if (action.Asset is { } asset)
         {
-            await (action.Command with
+            byte[]? vertex = null;
+            if (action.Vertex is { } stage)
             {
-                Arguments = action.Command.Arguments.Concat(new[]
+                var result = await CompileStageAsync(stage, inputs, cancellationToken);
+                vertex = result.Bytes;
+                diagnostics += result.Diagnostics;
+            }
+            await asset.WriteCompiledAsync(bytes, vertex, cancellationToken);
+        }
+        else
+        {
+            await WriteHeaderAsync(action.Header!, Path.GetFileNameWithoutExtension(action.Main.Binary), bytes, cancellationToken);
+        }
+
+        await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, action.Outputs, cancellationToken);
+        return diagnostics;
+    }
+
+    private static async Task<(byte[] Bytes, string Diagnostics)> CompileStageAsync(ShaderStage stage,
+        List<string> inputs, CancellationToken cancellationToken)
+    {
+        File.Delete(stage.Binary);
+        File.Delete(stage.Dependencies);
+        var diagnostics = await stage.Command.RunAsync(cancellationToken);
+        if (stage.UsesDxc)
+        {
+            await (stage.Command with
+            {
+                Arguments = stage.Command.Arguments.Concat(new[]
                 {
-                    "-MD", "-MF", Path.GetRelativePath(action.Command.WorkingDirectory, action.Dependencies).Replace('\\', '/'),
+                    "-MD", "-MF", Path.GetRelativePath(stage.Command.WorkingDirectory, stage.Dependencies).Replace('\\', '/'),
                 }).ToArray(),
             }).RunAsync(cancellationToken);
         }
-        foreach (var command in action.FollowupCommands)
+        foreach (var command in stage.FollowupCommands)
         {
             try
             {
                 diagnostics += await command.RunAsync(cancellationToken);
             }
-            catch (InvalidOperationException exception) when (action.UsesDxc)
+            catch (InvalidOperationException exception) when (stage.UsesDxc)
             {
-                throw new InvalidOperationException($"{action.Source} ({action.EntryPoint}): {exception.Message}", exception);
+                throw new InvalidOperationException($"{stage.Source} ({stage.EntryPoint}): {exception.Message}", exception);
             }
         }
 
-        var bytes = await File.ReadAllBytesAsync(action.Binary, cancellationToken);
-        if (bytes.Length == 0 || (action.FollowupCommands.Length == 0 && bytes.Length % 4 != 0))
+        var bytes = await File.ReadAllBytesAsync(stage.Binary, cancellationToken);
+        if (bytes.Length == 0 || (stage.FollowupCommands.Length == 0 && bytes.Length % 4 != 0))
         {
-            throw new InvalidOperationException($"Invalid compiled shader: {action.Binary}");
+            throw new InvalidOperationException($"Invalid compiled shader: {stage.Binary}");
         }
 
-        if (action.Asset is { } asset)
-        {
-            await asset.WriteCompiledAsync(bytes, cancellationToken);
-        }
-        else
-        {
-            await WriteHeaderAsync(action.Header!, Path.GetFileNameWithoutExtension(action.Binary), bytes, cancellationToken);
-        }
-
-        var dependencyText = await File.ReadAllTextAsync(action.Dependencies, cancellationToken);
-        var inputs = (action.UsesDxc ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
-            .Select(path => Path.GetFullPath(path, action.Command.WorkingDirectory)).Concat(action.Inputs);
-        await ActionCache.SaveAsync(action.StatePath, action.Signature, inputs, action.Outputs, cancellationToken);
-        return diagnostics;
+        var dependencyText = await File.ReadAllTextAsync(stage.Dependencies, cancellationToken);
+        inputs.AddRange((stage.UsesDxc ? DependencyFile.ReadDxc(dependencyText) : DependencyFile.ReadMake(dependencyText))
+            .Select(path => Path.GetFullPath(path, stage.Command.WorkingDirectory)));
+        return (bytes, diagnostics);
     }
 
     private static async Task WriteHeaderAsync(string header, string name, byte[] bytes, CancellationToken cancellationToken)

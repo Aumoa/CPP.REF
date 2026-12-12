@@ -3635,6 +3635,42 @@ namespace
                     "Translucent reflection ignored object motion, shading normal, viewport or disabled fallback.");
             }
         }
+
+        // Move an entirely offscreen mesh into view in local space. A UV-dependent
+        // slope changes the silhouette and a Z shift crosses the opaque strip.
+        settings.ToneMapping.ExposureStops = 0.0f;
+        settings.Reflections = ReflectionMethod::None;
+        occluder->GetTransform().Position = Vector3f(0.0f, 0.0f, -2.5f);
+        occluder->GetTransform().Scale = Vector3f(1.0f, 0.15f, 1.0f);
+        red->GetTransform().Position[0] = 3.5f;
+        red->GetTransform().Scale = Vector3f(0.5f, 0.55f, 1.0f);
+        const auto offsetShader = assets.LoadShader("42995028-3013-4981-9fab-b1dc61cc41ce");
+        const auto material = MakeShared<Material>(std::string(), String(u"Offset Probe"), offsetShader, SurfacePropertyValues{});
+        sheet->SetMaterial(material);
+        const auto unshifted = render();
+        const auto shift = [&](float slope, float z)
+        {
+            material->SetSurface(offsetShader, SurfacePropertyValues
+            {
+                std::array{-7.0f, 0.0f, z, 0.0f}, std::array{slope, 0.0f, 0.0f, 0.0f},
+            }, {});
+            return render();
+        };
+        settings.Transparency = TransparencyMethod::RayTraced;
+        const auto raised = shift(1.0f, 1.0f);
+        settings.Transparency = TransparencyMethod::Rasterized;
+        Require(raised == render(), "Vertex offsets must select raster transparency for the entire frame.");
+        const auto reversed = shift(-1.0f, 1.0f);
+        const auto behind = shift(0.0f, 0.0f);
+        for (const auto& view : views)
+        {
+            const auto x = view.View.GetViewport().X + 48;
+            const std::array<uint8_t, 3> greenPixel{0, 255, 0};
+            Require(sample(raised, x + 11, 26) == greenPixel && sample(raised, x - 11, 26) == sample(unshifted, x - 11, 26) &&
+                sample(reversed, x - 11, 26) == greenPixel && sample(reversed, x + 11, 26) == sample(unshifted, x + 11, 26) &&
+                sample(raised, x, 48) == greenPixel && sample(behind, x, 48) == sample(unshifted, x, 48),
+                "Local vertex offsets lost UV0, live property changes, projected depth or opaque occlusion.");
+        }
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

@@ -43,6 +43,7 @@ namespace libe
     struct StaticMeshSurface
     {
         std::shared_ptr<const std::vector<std::byte>> PixelShader;
+        std::shared_ptr<const std::vector<std::byte>> VertexShader = nullptr;
         SurfacePropertyValues Values;
         SurfaceReflectance Reflectance;
         uint32_t RayId = 0;

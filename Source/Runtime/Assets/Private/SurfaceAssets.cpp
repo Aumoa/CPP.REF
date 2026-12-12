@@ -125,9 +125,11 @@ namespace libe
 
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture, bool isTranslucent,
-        bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene)
+        bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene, std::vector<std::byte> vertexShader)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
-        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))), m_isUnlit(isUnlit),
+        m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))),
+        m_vertexShader(vertexShader.empty() ? nullptr : std::make_shared<const std::vector<std::byte>>(std::move(vertexShader))),
+        m_isUnlit(isUnlit),
         m_samplesBaseColorTexture(samplesBaseColorTexture), m_isTranslucent(isTranslucent), m_samplesOpaqueScene(samplesOpaqueScene),
         m_castsFaceShadow(castsFaceShadow), m_receivesFaceShadow(receivesFaceShadow), m_rayId(rayId),
         m_parameterSchemaIdentity(ParameterSchema(m_properties))
@@ -187,6 +189,11 @@ namespace libe
     std::span<const std::byte> Shader::GetPixelShader() const noexcept
     {
         return *m_pixelShader;
+    }
+
+    const std::shared_ptr<const std::vector<std::byte>>& Shader::GetVertexShaderData() const noexcept
+    {
+        return m_vertexShader;
     }
 
     const std::shared_ptr<const std::vector<std::byte>>& Shader::GetPixelShaderData() const noexcept
@@ -290,7 +297,9 @@ namespace libe
         }
         const auto rayId = reader.Word();
         const auto flags = reader.Word();
-        if (flags > 63 || ((flags & 32u) != 0 && (flags & 7u) != 5u))
+        constexpr uint32_t kSamplesOpaqueScene = 32u;
+        constexpr uint32_t kVertexOffset = 64u;
+        if (flags > 127 || ((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u))
         {
             throw AssetError(path, "invalid compiled Shader flags.");
         }
@@ -328,19 +337,26 @@ namespace libe
             properties.push_back(std::move(property));
         }
 
-        const auto size = reader.Word();
-        if (size < 1 || size > 16 * 1024 * 1024)
+        const auto readStage = [&]()
         {
-            throw AssetError(path, "invalid compiled Shader bytecode length.");
-        }
-        std::vector<std::byte> bytecode(size);
-        reader.Read(bytecode.data(), bytecode.size());
+            const auto size = reader.Word();
+            if (size < 1 || size > 16 * 1024 * 1024)
+            {
+                throw AssetError(path, "invalid compiled Shader bytecode length.");
+            }
+            std::vector<std::byte> bytecode(size);
+            reader.Read(bytecode.data(), bytecode.size());
+            return bytecode;
+        };
+        auto pixel = readStage();
+        auto vertex = (flags & kVertexOffset) != 0 ? readStage() : std::vector<std::byte>();
         if (!reader.IsAtEnd())
         {
             throw AssetError(path, "unexpected trailing compiled Shader data.");
         }
-        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(bytecode), (flags & 1u) != 0,
-            rayId, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0, (flags & 16u) != 0, (flags & 32u) != 0);
+        return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(pixel), (flags & 1u) != 0,
+            rayId, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0, (flags & 16u) != 0,
+            (flags & kSamplesOpaqueScene) != 0, std::move(vertex));
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,

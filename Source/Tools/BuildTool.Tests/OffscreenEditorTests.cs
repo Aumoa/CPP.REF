@@ -628,6 +628,35 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
             """, jsonMetadata: true);
 
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "OffsetProbe.hlsl"), """
+            float3 Offset(float2 uv, MaterialParameters material)
+            {
+                return material.Shift.xyz + float3(0, (2 * uv.x - 1) * material.Slope, 0);
+            }
+
+            float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+            {
+                return abs(input.SurfaceDepth - 2.0) < 0.01 ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);
+            }
+            """);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "OffsetProbe.shader.libeasset"),
+            "42995028-3013-4981-9fab-b1dc61cc41ce", "Shader", """
+            {
+                "version": 1,
+                "name": "Vertex Offset Probe",
+                "domain": "TranslucentSurface",
+                "shadingModel": "Unlit",
+                "samplesOpaqueScene": true,
+                "source": "OffsetProbe.hlsl",
+                "vertexOffsetEntry": "Offset",
+                "entry": "EvaluateTransparency",
+                "properties": {
+                    "Shift": { "type": "Color", "default": [0, 0, 0, 0] },
+                    "Slope": { "type": "Float", "default": 0 }
+                }
+            }
+            """, jsonMetadata: true);
+
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {

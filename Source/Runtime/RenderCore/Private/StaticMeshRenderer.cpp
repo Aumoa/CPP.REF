@@ -623,6 +623,7 @@ namespace libe
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
         const StaticMeshSurface& surface)
     {
+        // Each loaded Shader owns a unique pixel binary paired with its optional vertex stage.
         const auto identity = std::pair(surface.PixelShader.get(), surface.BaseColorTexture.get());
         const auto found = mesh.Surfaces.find(identity);
         if (found != mesh.Surfaces.end() && !found->second.PixelShader.expired() &&
@@ -635,7 +636,8 @@ namespace libe
         pipeline->Initialize(device, RhiPipelineDesc
         {
             .Vertices = std::span<const RhiVertex>(),
-            .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+            .VertexShader = surface.VertexShader ? std::span<const std::byte>(*surface.VertexShader) :
+                std::as_bytes(std::span(shaders::kStaticMeshVertex)),
             .PixelShader = *surface.PixelShader,
             .AlphaBlend = surface.IsTranslucent,
             .SamplesTexture = surface.SamplesOpaqueScene,
@@ -767,7 +769,9 @@ namespace libe
             deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch) == TransparencyMethod::RayTraced &&
             std::ranges::any_of(instances, isWorldTranslucent) && std::ranges::none_of(instances, [&](const auto& instance)
             {
-                return isWorldTranslucent(instance) && !HasInvertibleScale(instance);
+                // The ray scene has the original triangles. Keep all layers in one sorted pass
+                // when a vertex shader changes their intersections.
+                return isWorldTranslucent(instance) && (instance.Surface->VertexShader || !HasInvertibleScale(instance));
             });
 
         std::vector<EffectGeometry> geometry;

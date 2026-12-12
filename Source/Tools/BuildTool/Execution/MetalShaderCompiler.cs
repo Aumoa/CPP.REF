@@ -35,15 +35,13 @@ internal static class MetalShaderCompiler
         }
 
         string Relative(string path) => Path.GetRelativePath(project.Root, path).Replace('\\', '/');
-        var pending = new List<ShaderAction>();
-        foreach (var (module, shader, directory, asset, includePaths) in sources)
+        ShaderStage PlanStage(ShaderCompiler.SourceDefinition definition)
         {
-            Directory.CreateDirectory(directory);
+            var (module, shader, directory, asset, includePaths, authoredSource) = definition;
             var source = Path.GetFullPath(shader.Source, module.Directory);
             var usesDxc = shader.Profile != "metal-library";
             var air = Path.Combine(directory, shader.Name + ".air");
             var binary = Path.Combine(directory, shader.Name + ".metallib");
-            var header = asset is null ? Path.Combine(directory, shader.Name + ".generated.h") : null;
             var dependencies = binary + ".d";
             var metalSource = usesDxc ? Path.Combine(directory, shader.Name + ".metal") : source;
             var configuration = asset?.Configuration ?? module.Configuration;
@@ -64,7 +62,7 @@ internal static class MetalShaderCompiler
             NativeCommand[] followups = [libraryCommand];
             var toolIdentity = identity;
             var search = usesDxc
-                ? ShaderCompiler.SearchIdentity(asset?.SourcePath ?? source, includePaths, cancellationToken)
+                ? ShaderCompiler.SearchIdentity(authoredSource, includePaths, cancellationToken)
                 : ActionCache.SearchIdentity([Path.GetDirectoryName(source)!], cancellationToken);
             if (usesDxc)
             {
@@ -87,14 +85,9 @@ internal static class MetalShaderCompiler
             var signature = ActionCache.Signature(command, toolIdentity,
                 search + (asset is null ? "metal-embedded-header-v2:" + shader.Name : "metal-surface-shader-v3:" + asset.RayId + ":" + asset.Output) +
                 JsonSerializer.Serialize(followups));
-            var action = new ShaderAction(module.Id, source, shader.EntryPoint, binary, header, dependencies,
-                binary + ".state.json", signature, command, usesDxc, followups, asset);
-            if (!await ActionCache.IsCurrentAsync(action.StatePath, signature, action.Inputs, action.Outputs, cancellationToken))
-            {
-                pending.Add(action);
-            }
+            return new(source, shader.EntryPoint, binary, dependencies, signature, command, usesDxc, followups);
         }
 
-        return pending.ToArray();
+        return await ShaderCompiler.PlanActionsAsync(sources, PlanStage, cancellationToken);
     }
 }
