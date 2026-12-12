@@ -118,7 +118,6 @@ float2 ReadRaySurfaceUv(RayHit hit, uint firstRow)
 SurfaceInput ReadRaySurfaceInput(RayHit hit, uint header)
 {
     const uint uvOffset = uint(RaySurfaces[header + 6u].w);
-    const SurfaceInput input = {ReadRaySurfaceNormal(hit, header), ReadRaySurfaceUv(hit, uvOffset)};
-    return input;
+    return MakeSurfaceInput(ReadRaySurfaceNormal(hit, header), ReadRaySurfaceUv(hit, uvOffset));
 }
 

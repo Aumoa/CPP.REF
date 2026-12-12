@@ -36,6 +36,8 @@ namespace libe
         Matrix4x4f WorldToClip;
         Vector3f CameraPosition;
         bool ShowsSelectionOutline = false;
+        // Device Z = (x * forwardDepth + y) / (perspective ? forwardDepth : 1).
+        std::array<float, 3> DepthProjection{};
     };
 
     struct StaticMeshSurface
@@ -47,6 +49,7 @@ namespace libe
         bool SamplesBaseColorTexture = false;
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
         bool IsTranslucent = false;
+        bool SamplesOpaqueScene = false;
         bool CastsFaceShadow = false;
         bool ReceivesFaceShadow = false;
     };
@@ -115,6 +118,9 @@ namespace libe
         std::shared_ptr<RhiPipeline> m_adaptiveLighting;
         std::shared_ptr<RhiPipeline> m_shadowRefinement;
         std::shared_ptr<RhiPipeline> m_selectionOutline;
+        std::shared_ptr<RhiTexture> m_opaqueScene;
+        RhiViewport m_opaqueExtent;
+        std::shared_ptr<RhiPipeline> m_copyOpaque;
         std::shared_ptr<RhiPipeline> m_rayTransparency;
         std::shared_ptr<RhiPipeline> m_transparencyComposite;
         std::array<std::unique_ptr<LightingEffectPass>, kOpaqueLightingEffectCount> m_effects;

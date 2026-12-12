@@ -25,8 +25,20 @@ float2 UnpackNormalPair(float packed)
     return float2(int2(lanes ^ 2048u) - 2048) / 2047.0;
 }
 
+float3 UnpackNormalRow(float packed)
+{
+    const uint3 lanes = (asuint(packed) >> uint3(0, 10, 20)) & 1023u;
+    return float3(int3(lanes ^ 512u) - 512) / 511.0;
+}
+
 float3 TransformGeometryNormal(float3 normal)
 {
+    if (Pass.RotationOrLight.w >= 3.0)
+    {
+        return normal.x * UnpackNormalRow(Pass.RotationOrLight.x) +
+            normal.y * UnpackNormalRow(Pass.RotationOrLight.y) +
+            normal.z * UnpackNormalRow(Pass.RotationOrLight.z);
+    }
     if (Pass.RotationOrLight.w == 2.0)
     {
         const float3 diagonal = Pass.RotationOrLight.xyz;
@@ -609,6 +621,11 @@ void ReflectionCompute(uint3 threadId : SV_DispatchThreadID)
 
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
 LIBE_BINDING(0, 0) Texture2D<float4> Transparency : register(t0);
+
+float4 CopyOpaquePixel(LightingVertexOutput input) : SV_Target0
+{
+    return Transparency.Load(int3(int2(input.Position.xy), 0));
+}
 
 float4 TransparencyCompositePixel(LightingVertexOutput input) : SV_Target0
 {

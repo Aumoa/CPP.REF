@@ -61,7 +61,7 @@ namespace libe
         std::span<const std::byte> VertexShader = {};
         std::span<const std::byte> PixelShader = {};
         bool AlphaBlend = false;
-        bool SamplesTexture = false;
+        bool SamplesTexture = false; // Per-draw t0, also available alongside the G-buffer in HDR scene draws.
         bool WritesTexture = false; // Color-only attachment, with optional G-buffer sampling in postprocess.
         RhiTextureFormat TextureFormat = RhiTextureFormat::R16Float;
         // Immutable, contiguous t0..t3 inputs with a linear sampler at s0.

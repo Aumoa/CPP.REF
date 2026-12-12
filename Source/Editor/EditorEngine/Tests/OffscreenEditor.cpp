@@ -3557,6 +3557,45 @@ namespace
                 std::abs(lowerRight[0] - 224) <= 2 && std::abs(lowerRight[1] - 139) <= 2,
                 "The translucent shader did not receive interpolated, bottom-left mesh UV0.");
         }
+
+        // A narrow HDR strip behind the sheet. Sample it both in place and from empty space below.
+        red->SetActive(false);
+        occluder->SetActive(true);
+        occluder->GetTransform().Position[2] = -4.0f;
+        settings.ToneMapping.ExposureStops = -2.0f;
+        const auto renderProbe = [&](uint32_t width)
+        {
+            auto probe = CaptureRenderFrame(width, kSize, *scene, views, {}, nullptr, settings);
+            probe.Light = frame.Light;
+            return renderer.RenderOffscreen(probe);
+        };
+        const auto background = renderProbe(kSize * 2);
+        sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"Scene Probe"),
+            assets.LoadShader("62f8bc14-3d9b-412b-91ac-cdfcaa2957af"), SurfacePropertyValues{}));
+        red->SetActive(true);
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            if (method == TransparencyMethod::RayTraced && !renderer.SupportsRayTracing())
+            {
+                continue;
+            }
+            settings.Transparency = method;
+            const auto sampled = renderProbe(kSize * 2);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const auto center = sample(background, x, 48);
+                const auto upper = sample(sampled, x, 36);
+                Require(center[0] > 200 && upper[0] == 0 && upper[1] > 100 && upper[2] == 0 &&
+                    sample(sampled, x, 48) == center && sample(sampled, x, 60) == center,
+                    "Opaque sampling lost HDR color, viewport coordinates, validity or linear camera depth.");
+            }
+            renderProbe(kSize * 2 + 8);
+            occluder->GetTransform().Position[2] = -2.0f;
+            Require(sample(renderProbe(kSize * 2), 48, 48) == sample(recovered, 48, 48),
+                "Scene sampling leaked over a foreground object after a resize.");
+            occluder->GetTransform().Position[2] = -4.0f;
+        }
     }
 
     void VerifySurfaceMaterials(Engine& engine, Scene& scene)

@@ -34,11 +34,12 @@ namespace libe
     public:
         Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader, bool isUnlit = false,
             uint32_t rayId = 0, bool samplesBaseColorTexture = false, bool isTranslucent = false,
-            bool castsFaceShadow = false, bool receivesFaceShadow = false);
+            bool castsFaceShadow = false, bool receivesFaceShadow = false, bool samplesOpaqueScene = false);
 
         uint32_t GetRayId() const noexcept;
         uint64_t GetParameterSchemaIdentity() const noexcept;
         bool IsUnlit() const noexcept;
+        bool SamplesOpaqueScene() const noexcept;
         bool IsTranslucent() const noexcept;
         bool SamplesBaseColorTexture() const noexcept;
         bool CastsFaceShadow() const noexcept;
@@ -55,6 +56,7 @@ namespace libe
         bool m_isUnlit;
         bool m_samplesBaseColorTexture;
         bool m_isTranslucent;
+        bool m_samplesOpaqueScene;
         bool m_castsFaceShadow;
         bool m_receivesFaceShadow;
         uint32_t m_rayId;

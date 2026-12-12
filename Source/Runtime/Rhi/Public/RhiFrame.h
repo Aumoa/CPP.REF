@@ -138,6 +138,14 @@ namespace libe
         bool UsesGBuffer = false;
         // Each effect owns a separate output.
         std::array<std::vector<RhiDrawCommand>, kLightingEffectCount> LightingEffects;
+        // Resolve opaque lighting and surface overlays before camera transparency when sampling the scene.
+        RhiTexturePass OpaqueScene;
+        static constexpr std::array EffectOrder
+        {
+            RhiLightingEffect::Shadow, RhiLightingEffect::AmbientOcclusion, RhiLightingEffect::Reflection,
+            RhiLightingEffect::ShadowRefinement, RhiLightingEffect::Transparency,
+        };
+
         // Scene color includes the background and deferred lighting resolve.
         std::vector<RhiDrawCommand> SceneColor;
         std::shared_ptr<class RhiTexture> SceneColorTarget;
@@ -168,6 +176,14 @@ namespace libe
     class RhiFrame
     {
     public:
+        RhiViewport GetExtent() const noexcept
+        {
+            return RhiViewport{0, 0, m_width, m_height};
+        }
+
+        // Redirect previously recorded scene draws into a read-only HDR input for subsequent draws.
+        void FinishOpaqueScene(const std::shared_ptr<RhiTexture>& snapshot);
+
         // Redirect scene color and execute ordered color-only passes before display overlays.
         void SetPostProcess(const std::shared_ptr<class RhiTexture>& sceneColor,
             std::span<const RhiTexturePass> passes);

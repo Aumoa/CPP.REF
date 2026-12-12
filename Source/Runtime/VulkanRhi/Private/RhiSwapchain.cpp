@@ -628,6 +628,7 @@ namespace libe
         std::unique_ptr<SampledColorState> CreateSampledColor(VkFormat format, bool hasDepth, VkExtent2D extent,
             bool storage = false);
         void CreateRayDispatchDescriptors(VkDescriptorSetLayout layout, std::size_t effect);
+        void RecordSceneEffects(uint32_t index, const std::array<float, 4>& clearColor, const RhiFramePasses& scene);
         void RecordLightingEffects(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap);
         void UpdateRayDispatchDescriptors(std::size_t effect, const RhiTexture* rayColors);
         void RecordRayDispatch(std::span<const RhiDrawCommand> draws);
@@ -1249,6 +1250,24 @@ namespace libe
         vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
+    void VulkanFrameTarget::RecordSceneEffects(uint32_t index, const std::array<float, 4>& clearColor,
+        const RhiFramePasses& scene)
+    {
+        for (const auto kind : RhiFramePasses::EffectOrder)
+        {
+            if (kind == RhiLightingEffect::Transparency && scene.OpaqueScene.Target)
+            {
+                GpuTimer.Start(Commands, RhiGpuPass::SceneColor);
+                Record(index, clearColor, scene.OpaqueScene.Commands, false, scene.OpaqueScene.Target.get(), false);
+            }
+            RecordLightingEffects(scene.LightingEffects[LightingEffectIndex(kind)], scene.DepthMap);
+        }
+        if (!scene.OpaqueScene.Target)
+        {
+            GpuTimer.Start(Commands, RhiGpuPass::SceneColor);
+        }
+    }
+
     void VulkanFrameTarget::RecordLightingEffects(std::span<const RhiDrawCommand> draws, const RhiDepthMapPass& depthMap)
     {
         if (draws.empty())
@@ -1676,6 +1695,11 @@ namespace libe
             PrepareDraws(pass.Commands, texture.Format, texture.Pass,
                 VkExtent2D(texture.Width, texture.Height));
         }
+        if (scene.OpaqueScene.Target)
+        {
+            const auto& texture = *scene.OpaqueScene.Target->m_state;
+            PrepareDraws(scene.OpaqueScene.Commands, texture.Format, texture.Pass, Extent);
+        }
         if (scene.SceneColorTarget)
         {
             const auto& texture = *scene.SceneColorTarget->m_state;
@@ -1724,10 +1748,6 @@ namespace libe
         std::span<const RhiDrawCommand> commands, bool loadColor, RhiTexture* output, bool profile)
     {
         const auto pass = loadColor ? RhiGpuPass::Overlay : RhiGpuPass::SceneColor;
-        if (profile && !loadColor)
-        {
-            GpuTimer.Start(Commands, pass);
-        }
         const VkClearValue clears[]
         {
             {
@@ -2003,10 +2023,7 @@ namespace libe
             {
                 state.RecordSampledColor(scene.GBuffer, state.GBuffer.get());
             }
-            for (const auto& effect : scene.LightingEffects)
-            {
-                state.RecordLightingEffects(effect, scene.DepthMap);
-            }
+            state.RecordSceneEffects(index, clearColor, scene);
             state.Record(index, clearColor, commands, false, scene.SceneColorTarget.get());
             state.RecordPostProcess(index, clearColor, scene);
             if (!scene.Overlay.empty() || !scene.TexturePasses.empty())
@@ -2192,10 +2209,7 @@ namespace libe
             {
                 RecordSampledColor(scene.GBuffer, GBuffer.get());
             }
-            for (const auto& effect : scene.LightingEffects)
-            {
-                RecordLightingEffects(effect, scene.DepthMap);
-            }
+            RecordSceneEffects(0, clearColor, scene);
             Record(0, clearColor, commands, false, scene.SceneColorTarget.get());
             RecordPostProcess(0, clearColor, scene);
             if (!scene.Overlay.empty() || !scene.TexturePasses.empty())

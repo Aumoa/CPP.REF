@@ -15,6 +15,7 @@
 #include "Skinning.generated.h"
 #include "RayTransparencyPixel.generated.h"
 #include "TransparencyCompositePixel.generated.h"
+#include "CopyOpaquePixel.generated.h"
 #if PLATFORM_WINDOWS
 #include "RayShadowRefinementPixel.generated.h"
 #include "AdaptiveCompositePixel.generated.h"
@@ -63,6 +64,7 @@ namespace libe
             std::size_t OutlineGroup = 0;
             uint32_t FaceShadowGroup = 0;
             std::optional<Matrix3x3f> NormalToWorld = std::nullopt;
+            std::shared_ptr<RhiTexture> SceneTexture = nullptr;
         };
 
 #if LIBE_WITH_TOON_RENDERING
@@ -208,6 +210,18 @@ namespace libe
             };
         }
 
+        // Three signed 10-bit coefficients leave room for viewport and projection in 128 bytes.
+        float PackNormalRow(const Vector3f& row)
+        {
+            uint32_t bits = 0;
+            for (uint32_t axis = 0; axis < 3; ++axis)
+            {
+                const auto value = static_cast<int32_t>(std::lround(row[axis] * 511.0f));
+                bits |= (static_cast<uint32_t>(value) & 1023u) << (axis * 10);
+            }
+            return std::bit_cast<float>(bits);
+        }
+
         void RecordGeometry(RhiFrame& target, const StaticMeshView& view, const MeshDraw& draw,
             uint32_t outlineSizeDeficit = 0)
         {
@@ -215,7 +229,22 @@ namespace libe
             {
             };
             WriteMatrix(draw.LocalToWorld * view.WorldToClip, std::span(constants).first<16>());
-            if (draw.NormalToWorld)
+            const bool samplesScene = draw.Surface && draw.Surface->SamplesOpaqueScene;
+            if (samplesScene)
+            {
+                const auto normal = draw.NormalToWorld ? *draw.NormalToWorld : GetNormalToWorld(draw.LocalToWorld);
+                for (std::size_t row = 0; row < 3; ++row)
+                {
+                    constants[16 + row] = PackNormalRow(normal[row]);
+                }
+                const auto& viewport = view.Viewport;
+                check(viewport.X < 32768 && viewport.Y < 32768 && viewport.Width < 32768 && viewport.Height < 32768);
+                constants[19] = 3.0f + view.DepthProjection[2];
+                constants[20] = std::bit_cast<float>(viewport.X | (viewport.Width << 15));
+                constants[21] = std::bit_cast<float>(viewport.Y | (viewport.Height << 15));
+                constants[22] = view.DepthProjection[0];
+            }
+            else if (draw.NormalToWorld)
             {
                 // Keep the affine normal matrix within the Vulkan push-constant budget.
                 const auto& normal = *draw.NormalToWorld;
@@ -255,7 +284,7 @@ namespace libe
             const uint32_t selection = view.ShowsSelectionOutline && draw.IsSelected ? kGeometrySelectedBit : 0u;
             const auto surfaceFlags = draw.Surface && draw.Surface->ReceivesFaceShadow
                 ? draw.FaceShadowGroup : (roughness | (metallic << 8));
-            constants[23] = static_cast<float>(surfaceFlags | selection |
+            constants[23] = samplesScene ? view.DepthProjection[1] : static_cast<float>(surfaceFlags | selection |
                 (outlineSizeDeficit << kOutlineSizeDeficitShift));
             if (draw.Surface)
             {
@@ -273,6 +302,7 @@ namespace libe
                 .ConstantCount = draw.Surface ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
+                .Texture = draw.SceneTexture,
             });
         }
 
@@ -616,6 +646,7 @@ namespace libe
             .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
             .PixelShader = *surface.PixelShader,
             .AlphaBlend = surface.IsTranslucent,
+            .SamplesTexture = surface.SamplesOpaqueScene,
             .Textures =
             {
                 surface.SamplesBaseColorTexture ? GetBaseColorTexture(device, surface.BaseColorTexture) : nullptr,
@@ -645,6 +676,41 @@ namespace libe
         }
 
         PreparePipelines(device, settings);
+        const bool samplesScene = std::ranges::any_of(instances, [](const auto& instance)
+        {
+            return instance.Surface && instance.Surface->SamplesOpaqueScene;
+        });
+        const auto extent = target.GetExtent();
+        if (samplesScene && (!m_opaqueScene || m_opaqueExtent.Width != extent.Width || m_opaqueExtent.Height != extent.Height))
+        {
+            auto snapshot = std::make_shared<RhiTexture>();
+            snapshot->Initialize(device, RhiTextureDesc
+            {
+                .Width = extent.Width,
+                .Height = extent.Height,
+                .Pixels = {},
+                .Format = RhiTextureFormat::Rgba16Float,
+                .RenderTarget = true,
+                .OptimizedClearColor = {0, 0, 0, 1},
+            });
+            if (!m_copyOpaque)
+            {
+                auto copy = std::make_shared<RhiPipeline>();
+                copy->Initialize(device, RhiPipelineDesc
+                {
+                    .VertexShader = std::as_bytes(std::span(shaders::kDeferredLightingVertex)),
+                    .PixelShader = std::as_bytes(std::span(shaders::kCopyOpaquePixel)),
+                    .SamplesTexture = true,
+                    .WritesHdrSceneColor = true,
+                    .VertexEntryPoint = "LightingVertex",
+                    .PixelEntryPoint = "CopyOpaquePixel",
+                });
+                m_copyOpaque = std::move(copy);
+            }
+            m_opaqueScene = std::move(snapshot);
+            m_opaqueExtent = extent;
+        }
+
         const auto& light = sourceLight;
         const float shadowConeScale = std::tan(settings.RayShadowAngularRadiusDegrees *
             (std::numbers::pi_v<float> / 180.0f));
@@ -867,6 +933,7 @@ namespace libe
                             .Surface = surface,
                             .IsSelected = false,
                             .NormalToWorld = normalToWorld,
+                            .SceneTexture = surface->SamplesOpaqueScene ? m_opaqueScene : nullptr,
                         },
                         .Center = Vector3f(world[0], world[1], world[2]),
                     });
@@ -1093,18 +1160,36 @@ namespace libe
         {
             RecordRasterTransparency(target, views, surfaceOverlays);
         }
+        if (samplesScene)
+        {
+            target.FinishOpaqueScene(m_opaqueScene);
+            target.Draw(RhiDrawCommand
+            {
+                .Pipeline = m_copyOpaque,
+                .Constants = {},
+                .ConstantCount = 0,
+                .VertexCount = 3,
+                .Viewport = extent,
+                .Texture = m_opaqueScene,
+            });
+        }
         if (rayTransparency)
         {
             PrepareTransparencyPipelines(device);
+            // The generated ray catalog can reference the scene even if no visible mesh uses it this frame.
+            const auto sceneColor = samplesScene ? m_opaqueScene : GetBaseColorTexture(device, nullptr);
             for (std::size_t index = 0; index < views.size(); ++index)
             {
+                auto constants = viewConstants[index];
+                std::ranges::copy(views[index].DepthProjection, constants.begin() + 16);
                 const RhiDrawCommand rayDraw
                 {
                     .Pipeline = m_rayTransparency,
-                    .Constants = viewConstants[index],
+                    .Constants = constants,
                     .ConstantCount = 32,
                     .VertexCount = 3,
                     .Viewport = views[index].Viewport,
+                    .Texture = sceneColor,
                 };
                 target.Draw(rayDraw);
                 target.Draw(RhiDrawCommand
@@ -1135,6 +1220,7 @@ namespace libe
         {
             .VertexShader = vertex,
             .PixelShader = std::as_bytes(std::span(shaders::kRayTransparencyPixel)),
+            .SamplesTexture = true,
             .SamplesGBuffer = true,
             .SamplesRayScene = true,
             .LightingEffect = RhiLightingEffect::Transparency,
@@ -1270,6 +1356,8 @@ namespace libe
         m_adaptiveLighting.reset();
         m_shadowRefinement.reset();
         m_selectionOutline.reset();
+        m_copyOpaque.reset();
+        m_opaqueScene.reset();
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
         m_settings.reset();

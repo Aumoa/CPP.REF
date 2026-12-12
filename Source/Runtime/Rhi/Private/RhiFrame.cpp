@@ -209,7 +209,8 @@ namespace libe
                 (draw.ColorPass == RhiColorPass::Overlay ? m_framePasses.Overlay : m_framePasses.SceneColor)));
         check(effect == RhiLightingEffect::None || commands.empty() ||
             commands.front().Pipeline->m_dispatchesRays == draw.Pipeline->m_dispatchesRays);
-        check(effect != RhiLightingEffect::Reflection || commands.empty() || commands.front().Texture == draw.Texture);
+        check((effect != RhiLightingEffect::Reflection && effect != RhiLightingEffect::Transparency) ||
+            commands.empty() || commands.front().Texture == draw.Texture);
         commands.push_back(draw);
     }
 
@@ -231,6 +232,15 @@ namespace libe
             .Target = texture,
             .Commands = std::vector<RhiDrawCommand>(commands.begin(), commands.end()),
         });
+    }
+
+    void RhiFrame::FinishOpaqueScene(const std::shared_ptr<RhiTexture>& snapshot)
+    {
+        check(m_recording && !m_framePasses.OpaqueScene.Target && snapshot && snapshot->m_renderTarget);
+        check(snapshot->m_deviceIdentity == m_deviceIdentity && snapshot->m_format == RhiTextureFormat::Rgba16Float);
+        check(snapshot->m_width == m_width && snapshot->m_height == m_height);
+        m_framePasses.OpaqueScene.Target = snapshot;
+        m_framePasses.OpaqueScene.Commands.swap(m_framePasses.SceneColor);
     }
 
     void RhiFrame::SetPostProcess(const std::shared_ptr<RhiTexture>& sceneColor,
@@ -276,6 +286,11 @@ namespace libe
 #if DO_CHECK
         const bool hdr = m_framePasses.SceneColorTarget &&
             m_framePasses.SceneColorTarget->m_format == RhiTextureFormat::Rgba16Float;
+        check(!m_framePasses.OpaqueScene.Target || (hdr && m_framePasses.OpaqueScene.Target != m_framePasses.SceneColorTarget));
+        for (const auto& draw : m_framePasses.OpaqueScene.Commands)
+        {
+            check(draw.Pipeline->m_writesHdrSceneColor && draw.Texture != m_framePasses.OpaqueScene.Target);
+        }
         for (const auto& draw : m_framePasses.SceneColor)
         {
             check(draw.Pipeline->m_writesHdrSceneColor == hdr);
@@ -313,6 +328,8 @@ namespace libe
     void RhiFrame::CancelFrame() noexcept
     {
         m_framePasses.DepthMap.Commands.clear();
+        m_framePasses.OpaqueScene.Target.reset();
+        m_framePasses.OpaqueScene.Commands.clear();
         m_framePasses.SceneColor.clear();
         m_framePasses.SceneColorTarget.reset();
         m_framePasses.PostProcess.clear();

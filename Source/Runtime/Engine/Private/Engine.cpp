@@ -146,6 +146,7 @@ namespace libe
                             .SamplesBaseColorTexture = shader->SamplesBaseColorTexture(),
                             .BaseColorTexture = shader->SamplesBaseColorTexture() ? material->GetBaseColorTexture() : nullptr,
                             .IsTranslucent = shader->IsTranslucent(),
+                            .SamplesOpaqueScene = shader->SamplesOpaqueScene(),
                             .CastsFaceShadow = shader->CastsFaceShadow(),
                             .ReceivesFaceShadow = shader->ReceivesFaceShadow(),
                         };
@@ -612,6 +613,8 @@ namespace libe
                     .WorldToClip = view.GetViewProjectionMatrix(),
                     .CameraPosition = view.GetPosition(),
                     .ShowsSelectionOutline = overlayView.ShowsSelectionOutline,
+                    .DepthProjection = {-view.GetProjectionMatrix()[2][2], view.GetProjectionMatrix()[3][2],
+                        -view.GetProjectionMatrix()[2][3]},
                 });
             }
 

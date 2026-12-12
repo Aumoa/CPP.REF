@@ -217,12 +217,14 @@ namespace libe
                 .colorAttachmentCount = 1,
                 .pColorAttachments = &color,
             };
+            const VkPipelineStageFlags readers = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                (device.m_state->SupportsRayDispatch ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0u);
             const VkSubpassDependency dependencies[]
             {
                 {
                     .srcSubpass = VK_SUBPASS_EXTERNAL,
                     .dstSubpass = 0,
-                    .srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    .srcStageMask = readers,
                     .dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                     .srcAccessMask = VK_ACCESS_SHADER_READ_BIT,
                     .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
@@ -231,7 +233,7 @@ namespace libe
                     .srcSubpass = 0,
                     .dstSubpass = VK_SUBPASS_EXTERNAL,
                     .srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                    .dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    .dstStageMask = readers,
                     .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
                     .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
                 },

@@ -10,14 +10,15 @@ namespace BuildTool.Execution;
 
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
-    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather)
+    bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
+    bool SamplesOpaqueScene)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
         bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
-        float ToonLightFeather = 0.0f);
+        float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -117,6 +118,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             "SurfaceOverlay requires Unlit shading with a base color texture.");
                     }
 
+                    if (descriptor.SamplesOpaqueScene && descriptor.Domain != "TranslucentSurface")
+                    {
+                        throw new InvalidDataException("samplesOpaqueScene requires TranslucentSurface.");
+                    }
+
                     if (translucent && descriptor.CastsFaceShadow)
                     {
                         throw new InvalidDataException("A face shadow caster must be opaque.");
@@ -159,7 +165,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var text = MakeWrapper(directory, source, engineShaders, descriptor.Entry, properties,
                             descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
-                            descriptor.ToonLightFeather);
+                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene);
                         if (!File.Exists(wrapper) || await File.ReadAllTextAsync(wrapper, cancellationToken) != text)
                         {
                             await File.WriteAllTextAsync(wrapper, text, cancellationToken);
@@ -169,7 +175,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
-                            descriptor.ToonLightFeather));
+                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene));
                         continue;
                     }
 
@@ -193,6 +199,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         string Include(string path) => MakeInclude(directory, path);
         var text = new StringBuilder();
         text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
+        if (assets.Any(asset => asset.SamplesOpaqueScene))
+        {
+            text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/OpaqueScene.hlsli")));
+        }
         foreach (var asset in assets)
         {
             text.AppendLine($"namespace Surface{asset.RayId}").AppendLine("{");
@@ -230,8 +240,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         text.AppendLine(evaluateTransparency).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
         foreach (var asset in assets.Where(asset => asset.IsTranslucent))
         {
+            var call = $"Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values))";
+            var color = asset.SamplesOpaqueScene ? call : $"saturate({call})";
             text.AppendLine($"    case {asset.RayId}:")
-                .AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values));");
+                .AppendLine($"        return {color};");
         }
         text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
         var catalog = Path.Combine(directory, "RaySurfaceFunctions.hlsli");
@@ -271,7 +283,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 writer.Write(0x3353464c); // LFS3, little endian.
                 writer.Write(RayId);
                 writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
-                    (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0));
+                    (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
+                    (SamplesOpaqueScene ? 32 : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -375,10 +388,15 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     private static string MakeWrapper(string directory, string source, string engineShaders, string entry,
         Property[] properties, string shadingModel, string? reflectionEntry, bool samplesBaseColorTexture,
-        bool translucent, bool castsFaceShadow, string? toonShadowStrengthProperty, float toonLightFeather)
+        bool translucent, bool castsFaceShadow, string? toonShadowStrengthProperty, float toonLightFeather, bool samplesOpaqueScene)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
+        if (samplesOpaqueScene)
+        {
+            text.AppendLine("#define LIBE_SAMPLE_OPAQUE_SCENE 1");
+            text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "OpaqueScene.hlsli")));
+        }
         text.Append(MakeMaterialSource(directory, source, properties));
         text.AppendLine($"#define LIBE_SURFACE_ENTRY {entry}");
         text.AppendLine($"#define LIBE_SURFACE_TRANSLUCENT {(translucent ? 1 : 0)}");

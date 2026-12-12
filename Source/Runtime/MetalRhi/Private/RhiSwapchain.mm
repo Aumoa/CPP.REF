@@ -354,8 +354,23 @@ namespace libe
                 timer.Attach(mapPass, RhiGpuPass::Shadow, true, false);
                 EncodeDraws(buffer, mapPass, scene.DepthMap.Commands, nil);
             }
-            for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
+            for (const auto kind : RhiFramePasses::EffectOrder)
             {
+                if (kind == RhiLightingEffect::Transparency && scene.OpaqueScene.Target)
+                {
+                    auto* opaque = [MTLRenderPassDescriptor renderPassDescriptor];
+                    opaque.colorAttachments[0].texture = scene.OpaqueScene.Target->m_state->Texture;
+                    opaque.colorAttachments[0].loadAction = MTLLoadActionClear;
+                    opaque.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    opaque.colorAttachments[0].clearColor = MTLClearColorMake(color[0], color[1], color[2], color[3]);
+                    opaque.depthAttachment.texture = depth;
+                    opaque.depthAttachment.loadAction = MTLLoadActionClear;
+                    opaque.depthAttachment.storeAction = MTLStoreActionDontCare;
+                    timer.Attach(opaque, RhiGpuPass::SceneColor, true, false);
+                    EncodeDraws(buffer, opaque, scene.OpaqueScene.Commands, gBuffer, rayCache.get(),
+                        rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
+                }
+                const auto effect = LightingEffectIndex(kind);
                 const auto& draws = scene.LightingEffects[effect];
                 if (scene.UsesGBuffer && (effect < LightingEffectIndex(RhiLightingEffect::Transparency) || !draws.empty()))
                 {
@@ -398,7 +413,7 @@ namespace libe
             pass.depthAttachment.loadAction = MTLLoadActionClear;
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
-            timer.Attach(pass, RhiGpuPass::SceneColor);
+            timer.Attach(pass, RhiGpuPass::SceneColor, !scene.OpaqueScene.Target);
             EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
             if (scene.SceneColorTarget)
             {

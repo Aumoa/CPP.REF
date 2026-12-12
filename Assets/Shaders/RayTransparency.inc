@@ -14,6 +14,10 @@ float4 TraceTransparency(uint2 pixel)
     }
 
     RayDesc ray = {origin, 0.0, segment / distance, distance};
+    // Ray distance is radial. Project it onto the camera axis to match raster device-Z linearization.
+    const float3 projection = Pass.RotationOrLight.xyz;
+    const float nearDepth = LinearSurfaceDepth(0.0, projection);
+    const float forwardRate = projection.z != 0.0 ? dot(ray.Direction, ReflectionViewForward()) : 1.0;
     float4 accumulated = 0.0;
     const uint maxLayers = 16u;
     for (uint layer = 0u; layer < maxLayers && ray.TMin < ray.TMax && accumulated.a < 1.0; ++layer)
@@ -26,10 +30,14 @@ float4 TraceTransparency(uint2 pixel)
 
         const uint header = hit.Instance * kRaySurfaceHeaderRows;
         const uint id = uint(RaySurfaces[header].x);
-        const SurfaceInput input = ReadRaySurfaceInput(hit, header);
+        SurfaceInput input = ReadRaySurfaceInput(hit, header);
+        input.SceneViewport = Pass.Viewport;
+        input.ScreenUv = (float2(pixel) + 0.5 - Pass.Viewport.xy) / Pass.Viewport.zw;
+        input.DepthProjection = projection;
+        input.SurfaceDepth = nearDepth + hit.Distance * forwardRate;
         const float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
-        const float4 tint = saturate(EvaluateRayTransparency(id, input, values));
-        const float coverage = (1.0 - accumulated.a) * tint.a;
+        const float4 tint = EvaluateRayTransparency(id, input, values);
+        const float coverage = (1.0 - accumulated.a) * saturate(tint.a);
         accumulated += float4(tint.rgb * coverage, coverage);
 
         // Advance past this hit without a world-space gap between layers.

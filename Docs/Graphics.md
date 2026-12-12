@@ -226,7 +226,47 @@ up to 16 surfaces in closest-hit order within the visible segment. Surfaces
 beyond that limit contribute no color, and coincident hits share an ambiguous
 depth. A noninvertible translucent instance selects raster for that frame.
 Translucent surfaces are excluded from the existing shadow, AO and reflection
-rays. Lit translucency and refraction are outside this contract.
+rays. Lit translucency remains outside this contract.
+
+#### Sampling the opaque scene
+
+Set `"samplesOpaqueScene": true` on an Unlit `TranslucentSurface` Shader asset.
+Rebuild the full target to update the compiled Shader and the embedded ray
+catalog. This option is unavailable on opaque surfaces and surface overlays.
+
+```hlsl
+float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+{
+    const SceneSample base = SampleOpaqueScene(input, input.ScreenUv);
+    const float gap = base.Valid ? max(0.0, base.Depth - input.SurfaceDepth) : 0.0;
+    const float2 offset = input.WorldNormal.xy * 0.01 * saturate(gap);
+    const SceneSample bent = SampleOpaqueScene(input, input.ScreenUv + offset);
+    const float3 background = bent.Valid && bent.Depth > input.SurfaceDepth
+        ? bent.Color : base.Color;
+    return float4(background, 1.0);
+}
+```
+
+- `ScreenUv` is the pixel center in the current viewport, with (0, 0) at
+  its top left and positive Y down. Sampling selects the containing texel.
+  Coordinates outside [0, 1) return black, `Valid = false` and `Depth = -1`.
+- `SurfaceDepth` and valid `Depth` measure forward distance from the camera
+  in world units for both orthographic and perspective views. A pixel with
+  no opaque geometry still returns its background color but has invalid depth
+  (-1). Reject displaced samples in front of the surface in the authored shader.
+- `Color` is linear HDR RGB after sky, opaque lighting and surface overlays,
+  before world translucency, exposure, tone mapping and UI. A shader opting in
+  can return RGB above one. Alpha is clamped to [0, 1]. Return alpha one when
+  output RGB already includes the background. This replaces any translucent
+  layers behind this fragment. For ordinary straight-alpha blending, return
+  the foreground color and its opacity instead.
+- Raster and ray transparency share one immutable RGBA16F snapshot per target.
+  With a requesting mesh in the frame the renderer resolves the opaque draws
+  into that texture first, then copies it into scene color and blends the
+  transparent layers. It reuses the allocation until the target size changes
+  or the renderer shuts down. Without a requesting mesh it skips the extra
+  render target pass and copy. When enabled, the SceneColor timing interval
+  also includes any intervening camera ray transparency work.
 
 Use `SurfaceOverlay` for an unlit layer attached to an opaque surface, such as
 an eye catchlight. Set `shadingModel` to `Unlit` and `samplesBaseColorTexture`

@@ -62,7 +62,10 @@ namespace libe
             throw std::invalid_argument("Invalid skinned vertex input.");
         }
         const bool dispatchesRays = !desc.RayTracingLibrary.empty();
-        const bool samplesRayColor = desc.SamplesRayScene && desc.LightingEffect == RhiLightingEffect::Reflection;
+        const bool samplesRayColor = desc.SamplesRayScene && (desc.LightingEffect == RhiLightingEffect::Reflection ||
+            desc.LightingEffect == RhiLightingEffect::Transparency);
+        const bool samplesSceneColor = desc.WritesHdrSceneColor && !desc.SamplesVisibility &&
+            !desc.SamplesRayScene && !desc.SamplesDepthMap;
         if (dispatchesRays)
         {
             if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||
@@ -80,7 +83,7 @@ namespace libe
             desc.VertexShader.empty() || (desc.PixelShader.empty() != desc.DepthOnly) ||
             (desc.DepthOnly && (!desc.DepthTest || desc.SamplesGBuffer || desc.SamplesDepthMap || desc.AlphaBlend)) ||
             (desc.SamplesDepthMap && (!desc.SamplesGBuffer || desc.SamplesRayScene)) ||
-            (desc.SamplesTexture && desc.SamplesGBuffer && !samplesRayColor) ||
+            (desc.SamplesTexture && desc.SamplesGBuffer && !samplesRayColor && !samplesSceneColor) ||
             (desc.LightingEffect != RhiLightingEffect::None && (!desc.SamplesGBuffer || desc.AlphaBlend)) ||
             (desc.SamplesVisibility && (!desc.SamplesGBuffer ||
                 (desc.LightingEffect != RhiLightingEffect::None && desc.LightingEffect != RhiLightingEffect::ShadowRefinement))) ||

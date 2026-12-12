@@ -16,7 +16,24 @@ struct SurfaceInput
 {
     float3 WorldNormal;
     float2 Uv;
+    float2 ScreenUv;
+    float SurfaceDepth;
+    float4 SceneViewport;
+    float3 DepthProjection;
 };
+
+SurfaceInput MakeSurfaceInput(float3 normal, float2 uv)
+{
+    SurfaceInput result = (SurfaceInput)0;
+    result.WorldNormal = normal;
+    result.Uv = uv;
+    return result;
+}
+
+float LinearSurfaceDepth(float z, float3 projection)
+{
+    return projection.z != 0.0 ? projection.y / (z - projection.x) : (z - projection.y) / projection.x;
+}
 
 struct SurfaceOutput
 {

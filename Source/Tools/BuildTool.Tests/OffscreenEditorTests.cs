@@ -566,6 +566,38 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             }
             """, jsonMetadata: true);
 
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "SceneProbe.hlsl"), """
+            float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
+            {
+                const SceneSample here = SampleOpaqueScene(input, input.ScreenUv);
+                const SceneSample center = SampleOpaqueScene(input, float2(0.5, 0.5));
+                const SceneSample outside = SampleOpaqueScene(input, float2(-0.5, 0.5));
+                if (outside.Valid || outside.Depth != -1.0 || abs(input.SurfaceDepth - 3.0) > 0.01 ||
+                    !center.Valid || abs(center.Depth - 4.0) > 0.01)
+                {
+                    return float4(1, 0, 1, 1);
+                }
+                if (here.Valid)
+                {
+                    return float4(here.Color, 1);
+                }
+                return input.ScreenUv.y > 0.5 ? float4(center.Color, 1) : float4(0, 1, 0, 1);
+            }
+            """);
+        await WriteAssetAsync(Path.Combine(builtInShaders, "SceneProbe.shader.libeasset"),
+            "62f8bc14-3d9b-412b-91ac-cdfcaa2957af", "Shader", """
+            {
+                "version": 1,
+                "name": "Opaque Scene Probe",
+                "domain": "TranslucentSurface",
+                "shadingModel": "Unlit",
+                "samplesOpaqueScene": true,
+                "source": "SceneProbe.hlsl",
+                "entry": "EvaluateTransparency",
+                "properties": {}
+            }
+            """, jsonMetadata: true);
+
         await File.WriteAllTextAsync(Path.Combine(builtInShaders, "RaySurface.hlsl"), """
             SurfaceOutput EvaluateSurface(SurfaceInput input, MaterialParameters material)
             {

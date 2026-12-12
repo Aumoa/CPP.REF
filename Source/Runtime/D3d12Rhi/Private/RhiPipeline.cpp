@@ -256,14 +256,15 @@ namespace libe
         {
             return texture != nullptr;
         }));
-        const auto sceneTextureCount = immutableTextureCount + static_cast<UINT>(desc.SamplesGBuffer);
+        const auto colorTextureCount = immutableTextureCount + static_cast<UINT>(desc.SamplesTexture && !desc.SamplesRayScene);
+        const auto sceneTextureCount = colorTextureCount + static_cast<UINT>(desc.SamplesGBuffer);
         const bool samplesRayColor = desc.SamplesRayScene && desc.SamplesTexture;
         const D3D12_DESCRIPTOR_RANGE ranges[]
         {
             {
                 .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
                 .NumDescriptors = desc.SamplesVisibility ? 2u : std::max(sceneTextureCount, 1u),
-                .BaseShaderRegister = desc.SamplesGBuffer && immutableTextureCount == 0 && !desc.SamplesVisibility ? 1u : 0u,
+                .BaseShaderRegister = desc.SamplesGBuffer && colorTextureCount == 0 && !desc.SamplesVisibility ? 1u : 0u,
                 .OffsetInDescriptorsFromTableStart = desc.SamplesVisibility ? d3d12::kVisibilitySrv : 0u,
             },
             {
