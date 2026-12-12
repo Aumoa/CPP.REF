@@ -89,6 +89,8 @@ The packaged Windows executable in this example is
 `../MyGame/Artifacts/Packages/MyGameServer/Windows/x64/Development/MyGame.Game/MyGame.Game.exe`.
 Linux omits the `.exe` extension. Keep the entire package together.
 See [server execution](PlatformBootstrap.md#dedicated-server) for shutdown and tick timing.
+To exchange datagrams, opt into [UDP networking](Networking.md) in the consuming module.
+Starting a server alone does not bind a port.
 
 ## Build and open a game in the editor
 
