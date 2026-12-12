@@ -107,6 +107,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         ("Core", "StringTests"),
         ("Core", "TaskTests"),
         ("Networking", "UdpSocketTests"),
+        ("Networking", "UdpSessionTests"),
         ("CoreObject", "ObjectLifetimeTests"),
         ("Assets", "PrimitiveMeshTests"),
         ("Engine", "ActorTests"),

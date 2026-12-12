@@ -1,0 +1,244 @@
+#include "UdpSession.h"
+#include <chrono>
+#include <stdexcept>
+#include <thread>
+
+namespace
+{
+    using namespace libe;
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    using Event = UdpEventType;
+    using Reason = UdpDisconnectReason;
+
+    constexpr auto kLocal = Ipv4Endpoint::Loopback(0);
+    constexpr UdpSessionOptions kOptions
+    {
+        .ProtocolVersion = 0x1234,
+        .RetryInterval = 50ms,
+        .KeepAliveInterval = 200ms,
+        .Timeout = 1s,
+    };
+
+    void Require(bool condition, const char* reason)
+    {
+        if (!condition)
+        {
+            throw std::runtime_error(reason);
+        }
+    }
+
+    void Check(std::error_code error)
+    {
+        if (error)
+        {
+            throw std::system_error(error);
+        }
+    }
+
+    void WaitUntil(auto&& ready)
+    {
+        const auto deadline = Clock::now() + 2s;
+        while (!ready())
+        {
+            Require(Clock::now() < deadline, "Timed out waiting for loopback traffic.");
+            std::this_thread::sleep_for(1ms);
+        }
+    }
+
+    UdpEvent Next(auto& owner, Clock::time_point now, Event type, Reason reason = Reason::None)
+    {
+        auto event = owner.PollEvent();
+        WaitUntil([&]()
+        {
+            if (!event)
+            {
+                Check(owner.Tick(now));
+                event = owner.PollEvent();
+            }
+            return event.has_value();
+        });
+
+        Require(event->Type == type && event->Reason == reason, "Unexpected UDP session event.");
+        return std::move(*event);
+    }
+
+    void TestAdmission()
+    {
+        UdpServer server(kLocal, 1, kOptions);
+        UdpClient client(kLocal, kOptions);
+        UdpClient other(kLocal, kOptions);
+        const auto address = server.GetLocalEndpoint();
+        Clock::time_point now{};
+        const std::vector request = {std::byte{1}, std::byte{0}, std::byte{255}};
+
+        auto join = [&]()
+        {
+            Check(client.Connect(address, request));
+            Require(client.Send({}) == std::errc::not_connected, "Sent before approval.");
+            std::optional<UdpEvent> event;
+            WaitUntil([&]()
+            {
+                Check(client.Tick(now));
+                Check(server.Tick(now));
+                event = server.PollEvent();
+                return event.has_value();
+            });
+            Require(event->Type == Event::ConnectionRequested && event->Payload == request &&
+                event->Peer == client.GetLocalEndpoint() && event->Id != 0, "Invalid admission request.");
+            return event->Id;
+        };
+
+        const auto rejected = join();
+        Check(server.Reject(rejected));
+        Next(server, now, Event::Disconnected, Reason::Rejected);
+        Next(client, now, Event::Disconnected, Reason::Rejected);
+
+        const auto id = join();
+        Require(id != rejected && server.Accept(rejected) == std::errc::not_connected, "Reused rejected request.");
+        Check(server.Accept(id));
+        Require(server.Send(id, {}) == std::errc::not_connected, "Sent before confirmation.");
+        Require(Next(client, now, Event::Connected).Id == id && Next(server, now, Event::Connected).Id == id,
+            "Mismatched connection IDs.");
+
+        auto expectRefusal = [&](UdpClient& applicant, Reason reason)
+        {
+            Check(applicant.Connect(address));
+            Check(applicant.Tick(now));
+            WaitUntil([&]()
+            {
+                Check(server.Tick(now));
+                Check(applicant.Tick(now));
+                const auto event = applicant.PollEvent();
+                if (!event)
+                {
+                    return false;
+                }
+                Require(event->Type == Event::Disconnected && event->Reason == reason, "Unexpected refusal.");
+                return true;
+            });
+        };
+        expectRefusal(other, Reason::ServerFull);
+        UdpClient incompatible(kLocal);
+        expectRefusal(incompatible, Reason::IncompatibleProtocol);
+
+        std::vector<std::byte> large(UdpSessionOptions::kMaxPayload, std::byte{42});
+        Check(server.Send(id, large));
+        Require(Next(client, now, Event::Data).Payload == large, "Lost maximum payload.");
+        large.push_back(std::byte{});
+        Require(client.Send(large) == std::errc::message_size, "Sent oversized packet.");
+        Check(client.Send({}));
+        Require(Next(server, now, Event::Data).Payload.empty(), "Lost empty datagram.");
+
+        for (int i = 0; i < 8; ++i)
+        {
+            now += kOptions.KeepAliveInterval;
+            Check(client.Tick(now));
+            Check(server.Tick(now));
+            Require(!server.PollEvent() && !client.PollEvent(), "Keepalive leaked events or connection expired.");
+        }
+        Check(server.Disconnect(id));
+        Next(server, now, Event::Disconnected, Reason::Local);
+        Next(client, now, Event::Disconnected, Reason::Remote);
+
+        const auto pending = join();
+        now += kOptions.Timeout;
+        Require(Next(server, now, Event::Disconnected, Reason::Timeout).Id == pending, "Pending request leaked.");
+        Next(client, now, Event::Disconnected, Reason::Timeout);
+        Require(server.Accept(pending) == std::errc::not_connected, "Accepted expired connection.");
+    }
+
+    // Forward packets manually to control loss, duplication and stale traffic without depending on header offsets.
+    void TestRetries()
+    {
+        UdpServer server(kLocal, 1, kOptions);
+        UdpSocket relay(kLocal);
+        UdpClient client(kLocal, kOptions);
+        Clock::time_point now{};
+        const auto toServer = server.GetLocalEndpoint();
+        const auto toClient = client.GetLocalEndpoint();
+
+        auto capture = [&](auto& owner)
+        {
+            std::array<std::byte, 1200> bytes;
+            UdpReceiveResult result;
+            WaitUntil([&]()
+            {
+                Check(owner.Tick(now));
+                result = relay.ReceiveFrom(bytes);
+                return result.Error != std::errc::operation_would_block;
+            });
+            Check(result.Error);
+            Require(result.Sender == owner.GetLocalEndpoint(), "Unexpected sender.");
+            return std::vector<std::byte>(bytes.begin(), bytes.begin() + result.Size);
+        };
+
+        Check(client.Connect(relay.GetLocalEndpoint()));
+        const auto hello = capture(client);
+        now += kOptions.RetryInterval;
+        Require(capture(client) == hello, "Retry changed attempt.");
+        Check(relay.SendTo(toServer, hello));
+        Check(relay.SendTo(toClient, capture(server)));
+        const auto join = capture(client);
+        Check(relay.SendTo(toServer, join));
+        const auto id = Next(server, now, Event::ConnectionRequested).Id;
+        Check(relay.SendTo(toServer, join));
+        Check(server.Accept(id));
+        const auto welcome = capture(server);
+        now += kOptions.RetryInterval;
+        Require(capture(server) == welcome, "Lost welcome was not retried.");
+        Require(capture(client) == join, "Lost join was not retried.");
+        Check(relay.SendTo(toClient, welcome));
+        Next(client, now, Event::Connected);
+        const auto confirmation = capture(client);
+        Check(relay.SendTo(toClient, welcome));
+        Require(capture(client) == confirmation, "Lost confirmation was not retried.");
+        Check(relay.SendTo(toServer, confirmation));
+        Require(Next(server, now, Event::Connected).Id == id, "Duplicate admission.");
+
+        Check(client.Send({}));
+        const auto stale = capture(client);
+        Check(client.Disconnect());
+        Next(client, now, Event::Disconnected, Reason::Local);
+        Check(relay.SendTo(toServer, capture(client)));
+        Next(server, now, Event::Disconnected, Reason::Remote);
+
+        Check(client.Connect(relay.GetLocalEndpoint()));
+        Check(relay.SendTo(toServer, capture(client)));
+        Check(relay.SendTo(toClient, capture(server)));
+        Check(relay.SendTo(toServer, capture(client)));
+        const auto second = Next(server, now, Event::ConnectionRequested).Id;
+        Require(second != id, "Reused stale ID.");
+        Check(server.Accept(second));
+        Check(relay.SendTo(toClient, capture(server)));
+        Next(client, now, Event::Connected);
+        Check(relay.SendTo(toServer, capture(client)));
+        Next(server, now, Event::Connected);
+        Check(client.Send({}));
+        const auto current = capture(client);
+
+        now += kOptions.Timeout / 2;
+        UdpSocket unrelated(kLocal);
+        Check(unrelated.SendTo(toServer, current));
+        Check(relay.SendTo(toServer, stale));
+        Check(relay.SendTo(toServer, std::span(current).first(10)));
+        Check(server.Tick(now));
+        now += kOptions.Timeout / 2;
+        Next(server, now, Event::Disconnected, Reason::Timeout);
+        Next(client, now, Event::Disconnected, Reason::Timeout);
+    }
+}
+
+int RunUdpSessionTests()
+{
+    TestAdmission();
+    TestRetries();
+    return 0;
+}
+
+#if !defined(LIBE_TEST_SUITE)
+int main()
+{
+    return RunUdpSessionTests();
+}
+#endif

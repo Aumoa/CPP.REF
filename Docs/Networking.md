@@ -1,4 +1,4 @@
-# UDP datagrams
+# UDP networking
 
 A client and a dedicated server can each own a `libe::UdpSocket`. Add
 `"libe.Networking"` to the consuming module's `PrivateDependencies` or
@@ -6,7 +6,114 @@ A client and a dedicated server can each own a `libe::UdpSocket`. Add
 module depends on Core and uses Winsock on Windows and POSIX sockets on Unix.
 Selecting a Server target alone opens no port.
 
-## Loopback example
+## Client and server sessions
+
+Include `"UdpSession.h"` for explicit admission and connection tracking. Each
+`UdpServer` or `UdpClient` owns a socket for its lifetime. Keep both on their
+respective owner threads. No engine loop, worker thread or automatic port
+selection policy is required. For a local test, use two objects in one process.
+
+```cpp
+#include "UdpSession.h"
+
+using namespace libe;
+
+UdpServer server(Ipv4Endpoint::Loopback(0), 8);
+UdpClient client(Ipv4Endpoint::Loopback(0));
+if (const auto error = client.Connect(server.GetLocalEndpoint()))
+{
+    throw std::system_error(error);
+}
+```
+
+For separate processes, bind the server to a reachable interface and connect
+to its actual IPv4 endpoint. The server's second argument limits requests
+awaiting a decision, accepted connections awaiting confirmation and connected
+peers **combined**. Pass a positive limit. A client can have one pending or
+active connection. An optional second argument to `Connect` supplies bytes
+copied into the join request. Treat all incoming bytes as untrusted.
+
+Call each owner's `Tick()` once per simulation update and drain its events,
+even when a socket operation failed. In this server example the application
+supplies `allow`, `handle` and `report`. The client uses the same polling loop
+without the admission branch.
+
+```cpp
+void UpdateServer(UdpServer& server, auto&& allow, auto&& handle, auto&& report)
+{
+    if (const auto error = server.Tick())
+    {
+        report(error);
+    }
+    while (auto event = server.PollEvent())
+    {
+        if (event->Type == UdpEventType::ConnectionRequested)
+        {
+            const auto error = allow(event->Peer, event->Payload)
+                ? server.Accept(event->Id)
+                : server.Reject(event->Id);
+            if (error)
+            {
+                report(error);
+            }
+        }
+        else
+        {
+            handle(*event);
+        }
+    }
+}
+```
+
+- `Connect` starts sending on the next tick. The client sends a fresh attempt
+  number. It must return the server's challenge before the server emits one
+  `ConnectionRequested` with a nonzero `UdpConnectionId`. Duplicate requests do
+  not repeat the event or renew the handshake deadline. Decisions may span ticks.
+- `Accept(id)` starts sending the welcome packet. The client emits `Connected`
+  and confirms receipt. The server emits `Connected` on confirmation or the
+  first data packet, before any `Data` event. Both ends use the same ID.
+  After their own `Connected`, use `server.Send(id, bytes)` and `client.Send(bytes)`.
+  The request and each data payload may contain 0 to
+  `UdpSessionOptions::kMaxPayload` (1176) bytes. Each event owns its payload.
+- `Reject(id)`, `server.Disconnect(id)` and `client.Disconnect()` release local
+  state and queue `Disconnected` immediately. The peer may see a timeout if
+  the notification is lost. Destruction closes the socket silently.
+  `UdpEvent::Reason` distinguishes local and remote close, rejection, full
+  server, incompatible application protocol and timeout. A client that never
+  received a challenge can end with ID zero. Drain events before reconnecting.
+- Events describe transitions in order. A peer may already have closed by
+  the time a request or data event is handled. Invalid or stale operations
+  return `std::errc::not_connected`. Oversized payloads return `message_size`.
+  A socket error does not undo a local decision. Check the returned error
+  code and keep polling for subsequent transitions.
+
+### Timing and limits
+
+Both constructors take an optional trailing `UdpSessionOptions`. Set
+`ProtocolVersion` identically for peers using the same application format.
+The default retry interval is 250 ms, the heartbeat interval is 1 second
+and the timeout is 10 seconds. Intervals must be positive and shorter than
+the timeout. Invalid options or zero capacity throw `std::invalid_argument`.
+The timeout bounds the whole handshake on each end. After connection it
+measures time since the last matching heartbeat or data packet.
+
+Use the default steady clock or supply a nondecreasing time point to
+`Tick(now)` consistently. Each tick expires old state before reading up to 64
+datagrams, including invalid ones. Unconfirmed challenges have a separate
+bounded queue. A tick with undrained events returns `operation_in_progress`
+without advancing. This keeps a stalled consumer from accumulating events.
+
+The session header occupies 24 bytes of a 1200-byte datagram. It includes a
+wire format marker, message kind, application protocol version, attempt and
+connection ID in network byte order. Peer endpoint, attempt and connection ID
+must match after the challenge. This separates old connections on reused ports.
+These values are visible on the wire. The protocol provides no account
+authentication, encryption, packet integrity or replay protection within a
+connection. Application data can be lost, duplicated or reordered. Keep
+credentials out of these packets. Application admission policy, replication
+and Steam integration remain outside this module.
+
+## Raw datagram loopback example
 
 Keep the sockets alive across ticks. For a local test in one process, let the OS
 choose both ports. A separate client needs the server's actual address and port.
@@ -59,7 +166,7 @@ std::error_code PollLoopback(UdpSocket& socket)
 }
 ```
 
-## Lifetime and errors
+## Raw socket lifetime and errors
 
 - Construction opens and binds a nonblocking IPv4 socket. Failure throws
   `std::system_error` and releases acquired resources. Destruction closes it.
@@ -78,5 +185,4 @@ std::error_code PollLoopback(UdpSocket& socket)
   limit. Either operation can return `std::errc::operation_would_block`.
   Other failures are reported as error codes. There is no internal retry queue.
 - UDP offers no delivery or ordering guarantee. A source address does not
-  establish player identity. Session admission, authentication, replication
-  and Steam integration are outside this module.
+  establish player identity.
