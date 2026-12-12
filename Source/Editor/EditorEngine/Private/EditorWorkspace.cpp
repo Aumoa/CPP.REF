@@ -2937,11 +2937,11 @@ namespace libe
 
             void PollRefresh()
             {
-                if (!m_refreshing || std::chrono::steady_clock::now() < m_nextRefreshPoll)
+                if (!m_refreshing)
                 {
                     return;
                 }
-                m_nextRefreshPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+                // Consume completion before processing input so a finished refresh cannot block Play.
                 const auto state = m_buildService->GetBuildState();
                 if (state == PackageBuildState::Running || state == PackageBuildState::Cancelling)
                 {
@@ -5376,7 +5376,6 @@ namespace libe
             SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
             bool m_refreshing = false;
-            std::chrono::steady_clock::time_point m_nextRefreshPoll;
             AssetRevision m_assetRevision;
             std::string m_sceneGuid;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;

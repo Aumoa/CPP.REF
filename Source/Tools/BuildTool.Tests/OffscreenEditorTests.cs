@@ -65,6 +65,12 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 #include "LiveComponent.h"
                 #include "Actor.h"
                 #include "StaticMeshComponent.h"
+                #include <fstream>
+
+                extern "C" __declspec(dllexport) void LibeBeforeNativeGameUnload() noexcept
+                {
+                    std::ofstream("Artifacts/UnloadCount", std::ios::binary | std::ios::app).put('x');
+                }
 
                 void refresh_probe::LiveComponent::Tick(float deltaTime)
                 {

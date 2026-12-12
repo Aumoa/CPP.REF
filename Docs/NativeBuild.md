@@ -167,9 +167,11 @@ BuildTool publishes successful links under
 `current.txt` gives the relative path to the latest DLL. Each version has a
 distinct directory with a DLL, PDB, and the host executable's SHA-256 digest.
 Failed compiles and links preserve the previous published version. An
-up-to-date build reuses the existing publication.
-Cleaning the module preserves published versions. A full editor target clean
-removes them.
+up-to-date build reuses the existing publication. After publishing, BuildTool
+keeps the new and immediately preceding versions and attempts to remove older
+build outputs. Locked DLLs retain their symbols and host stamp for a later
+cleanup pass. Cleaning the module preserves published versions. A full
+editor target clean removes them.
 
 #### Refresh the running editor
 
@@ -220,8 +222,38 @@ of their C++ destructors, including destruction deferred by an active borrow.
 
 Non-reflected modules can still export `LibeGetNativeGameModuleApi` and submit
 detached Actors through `NativeGameContext` using the earlier Play callback
-path. Module-owned background work and callbacks that outlive the Play scene
-require their own lifetime contract.
+path.
+
+#### Retiring a native game DLL
+
+Use object destruction and EndPlay for per-object subscriptions and Play
+session work. For resources shared by a whole version, a game DLL can export
+an optional cleanup function. For example, a module with its own callback
+registry and worker pool can use the following pattern.
+
+```cpp
+#if PLATFORM_WINDOWS && LIBE_EDITOR
+extern "C" __declspec(dllexport) void LibeBeforeNativeGameUnload() noexcept
+{
+    UnsubscribeGameCallbacks();
+    StopAndJoinGameWorkers();
+}
+#endif
+```
+
+The two calls are game-provided operations. The editor invokes the hook on
+its owner thread when the last editor owner releases a reflected version,
+before releasing the library handle. This includes rejected migration
+candidates, which may never have played. The previous successful Play version
+can remain loaded for fallback. A refresh with no new version does not retire
+the current DLL.
+
+Stop accepting new callbacks, unsubscribe and drain outstanding work before
+returning. Do not throw, reenter the editor or wait for work that needs its
+owner thread. An existing object borrow can delay its destructor and actual
+DLL unmapping beyond this call. Keep destructor dependencies alive until
+the object releases them. The hook cannot discover external registrations
+or guarantee cleanup on abrupt process termination.
 
 #### Runtime lifetime probe
 

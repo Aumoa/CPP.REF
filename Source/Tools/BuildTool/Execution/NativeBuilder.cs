@@ -573,6 +573,8 @@ internal static class NativeBuilder
     private static async Task PublishGameModuleAsync(string dll, string pointer, string host, CancellationToken cancellationToken)
     {
         var root = Path.GetDirectoryName(pointer)!;
+        ValidateOutputAncestors(root);
+        var previous = File.Exists(pointer) ? (await File.ReadAllTextAsync(pointer, cancellationToken)).Split('/')[0] : null;
         var version = Guid.NewGuid().ToString("N");
         var versionDirectory = Path.Combine(root, version);
         var pending = Path.Combine(root, version + ".tmp");
@@ -587,10 +589,49 @@ internal static class NativeBuilder
             await File.WriteAllTextAsync(pending, version + "/" + Path.GetFileName(dll) + "\n", cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(pending, pointer, overwrite: true);
+            PruneGameModules(root, Path.GetFileName(dll), version, previous);
         }
         finally
         {
             File.Delete(pending);
+        }
+    }
+
+    private static void PruneGameModules(string root, string dll, string current, string? previous)
+    {
+        // The partition lock serializes publishers. Never recurse into a version directory.
+        try
+        {
+            foreach (var directory in new DirectoryInfo(root).EnumerateDirectories())
+            {
+                if (!Guid.TryParseExact(directory.Name, "N", out _) || directory.Name == current ||
+                    directory.Name == previous || directory.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                {
+                    continue;
+                }
+                try
+                {
+                    var binary = Path.Combine(directory.FullName, dll);
+                    var stamp = Path.Combine(directory.FullName, "host.sha256");
+                    if (!File.Exists(stamp))
+                    {
+                        continue;
+                    }
+                    // Windows refuses deletion of a mapped image. Leave its symbols and stamp intact.
+                    File.Delete(binary);
+                    File.Delete(Path.ChangeExtension(binary, ".pdb"));
+                    File.Delete(stamp);
+                    directory.Delete();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    // Retained by an editor/debugger or contains unrelated files. Retry on a later publication.
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Cleanup cannot invalidate a successfully published version.
         }
     }
 

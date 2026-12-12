@@ -117,12 +117,21 @@ public sealed class NativeBuildTests
         await new NativeCommand(executable, [first, second], fixture.Root, new Dictionary<string, string>()).RunAsync(default);
 
         WriteGame(2);
-        Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));
+        using (File.OpenRead(first))
+        {
+            Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));
+            Assert.True(File.Exists(first));
+            Assert.True(File.Exists(Path.ChangeExtension(first, ".pdb")));
+            Assert.True(File.Exists(second));
+        }
         var recovered = ReadPublishedDll();
         File.Delete(Path.ChangeExtension(recovered, ".pdb"));
         Assert.Equal(new BuildResult(0, 0, 1), await Build("test.Game"));
         var republished = ReadPublishedDll();
         Assert.NotEqual(recovered, republished);
+        Assert.False(Directory.Exists(Path.GetDirectoryName(first)));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(second)));
+        Assert.True(File.Exists(recovered));
         Assert.True(File.Exists(Path.ChangeExtension(republished, ".pdb")));
 
         Assert.Equal(new BuildResult(0, 0, 0), await Build("test.Game", "clean"));

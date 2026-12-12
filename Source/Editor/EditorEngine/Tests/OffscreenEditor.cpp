@@ -88,6 +88,10 @@ namespace
         }
     }
 
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+    void VerifyGameUnload(const AssetRegistry& assets, const std::string& before, const std::string& after);
+#endif
+
     void VerifyGameViewport(ScriptActorFactory& factory)
     {
         Engine player;
@@ -4135,6 +4139,9 @@ namespace
                 play->Tick(1.0f);
                 Require(SerializeScene(*play).find(R"("m_moveSpeed": "20.25")") != std::string::npos,
                     "Play did not invoke the newly compiled Tick implementation.");
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+                VerifyGameUnload(assets, before, after);
+#endif
                 return 0;
             }
             if (probe.Mode == "layout")
@@ -4360,3 +4367,89 @@ int main(int argc, char** argv)
         return 1;
     }
 }
+
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+#pragma push_macro("TEXT")
+#undef TEXT
+#include <Windows.h>
+#pragma pop_macro("TEXT")
+
+namespace
+{
+    void VerifyGameUnload(const AssetRegistry& assets, const std::string& before, const std::string& after)
+    {
+        namespace fs = std::filesystem;
+        const auto root = PlatformProcess::GetExecutablePath().parent_path().parent_path() / "NativeGame" / "test.Live";
+        const auto pointer = root / "current.txt";
+        std::string published;
+        std::ifstream(pointer) >> published;
+        const auto source = root / published;
+        const auto stage = [&](char id)
+        {
+            const auto path = root / std::string(32, id) / source.filename();
+            fs::create_directory(path.parent_path());
+            fs::copy_file(source, path);
+            fs::copy_file(source.parent_path() / "host.sha256", path.parent_path() / "host.sha256");
+            return path;
+        };
+        const std::array copies{stage('a'), stage('b')};
+        const auto rejected = stage('c');
+        const auto select = [&](const fs::path& file)
+        {
+            std::ofstream(pointer) << file.lexically_relative(root).generic_string() << '\n';
+        };
+        const auto mapped = [](const fs::path& file)
+        {
+            return GetModuleHandleW(file.c_str()) != nullptr;
+        };
+        const auto count = []
+        {
+            return fs::exists("Artifacts/UnloadCount") ? fs::file_size("Artifacts/UnloadCount") : 0;
+        };
+        const auto initial = count();
+        auto invalid = before;
+        invalid.replace(invalid.find("7.25"), 4, "invalid");
+        {
+            NativeGamePlay modules;
+            select(copies[0]);
+            for (int index = 0; index < 100; ++index)
+            {
+                const auto* current = modules.GetEditAssembly();
+                if (index % 10 == 0)
+                {
+                    select(rejected);
+                    const auto* candidate = modules.PrepareRefresh();
+                    bool failed = false;
+                    try
+                    {
+                        (void)detail::DeserializeScene(invalid, assets, nullptr, candidate);
+                    }
+                    catch (const std::exception&)
+                    {
+                        failed = true;
+                    }
+                    modules.FinishRefresh(false);
+                    Require(failed && modules.GetEditAssembly() == current && !mapped(rejected),
+                        "Failed migration did not retire the candidate and preserve the edit DLL.");
+                }
+
+                select(copies[(index + 1) % 2]);
+                const auto* next = modules.PrepareRefresh();
+                {
+                    const auto migrated = detail::DeserializeScene(before, assets, nullptr, next);
+                    Require(SerializeScene(*migrated) == after, "Repeated migration lost scene data.");
+                    const auto component = current->GetTypes().front()->CreateInstance();
+                    const auto pin = component.Borrow();
+                    component.Destroy();
+                    modules.FinishRefresh(true);
+                    Require(mapped(copies[index % 2]), "A borrowed object lost its DLL before destruction.");
+                }
+                Require(!mapped(copies[index % 2]), "A retired game DLL remained mapped.");
+            }
+        }
+        select(source);
+        Require(!mapped(copies[0]) && !mapped(copies[1]) && count() == initial + 111,
+            "Expected one cleanup hook for each retired game DLL.");
+    }
+}
+#endif

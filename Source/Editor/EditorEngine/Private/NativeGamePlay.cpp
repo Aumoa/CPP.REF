@@ -96,18 +96,8 @@ namespace libe
                 , m_library(std::make_unique<PlatformLibrary>(m_path))
             {
                 using GetAssembly = const Assembly* (*)(uint32_t) noexcept;
-                GetAssembly getAssembly = nullptr;
-                try
-                {
-                    getAssembly = reinterpret_cast<GetAssembly>(m_library->GetSymbol("LibeGetNativeGameAssembly"));
-                }
-                catch (const std::system_error& error)
-                {
-                    if (error.code().value() != ERROR_PROC_NOT_FOUND)
-                    {
-                        throw;
-                    }
-                }
+                m_beforeUnload = reinterpret_cast<BeforeUnload>(OptionalSymbol("LibeBeforeNativeGameUnload"));
+                const auto getAssembly = reinterpret_cast<GetAssembly>(OptionalSymbol("LibeGetNativeGameAssembly"));
                 if (getAssembly != nullptr)
                 {
                     m_assembly = getAssembly(kNativeGameModuleAbi);
@@ -130,6 +120,11 @@ namespace libe
             ~Module()
             {
                 Stop();
+                if (m_beforeUnload)
+                {
+                    // No more editor dispatch into this version. Drain external callbacks before FreeLibrary.
+                    m_beforeUnload();
+                }
                 if (!CanUnload())
                 {
                     // Shutdown has no later safe point. Keep code mapped for any remaining borrow.
@@ -195,6 +190,22 @@ namespace libe
             }
 
         private:
+            void* OptionalSymbol(const char* name) const
+            {
+                try
+                {
+                    return m_library->GetSymbol(name);
+                }
+                catch (const std::system_error& error)
+                {
+                    if (error.code().value() != ERROR_PROC_NOT_FOUND)
+                    {
+                        throw;
+                    }
+                    return nullptr;
+                }
+            }
+
             static void AddActor(void* userData, const SharedRef<Actor>& actor)
             {
                 if (!actor || actor->GetScene() != nullptr)
@@ -213,6 +224,8 @@ namespace libe
 
             std::filesystem::path m_path;
             std::unique_ptr<PlatformLibrary> m_library;
+            using BeforeUnload = void (*)() noexcept;
+            BeforeUnload m_beforeUnload = nullptr;
             const Assembly* m_assembly = nullptr;
             decltype(NativeGameModuleApi::CreateActors) m_createActors = nullptr;
             std::vector<RetainedActor> m_actors;
@@ -240,15 +253,30 @@ namespace libe
             {
                 throw std::runtime_error("The native game DLL was built for a different editor executable.");
             }
-            if (Edit && Edit->GetPath() == path)
-            {
-                return Edit;
-            }
             if (Active && Active->GetPath() == path)
             {
                 return Active;
             }
-            return std::make_shared<Module>(std::move(path));
+            // Edit, Play, fallback and independent workspace owners may share a reflected DLL.
+            // Retire its callback once, when the final editor owner releases that version.
+            static thread_local std::vector<std::weak_ptr<Module>> versions;
+            std::erase_if(versions, [](const auto& version)
+            {
+                return version.expired();
+            });
+            for (const auto& version : versions)
+            {
+                if (auto module = version.lock(); module && module->GetPath() == path)
+                {
+                    return module;
+                }
+            }
+            auto module = std::make_shared<Module>(std::move(path));
+            if (module->GetAssembly())
+            {
+                versions.push_back(module);
+            }
+            return module;
         }
 
         std::filesystem::path FailedStartup;
