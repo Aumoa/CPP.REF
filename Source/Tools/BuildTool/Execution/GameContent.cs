@@ -4,7 +4,7 @@ using YamlDotNet.RepresentationModel;
 
 namespace BuildTool.Execution;
 
-internal sealed class GameContent(string directory)
+internal sealed class GameContent(string directory, bool server = false)
 {
     private sealed record Asset(string Type, string Source, string Output);
 
@@ -18,6 +18,8 @@ internal sealed class GameContent(string directory)
     private readonly HashSet<string> m_outputs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Asset> m_assets = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> m_assetGuidsByPath = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly HashSet<string> m_strippedAssets = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
@@ -70,6 +72,11 @@ internal sealed class GameContent(string directory)
                 {
                     throw new InvalidDataException($"Invalid asset metadata at '{asset}.meta'. Expected version 1, a GUID and a type.");
                 }
+                if (server && type is ("Shader" or "Material" or "ColorTexture"))
+                {
+                    m_strippedAssets.Add(asset);
+                    continue;
+                }
                 if (type == "Scene" && (!game || !selected.Contains(guid)))
                 {
                     continue;
@@ -114,7 +121,7 @@ internal sealed class GameContent(string directory)
         var assetPath = path.EndsWith(".libeasset.meta", StringComparison.OrdinalIgnoreCase) ? path[..^5] : path;
         if (!m_assetGuidsByPath.TryGetValue(assetPath, out var guid))
         {
-            return false;
+            return m_strippedAssets.Contains(assetPath);
         }
 
         m_runtimeAssetGuids.Add(guid);
@@ -180,7 +187,7 @@ internal sealed class GameContent(string directory)
                         {
                             Include(ReadScalar(settings, "mesh") ?? "", componentType, asset.Source);
                         }
-                        if (ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
+                        if (!server && ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
                         {
                             Include(ReadScalar(settings, "material") ?? "", "Material", asset.Source);
                         }

@@ -44,7 +44,51 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- init --project '
 
 On Linux and macOS, run `bash '/path/to/My Game/Scripts/GenerateProjects.sh' --engine-path '/path/to/libeEngine'` to generate a Development VS Code workspace. The PowerShell script generates a Visual Studio solution on Windows and a VS Code workspace on Linux/macOS. Both scripts find the game from the script location. Engine paths can be provided on the command line or in the local `LIBE_ENGINE_PATH` environment variable. By default they look for a sibling directory named `libeEngine`.
 
-Initialization writes the game manifest, `MyGame.Game` module, `MyGame` editor target, and `MyGamePlayer` standalone target. It also creates the native and managed player entry points, the scripts, an Assets directory, an empty `ProjectSettings/BuildSettings.yaml` scene list and Git rules. Open and save a scene in the editor, then add it to Build Settings to choose the first scene for the standalone game. The game's authored files can be tracked while editing projects and build outputs are generated locally.
+Initialization writes the game manifest, `MyGame.Game` module, `MyGame` editor target, `MyGamePlayer` standalone target, and `MyGameServer` dedicated server target. It also creates the native and managed player entry points, the scripts, an Assets directory, an empty `ProjectSettings/BuildSettings.yaml` scene list and Git rules. Open and save a scene in the editor, then add it to Build Settings to choose the first scene for the standalone game. The game's authored files can be tracked while editing projects and build outputs are generated locally.
+
+## Build a dedicated server
+
+A new game shares its entry module and scene factory between player and server.
+For an existing game, add `Targets/MyGameServer.Target.json` and adapt the names.
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "MyGameServer",
+  "type": "Server",
+  "outputKind": "Executable",
+  "entryModule": "MyGame.Game",
+  "scriptEntryPoint": "LibeGame.PlayerStartup"
+}
+```
+
+In the game's module rules, select Launch for both executable targets.
+
+```csharp
+PrivateDependencies = context.Target == "MyGamePlayer" || context.TargetType == TargetType.Server
+    ? ["libe.Engine", "libe.Launch"]
+    : ["libe.Engine"],
+```
+
+Keep editor, rendering and window-specific dependencies out of the server graph.
+BuildTool rejects Editor modules and shader compilation on server targets. Omit
+`scriptEntryPoint` for native-only startup. A shared C# startup can use
+`#if LIBE_SERVER` to skip client setup. A separate startup can register the
+same scene factory. Existing targets without `type` use `TargetType.Default`,
+including console tools.
+
+Run these commands from the engine root on the target host. On Linux, substitute
+`Linux` for `Windows` and use the host's project path.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool -- build --project ../MyGame --engine . --target MyGameServer --platform Windows --configuration Development
+dotnet run --project Source/Tools/BuildTool -- package --project ../MyGame --engine . --target MyGameServer --platform Windows --configuration Development
+```
+
+The packaged Windows executable in this example is
+`../MyGame/Artifacts/Packages/MyGameServer/Windows/x64/Development/MyGame.Game/MyGame.Game.exe`.
+Linux omits the `.exe` extension. Keep the entire package together.
+See [server execution](PlatformBootstrap.md#dedicated-server) for shutdown and tick timing.
 
 ## Build and open a game in the editor
 
@@ -178,7 +222,7 @@ public sealed class Core : ModuleRules
 }
 ```
 
-`BuildContext` carries the project directory, module directory, target name, platform, architecture, configuration, and the selected target output kind (`OutputKind`). Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
+`BuildContext` carries the project directory, module directory, target name, platform, architecture, configuration, and the selected target type (`TargetType`) and output kind (`OutputKind`). Rule evaluation returns an immutable `ModuleDefinition`, containing immutable arrays. Rules describe data and must not compile, generate, or perform other side effects. They are trusted executable C# code, with the same privileges as BuildTool.
 
 | Property | Default | Purpose |
 | --- | --- | --- |

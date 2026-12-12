@@ -1,5 +1,6 @@
 #include "SceneFile.h"
 #include "Actor.h"
+#include "BuildConfig.h"
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "AssetYaml.h"
@@ -365,7 +366,7 @@ namespace libe
             if (hasMaterial)
             {
                 const auto materialGuid = Scalar(settings.Get("material"));
-                if (materialGuid != "null")
+                if (!LIBE_SERVER && materialGuid != "null")
                 {
                     auto material = context.Materials.find(materialGuid);
                     if (material == context.Materials.end())
@@ -753,7 +754,7 @@ namespace libe
                         {
                             target->SetMesh(assets.LoadStaticMesh(mesh));
                         }
-                        if (!material.empty())
+                        if (!LIBE_SERVER && !material.empty())
                         {
                             target->SetMaterial(assets.LoadMaterial(material));
                         }
@@ -765,7 +766,7 @@ namespace libe
                         {
                             skeletal->SetMesh(assets.LoadSkeletalMesh(mesh));
                         }
-                        if (!material.empty())
+                        if (!LIBE_SERVER && !material.empty())
                         {
                             skeletal->SetMaterial(assets.LoadMaterial(material));
                         }

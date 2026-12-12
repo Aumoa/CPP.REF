@@ -12,6 +12,13 @@ public sealed class SlateCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         GenerateReflection = true,
-        PublicDependencies = ["libe.CoreObject", "libe.RenderCore", "libe.Font"],
+        // Reflected GameViewport inherits Panel even when no viewport is created.
+        PublicDependencies = context.TargetType == TargetType.Server
+            ? ["libe.CoreObject"]
+            : ["libe.CoreObject", "libe.RenderCore", "libe.Font"],
+        SourceDirectories = context.TargetType == TargetType.Server ? [] : ["Private"],
+        SourceFiles = context.TargetType == TargetType.Server
+            ? ["Private/Panel.cpp", "Private/Widget.cpp", "Private/SlatePaintContext.cpp"]
+            : [],
     };
 }

@@ -57,6 +57,7 @@ internal sealed record ModuleSettings(string[] Includes, string[] Definitions, s
                     "LIBE_BUILD_RELEASE=" + (module.Configuration == BuildConfiguration.Release ? "1" : "0"),
                     "DO_CHECK=" + (module.Configuration != BuildConfiguration.Release ? "1" : "0"),
                     "LIBE_EDITOR=" + (configuration.Modules.Values.Any(value => value.Definition.Role == ModuleRole.Editor) ? "1" : "0"),
+                    "LIBE_SERVER=" + (configuration.TargetType == TargetType.Server ? "1" : "0"),
                     configuration.ToonRenderingDefinition,
                 })
                 .Concat(configuration.NativeGameModule is not null && !module.IsThirdParty && !configuration.IsNativeGameModule(module.Id)

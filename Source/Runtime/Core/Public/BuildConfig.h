@@ -20,6 +20,9 @@
 #ifndef LIBE_EDITOR
 #define LIBE_EDITOR 0
 #endif
+#ifndef LIBE_SERVER
+#define LIBE_SERVER 0
+#endif
 #ifndef LIBE_WITH_TOON_RENDERING
 #define LIBE_WITH_TOON_RENDERING 0
 #endif

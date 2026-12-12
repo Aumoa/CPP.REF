@@ -23,6 +23,12 @@ public enum BuildConfiguration
     Release
 }
 
+public enum TargetType
+{
+    Default,
+    Server
+}
+
 public enum TargetOutputKind
 {
     StaticLibrary,
@@ -39,6 +45,12 @@ public sealed record BuildContext(
     BuildConfiguration Configuration,
     TargetOutputKind OutputKind = TargetOutputKind.StaticLibrary)
 {
+    public TargetType TargetType
+    {
+        get;
+        init;
+    }
+
     public BuildConfiguration TargetConfiguration
     {
         get;

@@ -33,7 +33,9 @@ public sealed class Engine : ModuleRules
                 InputFiles = ["Public/ScenePropertyBytes.h", "Scripts/ScenePropertyBytes.cs"],
             },
         ],
-        PublicDependencies = ["libe.Assets", "libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore", "libe.SlateRhiRenderer"],
+        PublicDependencies = context.TargetType == TargetType.Server
+            ? ["libe.Assets", "libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.Rhi", "libe.SlateCore"]
+            : ["libe.Assets", "libe.CoreObject", "libe.Numerics", "libe.Platform", "libe.RenderCore", "libe.SlateRhiRenderer"],
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.WindowsPlatform", "ThirdParty.LibYaml"],

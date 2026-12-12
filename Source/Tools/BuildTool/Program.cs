@@ -206,7 +206,7 @@ internal static class Program
             return target;
         }
         var executables = ProjectDiscovery.Scan(Path.GetDirectoryName(path)!).Targets
-            .Where(definition => definition.OutputKind != TargetOutputKind.StaticLibrary).ToArray();
+            .Where(definition => definition.OutputKind != TargetOutputKind.StaticLibrary && definition.Type != TargetType.Server).ToArray();
         return executables.FirstOrDefault(definition => definition.Name == manifest.Name + "Player")?.Name
             ?? (executables.Length == 1 ? executables[0].Name : throw new InvalidOperationException(
                 "Set playerTarget in the game manifest or pass --target to identify its standalone executable."));

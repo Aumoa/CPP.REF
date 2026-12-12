@@ -6,7 +6,7 @@ namespace BuildTool.ProjectModel;
 
 internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOutputKind OutputKind, string EntryModule,
     string? ScriptEntryPoint = null, ImmutableArray<string> AdditionalModules = default, string? StartupModule = null,
-    string? NativeGameModule = null)
+    string? NativeGameModule = null, TargetType Type = TargetType.Default)
 {
     [JsonIgnore]
     public string FilePath
@@ -26,6 +26,11 @@ internal sealed record TargetDefinition(int SchemaVersion, string Name, TargetOu
         if (target.SchemaVersion != 1)
         {
             throw new InvalidOperationException($"Unsupported target schemaVersion: {target.SchemaVersion} in {path}.");
+        }
+
+        if (target.Type == TargetType.Server && target.OutputKind != TargetOutputKind.Executable)
+        {
+            throw new InvalidOperationException($"A Server target requires outputKind Executable: {path}");
         }
 
         Manifest.ValidateName(target.Name);

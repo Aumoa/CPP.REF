@@ -23,6 +23,12 @@ internal sealed record EvaluatedModule(
 
 internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules)
 {
+    public TargetType TargetType
+    {
+        get;
+        init;
+    }
+
     public string? NativeGameModule { get; init; }
 
     public bool IsNativeGameModule(string id) => id.Equals(NativeGameModule, StringComparison.OrdinalIgnoreCase);
@@ -96,6 +102,7 @@ internal sealed record EvaluatedProject(
                     : configuration;
                 var definition = rule.Evaluate(new(ownerRoot, directory, target.Name, platform, architecture, moduleConfiguration, target.OutputKind)
                     {
+                        TargetType = target.Type,
                         TargetConfiguration = configuration,
                     })
                     ?? throw new InvalidOperationException($"Rule '{type.FullName}' returned null.");
@@ -423,6 +430,16 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException("An executable entry module cannot request whole-archive linking for itself.");
             }
 
+            if (target.Type == TargetType.Server && selected.Values.Any(module => module.Definition.Role == ModuleRole.Editor))
+            {
+                throw new InvalidOperationException($"Server target '{target.Name}' cannot include Editor modules.");
+            }
+
+            if (target.Type == TargetType.Server && selected.Values.Any(module => !module.Definition.Shaders.IsEmpty))
+            {
+                throw new InvalidOperationException($"Server target '{target.Name}' cannot include modules that compile shaders.");
+            }
+
             var refreshed = await ReadReflectionAsync(root, selected.Values, cancellationToken);
             foreach (var module in refreshed)
             {
@@ -430,6 +447,7 @@ internal sealed record EvaluatedProject(
             }
             configurations.Add(new(configuration, selected.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase))
             {
+                TargetType = target.Type,
                 NativeGameModule = target.NativeGameModule,
             });
         }

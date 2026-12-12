@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "BuildConfig.h"
+#if !LIBE_SERVER
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
 #include "RenderThread.h"
@@ -11,9 +12,36 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#endif
 
 namespace libe
 {
+    Engine::Engine() = default;
+
+    Engine::~Engine() noexcept
+    {
+        Shutdown();
+    }
+
+#if LIBE_SERVER
+    void Engine::Tick(float deltaTime)
+    {
+        if (const auto scene = m_simulationScene.Lock())
+        {
+            scene->Tick(deltaTime);
+        }
+    }
+
+    void Engine::RequestExit() noexcept
+    {
+        m_exitRequested = true;
+    }
+
+    bool Engine::IsExitRequested() const noexcept
+    {
+        return m_exitRequested;
+    }
+#else
     namespace
     {
         DirectionalLight FindDirectionalLight(const Scene& scene)
@@ -143,13 +171,6 @@ namespace libe
             });
         });
         return frame;
-    }
-
-    Engine::Engine() = default;
-
-    Engine::~Engine() noexcept
-    {
-        Shutdown();
     }
 
     void Engine::Initialize(const WindowDesc& desc)
@@ -605,6 +626,8 @@ namespace libe
         m_slateRenderer.Record(&target, frame.Width, frame.Height, frame.Draws);
     }
 
+#endif
+
     SharedPtr<Scene> Engine::GetScene() noexcept
     {
         return GetPresentedScene();
@@ -617,6 +640,7 @@ namespace libe
 
     void Engine::SetSimulationScene(const SharedPtr<Scene>& scene)
     {
+#if !LIBE_SERVER
         if (m_simulationScene.Lock() != scene || !m_gameViewport)
         {
             SharedPtr<GameViewport> next;
@@ -631,8 +655,9 @@ namespace libe
                 scene->SetGameViewport(m_gameViewport);
             }
         }
-        m_simulationScene = scene;
         m_frameTimer.Reset();
+#endif
+        m_simulationScene = scene;
     }
 
     SharedPtr<Scene> Engine::GetPresentedScene() const noexcept
@@ -659,6 +684,7 @@ namespace libe
         }
     }
 
+#if !LIBE_SERVER
     void Engine::TickSimulation(float deltaTime)
     {
         if (const auto scene = m_simulationScene.Lock())
@@ -709,25 +735,32 @@ namespace libe
         m_frameTimer.Reset();
     }
 
+#endif
+
     void Engine::Shutdown() noexcept
     {
+#if !LIBE_SERVER
         m_renderThread.reset();
         m_overlay.reset();
         m_gameViewport.Destroy();
         m_gameViewport.Reset();
         m_frameDraws.clear();
-        m_simulationScene.Reset();
         m_gameCamera.Reset();
+#endif
+        m_simulationScene.Reset();
         m_scene.Destroy();
         m_scene.Reset();
+#if !LIBE_SERVER
         m_renderer.Shutdown();
         m_application.CloseWindow();
         m_inputState = InputState();
         m_inputRouter = InputRouter();
         m_routedInput = RoutedInput();
         m_inputHandler = nullptr;
+#endif
     }
 
+#if !LIBE_SERVER
     const RenderSettings& Engine::GetRenderSettings() const noexcept
     {
         return m_renderSettings;
@@ -776,4 +809,5 @@ namespace libe
         m_skyRenderer.Shutdown();
         m_renderContext.Shutdown();
     }
+#endif
 }

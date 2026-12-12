@@ -53,6 +53,31 @@ failure is logged and the editor continues to open.
 
 The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency, not a separate editor target. Its `LinkWholeArchive` rule prevents the archive's native entry functions from being omitted; full inclusion is scoped to Launch, with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor now supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland and mobile lifecycle integration remain future work.
 
+## Dedicated server
+
+[Server targets](BuildTool.md#build-a-dedicated-server) use the console entry
+point and the normal Launch exception boundary. Each process runs one active
+simulation scene. The engine creates its default scene without a platform
+window, device, renderer, render thread, input router or game viewport.
+Camera and reflected widget types remain available for shared scene and script
+definitions. The Rhi module supplies headers only. GameViewport queries on
+actors and components return null.
+
+Launch runs managed startup when configured, loads the first scene from Build
+Settings, then calls the native application descriptor's Configure hook. The
+hook can populate the default scene if the scene list is empty. BeginPlay runs
+before timing starts. Set the positive `ApplicationDesc::ServerTickRate` in
+`GetApplicationDesc()` to cap ticks per second (default 30). Launch sleeps
+until the next tick and passes elapsed monotonic seconds to the simulation.
+Scheduling delays and slow ticks can reduce the actual rate. No catch-up ticks
+are injected. Physics keeps its own stepping policy.
+
+Call `Engine::RequestExit()` on the owner thread or send SIGINT or SIGTERM
+to the running server. Launch checks for shutdown between ticks, runs EndPlay
+and closes the managed session before engine destruction. The server target
+supplies the simulation host. Networking, session allocation and persistence
+are separate concerns.
+
 ## Build products and IDE layout
 
 `Targets/EditorEngine.Target.json` selects `libe.EditorEngine` as a WindowedExecutable. Windows links that entry as a GUI executable; Linux links a normal ELF executable. Engine remains a reusable library and needs no separate executable target. Core's original static-library target remains available.

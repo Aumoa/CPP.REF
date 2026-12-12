@@ -11,6 +11,8 @@ public sealed class Rhi : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        // Cameras share RhiViewport, but servers have no device implementation.
+        SourceDirectories = context.TargetType == TargetType.Server ? [] : ["Private"],
         PublicDependencies = ["libe.Platform"],
     };
 }

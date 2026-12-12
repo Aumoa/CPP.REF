@@ -32,7 +32,7 @@ internal static class GameProjectInitializer
                     PublicIncludePaths = ["Public"],
                     PrivateIncludePaths = ["Private"],
                     TestPaths = ["Tests"],
-                    PrivateDependencies = context.Target == "{{playerTarget}}"
+                    PrivateDependencies = context.Target == "{{playerTarget}}" || context.TargetType == TargetType.Server
                         ? ["libe.Engine", "libe.Launch"]
                         : ["libe.Engine"],
                     ManagedReferences = ["libe.Engine"],
@@ -89,6 +89,16 @@ internal static class GameProjectInitializer
               "schemaVersion": 1,
               "name": "{{playerTarget}}",
               "outputKind": "WindowedExecutable",
+              "entryModule": "{{moduleId}}",
+              "scriptEntryPoint": "LibeGame.PlayerStartup"
+            }
+            """);
+        WriteNewFile(Path.Combine(targetDirectory, name + "Server.Target.json"), $$"""
+            {
+              "schemaVersion": 1,
+              "name": "{{name}}Server",
+              "type": "Server",
+              "outputKind": "Executable",
               "entryModule": "{{moduleId}}",
               "scriptEntryPoint": "LibeGame.PlayerStartup"
             }

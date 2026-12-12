@@ -12,6 +12,10 @@ public sealed class LinuxPlatform : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
-        SystemLibraries = ["X11", "Xrandr", "dl"],
+        SourceDirectories = context.TargetType == TargetType.Server ? [] : ["Private"],
+        SourceFiles = context.TargetType == TargetType.Server
+            ? ["Private/LinuxPlatformProcess.cpp", "Private/LinuxPlatformLibrary.cpp"]
+            : [],
+        SystemLibraries = context.TargetType == TargetType.Server ? ["dl"] : ["X11", "Xrandr", "dl"],
     };
 }

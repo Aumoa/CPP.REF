@@ -267,7 +267,7 @@ internal static class NativeBuilder
                 .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
             {
-                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"));
+                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
                 await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
             }
 

@@ -12,6 +12,10 @@ public sealed class MacOSPlatform : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Platform"],
-        Frameworks = ["Cocoa", "CoreGraphics", "UniformTypeIdentifiers"],
+        SourceDirectories = context.TargetType == TargetType.Server ? [] : ["Private"],
+        SourceFiles = context.TargetType == TargetType.Server
+            ? ["Private/MacOSPlatformProcess.cpp", "Private/MacOSPlatformLibrary.cpp"]
+            : [],
+        Frameworks = context.TargetType == TargetType.Server ? [] : ["Cocoa", "CoreGraphics", "UniformTypeIdentifiers"],
     };
 }

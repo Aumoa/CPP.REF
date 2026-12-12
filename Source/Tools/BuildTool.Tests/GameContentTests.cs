@@ -128,9 +128,9 @@ public sealed class GameContentTests
         // The cooker derives the nested layout from the declaration, even for a formerly special-cased enum.
         Assert.Equal(ArchiveLayout.Scalar(0, 2).Identity, Assert.Single(schemas.Resolve("libe::Camera").Fields).Value.Identity);
 
-        async Task StageAsync(string? runtimeAsset = null)
+        async Task StageAsync(string? runtimeAsset = null, bool server = false)
         {
-            var content = new GameContent(output);
+            var content = new GameContent(output, server);
             var deployments = new List<FileDeployment>();
             await content.PrepareAsync(project, objects, deployments, CancellationToken.None);
             if (runtimeAsset is not null)
@@ -229,6 +229,14 @@ public sealed class GameContentTests
         Assert.StartsWith("version:", await File.ReadAllTextAsync(Path.Combine(staged, "First.libeasset")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset.meta")));
         Assert.True(File.Exists(Path.Combine(player, "Shaders", shader + ".bin")));
+
+        await StageAsync("Material.libeasset", server: true);
+        Assert.True(File.Exists(Path.Combine(packagedAssets, "Second.libeasset")));
+        Assert.True(File.Exists(Path.Combine(packagedAssets, "Mesh.libeasset")));
+        Assert.False(File.Exists(Path.Combine(packagedAssets, "Material.libeasset")));
+        Assert.False(File.Exists(Path.Combine(packagedAssets, "Color.libeasset")));
+        Assert.False(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset")));
+        Assert.False(Directory.Exists(Path.Combine(player, "Shaders")));
 
         var selected = Path.Combine(fixture.Root, "Chosen output");
         Directory.CreateDirectory(selected);

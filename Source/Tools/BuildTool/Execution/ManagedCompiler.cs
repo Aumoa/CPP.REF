@@ -9,18 +9,19 @@ namespace BuildTool.Execution;
 
 internal static class ManagedCompiler
 {
-    public static string[] Symbols(BuildConfiguration configuration) => new[]
+    public static string[] Symbols(BuildConfiguration configuration, TargetType targetType) => new[]
     {
         "TRACE", "NET", "NET11_0", "NETCOREAPP", "NETCOREAPP1_0_OR_GREATER", "NETCOREAPP1_1_OR_GREATER",
         "NETCOREAPP2_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER", "NETCOREAPP2_2_OR_GREATER",
         "NETCOREAPP3_0_OR_GREATER", "NETCOREAPP3_1_OR_GREATER",
     }.Concat(Enumerable.Range(5, 7).Select(version => $"NET{version}_0_OR_GREATER"))
+        .Concat(targetType == TargetType.Server ? ["LIBE_SERVER"] : Array.Empty<string>())
         .Concat(configuration == BuildConfiguration.Debug ? ["DEBUG"] : Array.Empty<string>()).ToArray();
 
     public static async Task<(byte[] Assembly, byte[] Pdb, string Diagnostics)> CompileAsync(ManagedBuildAction action,
         CancellationToken cancellationToken)
     {
-        var parse = new CSharpParseOptions(LanguageVersion.CSharp13, preprocessorSymbols: Symbols(action.Configuration));
+        var parse = new CSharpParseOptions(LanguageVersion.CSharp13, preprocessorSymbols: action.Symbols);
         var trees = new SyntaxTree[action.Sources.Length];
         await Parallel.ForEachAsync(Enumerable.Range(0, action.Sources.Length), new ParallelOptions
         {

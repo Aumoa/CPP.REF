@@ -49,7 +49,12 @@ successful package replaces the previous generated folder for that partition.
 Use `--output <directory>` to publish directly into a new or empty folder.
 When `--target` is omitted, BuildTool uses the Game manifest's optional
 `playerTarget`, a matching `<GameName>Player` target, or the only executable
-target if there is just one.
+target other than a server if there is just one. Select a [server target](BuildTool.md#build-a-dedicated-server)
+explicitly with `--target`. The server uses the same ordered scene list and
+keeps mesh, skeleton and animation references. Server content staging skips
+Material, Shader and ColorTexture assets, including explicit runtime declarations
+for those assets. Scene loading reads the same scene format and leaves mesh
+materials unset. Server scripts must avoid loading graphics assets.
 
 | Configuration | Engine and ThirdParty | Game | Engine checks |
 | --- | --- | --- | --- |

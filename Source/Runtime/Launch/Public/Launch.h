@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WindowDesc.h"
+#include <cstdint>
 #include <span>
 
 namespace libe
@@ -11,6 +12,8 @@ namespace libe
     {
         WindowDesc Window;
         void (*Configure)(Engine&) = nullptr;
+        // Maximum simulation ticks per second for a Server target.
+        uint32_t ServerTickRate = 30;
     };
 
     // The product supplies one linked configuration hook. Configure runs after Engine initialization.

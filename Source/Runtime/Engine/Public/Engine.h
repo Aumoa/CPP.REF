@@ -1,16 +1,20 @@
 #pragma once
 
+#include "BuildConfig.h"
+#include "Scene.h"
+#include "WeakPtr.h"
+
+#if !LIBE_SERVER
 #include "EngineOverlay.h"
 #include "FrameTimer.h"
 #include "InputRouter.h"
 #include "PlatformApplication.h"
-#include "Scene.h"
-#include "WeakPtr.h"
 #include "WindowRenderer.h"
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
+#endif
 
 namespace libe
 {
@@ -22,12 +26,18 @@ namespace libe
     public:
         Engine();
         ~Engine() noexcept;
+#if LIBE_SERVER
+        void Tick(float deltaTime);
+        void RequestExit() noexcept;
+        bool IsExitRequested() const noexcept;
+#else
         void Initialize(const WindowDesc& desc);
         bool Tick();
         void InitializeOffscreen();
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
         std::vector<uint8_t> TickOffscreen(uint32_t width, uint32_t height, float deltaTime,
             std::span<const PlatformEvent> events = std::span<const PlatformEvent>(), float dpiScale = 1);
+#endif
         // Returns the live simulation scene when it is set, otherwise the engine-owned edit/default scene.
         SharedPtr<Scene> GetScene() noexcept;
         SharedPtr<const Scene> GetScene() const noexcept;
@@ -35,6 +45,9 @@ namespace libe
         void ReplaceScene(const SharedRef<Scene>& scene);
         // The caller keeps ownership of an override scene. Empty suspends gameplay and presents the default scene.
         void SetSimulationScene(const SharedPtr<Scene>& scene);
+        void Shutdown() noexcept;
+
+#if !LIBE_SERVER
         const PlatformApplication& GetApplication() const noexcept;
         const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
         const RenderSettings& GetRenderSettings() const noexcept;
@@ -50,23 +63,25 @@ namespace libe
         // Capture inputs on the owner thread. A window renderer must detach before destruction.
         void SubmitWindowFrame(WindowRenderer& renderer, RenderFrameData frame);
         void DetachWindowRenderer(WindowRenderer& renderer) noexcept;
-        void Shutdown() noexcept;
+#endif
 
     private:
+        SharedPtr<Scene> GetPresentedScene() const noexcept;
+
+#if LIBE_SERVER
+        bool m_exitRequested = false;
+#else
         std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
             std::optional<OverlayView>& gameView);
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);
 
         void TickSimulation(float deltaTime);
-        SharedPtr<Scene> GetPresentedScene() const noexcept;
 
         RenderSettings m_renderSettings;
         PlatformApplication m_application;
         WindowRenderer m_renderer;
         std::unique_ptr<RenderThread> m_renderThread;
         std::unique_ptr<EngineOverlay> m_overlay;
-        SharedPtr<Scene> m_scene = MakeShared<Scene>();
-        WeakPtr<Scene> m_simulationScene = m_scene;
         WeakPtr<const CameraComponent> m_gameCamera;
         SharedPtr<GameViewport> m_gameViewport;
         std::vector<SlateColorRect> m_frameDraws;
@@ -76,5 +91,8 @@ namespace libe
         RoutedInput m_routedInput;
         InputHandler m_inputHandler;
         bool m_waitForEvents = false;
+#endif
+        SharedPtr<Scene> m_scene = MakeShared<Scene>();
+        WeakPtr<Scene> m_simulationScene = m_scene;
     };
 }

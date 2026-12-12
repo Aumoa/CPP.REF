@@ -50,6 +50,21 @@ public sealed class LaunchGenerationTests
     }
 
     [Fact]
+    public async Task ServerRequiresConsoleOutputAndRejectsEditorDependencies()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Module("Entry");
+        fixture.Module("Workspace", role: "Editor");
+        var target = fixture.Targets["Targets/Test.Target.json"];
+        target["additionalModules"] = new System.Text.Json.Nodes.JsonArray("test.Workspace");
+        target["type"] = "Server";
+        target["outputKind"] = "WindowedExecutable";
+        (await fixture.GenerateAsync()).AssertFailure("requires outputKind Executable");
+        target["outputKind"] = "Executable";
+        (await fixture.GenerateAsync()).AssertFailure("cannot include Editor modules");
+    }
+
+    [Fact]
     public async Task WholeArchiveLinkingRejectsHeaderOnlyAndExecutableEntryModules()
     {
         using var fixture = new GenerationFixture();

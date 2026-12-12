@@ -34,12 +34,14 @@ These values support both #if and C++ if constexpr. Compiler/SDK detection stays
 adapter; compiler attributes and SIMD feature detection remain in their portability code.
 
 "BuildConfig.h" provides LIBE_BUILD_DEBUG, LIBE_BUILD_DEVELOPMENT, LIBE_BUILD_RELEASE,
-LIBE_BUILD_DEBUG_GAME, LIBE_EDITOR and DO_CHECK. DEBUG, DEVELOPMENT and RELEASE describe
+LIBE_BUILD_DEBUG_GAME, LIBE_EDITOR, LIBE_SERVER and DO_CHECK. DEBUG, DEVELOPMENT and RELEASE describe
 the effective module configuration. DEBUG_GAME describes the whole target and can coexist
 with DEBUG on game modules or DEVELOPMENT on engine and third-party modules.
 BuildTool supplies configuration flags and target-wide LIBE_EDITOR=1 when the selected
 module graph contains an Editor module, including when building one module of that target.
-It also defines LIBE_WITH_TOON_RENDERING as 0 or 1 from the target's module graph
+LIBE_SERVER is 1 for Server targets and defaults to 0. The corresponding C#
+symbol is defined only for Server targets.
+BuildTool also defines LIBE_WITH_TOON_RENDERING as 0 or 1 from the target's module graph
 for both native and shader compilation. Standalone header users default to 0.
 Native compilation and IDE definitions share ModuleSettings. NDEBUG/_DEBUG remain compiler
 arguments for CRT and third-party compatibility. Standalone header users have a centralized

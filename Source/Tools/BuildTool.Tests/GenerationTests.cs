@@ -359,7 +359,7 @@ public sealed class GenerationTests
     }
 
     [Fact]
-    public async Task NewGameBootstrapsEditorAndPlayerTargets()
+    public async Task NewGameBootstrapsEditorPlayerAndServerTargets()
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
@@ -406,6 +406,18 @@ public sealed class GenerationTests
         Assert.Equal("SamplePlayer", ProjectModel.Manifest.Load(manifest).PlayerTarget);
         (await Run("generate", "--project", manifest, "--engine", engine, "--target", "SamplePlayer",
             "--platform", "Windows", "--architecture", "x64", "--ide", "plan")).AssertSuccess();
+        (await Run("generate", "--project", manifest, "--engine", engine, "--target", "SampleServer",
+            "--platform", "Linux", "--architecture", "x64", "--ide", "plan")).AssertSuccess();
+        var server = File.ReadAllText(Path.Combine(directory, "Artifacts", "Projects", "SampleServer",
+            "Linux", "x64", "Debug", "build-plan.json"));
+        Assert.Contains("LIBE_SERVER=1", server);
+        Assert.Contains("Launch/Entry/Console/Main.cpp", server);
+        Assert.DoesNotContain("libe.RenderCore", server);
+        Assert.DoesNotContain("LinuxPlatformApplication.cpp", server);
+        Assert.DoesNotContain("X11", server);
+        var scriptProject = Path.Combine(directory, "Artifacts", "Generated", "Bindings", "SampleServer",
+            "Linux", "x64", "Projects", "Sample.Game", "Sample.Game.Script.csproj");
+        Assert.Contains("LIBE_SERVER", File.ReadAllText(scriptProject));
         File.Copy(manifest, Path.Combine(directory, "Other.libeproj"));
         (await Generate(directory)).AssertFailure("Multiple project manifests");
         (await Generate(manifest)).AssertSuccess();

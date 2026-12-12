@@ -1,3 +1,5 @@
+#include "BuildConfig.h"
+#if !LIBE_SERVER
 #include "RenderThread.h"
 #include "PlatformDefines.h"
 #include <chrono>
@@ -125,3 +127,4 @@ namespace libe
         m_progress.notify_all();
     }
 }
+#endif

@@ -42,6 +42,7 @@ internal static class BuildDescriptionGenerator
                 project.Target.Name,
                 project.Target.EntryModule,
                 project.Target.NativeGameModule,
+                TargetType = project.Target.Type.ToString(),
                 OutputKind = project.Target.OutputKind.ToString(),
                 project.Platform,
                 project.Architecture,

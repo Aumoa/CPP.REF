@@ -3,6 +3,10 @@
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
 #include "Engine.h"
+#include "BuildConfig.h"
+#if LIBE_SERVER
+#include "ServerLoop.h"
+#endif
 #include "ManagedHost.h"
 #include "PlatformProcess.h"
 #include "SceneFile.h"
@@ -98,11 +102,16 @@ namespace libe
             {
                 const auto factory = ScriptActorFactory::TakePlayerStartupFactory();
                 auto desc = GetApplicationDesc();
+#if LIBE_SERVER
+                (void)windowTitle;
+                ServerLoop loop(desc.ServerTickRate);
+#else
                 if (windowTitle != nullptr)
                 {
                     desc.Window.Title = windowTitle;
                 }
                 application.Instance.Initialize(desc.Window);
+#endif
                 if constexpr (!LIBE_EDITOR)
                 {
                     LoadStartupScene(application.Instance, factory);
@@ -120,10 +129,18 @@ namespace libe
                     {
                         player.SceneToEnd->BeginPlay();
                     }
+#if LIBE_SERVER
+                    loop.Start();
+#else
                     application.Instance.ResetFrameTimer();
+#endif
                 }
 
+#if LIBE_SERVER
+                while (loop.Tick(application.Instance))
+#else
                 while (application.Instance.Tick())
+#endif
                 {
                     if (application.Objects != nullptr)
                     {

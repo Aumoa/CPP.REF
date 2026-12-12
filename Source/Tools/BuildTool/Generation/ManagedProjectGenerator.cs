@@ -50,7 +50,8 @@ internal static class ManagedProjectGenerator
                 var debug = current.Module.Configuration == BuildConfiguration.Debug;
                 xml.Add(new XElement("PropertyGroup", new XAttribute("Condition", condition),
                     E("Optimize", debug ? "false" : "true"),
-                    E("DefineConstants", debug ? "TRACE;DEBUG" : "TRACE")));
+                    E("DefineConstants", (debug ? "TRACE;DEBUG" : "TRACE") +
+                        (configuration.TargetType == TargetType.Server ? ";LIBE_SERVER" : ""))));
                 var items = new XElement("ItemGroup", new XAttribute("Condition", condition));
                 foreach (var source in current.Sources)
                 {

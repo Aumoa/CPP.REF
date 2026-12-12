@@ -9,7 +9,7 @@ namespace BuildTool.Execution;
 internal sealed record ManagedBuildAction(string Output, string[] Inputs, string[] Outputs,
     string StatePath, string Signature, string AssemblyName, BuildConfiguration Configuration,
     string[] Sources, string[] References, ManagedFramework Framework, string DependencyManifest, string[] ManualTypes,
-    string? RuntimeConfiguration);
+    string? RuntimeConfiguration, string[] Symbols);
 
 internal static class ManagedBuilder
 {
@@ -98,13 +98,14 @@ internal static class ManagedBuilder
                 .Where(mapping => mapping.ProviderModule.Equals(id, StringComparison.OrdinalIgnoreCase))
                 .Select(mapping => mapping.ManagedType.Replace("global::", ""))
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var symbols = ManagedCompiler.Symbols(pair.Module.Configuration, configuration.TargetType);
             var signature = ActionCache.Hash(JsonSerializer.Serialize(new
             {
                 Compiler = "Roslyn managed v1",
                 compilerIdentity,
                 pair.AssemblyName,
                 Configuration = pair.Module.Configuration,
-                Symbols = ManagedCompiler.Symbols(pair.Module.Configuration),
+                Symbols = symbols,
                 Inputs = inputs,
                 dependencies,
                 runtimeConfiguration,
@@ -114,7 +115,7 @@ internal static class ManagedBuilder
             {
                 pending.Add(id);
                 actions.Add(new(binary, inputs, outputs, state, signature, pair.AssemblyName, pair.Module.Configuration,
-                    sources, references, framework, dependencies, manualTypes, runtimeConfiguration));
+                    sources, references, framework, dependencies, manualTypes, runtimeConfiguration, symbols));
             }
         }
         foreach (var id in selectedIds)
