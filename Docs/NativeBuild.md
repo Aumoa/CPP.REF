@@ -56,6 +56,11 @@ Material, Shader and ColorTexture assets, including explicit runtime declaration
 for those assets. Scene loading reads the same scene format and leaves mesh
 materials unset. Server scripts must avoid loading graphics assets.
 
+Run the [relocated server package test](Networking.md#relocated-server-package)
+to verify the managed host, cooked content and network lifecycle together.
+Linux Release executables retain embedded debug information when packaged.
+Use the same executable and matching debug information for crash analysis.
+
 | Configuration | Engine and ThirdParty | Game | Engine checks |
 | --- | --- | --- | --- |
 | Debug | Unoptimized | Unoptimized | On |

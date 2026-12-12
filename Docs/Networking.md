@@ -352,13 +352,16 @@ python Scripts/TestDedicatedServer.py --skip-build
 On Windows and Linux x64 the driver starts one `ProbeServer` process and
 two independent `ProbeClient` processes. The Server target uses the normal
 [Launch entry point](PlatformBootstrap.md#dedicated-server) and managed
-startup. Its Configure hook adds a tick-enabled actor to the default scene.
-The actor publishes its ephemeral loopback port in BeginPlay. The clients
-use only the native networking and object APIs and require no display.
+startup. Launch loads the scene from Build Settings. The Configure hook
+adds a tick-enabled actor that checks the scene's mesh geometry, verifies
+that the material is absent and registers the loaded actor for replication.
+It publishes its ephemeral loopback port in BeginPlay. The clients use
+only the native networking and object APIs and require no display.
 
-The first connection owns the actor and the other observes it. Both must
-report the replicated revision and see movement across two ticks before
-the server advances. At revision 1 the server disconnects the owner while
+The first connection owns the loaded actor and the other observes it.
+Both must verify the scene's Z coordinate, see movement across two ticks
+and report the replicated revision before the server advances.
+At revision 1 the server disconnects the owner while
 the observer stays connected. The owner rejoins on the same socket with a
 fresh session ID and recovers the same actor ID, revision, ownership and
 advancing position. Both clients must confirm revision 2.
@@ -370,6 +373,32 @@ remote disconnects, cleared replicas, completion of EndPlay and zero exit
 codes from all three processes. Each run has a 30-second deadline after
 the build. The actor, role assignment and port belong to this fixture.
 Launch opens no sockets itself.
+
+### Relocated server package
+
+```sh
+python Scripts/TestDedicatedServer.py --package
+python Scripts/TestDedicatedServer.py --package --skip-build
+```
+
+`--package` runs BuildTool's [package command](NativeBuild.md#standalone-game-packages)
+for `ProbeServer` and builds the separate client. The second command reuses
+the existing package and client. The runner copies the entire Release
+directory to a temporary location under the test project's `Artifacts/Tests`.
+It checks the assemblies listed in the dependency manifest, the cooked
+scene and the referenced box mesh. Extra assets, shaders and PDB files
+fail the check. The same process test then starts the relocated executable
+with an empty working directory, empty PATH and no display or development
+library search paths. The temporary copy is removed after the run.
+
+To deploy the probe, copy the contents of
+`Tests/DedicatedServer/Artifacts/Packages/ProbeServer/<Platform>/x64/Release/`
+as a unit. Keep `Managed/` next to `Probe.Server/` and keep the host
+library and `GameContent/` beside the executable. This managed target
+requires the x64 .NET 11 runtime on the host. The SDK is only needed for
+building. Windows also needs the MSVC runtime. Linux needs compatible
+system libraries and executable permissions. The test server waits for
+both probe clients to complete its shutdown sequence.
 
 ## Dedicated server load benchmark
 

@@ -2,32 +2,69 @@
 
 import argparse
 import asyncio
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "Tests" / "DedicatedServer"
 
 
-def executable(platform, role, build):
+def executable(platform, role, build, package=False):
     target = "Probe" + role
     module = "Probe." + role
     if build:
         subprocess.run(["dotnet", "run", "--project", "Source/Tools/BuildTool/BuildTool.csproj", "--",
-                        "build", "--project", PROJECT, "--engine", ROOT, "--target", target,
+                        "package" if package else "build", "--project", PROJECT, "--engine", ROOT, "--target", target,
                         "--platform", platform, "--configuration", "Release"], cwd=ROOT, check=True)
     name = module + (".exe" if platform == "Windows" else "")
-    return PROJECT / "Artifacts" / "Bin" / target / platform / "x64" / "Release" / module / name
+    output = "Packages" if package else "Bin"
+    return PROJECT / "Artifacts" / output / target / platform / "x64" / "Release" / module / name
 
 
-async def run(server, client, signal=False):
+def check_package(directory):
+    # Startup may succeed even if a declared assembly has not yet been loaded.
+    managed = directory / "Managed"
+    try:
+        manifest = json.loads((managed / "Probe.Server.deps.json").read_text(encoding="utf-8"))
+        libraries = manifest["targets"][manifest["runtimeTarget"]["name"]]
+    except (ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(f"Invalid managed dependency manifest. {error}") from error
+    for library in libraries.values():
+        for assembly in library.get("runtime", {}):
+            if not (managed / assembly).is_file():
+                raise RuntimeError(f"Missing managed dependency {assembly}")
+
+    module = directory / "Probe.Server"
+    assets = module / "GameContent" / "Assets"
+    scene = assets / "Game" / "Startup.libeasset"
+    with scene.open("rb") as stream:
+        if stream.read(3) != b"LSC":
+            raise RuntimeError("Expected a cooked startup scene")
+    # Only the startup scene and its mesh belong in this server's asset set.
+    expected = {scene, assets / "Engine" / "Meshes" / "Primitives" / "Box.libeasset"}
+    actual = set(assets.rglob("*.libeasset"))
+    if actual != expected:
+        difference = sorted(str(path.relative_to(assets)) for path in actual ^ expected)
+        raise RuntimeError(f"Unexpected or missing server assets {difference}")
+    if (module / "Shaders").exists():
+        raise RuntimeError("Unexpected shaders in the server package")
+    if any(directory.rglob("*.pdb")):
+        raise RuntimeError("Unexpected PDB in the release package")
+    files = [path for path in directory.rglob("*") if path.is_file()]
+    print(f"Server package contains {len(files)} files, {sum(path.stat().st_size for path in files)} bytes", flush=True)
+
+
+async def run(server, client, deployment_cwd=None, signal=False):
     children = []
 
     async def start(binary, *args, env=None):
-        child = await asyncio.create_subprocess_exec(str(binary), *args, cwd=PROJECT, env=env,
+        child = await asyncio.create_subprocess_exec(str(binary), *args, cwd=deployment_cwd or PROJECT, env=env,
                                                      stdout=asyncio.subprocess.PIPE)
         children.append(child)
         return child
@@ -40,6 +77,12 @@ async def run(server, client, signal=False):
 
     try:
         env = os.environ.copy()
+        if deployment_cwd:
+            # Only the installed runtime and system libraries should be needed on the target machine.
+            env["PATH"] = ""
+            for key in ("LD_LIBRARY_PATH", "DOTNET_ADDITIONAL_DEPS", "DOTNET_SHARED_STORE", "DOTNET_STARTUP_HOOKS",
+                        "DISPLAY", "WAYLAND_DISPLAY"):
+                env.pop(key, None)
         env.pop("LIBE_PROBE_SIGTERM", None)
         if signal:
             env["LIBE_PROBE_SIGTERM"] = "1"
@@ -74,18 +117,35 @@ async def run(server, client, signal=False):
         await asyncio.gather(*(child.wait() for child in children))
 
 
+def exercise(server, client, deployment_cwd=None):
+    asyncio.run(asyncio.wait_for(run(server, client, deployment_cwd), timeout=30))
+    if sys.platform == "linux":
+        asyncio.run(asyncio.wait_for(run(server, client, deployment_cwd, signal=True), timeout=30))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-build", action="store_true", help="use existing Release binaries")
+    parser.add_argument("--package", action="store_true", help="test a relocated Release server package")
     args = parser.parse_args()
     platform = {"win32": "Windows", "linux": "Linux"}.get(sys.platform)
     if not platform:
         parser.error("Run on Windows or Linux x64.")
-    server = executable(platform, "Server", not args.skip_build)
+    server = executable(platform, "Server", not args.skip_build, package=args.package)
     client = executable(platform, "Client", not args.skip_build)
-    asyncio.run(asyncio.wait_for(run(server, client), timeout=30))
-    if platform == "Linux":
-        asyncio.run(asyncio.wait_for(run(server, client, signal=True), timeout=30))
+    if not args.package:
+        exercise(server, client)
+        return
+
+    tests = PROJECT / "Artifacts" / "Tests"
+    tests.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="Server deployment ", dir=tests) as temporary:
+        root = Path(temporary)
+        deployed = shutil.copytree(server.parent.parent, root / "Server")
+        check_package(deployed)
+        cwd = root / "Working Directory"
+        cwd.mkdir()
+        exercise(deployed / server.parent.name / server.name, client, cwd)
 
 
 if __name__ == "__main__":

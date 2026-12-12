@@ -78,6 +78,7 @@ namespace probe
                     const auto pose = latest ? Objects.SampleTransform(Id, *latest) : std::nullopt;
                     if (pose && pose->Position[1] == static_cast<float>(*revision))
                     {
+                        Require(pose->Position[2] == 37.0f, "Expected the startup scene's Z coordinate.");
                         if (!firstPosition)
                         {
                             Require(pose->Position[0] > LastPosition, "Simulation restarted or stopped.");

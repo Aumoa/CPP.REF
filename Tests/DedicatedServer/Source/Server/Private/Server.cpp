@@ -2,6 +2,8 @@
 #include "Launch.h"
 #include "PlatformDefines.h"
 #include "Protocol.h"
+#include "StaticMeshComponent.h"
+#include "WeakPtr.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -20,7 +22,13 @@ namespace probe
         virtual void BeginPlay() override
         {
             Require(!GetGameViewport() && m_id == NetworkId::Invalid, "Expected a single headless BeginPlay.");
-            m_id = m_objects.RegisterReplicated(AsRef(), 1);
+            const auto actor = GetScene()->FindActorByName(ScriptText{.Value = String(u"Probe")});
+            Require(actor != nullptr, "Missing startup scene actor.");
+            const auto component = actor->GetComponent<StaticMeshComponent>();
+            Require(component && component->GetMesh() && !component->GetMesh()->GetIndices().empty() &&
+                !component->GetMaterial(), "Expected server mesh geometry without a material.");
+            m_subject = actor;
+            m_id = m_objects.RegisterReplicated(actor.AsRef(), 1);
             Check(m_objects.SetState(m_id, m_revision));
             std::printf("begin %u\n", static_cast<unsigned>(m_server.GetLocalEndpoint().Port));
             std::fflush(stdout);
@@ -63,7 +71,9 @@ namespace probe
                 }
             }
 
-            auto& pose = GetTransform();
+            const auto actor = m_subject.Lock();
+            Require(actor != nullptr, "Startup actor disappeared.");
+            auto& pose = actor->GetTransform();
             pose.Position[0] += deltaTime;
             pose.Position[1] = static_cast<float>(m_revision.Value);
             m_elapsed += std::chrono::duration<double>(deltaTime);
@@ -166,6 +176,7 @@ namespace probe
         Engine& m_engine;
         UdpServer m_server{Ipv4Endpoint::Loopback(0), 2};
         ServerNetworkObjects m_objects;
+        WeakPtr<Actor> m_subject = nullptr;
         NetworkId m_id = NetworkId::Invalid;
         Revision m_revision;
         UdpConnectionId m_owner = 0;
