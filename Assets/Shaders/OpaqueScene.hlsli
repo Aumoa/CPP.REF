@@ -2,7 +2,11 @@
 #include "ShaderPlatform.hlsli"
 #include "ScreenReflection.hlsli"
 
-#if !LIBE_SHADER_RAY_QUERY && !LIBE_SHADER_RAY_DISPATCH
+#if LIBE_SHADER_VULKAN && LIBE_SHADER_RAY_DISPATCH
+LIBE_BINDING(5, 0) Texture2D<float4> OpaqueSceneColor : register(t8);
+#elif LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH
+LIBE_BINDING(0, 3) Texture2D<float4> OpaqueSceneColor : register(t8);
+#else
 LIBE_BINDING(0, 0) Texture2D<float4> OpaqueSceneColor : register(t0);
 LIBE_BINDING(0, 1) Texture2D<float4> OpaqueGeometry : register(t1);
 #endif
@@ -23,13 +27,11 @@ SceneSample SampleOpaqueScene(SurfaceInput input, float2 uv)
         const int2 pixel = int2(input.SceneViewport.xy) +
             min(int2(uv * input.SceneViewport.zw), int2(input.SceneViewport.zw) - 1);
 #if LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH
-        // Camera transparency binds the snapshot in the reflection atlas slot.
         const float z = Geometry.Load(int3(pixel, 0)).w;
-        result.Color = RayBaseColors.Load(int3(pixel, 0)).rgb;
 #else
         const float z = OpaqueGeometry.Load(int3(pixel, 0)).w;
-        result.Color = OpaqueSceneColor.Load(int3(pixel, 0)).rgb;
 #endif
+        result.Color = OpaqueSceneColor.Load(int3(pixel, 0)).rgb;
         if (z >= 0.0)
         {
             result.Depth = LinearSurfaceDepth(z, input.DepthProjection);
@@ -84,18 +86,37 @@ SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float
         const float3 direction = ReflectionDirection(sample, cone, index);
         int2 pixel;
 #if LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH
-        const float weight = TraceScreenReflection(Geometry, view, sample.Origin, direction, receiver, pixel);
-        if (weight > 0.0)
+        // Camera transparency carries the selected method in the light's spare lane.
+        // The raster query variant is only selected for ray-traced receivers.
+        if (LIBE_SHADER_RAY_SURFACE || Pass.RotationOrLight.w == 2.0)
         {
-            result.Radiance += weight * RayBaseColors.Load(int3(pixel, 0)).rgb;
+#if LIBE_SHADER_RAY_SURFACE
+            const float3 origin = Pass.RayCameraAndShader.xyz + sample.Origin;
+#else
+            const float3 origin = Pass.CameraPosition.xyz + sample.Origin;
+#endif
+            const RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
+            const RayHit hit = FindClosestRayHit(ray, kOpaqueRayMask);
+            if (hit.Distance >= 0.0)
+            {
+#if LIBE_SHADER_RAY_SURFACE
+                result.Radiance += ShadeRayReflection(hit, origin, direction, Pass.RayLight.xyz,
+                    Pass.RayRadiance.xyz, (uint(Pass.RayRadiance.w) & 4096u) != 0u);
+#else
+                result.Radiance += ShadeRayReflection(hit, origin, direction);
+#endif
+                result.Confidence += 1.0;
+            }
+            continue;
         }
+        const float weight = TraceScreenReflection(Geometry, view, sample.Origin, direction, receiver, pixel);
 #else
         const float weight = TraceScreenReflection(OpaqueGeometry, view, sample.Origin, direction, receiver, pixel);
+#endif
         if (weight > 0.0)
         {
             result.Radiance += weight * OpaqueSceneColor.Load(int3(pixel, 0)).rgb;
         }
-#endif
         result.Confidence += weight;
     }
 

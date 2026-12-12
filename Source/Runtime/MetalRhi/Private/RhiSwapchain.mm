@@ -301,6 +301,10 @@ namespace libe
                 {
                     [encoder setTexture:draw.Texture->m_state->Texture atIndex:0];
                 }
+                if (draw.RayTransparency)
+                {
+                    [encoder setTexture:draw.RayTransparency->SceneColor->m_state->Texture atIndex:8];
+                }
                 [encoder setBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
                 const auto groups = MTLSizeMake((draw.Viewport.Width + kGroupSize - 1) / kGroupSize,
                     (draw.Viewport.Height + kGroupSize - 1) / kGroupSize, 1);
@@ -510,7 +514,22 @@ namespace libe
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
                 [encoder setVertexBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
-                [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                if (draw.RayTransparency)
+                {
+                    [encoder setFragmentTexture:draw.RayTransparency->SceneColor->m_state->Texture atIndex:8];
+                }
+                if (draw.RayTransparency && draw.Pipeline->m_writesHdrSceneColor)
+                {
+                    std::array<float, kRaySurfaceConstantBytes / sizeof(float)> constants;
+                    const auto tail = std::copy(draw.Constants.begin(), draw.Constants.end(), constants.begin());
+                    const auto& extra = draw.RayTransparency->SurfaceConstants;
+                    std::copy(extra.begin(), extra.end(), tail);
+                    [encoder setFragmentBytes:constants.data() length:sizeof(constants) atIndex:1];
+                }
+                else
+                {
+                    [encoder setFragmentBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                }
                 for (std::size_t slot = 0; slot < draw.Pipeline->m_textures.size(); ++slot)
                 {
                     if (const auto& texture = draw.Pipeline->m_textures[slot])

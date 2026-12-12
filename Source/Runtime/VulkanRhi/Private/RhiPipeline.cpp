@@ -517,7 +517,9 @@ namespace libe
         pipeline.PixelEntry = desc.PixelEntryPoint;
         const VkPushConstantRange constants
         {
-            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(RhiDrawConstants),
+            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+            desc.SamplesRayScene && desc.WritesHdrSceneColor ? kRaySurfaceConstantBytes :
+                static_cast<uint32_t>(sizeof(RhiDrawConstants)),
         };
         const VkDescriptorSetLayoutBinding bindings[]
         {
@@ -684,7 +686,9 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .setLayoutCount = desc.SamplesVisibility ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
+            .setLayoutCount = desc.SamplesVisibility || (desc.SamplesRayScene &&
+                (desc.WritesHdrSceneColor || desc.LightingEffect == RhiLightingEffect::Transparency))
+                ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,

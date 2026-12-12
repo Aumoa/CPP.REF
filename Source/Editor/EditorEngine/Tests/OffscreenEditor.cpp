@@ -3600,6 +3600,7 @@ namespace
             probe.Light = frame.Light;
             return renderer.RenderOffscreen(probe);
         };
+        settings.Reflections = ReflectionMethod::RayTraced;
         const auto background = renderProbe(kSize * 2);
         sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"Scene Probe"),
             assets.LoadShader("62f8bc14-3d9b-412b-91ac-cdfcaa2957af"), SurfacePropertyValues{}));
@@ -3635,6 +3636,15 @@ namespace
             sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"Reflection Probe"), mirror,
                 SurfacePropertyValues{std::array{sign, 0.0f, 0.0f, 0.0f}, std::array<float, 4>{}}));
         };
+        RhiDevice probe;
+        probe.Initialize();
+        const auto& info = probe.GetInfo();
+        const bool rasterQueries = info.SupportsRayQuery && info.SupportsRaySurfaceConstants;
+        const auto blocker = scene->CreateActor();
+        blocker->GetTransform().Position = Vector3f(0.45f, 0.0f, -2.5f);
+        blocker->GetTransform().Scale = Vector3f(0.25f, 0.6f, 1.0f);
+        blocker->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+        blocker->SetActive(false);
         occluder->GetTransform().Scale = Vector3f(0.15f, 0.5f, 1.0f);
         for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
         {
@@ -3647,7 +3657,7 @@ namespace
             tilt(1.0f);
             occluder->GetTransform().Position = Vector3f(0.52f, 0.0f, -3.5f);
             const auto disabled = renderProbe(kSize * 2);
-            settings.Reflections = method == TransparencyMethod::Rasterized ? ReflectionMethod::Ssr : ReflectionMethod::RayTraced;
+            settings.Reflections = ReflectionMethod::Ssr;
             const auto right = renderProbe(kSize * 2);
             occluder->GetTransform().Position[0] = -0.52f;
             const auto missed = renderProbe(kSize * 2);
@@ -3660,6 +3670,42 @@ namespace
                 Require(sample(missed, x, 48) == fallback && sample(right, x, 48)[0] > fallback[0] + 90 &&
                     sample(left, x, 48)[0] > fallback[0] + 90,
                     "Translucent reflection ignored object motion, shading normal, viewport or disabled fallback.");
+            }
+
+            // The reflected ray travels diagonally away from the camera. Neither viewport
+            // contains the remote quad, so SSR must miss even when hardware rays are available.
+            occluder->GetTransform().Scale[0] = 0.4f;
+            occluder->GetTransform().Position = Vector3f(-6.0f, 0.0f, -9.0f);
+            const auto outside = renderProbe(kSize * 2);
+            settings.Reflections = ReflectionMethod::RayTraced;
+            const auto traced = renderProbe(kSize * 2);
+            tilt(1.0f);
+            const auto rayMiss = renderProbe(kSize * 2);
+            const bool expectsHit = method == TransparencyMethod::RayTraced || rasterQueries;
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                const auto fallback = sample(disabled, x, 48);
+                Require(sample(outside, x, 48) == fallback && sample(rayMiss, x, 48) == fallback &&
+                    (expectsHit ? sample(traced, x, 48)[0] > fallback[0] + 90 : sample(traced, x, 48) == fallback),
+                    "Offscreen translucent reflection lost the opaque hit, ray miss or SSR fallback.");
+            }
+            occluder->GetTransform().Scale[0] = 0.15f;
+            occluder->GetTransform().Position = Vector3f(0.52f, 0.0f, -3.5f);
+            const auto visible = renderProbe(kSize * 2);
+            blocker->SetActive(true);
+            const auto hidden = renderProbe(kSize * 2);
+            blocker->SetActive(false);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                Require(sample(visible, x, 48)[0] > sample(disabled, x, 48)[0] + 90,
+                    "Ray Traced must still reflect visible objects on an SSR-only receiver.");
+                if (expectsHit)
+                {
+                    Require(sample(hidden, x, 48) == sample(visible, x, 48),
+                        "A foreground blocker hid an opaque reflection visible from the receiver.");
+                }
             }
         }
 

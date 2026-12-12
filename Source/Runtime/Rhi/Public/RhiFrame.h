@@ -28,6 +28,17 @@ namespace libe
         Overlay,
     };
 
+    // Ray transparency keeps the material atlas at t0 and reads the HDR snapshot at t8.
+    // Only raster receivers need the additional light, radiance and camera/shader rows.
+    struct RhiRayTransparencyInputs
+    {
+        std::shared_ptr<class RhiTexture> SceneColor;
+        std::array<float, 12> SurfaceConstants = {};
+    };
+
+    inline constexpr uint32_t kRaySurfaceConstantBytes = sizeof(RhiDrawConstants) +
+        sizeof(RhiRayTransparencyInputs::SurfaceConstants);
+
     struct RhiDrawCommand
     {
         std::shared_ptr<RhiPipeline> Pipeline;
@@ -38,6 +49,7 @@ namespace libe
         RhiViewport Viewport;
         std::shared_ptr<class RhiTexture> Texture = nullptr;
         RhiColorPass ColorPass = RhiColorPass::Scene;
+        std::shared_ptr<const RhiRayTransparencyInputs> RayTransparency = nullptr;
     };
 
     using RhiRaySurfaceRow = std::array<float, 4>;

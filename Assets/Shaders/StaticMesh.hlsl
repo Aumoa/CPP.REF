@@ -435,6 +435,24 @@ float3 ShadeLitSurface(int2 pixel, float4 surface, float4 clip, bool adaptive)
 #endif
 
 #if LIBE_SHADER_RAY_QUERY && !LIBE_SHADER_RAY_COMPUTE
+#if LIBE_SHADER_RAY_SURFACE
+float4 RaySurfacePixel(VertexOutput input) : SV_Target0
+{
+    const float opaqueDepth = Geometry.Load(int3(int2(input.Position.xy), 0)).w;
+    if (opaqueDepth >= 0.0 && input.Position.z >= opaqueDepth)
+    {
+        discard;
+    }
+
+    SurfaceInput surface = MakeSurfaceInput(NormalizeSurfaceNormal(input.Normal), input.Uv);
+    SetSceneCoordinates(surface, input.Position, float3(Pass.Rows[0].w, Pass.Rows[1].w, Pass.Rows[2].w),
+        Pass.RotationOrLight, Pass.InverseScaleOrRadiance);
+    const float4 values[2] = {Pass.Viewport, Pass.CameraPosition};
+    const float4 color = EvaluateRayTransparency(uint(Pass.RayCameraAndShader.w), surface, values);
+    return float4(color.rgb, saturate(color.a));
+}
+#endif
+
 float4 RayTransparencyPixel(LightingVertexOutput input) : SV_Target0
 {
     return TraceTransparency(uint2(input.Position.xy));

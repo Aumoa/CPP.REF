@@ -53,6 +53,12 @@ namespace libe
                 .NumDescriptors = 1,
                 .BaseShaderRegister = 0,
             },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 8,
+                .OffsetInDescriptorsFromTableStart = 1,
+            },
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -89,7 +95,7 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = 1,
+                    .NumDescriptorRanges = 2,
                     .pDescriptorRanges = &ranges[2],
                 },
             },
@@ -248,7 +254,8 @@ namespace libe
             .Constants =
             {
                 .ShaderRegister = 0,
-                .Num32BitValues = static_cast<UINT>(RhiDrawConstants().size()),
+                .Num32BitValues = desc.SamplesRayScene && desc.WritesHdrSceneColor
+                    ? kRaySurfaceConstantBytes / 4u : static_cast<UINT>(RhiDrawConstants().size()),
             },
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
         };
@@ -291,6 +298,12 @@ namespace libe
                 .NumDescriptors = 1,
                 .BaseShaderRegister = 0,
             },
+            {
+                .RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+                .NumDescriptors = 1,
+                .BaseShaderRegister = 8,
+                .OffsetInDescriptorsFromTableStart = 1,
+            },
         };
         const D3D12_ROOT_PARAMETER parameters[]
         {
@@ -325,7 +338,8 @@ namespace libe
                 .ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
                 .DescriptorTable =
                 {
-                    .NumDescriptorRanges = 1,
+                    .NumDescriptorRanges = desc.WritesHdrSceneColor ||
+                        desc.LightingEffect == RhiLightingEffect::Transparency ? 2u : 1u,
                     .pDescriptorRanges = &ranges[4],
                 },
                 .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,

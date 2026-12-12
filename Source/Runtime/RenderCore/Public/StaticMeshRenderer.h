@@ -86,6 +86,7 @@ namespace libe
             std::weak_ptr<const std::vector<std::byte>> PixelShader;
             std::weak_ptr<const ColorTexture> Texture;
             std::shared_ptr<RhiPipeline> Pipeline;
+            bool RaySurface = false;
         };
 
         struct MeshEntry
@@ -104,7 +105,7 @@ namespace libe
         void PrepareTransparencyPipelines(RhiDevice& device);
         MeshEntry& GetMesh(RhiDevice& device, const StaticMeshInstance& instance);
         const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
-            const StaticMeshSurface& surface);
+            const StaticMeshSurface& surface, bool raySurface = false);
         std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
         void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances);
 
@@ -126,5 +127,6 @@ namespace libe
         std::shared_ptr<RhiPipeline> m_transparencyComposite;
         std::array<std::unique_ptr<LightingEffectPass>, kOpaqueLightingEffectCount> m_effects;
         std::optional<RenderSettings> m_settings;
+        const char* m_translucentReflectionPath = nullptr;
     };
 }

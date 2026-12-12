@@ -303,7 +303,7 @@ float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
   render target pass and copy. When enabled, the SceneColor timing interval
   also includes any intervening camera ray transparency work.
 
-#### Screen reflections on translucent surfaces
+#### Reflections on translucent surfaces
 
 The same `"samplesOpaqueScene": true` opt-in exposes
 `SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float roughness)`.
@@ -325,24 +325,41 @@ before Fresnel, tint and surface opacity. `Confidence` ranges from zero to one.
 Blend an authored environment toward `Radiance` by `Confidence`, then apply
 the desired Fresnel and opacity. A miss returns zero for both fields.
 
-- Rasterized and ray-traced transparency both trace in screen space for the
-  current orthographic or perspective viewport. No Reflection disables the
-  lookup. SSR and Ray Traced both enable it. Choosing Ray Traced for opaque
-  lighting does not extend translucent lookups to hidden or offscreen objects.
-- The lookup traces once against opaque depth and reads the resolved color
-  at the hit, including surface overlays. The input may already contain
-  opaque lighting and reflections. There is no recursion through translucent
-  layers. Confidence fades at viewport edges.
-- The opaque SSR traversal limits apply (40 world units and 512 pixel
-  boundaries per ray). Roughness through 0.15 uses one ray. Higher values
-  use three cone samples, with confidence fading from 0.40 to zero at 0.70.
-  Avoid the call for materials that only need background color or depth.
+Both orthographic and perspective views use the frame's Reflection setting.
+
+- **Ray Traced** uses the shared acceleration structure for one opaque bounce
+  up to 40 world units from the shaded point. Hidden and offscreen triangles
+  participate. The hit uses the opaque ray material catalog, interpolated UVs,
+  base color atlas and direct lighting, including a shadow test when enabled.
+  It skips surface overlays and other translucent layers. A miss leaves the
+  environment entirely to the caller, with no second attempt in screen space.
+- Camera ray transparency can use inline queries or dispatch. Sorted raster
+  transparency, including displaced meshes, uses inline queries in its pixel
+  shader. It needs 176 bytes of draw constants (the usual 128 plus light,
+  radiance, camera position and shader ID). Vulkan checks this limit per device.
+  When a receiver lacks this support, the device has no ray tracing, or the
+  scene lacks traceable opaque geometry, the lookup falls back to SSR. The
+  renderer logs `Translucent reflection` with the path or reason on changes.
+- **SSR** walks opaque depth and samples the resolved snapshot, including
+  overlays, with confidence fading at viewport edges. The traversal stops
+  after 40 world units or 512 pixel boundaries. **None** skips reflection
+  and returns zero confidence. Background sampling remains available.
+- Roughness through 0.15 uses one direction. Higher values use three cone
+  samples. Confidence fades from 0.40 to zero at 0.70. Avoid the call for
+  materials that only need background color or depth.
+
+The atlas and snapshot use separate bindings (`t0` and `t8` on the ray
+paths). BuildTool separates overlay entries from world transparency so
+opaque reflections cannot read the snapshot before it exists. Rebuild the
+whole target after changing a surface shader. The GPU profiler's Reflection
+interval measures the opaque pass. Receiver work runs in Transparency for
+camera rays or SceneColor for raster draws.
 
 Use `SurfaceOverlay` for an unlit layer attached to an opaque surface, such as
 an eye catchlight. Set `shadingModel` to `Unlit` and `samplesBaseColorTexture`
 to `true`. The raster pass multiplies the surface entry's RGB and opacity by
 the texture's RGB and alpha and depth-tests against opaque geometry. It blends
-before world translucency in both rendering modes. Ray reflections sample the
+before world translucency in both rendering modes. Opaque ray reflections sample the
 same straight-alpha textures and surface entries against the closest opaque
 hit. The ray path groups layers with the same mesh, transform and skin pose,
 blends each group in raster submission order, then composites up to 16 separate
@@ -956,8 +973,9 @@ structure `t2` to Metal buffer 2 in its own SPIR-V descriptor set. This pass
 uses no shadow-map constant buffer. SPIRV-Cross lowers HLSL inline RayQuery to
 Metal's intersection_query. Composition additionally binds AO at texture 5 and reflections at texture 4.
 Shadow Map visibility binds the light-space depth texture at texture 6.
+Ray transparency binds the opaque snapshot at texture 8 alongside the color atlas at texture 0.
 
-The three inline ray-effect passes use `ps_6_5`. On macOS, BuildTool enables optimization in
+The inline ray-effect and raster ray receiver passes use `ps_6_5`. On macOS, BuildTool enables optimization in
 both DXC and the Metal compiler for these shaders in Debug, with Metal line
 tables enabled. Unoptimized translation caused GPU faults or inconsistent
 pixels in the offscreen probe.

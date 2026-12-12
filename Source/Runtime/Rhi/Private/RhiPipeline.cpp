@@ -64,8 +64,12 @@ namespace libe
         const bool dispatchesRays = !desc.RayTracingLibrary.empty();
         const bool samplesRayColor = desc.SamplesRayScene && (desc.LightingEffect == RhiLightingEffect::Reflection ||
             desc.LightingEffect == RhiLightingEffect::Transparency);
-        const bool samplesSceneColor = desc.WritesHdrSceneColor && !desc.SamplesVisibility &&
-            !desc.SamplesRayScene && !desc.SamplesDepthMap;
+        const bool samplesSceneColor = desc.WritesHdrSceneColor && !desc.SamplesVisibility && !desc.SamplesDepthMap;
+        if (desc.WritesHdrSceneColor && desc.SamplesRayScene &&
+            (!device.GetInfo().SupportsRaySurfaceConstants || !desc.SamplesTexture || !desc.AlphaBlend || !hasVertices))
+        {
+            throw std::invalid_argument("Ray query surface requires extended constants and textured alpha geometry.");
+        }
         if (dispatchesRays)
         {
             if (!device.GetInfo().SupportsRayDispatch || !desc.SamplesGBuffer || !desc.SamplesRayScene ||

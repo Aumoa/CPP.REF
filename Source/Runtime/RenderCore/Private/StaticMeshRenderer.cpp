@@ -14,6 +14,7 @@
 #include "StaticMeshPixel.generated.h"
 #include "Skinning.generated.h"
 #include "RayTransparencyPixel.generated.h"
+#include "RaySurfacePixel.generated.h"
 #include "TransparencyCompositePixel.generated.h"
 #include "CopyOpaquePixel.generated.h"
 #if PLATFORM_WINDOWS
@@ -30,6 +31,7 @@
 #include <bit>
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <numbers>
@@ -65,6 +67,7 @@ namespace libe
             uint32_t FaceShadowGroup = 0;
             std::optional<Matrix3x3f> NormalToWorld = std::nullopt;
             std::shared_ptr<RhiTexture> SceneTexture = nullptr;
+            std::shared_ptr<RhiTexture> RayColors = nullptr;
         };
 
 #if LIBE_WITH_TOON_RENDERING
@@ -286,6 +289,16 @@ namespace libe
                 }
             }
 
+            std::shared_ptr<RhiRayTransparencyInputs> receiver;
+            if (draw.RayColors)
+            {
+                receiver = std::make_shared<RhiRayTransparencyInputs>();
+                receiver->SceneColor = draw.SceneTexture;
+                auto& extra = receiver->SurfaceConstants;
+                std::copy_n(camera->begin() + 16, 8, extra.begin());
+                std::copy_n(camera->begin() + 28, 3, extra.begin() + 8);
+                extra[11] = static_cast<float>(draw.Surface->RayId);
+            }
             target.Draw(RhiDrawCommand
             {
                 .Pipeline = draw.Pipeline,
@@ -293,7 +306,8 @@ namespace libe
                 .ConstantCount = draw.Surface ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
-                .Texture = draw.SceneTexture,
+                .Texture = draw.RayColors ? draw.RayColors : draw.SceneTexture,
+                .RayTransparency = std::move(receiver),
             });
         }
 
@@ -621,13 +635,13 @@ namespace libe
     }
 
     const std::shared_ptr<RhiPipeline>& StaticMeshRenderer::GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
-        const StaticMeshSurface& surface)
+        const StaticMeshSurface& surface, bool raySurface)
     {
         // Each loaded Shader owns a unique pixel binary paired with its optional vertex stage.
         const auto identity = std::pair(surface.PixelShader.get(), surface.BaseColorTexture.get());
         const auto found = mesh.Surfaces.find(identity);
-        if (found != mesh.Surfaces.end() && !found->second.PixelShader.expired() &&
-            (!identity.second || !found->second.Texture.expired()))
+        if (found != mesh.Surfaces.end() && found->second.RaySurface == raySurface &&
+            !found->second.PixelShader.expired() && (!identity.second || !found->second.Texture.expired()))
         {
             return found->second.Pipeline;
         }
@@ -638,7 +652,8 @@ namespace libe
             .Vertices = std::span<const RhiVertex>(),
             .VertexShader = surface.VertexShader ? std::span<const std::byte>(*surface.VertexShader) :
                 std::as_bytes(std::span(shaders::kStaticMeshVertex)),
-            .PixelShader = *surface.PixelShader,
+            .PixelShader = raySurface ? std::as_bytes(std::span(shaders::kRaySurfacePixel)) :
+                std::span<const std::byte>(*surface.PixelShader),
             .AlphaBlend = surface.IsTranslucent,
             .SamplesTexture = surface.SamplesOpaqueScene,
             .Textures =
@@ -649,8 +664,9 @@ namespace libe
             .UsesVertexNormal = true,
             .WritesGBuffer = !surface.IsTranslucent,
             .SamplesGBuffer = surface.IsTranslucent,
+            .SamplesRayScene = raySurface,
             .WritesHdrSceneColor = surface.IsTranslucent,
-            .PixelEntryPoint = surface.IsTranslucent ? "TranslucentPixel" : "GBufferPixel",
+            .PixelEntryPoint = raySurface ? "RaySurfacePixel" : surface.IsTranslucent ? "TranslucentPixel" : "GBufferPixel",
             .GeometrySource = mesh.Pipeline,
         });
         return mesh.Surfaces.insert_or_assign(identity, SurfacePipeline
@@ -658,6 +674,7 @@ namespace libe
             .PixelShader = surface.PixelShader,
             .Texture = surface.BaseColorTexture,
             .Pipeline = std::move(pipeline),
+            .RaySurface = raySurface,
         }).first->second.Pipeline;
     }
 
@@ -773,6 +790,24 @@ namespace libe
                 // when a vertex shader changes their intersections.
                 return isWorldTranslucent(instance) && (instance.Surface->VertexShader || !HasInvertibleScale(instance));
             });
+
+        const bool rasterQueries = deviceInfo.SupportsRayQuery && deviceInfo.SupportsRaySurfaceConstants;
+        const bool traceReflections = samplesScene && usesRayColors && (rayTransparency || rasterQueries);
+        if (samplesScene)
+        {
+            const char* path = settings.Reflections == ReflectionMethod::None ? "disabled" :
+                settings.Reflections == ReflectionMethod::Ssr ? "SSR (requested)" :
+                !deviceInfo.SupportsRayQuery && !deviceInfo.SupportsRayDispatch ? "SSR (no device ray tracing)" :
+                !usesRayColors ? "SSR (no traceable opaque geometry)" :
+                rayTransparency ? (deviceInfo.SupportsRayQuery ? "RT (camera query)" : "RT (camera dispatch)") :
+                !deviceInfo.SupportsRayQuery ? "SSR (raster receiver requires inline ray queries)" :
+                !rasterQueries ? "SSR (insufficient push constants for raster receiver)" : "RT (raster receiver)";
+            if (path != m_translucentReflectionPath)
+            {
+                std::clog << "Translucent reflection: " << path << '\n';
+                m_translucentReflectionPath = path;
+            }
+        }
 
         std::vector<EffectGeometry> geometry;
         geometry.reserve(instances.size());
@@ -917,6 +952,7 @@ namespace libe
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
                     const auto center = ((minimum + maximum) * 0.5f).Values;
                     const auto world = localToWorld.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
+                    const bool raySurface = traceReflections && surface->SamplesOpaqueScene && !overlay;
                     auto& rasterDraws = overlay ? surfaceOverlays : translucentDraws;
                     rasterDraws.push_back(TranslucentDraw
                     {
@@ -924,12 +960,13 @@ namespace libe
                         {
                             .LocalToWorld = localToWorld,
                             .Transform = instance.Transform,
-                            .Pipeline = GetSurfacePipeline(device, mesh, *surface),
+                            .Pipeline = GetSurfacePipeline(device, mesh, *surface, raySurface),
                             .VertexCount = mesh.VertexCount,
                             .Surface = surface,
                             .IsSelected = false,
                             .NormalToWorld = normalToWorld,
                             .SceneTexture = surface->SamplesOpaqueScene ? m_opaqueScene : nullptr,
+                            .RayColors = raySurface ? m_rayColors : nullptr,
                         },
                         .Center = Vector3f(world[0], world[1], world[2]),
                     });
@@ -1174,12 +1211,16 @@ namespace libe
         {
             PrepareTransparencyPipelines(device);
             // The generated ray catalog can reference the scene even if no visible mesh uses it this frame.
-            const auto sceneColor = samplesScene ? m_opaqueScene : GetBaseColorTexture(device, nullptr);
+            const auto inputs = std::make_shared<RhiRayTransparencyInputs>(RhiRayTransparencyInputs
+            {
+                .SceneColor = samplesScene ? m_opaqueScene : GetBaseColorTexture(device, nullptr),
+            });
             for (std::size_t index = 0; index < views.size(); ++index)
             {
                 auto constants = viewConstants[index];
-                std::ranges::copy(views[index].DepthProjection, constants.begin() + 16);
-                constants[19] = reflectionsEnabled ? 1.0f : 0.0f;
+                constants[3] = views[index].DepthProjection[0];
+                constants[7] = views[index].DepthProjection[1];
+                constants[19] = traceReflections ? 2.0f : reflectionsEnabled ? 1.0f : 0.0f;
                 const RhiDrawCommand rayDraw
                 {
                     .Pipeline = m_rayTransparency,
@@ -1187,7 +1228,8 @@ namespace libe
                     .ConstantCount = 32,
                     .VertexCount = 3,
                     .Viewport = views[index].Viewport,
-                    .Texture = sceneColor,
+                    .Texture = usesRayColors ? m_rayColors : GetBaseColorTexture(device, nullptr),
+                    .RayTransparency = inputs,
                 };
                 target.Draw(rayDraw);
                 target.Draw(RhiDrawCommand
@@ -1359,6 +1401,7 @@ namespace libe
         m_rayTransparency.reset();
         m_transparencyComposite.reset();
         m_settings.reset();
+        m_translucentReflectionPath = nullptr;
         for (auto& effect : m_effects)
         {
             effect.reset();

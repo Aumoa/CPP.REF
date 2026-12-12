@@ -248,16 +248,23 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         }
         text.AppendLine("    }").AppendLine("    SurfaceOutput surface = { values[0].rgb, input.WorldNormal };")
             .AppendLine("    return surface;").AppendLine("}");
+        // An overlay can be reached while shading an opaque reflection, before the scene snapshot exists.
+        // Keep scene-sampling functions out of that call graph even for compilers that retain every switch arm.
         const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, float4 values[2])";
-        text.AppendLine(evaluateTransparency).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
-        foreach (var asset in assets.Where(asset => asset.IsTranslucent))
+        const string evaluateOverlay = "float4 EvaluateRayOverlay(uint id, SurfaceInput input, float4 values[2])";
+        foreach (var overlay in new[] { false, true })
         {
-            var call = $"Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values))";
-            var color = asset.SamplesOpaqueScene ? call : $"saturate({call})";
-            text.AppendLine($"    case {asset.RayId}:")
-                .AppendLine($"        return {color};");
+            text.AppendLine(overlay ? evaluateOverlay : evaluateTransparency)
+                .AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
+            foreach (var asset in assets.Where(asset => asset.IsTranslucent && asset.SamplesBaseColorTexture == overlay))
+            {
+                var call = $"Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values))";
+                var color = asset.SamplesOpaqueScene ? call : $"saturate({call})";
+                text.AppendLine($"    case {asset.RayId}:")
+                    .AppendLine($"        return {color};");
+            }
+            text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
         }
-        text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
         var catalog = Path.Combine(directory, "RaySurfaceFunctions.hlsli");
         var wrapperPath = Path.Combine(directory, "RayStaticMesh.hlsl");
         foreach (var (path, content) in new[]
@@ -266,6 +273,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             (wrapperPath, Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")) + "\n" +
                 evaluateRaySurface + ";\n" +
                 evaluateTransparency + ";\n" +
+                evaluateOverlay + ";\n" +
                 Include(Path.Combine(engine, "Assets/Shaders/StaticMesh.hlsl")) + "\n" + Include(catalog) + "\n"),
         })
         {

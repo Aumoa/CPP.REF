@@ -9,6 +9,12 @@ struct PassConstants
     float4 InverseScaleOrRadiance;
     float4 Viewport;
     float4 CameraPosition;
+#if LIBE_SHADER_RAY_SURFACE
+    // Raster receiver only. The two preceding rows still contain material properties.
+    float4 RayLight;
+    float4 RayRadiance;
+    float4 RayCameraAndShader;
+#endif
 };
 
 LIBE_PUSH_CONSTANT(PassConstants, Pass, 0);

@@ -22,6 +22,7 @@ namespace libe
         bool SupportsRayQuery = false;
         bool SupportsRayDispatch = false;
         uint32_t MaxTextureDimension = 0;
+        bool SupportsRaySurfaceConstants = true;
     };
 
     // One backend supplies device construction through link-time selection.

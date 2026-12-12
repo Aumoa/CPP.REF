@@ -35,7 +35,8 @@ float4 SampleRayBaseColor(float2 uv, float4 texture)
     return lerp(top, bottom, blend.y);
 }
 
-float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
+float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction,
+    float3 towardLight, float3 radiance, bool shadows)
 {
     if (intersection.Distance < 0.0)
     {
@@ -62,8 +63,6 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
         return albedo;
     }
 
-    const float3 towardLight = Pass.RotationOrLight.xyz;
-    const float3 radiance = Pass.InverseScaleOrRadiance.xyz;
 #if LIBE_WITH_TOON_RENDERING
     if (shadingModel == kSurfaceToonFace)
     {
@@ -72,7 +71,7 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
 #endif
     const float diffuse = dot(normal, towardLight);
     float visibility = 1.0;
-    if (HasShadow() && diffuse > 0.0 && any(radiance > 0.0))
+    if (shadows && diffuse > 0.0 && any(radiance > 0.0))
     {
         visibility = RayIsVisible(hit + normal * kSurfaceRayBias, towardLight, 1e20) ? 1.0 : 0.0;
     }
@@ -83,6 +82,12 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
     }
 #endif
     return albedo * (1.0 - metallic) * (0.25 + saturate(diffuse) * visibility * radiance);
+}
+
+float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
+{
+    return ShadeRayReflection(intersection, origin, direction, Pass.RotationOrLight.xyz,
+        Pass.InverseScaleOrRadiance.xyz, HasShadow());
 }
 
 float4 CompositeRayOverlayLayers(RayHit hit)
@@ -99,7 +104,7 @@ float4 CompositeRayOverlayLayers(RayHit hit)
         const uint row = first + layer * 3u;
         const float4 texture = RaySurfaces[row];
         const float4 values[2] = {RaySurfaces[row + 1u], RaySurfaces[row + 2u]};
-        const float4 color = saturate(EvaluateRayTransparency(uint(texture.w), input, values) *
+        const float4 color = saturate(EvaluateRayOverlay(uint(texture.w), input, values) *
             SampleRayBaseColor(input.Uv, texture));
         result = float4(color.rgb * color.a, color.a) + (1.0 - color.a) * result;
     }

@@ -28,16 +28,9 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
     }
     SurfaceInput surfaceInput = MakeSurfaceInput(NormalizeSurfaceNormal(input.Normal), input.Uv);
 #if LIBE_SAMPLE_OPAQUE_SCENE
-    const uint2 packed = asuint(SurfaceDraw.Geometry[5].xy);
-    const float4 viewport = float4(packed & 32767u, packed >> 15u);
-    const float3 projection = float3(SurfaceDraw.Geometry[5].zw, abs(SurfaceDraw.Geometry[4].w) - 3.0);
-    surfaceInput.SceneRight = float3(SurfaceDraw.Geometry[0].w, SurfaceDraw.Geometry[1].w, SurfaceDraw.Geometry[2].w);
-    surfaceInput.SceneUp = SurfaceDraw.Geometry[4].xyz;
-    surfaceInput.ReflectionsEnabled = uint(SurfaceDraw.Geometry[4].w > 0.0);
-    surfaceInput.SceneViewport = viewport;
-    surfaceInput.DepthProjection = projection;
-    surfaceInput.ScreenUv = (input.Position.xy - viewport.xy) / viewport.zw;
-    surfaceInput.SurfaceDepth = LinearSurfaceDepth(input.Position.z, projection);
+    SetSceneCoordinates(surfaceInput, input.Position,
+        float3(SurfaceDraw.Geometry[0].w, SurfaceDraw.Geometry[1].w, SurfaceDraw.Geometry[2].w),
+        SurfaceDraw.Geometry[4], SurfaceDraw.Geometry[5]);
 #endif
     const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
     float4 color = LIBE_SURFACE_ENTRY(surfaceInput, material);

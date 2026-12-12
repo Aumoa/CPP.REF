@@ -630,7 +630,7 @@ namespace libe
 
         ComPtr<ID3D12GraphicsCommandList4> list;
         Check(Commands.As(&list), "Get DXR command list");
-        std::array<D3D12_RESOURCE_BARRIER, 3> barrierStorage
+        std::array<D3D12_RESOURCE_BARRIER, 4> barrierStorage
         {
             Transition(GBuffer.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
@@ -643,7 +643,14 @@ namespace libe
             barrierStorage[2] = Transition(rayColors->m_state->Texture.Get(),
                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
-        const auto barriers = std::span(barrierStorage).first(rayColors ? 3u : 2u);
+        const auto& transparency = draws.front().RayTransparency;
+        const bool separateScene = transparency && transparency->SceneColor != rayColors;
+        if (separateScene)
+        {
+            barrierStorage[3] = Transition(transparency->SceneColor->m_state->Texture.Get(),
+                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        const auto barriers = std::span(barrierStorage).first(separateScene ? 4u : rayColors ? 3u : 2u);
         list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
 
         ID3D12DescriptorHeap* heaps[]
@@ -660,9 +667,7 @@ namespace libe
             list->SetComputeRootDescriptorTable(1, GetFrameGpuDescriptor(d3d12::kDispatchTable + 2 * static_cast<UINT>(effect)));
             list->SetComputeRootShaderResourceView(2, rayScene.Acceleration->GetGPUVirtualAddress());
             list->SetComputeRootShaderResourceView(3, rayScene.Surfaces->GetGPUVirtualAddress());
-            const auto colorSlot = effect == LightingEffectIndex(RhiLightingEffect::Transparency)
-                ? d3d12::kRaySceneColorSrv : d3d12::kRayBaseColorSrv;
-            list->SetComputeRootDescriptorTable(4, GetFrameGpuDescriptor(rayColors ? colorSlot : d3d12::kGeometrySrv));
+            list->SetComputeRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
 
             const auto table = pipeline.ShaderTable->GetGPUVirtualAddress();
             const D3D12_DISPATCH_RAYS_DESC dispatch
@@ -1080,9 +1085,12 @@ namespace libe
             Commands->SetGraphicsRootShaderResourceView(3, rayScene->Surfaces->GetGPUVirtualAddress());
             if (draw.Texture)
             {
-                const auto slot = draw.Pipeline->m_lightingEffect == RhiLightingEffect::Transparency
-                    ? d3d12::kRaySceneColorSrv : d3d12::kRayBaseColorSrv;
-                Commands->SetGraphicsRootDescriptorTable(4, GetFrameGpuDescriptor(slot));
+                Commands->SetGraphicsRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
+                if (draw.RayTransparency && draw.Pipeline->m_writesHdrSceneColor)
+                {
+                    const auto& extra = draw.RayTransparency->SurfaceConstants;
+                    Commands->SetGraphicsRoot32BitConstants(0, static_cast<UINT>(extra.size()), extra.data(), draw.ConstantCount);
+                }
             }
         }
         Commands->DrawInstanced(draw.VertexCount, 1, draw.FirstVertex, 0);
@@ -1127,18 +1135,19 @@ namespace libe
         }
         if (scene.UsesGBuffer)
         {
-            const auto& transparency = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Transparency)];
-            if (!transparency.empty() && transparency.front().Texture)
+            if (!scene.RayInstances.empty())
             {
-                Device->Device->CreateShaderResourceView(transparency.front().Texture->m_state->Texture.Get(), nullptr,
-                    GetFrameDescriptor(d3d12::kRaySceneColorSrv));
-            }
-            const auto& reflections = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Reflection)];
-            if (!reflections.empty() && reflections.front().Texture)
-            {
+                const auto& transparency = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Transparency)];
+                const auto& reflections = scene.LightingEffects[LightingEffectIndex(RhiLightingEffect::Reflection)];
+                const auto* atlas = !reflections.empty() && reflections.front().Texture ? reflections.front().Texture.get() :
+                    transparency.empty() ? nullptr : transparency.front().Texture.get();
+                const auto* snapshot = transparency.empty() ? scene.OpaqueScene.Target.get() :
+                    transparency.front().RayTransparency->SceneColor.get();
                 auto* native = Device->Device.Get();
-                native->CreateShaderResourceView(reflections.front().Texture->m_state->Texture.Get(), nullptr,
+                native->CreateShaderResourceView(atlas ? atlas->m_state->Texture.Get() : GBuffer.Get(), nullptr,
                     GetFrameDescriptor(d3d12::kRayBaseColorSrv));
+                native->CreateShaderResourceView(snapshot ? snapshot->m_state->Texture.Get() : GBuffer.Get(), nullptr,
+                    GetFrameDescriptor(d3d12::kRaySceneColorSrv));
             }
             for (std::size_t effect = 0; effect < kLightingEffectCount; ++effect)
             {

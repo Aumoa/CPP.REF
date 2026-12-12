@@ -168,6 +168,15 @@ namespace libe
         {
             throw std::logic_error("Ray tracing requires recorded scene instances.");
         }
+        const bool rayTransparency = draw.Pipeline->m_samplesRayScene &&
+            (draw.Pipeline->m_writesHdrSceneColor || draw.Pipeline->m_lightingEffect == RhiLightingEffect::Transparency);
+        if (rayTransparency != static_cast<bool>(draw.RayTransparency) ||
+            (rayTransparency && (!draw.Texture || !draw.RayTransparency->SceneColor ||
+                draw.RayTransparency->SceneColor->m_deviceIdentity != m_deviceIdentity ||
+                draw.ConstantCount != draw.Constants.size())))
+        {
+            throw std::logic_error("Ray transparency requires a material atlas, scene color and complete draw constants.");
+        }
         if (draw.Pipeline->m_samplesDepthMap && m_framePasses.DepthMap.Commands.empty())
         {
             throw std::logic_error("Shadow sampling requires a recorded depth map.");

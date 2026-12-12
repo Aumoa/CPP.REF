@@ -1,3 +1,4 @@
+#include "RhiFrame.h"
 #include "RhiDeviceState.h"
 
 #include <vulkan/vulkan.h>
@@ -381,6 +382,7 @@ namespace libe
             .SupportsRayQuery = state->SupportsRayQuery,
             .SupportsRayDispatch = state->SupportsRayDispatch,
             .MaxTextureDimension = selectedProperties.limits.maxImageDimension2D,
+            .SupportsRaySurfaceConstants = selectedProperties.limits.maxPushConstantsSize >= kRaySurfaceConstantBytes,
         };
         m_state = std::move(state);
     }

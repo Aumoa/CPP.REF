@@ -55,6 +55,7 @@ public sealed class RenderCore : ModuleRules
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "AdaptiveCompositePixel", "ps_6_0", "AdaptiveCompositePixel"),
             } : [],
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayReflectionPixel", "ps_6_5", "DeferredRayReflectionPixel"),
+            new("../../../Assets/Shaders/StaticMesh.hlsl", "RaySurfacePixel", "ps_6_5", "RaySurfacePixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayTransparencyPixel", "ps_6_5", "RayTransparencyPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "CopyOpaquePixel", "ps_6_0", "CopyOpaquePixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "TransparencyCompositePixel", "ps_6_0", "TransparencyCompositePixel"),

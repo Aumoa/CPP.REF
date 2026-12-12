@@ -38,6 +38,20 @@ float LinearSurfaceDepth(float z, float3 projection)
     return projection.z != 0.0 ? projection.y / (z - projection.x) : (z - projection.y) / projection.x;
 }
 
+void SetSceneCoordinates(inout SurfaceInput surfaceInput, float4 position, float3 right, float4 up, float4 projectionRow)
+{
+    const uint2 packed = asuint(projectionRow.xy);
+    const float4 viewport = float4(packed & 32767u, packed >> 15u);
+    const float3 projection = float3(projectionRow.zw, abs(up.w) - 3.0);
+    surfaceInput.SceneRight = right;
+    surfaceInput.SceneUp = up.xyz;
+    surfaceInput.ReflectionsEnabled = uint(up.w > 0.0);
+    surfaceInput.SceneViewport = viewport;
+    surfaceInput.DepthProjection = projection;
+    surfaceInput.ScreenUv = (position.xy - viewport.xy) / viewport.zw;
+    surfaceInput.SurfaceDepth = LinearSurfaceDepth(position.z, projection);
+}
+
 struct SurfaceOutput
 {
     float3 BaseColor;
