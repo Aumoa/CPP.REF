@@ -12,6 +12,40 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame target. The texel stores a world normal in octahedral form, packed linear RGB8 albedo, and device depth. The pass clears depth to a negative sentinel in the G-buffer and uses a separate forward depth attachment for visibility. Each view records meshes into its own viewport rectangle. Deferred Lighting draws one screen triangle per view, discards uncovered pixels, and evaluates Lambert diffuse lighting and ambient light. Sky and the editor grid appear behind the resolved opaque pixels. Slate draws after the resolve. Window and offscreen targets share the same pass encoder in each backend.
 
+### Camera-relative mesh visibility
+
+Static and skeletal mesh components support one runtime rule for a specific
+`CameraComponent`. The rule applies to every view created by that component.
+
+```cpp
+upperBody->SetViewVisibility(playerCamera, firstPerson ? libe::MeshViewVisibility::HiddenInCamera
+    : libe::MeshViewVisibility::Default);
+heldTool->SetViewVisibility(playerCamera, libe::MeshViewVisibility::OnlyInCamera);
+```
+
+- `Default` uses normal visibility in all views. Pass `nullptr` to clear the camera association.
+- `HiddenInCamera` skips direct color, depth and outlines for the matching camera.
+  Other views, shadow maps and world ray queries still use the mesh and its current
+  skin pose. Screen-space effects only see surfaces in the current view's buffers.
+- `OnlyInCamera` records direct geometry for the matching camera. It excludes the
+  mesh from world shadow maps and lighting/reflection rays. SSR and SSAO also skip
+  its opaque G-buffer pixels when looking for hits and occluders. The mesh itself
+  uses the normal material, lighting and depth tests in its view.
+
+Set the rule on the scene's owner thread. Each call replaces the previous rule
+and takes effect on the next frame capture. The component holds a weak camera
+reference. When the camera expires, a hidden mesh is visible in all views and a
+camera-only mesh is invisible. A view created directly from a plain `Camera`
+matches neither rule's camera. Set these runtime rules after resolving the
+camera in gameplay setup. Use scene and physics APIs to control picking and
+collision separately.
+
+Opaque meshes and raster overlays apply the rule independently of the world
+translucency method. When the subset of visible views differs for a visible
+world-translucent mesh, the renderer sorts and draws world translucency per
+view in raster. World transparency can use its shared RT path when the submitted
+translucent meshes are visible in every view.
+
 ### Directional shadows
 
 The renderer prefers inline ray queries when available. A separate ray pass

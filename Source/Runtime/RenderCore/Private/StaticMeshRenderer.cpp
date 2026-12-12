@@ -79,6 +79,7 @@ namespace libe
 
         struct MeshDraw
         {
+            const StaticMeshInstance& Instance;
             Matrix4x4f LocalToWorld;
             const Transformf& Transform;
             const std::shared_ptr<RhiPipeline>& Pipeline;
@@ -120,6 +121,19 @@ namespace libe
         bool IsSurfaceOverlay(const StaticMeshInstance& mesh)
         {
             return IsTranslucent(mesh) && mesh.Surface->SamplesBaseColorTexture;
+        }
+
+        bool IsVisibleInView(const StaticMeshInstance& instance, std::size_t viewIndex) noexcept
+        {
+            return instance.VisibleInViews.empty() || instance.VisibleInViews[viewIndex] != 0;
+        }
+
+        bool HasDirectView(const StaticMeshInstance& instance) noexcept
+        {
+            return instance.VisibleInViews.empty() || std::ranges::any_of(instance.VisibleInViews, [](uint8_t visible)
+            {
+                return visible != 0;
+            });
         }
 
         bool HasSameSkinPose(const StaticMeshInstance& a, const StaticMeshInstance& b)
@@ -187,7 +201,7 @@ namespace libe
             return static_cast<float>(low | (high << 12));
         }
 
-        RhiViewport GetOutlineBounds(const StaticMeshView& view, std::span<const MeshDraw> draws,
+        RhiViewport GetOutlineBounds(const StaticMeshView& view, std::size_t viewIndex, std::span<const MeshDraw> draws,
             std::span<const EffectGeometry> geometry)
         {
             const auto viewport = view.Viewport;
@@ -197,7 +211,7 @@ namespace libe
             Vector2f maximum(0.0f, 0.0f);
             for (std::size_t index = 0; index < draws.size(); ++index)
             {
-                if (!draws[index].IsSelected)
+                if (!draws[index].IsSelected || !IsVisibleInView(draws[index].Instance, viewIndex))
                 {
                     continue;
                 }
@@ -222,6 +236,11 @@ namespace libe
                     maximum[0] = std::max(maximum[0], x);
                     maximum[1] = std::max(maximum[1], y);
                 }
+            }
+
+            if (minimum[0] > maximum[0] || minimum[1] > maximum[1])
+            {
+                return {};
             }
 
             constexpr float kOutlineRadiusPixels = 2.0f;
@@ -300,8 +319,10 @@ namespace libe
             const uint32_t selection = view.ShowsSelectionOutline && draw.IsSelected ? kGeometrySelectedBit : 0u;
             const auto surfaceFlags = draw.Surface && draw.Surface->ReceivesFaceShadow
                 ? draw.FaceShadowGroup : (roughness | (metallic << 8));
-            constants[23] = samplesScene ? view.DepthProjection[1] : static_cast<float>(surfaceFlags | selection |
-                (outlineSizeDeficit << kOutlineSizeDeficitShift));
+            const auto packed = static_cast<float>(surfaceFlags | selection | (outlineSizeDeficit << kOutlineSizeDeficitShift));
+            // The sign bit marks camera-only G-buffer pixels while preserving the 24 bits of draw flags.
+            constants[23] = samplesScene ? view.DepthProjection[1] :
+                (draw.Instance.IsCameraOnly && !IsTranslucent(draw.Instance) ? -packed : packed);
             if (draw.Surface)
             {
                 const auto& properties = draw.Surface->Values;
@@ -344,6 +365,10 @@ namespace libe
                 order.clear();
                 for (const auto& item : draws)
                 {
+                    if (!IsVisibleInView(item.Draw.Instance, index))
+                    {
+                        continue;
+                    }
                     const auto& center = item.Center.Values;
                     const auto clip = view.WorldToClip.TransformVector(Vector4f(center[0], center[1], center[2], 1.0f));
                     order.emplace_back(clip[2], &item.Draw);
@@ -667,7 +692,7 @@ namespace libe
         std::vector<std::shared_ptr<const ColorTexture>> sources;
         for (const auto& instance : instances)
         {
-            if (instance.Surface && HasInvertibleScale(instance) &&
+            if (!instance.IsCameraOnly && instance.Surface && HasInvertibleScale(instance) &&
                 instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
             {
                 sources.push_back(instance.Surface->BaseColorTexture);
@@ -784,11 +809,12 @@ namespace libe
         PreparePipelines(device, settings);
         const bool hasSceneOverlays = std::ranges::any_of(instances, [](const auto& instance)
         {
-            return instance.Surface && instance.Surface->IsOpaqueSceneOverlay;
+            return instance.Surface && instance.Surface->IsOpaqueSceneOverlay && HasDirectView(instance);
         });
         const bool samplesScene = std::ranges::any_of(instances, [](const auto& instance)
         {
-            return instance.Surface && instance.Surface->SamplesOpaqueScene && !instance.Surface->IsOpaqueSceneOverlay;
+            return instance.Surface && instance.Surface->SamplesOpaqueScene && !instance.Surface->IsOpaqueSceneOverlay &&
+                HasDirectView(instance);
         });
         const auto extent = target.GetExtent();
         if (samplesScene || hasSceneOverlays)
@@ -872,17 +898,21 @@ namespace libe
         {
             ambient.HalfResolution = false;
         }
+        const bool hasWorldCasters = std::ranges::any_of(instances, [](const auto& instance)
+        {
+            return !instance.IsCameraOnly && !IsTranslucent(instance);
+        });
         const bool useRayTracing = std::ranges::any_of(m_effects, [](const auto& pass)
         {
             return pass && pass->RequiresRayScene();
         }) && std::ranges::any_of(instances, [](const auto& instance)
         {
-            return !IsTranslucent(instance) && HasInvertibleScale(instance);
+            return !instance.IsCameraOnly && !IsTranslucent(instance) && HasInvertibleScale(instance);
         });
         const bool faceShadows = LIBE_WITH_TOON_RENDERING && useRayTracing && m_effects[0] && m_effects[0]->RequiresRayScene() &&
             std::ranges::any_of(instances, [](const auto& instance)
             {
-                return instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
+                return !instance.IsCameraOnly && instance.FaceShadowGroup != 0 && instance.Surface && instance.Surface->CastsFaceShadow &&
                     HasInvertibleScale(instance);
             });
 
@@ -896,7 +926,8 @@ namespace libe
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
-            return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay;
+            return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay &&
+                HasDirectView(instance);
         };
         const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
         bool rayTransparency = false;
@@ -919,6 +950,11 @@ namespace libe
                     if (!isWorldTranslucent(instance))
                     {
                         continue;
+                    }
+                    if (!instance.VisibleInViews.empty())
+                    {
+                        transparencyPath = "raster (view-specific translucent visibility)";
+                        break;
                     }
                     if (!HasInvertibleScale(instance))
                     {
@@ -1032,8 +1068,8 @@ namespace libe
             const auto colorRegion = usesRayColors && colorTexture ? m_rayColorRegions.find(colorTexture) : m_rayColorRegions.end();
             const bool hasRayColor = colorRegion != m_rayColorRegions.end();
             const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
-            const bool tracesInstance = !opaqueSceneOverlay &&
-                (overlay ? tracesOverlay : (translucent ? rayTransparency : useRayTracing));
+            const bool tracesInstance = isWorldTranslucent(instance) ? rayTransparency :
+                (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && useRayTracing)));
             if (tracesInstance && HasInvertibleScale(instance))
             {
                 const auto& color = kDefaultMeshColor;
@@ -1133,7 +1169,7 @@ namespace libe
 
             if (translucent)
             {
-                if (overlay || opaqueSceneOverlay || !rayTransparency)
+                if ((overlay || opaqueSceneOverlay || !rayTransparency) && HasDirectView(instance))
                 {
                     const auto minimum = pose ? pose->Minimum : mesh.Minimum;
                     const auto maximum = pose ? pose->Maximum : mesh.Maximum;
@@ -1145,6 +1181,7 @@ namespace libe
                     {
                         .Draw = MeshDraw
                         {
+                            .Instance = instance,
                             .LocalToWorld = localToWorld,
                             .Transform = instance.Transform,
                             .Pipeline = GetSurfacePipeline(device, mesh, *surface, raySurface),
@@ -1184,9 +1221,11 @@ namespace libe
                 .VertexCount = mesh.VertexCount,
                 .Minimum = pose ? pose->Minimum : mesh.Minimum,
                 .Maximum = pose ? pose->Maximum : mesh.Maximum,
+                .IsCameraOnly = instance.IsCameraOnly,
             });
             draws.push_back(MeshDraw
             {
+                .Instance = instance,
                 .LocalToWorld = localToWorld,
                 .Transform = instance.Transform,
                 .Pipeline = surface ? GetSurfacePipeline(device, mesh, *surface) : mesh.Pipeline,
@@ -1211,13 +1250,19 @@ namespace libe
         std::vector<std::optional<uint32_t>> outlineSizes(outlineBounds.size());
 #endif
 
-        for (const auto& view : views)
+        const bool usesShadow = hasWorldCasters && m_effects[0] && (!m_effects[0]->RequiresRayScene() || useRayTracing);
+        for (std::size_t viewIndex = 0; viewIndex < views.size(); ++viewIndex)
         {
+            const auto& view = views[viewIndex];
 #if LIBE_WITH_TOON_RENDERING
             std::ranges::fill(outlineSizes, std::nullopt);
 #endif
             for (const auto& draw : draws)
             {
+                if (!IsVisibleInView(draw.Instance, viewIndex))
+                {
+                    continue;
+                }
 #if LIBE_WITH_TOON_RENDERING
                 uint32_t outlineSizeDeficit = 0;
                 if (scaleOutline)
@@ -1276,7 +1321,7 @@ namespace libe
 
             constants[19] = shadowConeScale;
             // Active bits make skipped outputs neutral and prevent stale-frame reads.
-            constants[23] += static_cast<float>((m_effects[0] && (!m_effects[0]->RequiresRayScene() || useRayTracing) ? 4096u : 0u) |
+            constants[23] += static_cast<float>((usesShadow ? 4096u : 0u) |
                 (m_effects[1] && (!m_effects[1]->RequiresRayScene() || useRayTracing) ? 8192u : 0u) |
                 (m_effects[2] && (!m_effects[2]->RequiresRayScene() || useRayTracing) ? 16384u : 0u) |
                 (adaptiveShadow && useRayTracing ? kAdaptiveShadowBit : 0u));
@@ -1296,7 +1341,8 @@ namespace libe
         };
         for (const auto& effect : m_effects)
         {
-            if (!draws.empty() && effect && (!effect->RequiresRayScene() || useRayTracing))
+            if (!draws.empty() && effect && (effect != m_effects[0] || usesShadow) &&
+                (!effect->RequiresRayScene() || useRayTracing))
             {
                 effect->Record(context);
             }
@@ -1347,7 +1393,7 @@ namespace libe
             });
             if (hasSelection && views[index].ShowsSelectionOutline)
             {
-                const auto bounds = GetOutlineBounds(views[index], draws, geometry);
+                const auto bounds = GetOutlineBounds(views[index], index, draws, geometry);
                 if (bounds.IsEmpty())
                 {
                     continue;

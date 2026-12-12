@@ -15,6 +15,7 @@ namespace libe
         uint32_t VertexCount;
         Vector3f Minimum;
         Vector3f Maximum;
+        bool IsCameraOnly;
     };
 
     struct RayVisibilityQuality

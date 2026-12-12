@@ -3,6 +3,7 @@
 #include "AnimationClip.h"
 #include "Component.h"
 #include "Material.h"
+#include "MeshViewVisibility.h"
 #include "SkeletalMesh.h"
 #include <array>
 #include "SkeletalMeshComponent.generated.h"
@@ -66,6 +67,17 @@ namespace libe
             m_material = material;
         }
 
+        LIBEFUNCTION()
+        void SetViewVisibility(const SharedPtr<CameraComponent>& camera, MeshViewVisibility visibility) noexcept
+        {
+            m_viewFilter.Set(camera, visibility);
+        }
+
+        const MeshViewFilter& GetViewFilter() const noexcept
+        {
+            return m_viewFilter;
+        }
+
     private:
         void ResetPose() noexcept;
         std::span<const Matrix4x4f> SamplePose(const Skeleton& skeleton, const AnimationClip& clip,
@@ -73,6 +85,7 @@ namespace libe
 
         SharedPtr<SkeletalMesh> m_mesh;
         SharedPtr<Material> m_material;
+        MeshViewFilter m_viewFilter;
         SharedPtr<AnimationClip> m_clip;
         std::shared_ptr<const MeshDeformationSource> m_deformationSource;
         std::shared_ptr<const MeshDeformation> m_deformation;

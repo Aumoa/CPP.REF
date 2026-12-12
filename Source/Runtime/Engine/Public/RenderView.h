@@ -6,6 +6,7 @@
 namespace libe
 {
     struct Camera;
+    class CameraComponent;
 
     struct ViewRay
     {
@@ -28,6 +29,7 @@ namespace libe
 
     private:
         friend struct Camera;
+        friend class CameraComponent;
         RenderView(const Vector3f& position, const Matrix4x4f& view, const Matrix4x4f& projection,
             const RhiViewport& viewport);
 
@@ -36,5 +38,6 @@ namespace libe
         Matrix4x4f m_projection;
         Matrix4x4f m_viewProjection;
         RhiViewport m_viewport;
+        uint64_t m_cameraId = 0;
     };
 }

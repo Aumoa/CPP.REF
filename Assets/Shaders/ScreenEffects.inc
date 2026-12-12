@@ -94,7 +94,7 @@ float2 SsaoPixel(LightingVertexOutput input) : SV_Target0
             continue;
         }
         const float4 neighbor = Geometry.Load(int3(tap, 0));
-        if (neighbor.w < 0.0)
+        if (neighbor.w < 0.0 || IsCameraOnlySurface(neighbor))
         {
             continue;
         }

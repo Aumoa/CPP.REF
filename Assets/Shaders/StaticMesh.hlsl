@@ -3,9 +3,11 @@
 #if !LIBE_SHADER_RAY_DISPATCH && !LIBE_SHADER_RAY_COMPUTE
 float4 PixelMain(VertexOutput input) : SV_Target0
 {
-    const uint drawFlags = uint(Pass.InverseScaleOrRadiance.w);
-    return PackSurface(input.Normal, float3(0.72, 0.22, 0.055), input.Position.z,
+    const float flags = Pass.InverseScaleOrRadiance.w;
+    const uint drawFlags = uint(abs(flags));
+    const float4 surface = PackSurface(input.Normal, float3(0.72, 0.22, 0.055), input.Position.z,
         DecodeReflectance(drawFlags), IsSelectedMesh(drawFlags));
+    return ApplyCameraOnlyFlag(surface, flags);
 }
 
 struct LightingVertexOutput

@@ -42,6 +42,24 @@ float PackAlbedo(float3 color, bool selected)
     return selected ? -float(packed + 1u) : float(packed);
 }
 
+// A finite tagged float outside the numeric RGB range. Keep the sign for selection.
+static const uint kCameraOnlyAlbedoTag = 0x50000000u;
+
+float4 ApplyCameraOnlyFlag(float4 surface, float drawFlags)
+{
+    if ((asuint(drawFlags) & 0x80000000u) != 0u)
+    {
+        const uint rgb = uint(surface.z < 0.0 ? -surface.z - 1.0 : surface.z);
+        surface.z = asfloat(kCameraOnlyAlbedoTag | rgb | (asuint(surface.z) & 0x80000000u));
+    }
+    return surface;
+}
+
+bool IsCameraOnlySurface(float4 surface)
+{
+    return abs(surface.z) >= asfloat(kCameraOnlyAlbedoTag);
+}
+
 float2 DecodeReflectance(uint packed)
 {
     return float2(packed & 255u, (packed >> 8) & 255u) / 255.0;
@@ -114,6 +132,7 @@ float3 UnpackNormal(float2 encoded)
 
 float3 UnpackAlbedo(float packed)
 {
-    const uint rgb = uint(packed < 0.0 ? -packed - 1.0 : packed);
+    const uint rgb = abs(packed) >= asfloat(kCameraOnlyAlbedoTag) ? asuint(packed) & 0xFFFFFFu :
+        uint(packed < 0.0 ? -packed - 1.0 : packed);
     return float3(rgb & 255u, (rgb >> 8) & 255u, (rgb >> 16) & 255u) / 255.0;
 }

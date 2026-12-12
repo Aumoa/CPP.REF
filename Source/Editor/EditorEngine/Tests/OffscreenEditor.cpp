@@ -1407,6 +1407,58 @@ namespace
         engine.SetRenderSettings(settings);
         const auto mapped = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
         Require(darkerPixels(mapped, baseline) > 30, "Shadow Map did not shadow the receiver with AO and reflections disabled.");
+
+        const auto playerCamera = camera.GetComponent<CameraComponent>();
+        const auto caster = box.GetComponent<StaticMeshComponent>();
+        const auto beforeCameraChecks = settings;
+        settings.SmaaEnabled = false;
+        settings.Bloom.Enabled = false;
+        for (const auto method : {ShadowMethod::ShadowMap, ShadowMethod::RayTraced8})
+        {
+            if (method == ShadowMethod::RayTraced8 && !supportsRays)
+            {
+                continue;
+            }
+            const auto renderCaster = [&](MeshViewVisibility visibility, ShadowMethod shadow)
+            {
+                caster->SetViewVisibility(playerCamera, visibility);
+                settings.Shadows = shadow;
+                engine.SetRenderSettings(settings);
+                const auto pixels = TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+                return std::vector<uint8_t>(pixels.begin(), pixels.end());
+            };
+            const auto hiddenLit = renderCaster(MeshViewVisibility::HiddenInCamera, ShadowMethod::None);
+            const auto hiddenShadow = renderCaster(MeshViewVisibility::HiddenInCamera, method);
+            const auto onlyLit = renderCaster(MeshViewVisibility::OnlyInCamera, ShadowMethod::None);
+            const auto onlyShadow = renderCaster(MeshViewVisibility::OnlyInCamera, method);
+            box.SetActive(false);
+            const auto worldShadow = renderCaster(MeshViewVisibility::Default, method);
+            box.SetActive(true);
+            int shadowedReceiver = 0;
+            int cameraOnlyReceiver = 0;
+            for (int32_t y = kMiddleY; y < static_cast<int32_t>(kHeight); ++y)
+            {
+                for (int32_t x = kViewLeft; x < kRightHandle; ++x)
+                {
+                    const auto offset = (static_cast<std::size_t>(y) * kWidth + x) * 4;
+                    if (onlyLit[offset] != hiddenLit[offset] || onlyLit[offset + 1] != hiddenLit[offset + 1] ||
+                        onlyLit[offset + 2] != hiddenLit[offset + 2] || hiddenShadow[offset] + 5 >= worldShadow[offset])
+                    {
+                        continue;
+                    }
+                    // Restrict the comparison to the receiver touched by the caster's world shadow.
+                    // The camera-only mesh itself can receive lighting and shadow.
+                    ++shadowedReceiver;
+                    cameraOnlyReceiver += onlyShadow[offset] + 5 < worldShadow[offset] ? 1 : 0;
+                }
+            }
+            std::cout << "Camera filter shadow method " << static_cast<int>(method)
+                << ": world " << shadowedReceiver << ", camera only " << cameraOnlyReceiver << '\n';
+            Require(shadowedReceiver > 30, "A view-hidden mesh lost its world shadow.");
+            Require(cameraOnlyReceiver == 0, "A camera-only mesh cast a world shadow.");
+        }
+        settings = beforeCameraChecks;
+        caster->SetViewVisibility(nullptr, MeshViewVisibility::Default);
         light.SetActive(false);
         settings.Shadows = ShadowMethod::None;
         engine.SetRenderSettings(settings);
@@ -1633,7 +1685,8 @@ namespace
         gpuWindow->OnOpen();
         const auto originalCamera = camera.GetTransform();
         const auto originalBox = box.GetTransform();
-        auto& optics = camera.GetComponent<CameraComponent>()->GetCamera();
+        const auto playerCamera = camera.GetComponent<CameraComponent>();
+        auto& optics = playerCamera->GetCamera();
         const auto originalOptics = optics;
         auto mesh = box.GetComponent<StaticMeshComponent>();
         const auto originalMaterial = mesh->GetMaterial();
@@ -1709,12 +1762,23 @@ namespace
         std::cout << "SSR visible reflection pixels: " << countMagenta(screenReflection, kMiddleY + 35, kHeight) << '\n';
         Require(countMagenta(screenReflection, kMiddleY + 35, kHeight) > 32,
             "SSR did not reflect a visible authored surface from the G-buffer.");
+        mesh->SetViewVisibility(playerCamera, MeshViewVisibility::OnlyInCamera);
+        const auto cameraOnlyScreen = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        Require(countMagenta(cameraOnlyScreen, 45, kMiddleY) > 64 &&
+            countMagenta(cameraOnlyScreen, kMiddleY + 35, kHeight) == 0,
+            "SSR reflected a camera-only source or its direct material color changed.");
+        mesh->SetViewVisibility(nullptr, MeshViewVisibility::Default);
         screenSettings.Reflections = ReflectionMethod::None;
         engine.SetRenderSettings(screenSettings);
         const auto noReflection = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         Require(countMagenta(noReflection, kMiddleY + 35, kHeight) == 0,
             "No Reflection retained reflected scene color.");
         engine.SetRenderSettings(originalSettings);
+        mesh->SetViewVisibility(playerCamera, MeshViewVisibility::HiddenInCamera);
+        const auto viewHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        mesh->SetViewVisibility(playerCamera, MeshViewVisibility::OnlyInCamera);
+        const auto cameraOnlyRay = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
+        mesh->SetViewVisibility(nullptr, MeshViewVisibility::Default);
         box.GetTransform().Position[1] = 2.22f;
         const auto rayHidden = engine.TickOffscreen(kWidth, kHeightWithToolbar, kDeltaTime);
         floor->SetMaterial(assets.LoadMaterial("17e8709e-d8ce-4fa0-9eb9-57dec7ea05ca"));
@@ -1725,6 +1789,12 @@ namespace
         const auto& deviceInfo = probe.GetInfo();
         const bool supportsRays = deviceInfo.SupportsRayQuery || deviceInfo.SupportsRayDispatch;
         const auto rayHit = countMagenta(rayHidden, kMiddleY + 35, kHeight);
+        Require(countMagenta(viewHidden, 45, kMiddleY) == 0 &&
+            (supportsRays ? countMagenta(viewHidden, kMiddleY + 35, kHeight) > 32 :
+                countMagenta(viewHidden, kMiddleY + 35, kHeight) == 0) &&
+            countMagenta(cameraOnlyRay, 45, kMiddleY) > 64 &&
+            countMagenta(cameraOnlyRay, kMiddleY + 35, kHeight) == 0,
+            "Camera visibility did not separate direct color from the world's reflection targets.");
         std::cout << "Offscreen reflection pixels: " << rayHit << ", ray query " << deviceInfo.SupportsRayQuery
             << ", ray dispatch " << deviceInfo.SupportsRayDispatch << '\n';
         Require(countMagenta(rayHidden, 45, kMiddleY) == 0 &&
@@ -2988,26 +3058,64 @@ namespace
         {
             kExtent, 0, kExtent, kExtent,
         };
+        const auto firstCameraActor = scene->CreateActor();
+        const auto firstCamera = firstCameraActor->AddComponent<CameraComponent>(camera);
+        const auto secondCamera = scene->CreateActor()->AddComponent<CameraComponent>(camera);
         const std::array views
         {
             OverlayView
             {
-                .View = camera.CreateRenderView(Transformf(), viewport),
+                .View = firstCamera->CreateRenderView(viewport),
+                .ShowsSelectionOutline = true,
             },
             OverlayView
             {
-                .View = camera.CreateRenderView(Transformf(), secondViewport),
+                .View = secondCamera->CreateRenderView(secondViewport),
+                .ShowsSelectionOutline = true,
             },
         };
         WindowRenderer renderer;
         renderer.InitializeOffscreen();
         const auto capture = [&]
         {
-            return CaptureRenderFrame(kExtent * 2, kExtent, *scene, views, {});
+            return CaptureRenderFrame(kExtent * 2, kExtent, *scene, views, {}, actor.Get());
         };
         component->Tick(0.0f);
         const auto original = capture();
         const auto initial = renderer.RenderOffscreen(original);
+        actor->SetActive(false);
+        const auto empty = renderer.RenderOffscreen(capture());
+        actor->SetActive(true);
+        const auto sameView = [&](const auto& first, const auto& second, std::size_t index)
+        {
+            for (std::size_t y = 0; y < kExtent; ++y)
+            {
+                const auto offset = (y * 2 + index) * kExtent * 4;
+                if (!std::ranges::equal(std::span(first).subspan(offset, kExtent * 4),
+                    std::span(second).subspan(offset, kExtent * 4)))
+                {
+                    return false;
+                }
+            }
+            return true;
+        };
+        component->SetViewVisibility(firstCamera, MeshViewVisibility::HiddenInCamera);
+        const auto hiddenFrame = capture();
+        const auto hidden = renderer.RenderOffscreen(hiddenFrame);
+        Require(sameView(hidden, empty, 0) && sameView(hidden, initial, 1),
+            "Hiding a skeletal mesh left pixels or outlines in its view, or changed the second view.");
+        component->SetViewVisibility(secondCamera, MeshViewVisibility::HiddenInCamera);
+        const auto retargeted = renderer.RenderOffscreen(capture());
+        Require(sameView(retargeted, initial, 0) && sameView(retargeted, empty, 1) &&
+            renderer.RenderOffscreen(hiddenFrame) == hidden,
+            "Retargeting a camera rule did not affect the next capture, or changed a retained frame.");
+        component->SetViewVisibility(firstCamera, MeshViewVisibility::OnlyInCamera);
+        const auto cameraOnly = renderer.RenderOffscreen(capture());
+        Require(sameView(cameraOnly, initial, 0) && sameView(cameraOnly, empty, 1),
+            "A camera-only skeletal mesh leaked into the other view or changed colors.");
+        scene->DestroyActor(firstCameraActor);
+        Require(renderer.RenderOffscreen(capture()) == empty, "A destroyed camera retained its camera-only mesh.");
+        component->SetViewVisibility(nullptr, MeshViewVisibility::Default);
         const Vector3f origin(0.0f, 0.0f, 0.0f);
         const Vector3f end(0.0f, 0.0f, -3.0f);
         Require(scene->PickMesh(origin, end) == actor.AsPtr(), "The initial skeletal pose was not pickable.");

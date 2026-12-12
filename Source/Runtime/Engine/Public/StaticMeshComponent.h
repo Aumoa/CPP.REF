@@ -3,6 +3,7 @@
 #include "Component.h"
 #include "NativeGameApi.h"
 #include "Material.h"
+#include "MeshViewVisibility.h"
 #include "SharedPtr.h"
 #include "StaticMesh.h"
 #include "StaticMeshComponent.generated.h"
@@ -31,9 +32,21 @@ namespace libe
         LIBEFUNCTION(Property)
         void SetMaterial(const SharedPtr<Material>& material) noexcept;
 
+        LIBEFUNCTION()
+        void SetViewVisibility(const SharedPtr<CameraComponent>& camera, MeshViewVisibility visibility) noexcept
+        {
+            m_viewFilter.Set(camera, visibility);
+        }
+
+        const MeshViewFilter& GetViewFilter() const noexcept
+        {
+            return m_viewFilter;
+        }
+
     private:
         SharedPtr<StaticMesh> m_mesh;
         SharedPtr<Material> m_material;
+        MeshViewFilter m_viewFilter;
     };
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
 #pragma warning(pop)

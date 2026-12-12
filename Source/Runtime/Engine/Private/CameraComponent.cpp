@@ -1,12 +1,19 @@
 #include "CameraComponent.h"
 #include "Actor.h"
 
+#include <atomic>
 #include <stdexcept>
 
 namespace libe
 {
+    namespace
+    {
+        constinit std::atomic<uint64_t> s_nextCameraViewId = 1;
+    }
+
     CameraComponent::CameraComponent(const Camera& camera) noexcept
         : m_camera(camera)
+        , m_viewId(s_nextCameraViewId.fetch_add(1, std::memory_order_relaxed))
     {
     }
 
@@ -40,10 +47,12 @@ namespace libe
             throw std::logic_error("A live attached CameraComponent is required to create a view.");
         }
 
-        return m_camera.CreateRenderView(Transformf
+        auto view = m_camera.CreateRenderView(Transformf
         {
             .Position = owner->GetWorldPosition(),
             .Rotation = owner->GetWorldRotation(),
         }, viewport);
+        view.m_cameraId = m_viewId;
+        return view;
     }
 }

@@ -165,6 +165,10 @@ namespace libe
                 Vector3f maximum(-std::numeric_limits<float>::infinity());
                 for (const auto& geometry : context.Geometry)
                 {
+                    if (geometry.IsCameraOnly)
+                    {
+                        continue;
+                    }
                     const auto toLight = geometry.LocalToWorld * basis;
                     const auto half = (geometry.Maximum - geometry.Minimum) * 0.5f;
                     const auto center = toLight.TransformPoint(geometry.Minimum + half);
@@ -190,6 +194,10 @@ namespace libe
                 });
                 for (const auto& geometry : context.Geometry)
                 {
+                    if (geometry.IsCameraOnly)
+                    {
+                        continue;
+                    }
                     auto& cached = m_geometry[geometry.Pipeline.get()];
                     if (!cached.Pipeline)
                     {

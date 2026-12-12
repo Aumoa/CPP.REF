@@ -182,7 +182,7 @@ float TraceScreenReflection(Texture2D<float4> geometry, ScreenReflectionView vie
             const float maxGap = perspective ?
                 0.075 * depthProduct + min(0.16 * depthProduct, 0.02 * nearestParameter) :
                 0.075 + min(0.16, sceneParameter * 0.02);
-            if (surface.w >= 0.0 && parameterGap <= maxGap)
+            if (surface.w >= 0.0 && parameterGap <= maxGap && !IsCameraOnlySurface(surface))
             {
                 float hitFraction = -1.0;
                 float hitConfidence = 1.0;

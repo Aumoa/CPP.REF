@@ -52,6 +52,9 @@ and assignments use ordinary C++ value semantics. Create another snapshot when
 pose, optics or viewport changes. There are no lazy caches or allocations.
 The snapshot has no target resource reference: the caller selects the render
 target and supplies its view's viewport with the draw.
+Views created by a CameraComponent carry its runtime identity by value so
+[mesh visibility rules](Graphics.md#camera-relative-mesh-visibility) can match
+that camera across frame captures.
 
 ## Coordinates and projection
 

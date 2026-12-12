@@ -54,10 +54,11 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
     const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);
     surface.BaseColor *= BaseColorTexture.Sample(BaseColorSampler, imageUv).rgb;
 #endif
-    const uint drawFlags = uint(SurfaceDraw.Geometry[5].w);
+    const float flags = SurfaceDraw.Geometry[5].w;
+    const uint drawFlags = uint(abs(flags));
     const bool selected = IsSelectedMesh(drawFlags);
 #if LIBE_SURFACE_UNLIT
-    return PackUnlitSurface(surface.BaseColor, input.Position.z, selected);
+    const float4 packed = PackUnlitSurface(surface.BaseColor, input.Position.z, selected);
 #else
     const float2 defaults = DecodeReflectance(drawFlags);
 #if defined(LIBE_SURFACE_REFLECTION_ENTRY)
@@ -72,12 +73,13 @@ float4 GBufferPixel(VertexOutput input) : SV_Target0
 #else
     const float toonShadowStrength = -1.0;
 #endif
-    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected,
+    const float4 packed = PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected,
         LIBE_SURFACE_MODEL, outlineSizeDeficit, drawFlags & kFaceShadowGroupMask, LIBE_SURFACE_CASTS_FACE_SHADOW,
         toonShadowStrength, LIBE_SURFACE_TOON_LIGHT_FEATHER);
 #else
-    return PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected);
+    const float4 packed = PackSurface(surface.WorldNormal, surface.BaseColor, input.Position.z, reflectance, selected);
 #endif
 #endif
+    return ApplyCameraOnlyFlag(packed, flags);
 }
 #endif

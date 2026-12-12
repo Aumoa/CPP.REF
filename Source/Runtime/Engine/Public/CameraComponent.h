@@ -22,9 +22,14 @@ namespace libe
         LIBEFUNCTION(Property, Name=Camera)
         void SetCamera(const Camera& camera) noexcept;
         RenderView CreateRenderView(const RhiViewport& viewport) const;
+        bool IsSourceOf(const RenderView& view) const noexcept
+        {
+            return view.m_cameraId == m_viewId;
+        }
 
     private:
         LIBEPROPERTY()
         Camera m_camera;
+        const uint64_t m_viewId;
     };
 }

@@ -69,6 +69,9 @@ namespace libe
         std::optional<std::size_t> ToonOutlineGroup = std::nullopt;
         uint32_t FaceShadowGroup = 0;
         std::optional<Matrix4x4f> WorldMatrix = std::nullopt;
+        // Indexed by the frame's view list. An empty list means visible in every view.
+        std::vector<uint8_t> VisibleInViews = {};
+        bool IsCameraOnly = false;
     };
 
     class StaticMeshRenderer final : public Renderer

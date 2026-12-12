@@ -105,12 +105,14 @@ namespace libe
                 std::shared_ptr<const MeshDeformationSource> deformationSource;
                 std::shared_ptr<const MeshDeformation> deformation;
                 SharedPtr<Material> material;
+                const MeshViewFilter* viewFilter = nullptr;
                 if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
                 {
                     if (const auto mesh = staticMesh->GetMesh())
                     {
                         geometry = mesh->GetData();
                         material = staticMesh->GetMaterial();
+                        viewFilter = &staticMesh->GetViewFilter();
                     }
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
@@ -121,11 +123,44 @@ namespace libe
                         geometry = deformationSource->BindGeometry;
                         deformation = skeletalMesh->GetDeformation();
                         material = skeletalMesh->GetMaterial();
+                        viewFilter = &skeletalMesh->GetViewFilter();
                     }
                 }
                 if (!geometry)
                 {
                     return;
+                }
+
+                const auto visibility = viewFilter->GetVisibility();
+                const bool isCameraOnly = visibility == MeshViewVisibility::OnlyInCamera;
+                std::vector<uint8_t> visibleInViews;
+                if (visibility != MeshViewVisibility::Default)
+                {
+                    const auto camera = viewFilter->GetCamera();
+                    const auto* source = camera.Get();
+                    if (source)
+                    {
+                        visibleInViews.reserve(views.size());
+                        std::size_t visibleCount = 0;
+                        for (const auto& view : views)
+                        {
+                            const bool visible = source->IsSourceOf(view.View) == isCameraOnly;
+                            visibleInViews.push_back(visible);
+                            visibleCount += visible;
+                        }
+                        if (isCameraOnly && visibleCount == 0)
+                        {
+                            return;
+                        }
+                        if (visibleCount == views.size())
+                        {
+                            visibleInViews.clear();
+                        }
+                    }
+                    else if (isCameraOnly)
+                    {
+                        return;
+                    }
                 }
                 if (frame.Meshes.size() == outlineGroup && actor.GetParent())
                 {
@@ -155,7 +190,7 @@ namespace libe
                         };
                     }
                 }
-                if (LIBE_WITH_TOON_RENDERING && surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&
+                if (LIBE_WITH_TOON_RENDERING && !isCameraOnly && surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&
                     faceShadowGroup == 0 && nextFaceShadowGroup < kMaxFaceShadowGroup)
                 {
                     faceShadowGroup = ++nextFaceShadowGroup;
@@ -171,6 +206,8 @@ namespace libe
                     .ToonOutlineGroup = outlineGroup,
                     .FaceShadowGroup = faceShadowGroup,
                     .WorldMatrix = worldMatrix,
+                    .VisibleInViews = std::move(visibleInViews),
+                    .IsCameraOnly = isCameraOnly,
                 });
             });
         });
