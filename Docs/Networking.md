@@ -142,6 +142,91 @@ that distinction matters.
   messages immediately. A message may have arrived even if its acknowledgment
   was lost. Reconnecting starts fresh streams with no cross-session deduplication.
 
+### Typed messages
+
+Include `"UdpMessages.h"` to send one typed value per data event. Declare
+the accepted types for each direction in a header shared by both peers.
+For example, the client sends a periodic sample and the server sends a
+reliable configuration change.
+
+```cpp
+#include "UdpMessages.h"
+
+using namespace libe;
+
+struct Sample
+{
+    static constexpr uint16_t kMessageId = 1;
+    static constexpr bool kReliable = false;
+    uint32_t Tick = 0;
+    float Value = 0;
+
+    void Serialize(Archive& archive)
+    {
+        archive << Tick << Value;
+    }
+};
+
+struct SetInterval
+{
+    static constexpr uint16_t kMessageId = 2;
+    static constexpr bool kReliable = true;
+    uint16_t IntervalMs = 0;
+
+    void Serialize(Archive& archive)
+    {
+        archive << IntervalMs;
+    }
+};
+
+using ToServer = UdpMessages<Sample>;
+using ToClient = UdpMessages<SetInterval>;
+```
+
+After `Connected`, call `ToServer::Send(client, sample)` or
+`ToClient::Send(server, id, interval)`. Both return `std::error_code`.
+The type selects `Send` or `SendReliable` with the timing and backpressure
+described above. Serialization runs synchronously on a value copy. An
+oversized message returns `message_size` before any bytes are sent or queued.
+
+On the server, pass each polled data event to the matching set. The caller
+decides what to do when dispatch returns `false`.
+
+```cpp
+bool HandleSample(const UdpEvent& event, auto&& record)
+{
+    return ToServer::Dispatch(event, [&](UdpConnectionId id, const Sample& sample)
+    {
+        record(id, sample.Tick, sample.Value);
+    });
+}
+```
+
+- For multiple types, use e.g. `UdpMessages<Sample, Status>` with an overloaded
+  or generic handler accepting every listed type. The compiler checks ID
+  uniqueness within the set. Use stable IDs independent of declaration order.
+  The caller selects the set for each direction.
+- Dispatch accepts only `Data` or `ReliableData` with a listed ID and matching
+  delivery mode. It loads a fresh default-constructed value and checks that
+  the entire body was consumed. Unknown IDs, truncated data, invalid archive
+  values, trailing bytes and oversize payloads return `false` without a call.
+  On success it invokes the handler once with the connection ID and an rvalue
+  message, then returns `true`. Move or copy any values needed later. Handler
+  exceptions propagate. Dispatch stores no handler and changes no session state.
+- Keep serializers free of side effects. Bound any custom lengths before
+  allocating or iterating. Throw `std::runtime_error` during loading to reject
+  malformed values. Check application-specific ranges and permissions before
+  acting on the message. A transport acknowledgment can precede rejection.
+- Each payload starts with the two-byte message ID in network byte order.
+  The body uses [raw sequential Archive values](Serialization.md#choosing-a-format)
+  with little-endian numbers, without a schema header. Use fixed-width fields.
+  The maximum body is 1174 bytes for ordinary messages or 1166 for reliable
+  messages. Strings use an eight-byte length and two bytes per UTF-16 unit.
+- Change `UdpSessionOptions::ProtocolVersion` on both peers for incompatible
+  message layouts, ID reuse or delivery changes. The application owns this
+  version. The archive version defaults to zero. Raw payloads have no separate
+  marker, so keep a consistent framing convention for each direction.
+
 ### Timing and limits
 
 Both constructors take an optional trailing `UdpSessionOptions`. Set

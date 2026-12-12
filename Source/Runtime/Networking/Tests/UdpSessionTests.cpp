@@ -1,4 +1,5 @@
-#include "UdpSession.h"
+#include "UdpMessages.h"
+#include "String_.h"
 #include <chrono>
 #include <stdexcept>
 #include <thread>
@@ -63,6 +64,96 @@ namespace
         return std::move(*event);
     }
 
+    struct Sample
+    {
+        static constexpr uint16_t kMessageId = 0x1234;
+        static constexpr bool kReliable = false;
+        uint16_t Value = 0;
+        bool Enabled = false;
+
+        void Serialize(Archive& archive)
+        {
+            archive << Value << Enabled;
+        }
+    };
+
+    struct Notice
+    {
+        static constexpr uint16_t kMessageId = 7;
+        static constexpr bool kReliable = true;
+        String Text;
+
+        void Serialize(Archive& archive)
+        {
+            archive << Text;
+        }
+    };
+
+    void TestMessages(UdpServer& server, UdpClient& client, UdpConnectionId id, Clock::time_point now)
+    {
+        using Messages = UdpMessages<Notice, Sample>;
+        const Sample sample
+        {
+            .Value = 0x5678,
+            .Enabled = true,
+        };
+        Check(Messages::Send(client, sample));
+        auto update = Next(server, now, Event::Data);
+        const std::vector expected =
+        {
+            std::byte{0x12}, std::byte{0x34}, std::byte{0x78}, std::byte{0x56}, std::byte{1},
+        };
+        Require(update.Payload == expected, "Changed message ID or archive byte order.");
+
+        constexpr size_t maxUnits = (UdpSessionOptions::kMaxReliablePayload - sizeof(uint16_t) - sizeof(uint64_t)) /
+            sizeof(char16_t);
+        Notice notice
+        {
+            .Text = String(u'x', maxUnits + 1),
+        };
+        Require(Messages::Send(server, id, notice) == std::errc::message_size, "Queued oversized typed data.");
+        notice.Text = String(u'x', maxUnits);
+        Check(Messages::Send(server, id, notice));
+        Check(server.Tick(now));
+        auto reply = Next(client, now, Event::ReliableData);
+        Require(reply.Payload.size() == UdpSessionOptions::kMaxReliablePayload, "Wrong reliable message budget.");
+
+        int calls = 0;
+        auto handle = [&](UdpConnectionId sender, const auto& value)
+        {
+            ++calls;
+            Require(sender == id, "Wrong message sender.");
+            if constexpr (std::same_as<std::remove_cvref_t<decltype(value)>, Sample>)
+            {
+                Require(value.Value == sample.Value && value.Enabled, "Wrong sample.");
+            }
+            else
+            {
+                Require(value.Text == notice.Text, "Wrong notice.");
+            }
+        };
+        Require(Messages::Dispatch(update, handle) && Messages::Dispatch(reply, handle) && calls == 2,
+            "Failed to dispatch typed messages.");
+
+        Require(!UdpMessages<Notice>::Dispatch(update, handle), "Accepted an unlisted type.");
+        update.Type = Event::ConnectionRequested;
+        Require(!Messages::Dispatch(update, handle), "Parsed a join request as a message.");
+        update.Type = Event::ReliableData;
+        Require(!Messages::Dispatch(update, handle), "Accepted wrong delivery mode.");
+        update.Type = Event::Data;
+        update.Payload.push_back(std::byte{});
+        Require(!Messages::Dispatch(update, handle), "Ignored trailing data.");
+        update.Payload.pop_back();
+        update.Payload.back() = std::byte{2};
+        Require(!Messages::Dispatch(update, handle), "Accepted an invalid bool.");
+        update.Payload.resize(1);
+        Require(!Messages::Dispatch(update, handle), "Accepted a truncated ID.");
+        reply.Payload.pop_back();
+        Require(!Messages::Dispatch(reply, handle), "Accepted a truncated string.");
+        reply.Payload[9] = std::byte{255};
+        Require(!Messages::Dispatch(reply, handle) && calls == 2, "Delivered malformed message data.");
+    }
+
     void TestAdmission()
     {
         UdpServer server(kLocal, 1, kOptions);
@@ -102,6 +193,7 @@ namespace
         Require(server.SendReliable(id, {}) == std::errc::not_connected, "Queued before confirmation.");
         Require(Next(client, now, Event::Connected).Id == id && Next(server, now, Event::Connected).Id == id,
             "Mismatched connection IDs.");
+        TestMessages(server, client, id, now);
 
         auto expectRefusal = [&](UdpClient& applicant, Reason reason)
         {
