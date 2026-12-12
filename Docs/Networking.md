@@ -616,7 +616,8 @@ if (const auto error = objects.SendTransforms(server, serverTime, snapshots))
   components and zero quaternions return `invalid_argument` before any send.
   Empty frames do nothing. The server sorts a copy, normalizes rotations
   and packs each peer's relevant records into batches after their reliable
-  creation has been queued. A full reliable window still allows movement.
+  creation has been queued, subject to any [transform budget](#transform-budgets-and-priorities).
+  A full reliable window still allows movement.
 - Ordinary UDP sends happen immediately. A socket error can mean partial
   delivery across batches or peers. The timestamp is consumed. Continue
   with the next frame. The server retains no samples or retransmission queue.
@@ -646,6 +647,42 @@ Each 60-byte record carries a network ID, 64-bit generation, continuity and ten 
 position XYZ, rotation XYZW and scale XYZ order. The datagram length gives
 the record count. Budget for the 64-datagram receive limit per session tick,
 including other traffic. Batches from a single frame can arrive independently.
+
+### Transform budgets and priorities
+
+By default each connection receives all eligible records. After `AddConnection`,
+set a limit for one peer and assign weights to objects the application wants
+to update more often. Both settings take effect on the next `SendTransforms`.
+
+```cpp
+// Allow up to two full batches per call with the current 19-record format.
+if (!objects.SetTransformBudget(connection, 38) ||
+    !objects.SetTransformPriority(id, connection, 4))
+{
+    return false;
+}
+```
+
+- The limit counts records per connection per call. The application controls
+  the call rate. A limit of zero pauses movement and freezes wait counts.
+  Pass `std::nullopt` to restore unlimited movement. Reliable lifecycle and
+  field messages, time probes and other session traffic remain independent.
+  The settings are server-local and keep the same packet format.
+- Only relevant records supplied in this frame with a queued creation compete
+  for slots. When the limit is exceeded, the server chooses the largest
+  `weight * (1 + skippedFrames)`, breaking ties by higher weight and then
+  smaller network ID. For two continuously submitted objects with weights
+  2 and 1 sharing a single slot, the first three choices are the heavier
+  object twice and then the lighter one. Use small ratios to bound the wait.
+- Each eligible record deferred by the limit gains one skipped frame. Omitted
+  records keep their count. A send attempt resets it even on a socket error.
+  No old transform is queued. Keep submitting fresh samples, including the
+  current continuity value. Budget deferral alone returns no error.
+- Both setters return false for an unknown connection. Priority also requires
+  a live replicated object and a positive weight. Use 1 to restore the default.
+  A weight can be set before creation or while hidden. Re-entry preserves the
+  weight and starts a new replica with zero skipped frames. Unregistration
+  clears that object's settings and disconnect discards the peer's policy.
 
 ### Server time and adaptive playback
 

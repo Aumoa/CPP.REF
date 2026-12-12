@@ -2,6 +2,7 @@
 #include "ReplicaClock.h"
 #include "TransformSnapshots.h"
 #include "WeakPtr.h"
+#include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -203,7 +204,20 @@ namespace libe
         struct Replica
         {
             bool Local;
+            uint32_t SkippedFrames = 0;
             uint64_t Generation;
+        };
+
+        struct Candidate
+        {
+            const NetworkTransform* Record;
+            Replica* Target;
+            uint32_t Weight;
+
+            uint64_t Score() const noexcept
+            {
+                return (uint64_t{Target->SkippedFrames} + 1) * Weight;
+            }
         };
 
         struct Peer
@@ -211,6 +225,8 @@ namespace libe
             // The reliable stream owns retries once queued. Track the view after all queued changes.
             std::map<NetworkId, Replica> Known;
             std::unordered_set<NetworkId> Overrides;
+            std::optional<size_t> TransformBudget;
+            std::unordered_map<NetworkId, uint32_t> TransformPriorities;
             NetworkId NextCreate{1};
             uint64_t NextGeneration = 1;
             bool CheckExisting = false;
@@ -221,6 +237,51 @@ namespace libe
             bool IsRelevant(NetworkId id, const Registration& registration) const noexcept
             {
                 return (registration.Relevancy == NetworkRelevancy::All) != Overrides.contains(id);
+            }
+
+            uint32_t TransformPriority(NetworkId id) const noexcept
+            {
+                const auto it = TransformPriorities.find(id);
+                return it == TransformPriorities.end() ? 1 : it->second;
+            }
+
+            void SelectTransforms(std::vector<Candidate>& candidates) const
+            {
+                const size_t limit = *TransformBudget;
+                if (candidates.size() <= limit)
+                {
+                    return;
+                }
+
+                // Rank only under contention. Resolve ties independently of input and hash table order.
+                const auto cutoff = candidates.begin() + limit;
+                std::ranges::nth_element(candidates, cutoff, [](const Candidate& a, const Candidate& b)
+                {
+                    if (a.Score() != b.Score())
+                    {
+                        return a.Score() > b.Score();
+                    }
+                    if (a.Weight != b.Weight)
+                    {
+                        return a.Weight > b.Weight;
+                    }
+                    return a.Record->Id < b.Record->Id;
+                });
+                for (auto it = cutoff; it != candidates.end(); ++it)
+                {
+                    auto& skipped = it->Target->SkippedFrames;
+                    if (skipped < std::numeric_limits<uint32_t>::max())
+                    {
+                        ++skipped;
+                    }
+                }
+
+                // The decoder requires increasing IDs within each batch.
+                candidates.erase(cutoff, candidates.end());
+                std::ranges::sort(candidates, {}, [](const Candidate& candidate)
+                {
+                    return candidate.Record->Id;
+                });
             }
         };
 
@@ -241,6 +302,7 @@ namespace libe
             for (auto& [connection, peer] : Connections)
             {
                 peer.Overrides.erase(id);
+                peer.TransformPriorities.erase(id);
                 if (peer.Known.contains(id))
                 {
                     peer.CheckExisting = true;
@@ -260,6 +322,58 @@ namespace libe
                 Forget(pair.first);
                 return true;
             });
+        }
+
+        void ForEachTransform(Peer& peer, std::span<const NetworkTransform> ordered,
+            std::vector<Candidate>& candidates, auto&& append) const
+        {
+            // Stream directly when the frame cannot exceed this peer's budget.
+            const size_t upperBound = std::min(ordered.size(), peer.Known.size());
+            const bool limited = peer.TransformBudget && *peer.TransformBudget < upperBound;
+            if (limited)
+            {
+                candidates.clear();
+                candidates.reserve(upperBound);
+            }
+
+            // A full reliable window can leave a hidden object in Known until its removal queues.
+            auto record = ordered.begin();
+            for (auto it = peer.Known.lower_bound(record->Id); it != peer.Known.end(); ++it)
+            {
+                auto& [id, replica] = *it;
+                if (record->Id < id)
+                {
+                    record = std::ranges::lower_bound(record, ordered.end(), id, {}, &NetworkTransform::Id);
+                    if (record == ordered.end())
+                    {
+                        break;
+                    }
+                }
+                if (record->Id != id || (peer.CheckExisting && !peer.IsRelevant(id, Replicated.at(id))))
+                {
+                    continue;
+                }
+                if (limited)
+                {
+                    candidates.push_back(Candidate{&*record, &replica, peer.TransformPriority(id)});
+                }
+                else
+                {
+                    append(*record, replica);
+                }
+                if (++record == ordered.end())
+                {
+                    break;
+                }
+            }
+            if (limited)
+            {
+                peer.SelectTransforms(candidates);
+                for (const auto& candidate : candidates)
+                {
+                    append(*candidate.Record, *candidate.Target);
+                }
+            }
         }
 
         std::error_code FlushFields(UdpServer& server, UdpConnectionId connection, Peer& peer) const
@@ -364,7 +478,11 @@ namespace libe
                     peer.NextCreate = id;
                     return error;
                 }
-                peer.Known.emplace_hint(peer.Known.end(), id, Replica{local, peer.NextGeneration++});
+                peer.Known.emplace_hint(peer.Known.end(), id, Replica
+                {
+                    .Local = local,
+                    .Generation = peer.NextGeneration++,
+                });
                 // A new generation starts with no queued values, including fields unchanged while hidden.
                 auto field = Current.lower_bound(FieldKey{.Id = id});
                 while (field != Current.end() && field->first.Id == id)
@@ -545,6 +663,38 @@ namespace libe
         return network::ReplicaClock::Reply(server, event, serverTime);
     }
 
+    bool ServerNetworkObjects::SetTransformBudget(UdpConnectionId connection, std::optional<size_t> maxRecords) noexcept
+    {
+        const auto recipient = m_state->Connections.find(connection);
+        if (recipient == m_state->Connections.end())
+        {
+            return false;
+        }
+        recipient->second.TransformBudget = maxRecords;
+        return true;
+    }
+
+    bool ServerNetworkObjects::SetTransformPriority(NetworkId id, UdpConnectionId connection, uint32_t weight)
+    {
+        const auto recipient = m_state->Connections.find(connection);
+        if (weight == 0 || recipient == m_state->Connections.end() ||
+            !m_state->Replicated.contains(id) || !m_state->FindLive(id))
+        {
+            return false;
+        }
+
+        auto& priorities = recipient->second.TransformPriorities;
+        if (weight == 1)
+        {
+            priorities.erase(id);
+        }
+        else
+        {
+            priorities.insert_or_assign(id, weight);
+        }
+        return true;
+    }
+
     std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
         std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots)
     {
@@ -578,8 +728,14 @@ namespace libe
         std::array<std::byte, UdpSessionOptions::kMaxPayload> buffer;
         Batch batch;
         batch.Time = serverTime;
-        for (const auto& [connection, peer] : m_state->Connections)
+        std::vector<State::Candidate> candidates;
+        for (auto& [connection, peer] : m_state->Connections)
         {
+            if (peer.TransformBudget == 0)
+            {
+                continue;
+            }
+
             auto send = [&]
             {
                 const size_t size = batch.Encode(buffer);
@@ -597,34 +753,19 @@ namespace libe
                 }
             };
 
-            // A full reliable window can leave a hidden object in Known until its removal queues.
-            auto record = ordered.begin();
-            for (auto it = peer.Known.lower_bound(record->Id); it != peer.Known.end(); ++it)
+            auto append = [&](const NetworkTransform& record, State::Replica& replica)
             {
-                const auto& [id, replica] = *it;
-                if (record->Id < id)
-                {
-                    record = std::ranges::lower_bound(record, ordered.end(), id, {}, &NetworkTransform::Id);
-                    if (record == ordered.end())
-                    {
-                        break;
-                    }
-                }
-                if (record->Id != id || (peer.CheckExisting && !peer.IsRelevant(id, m_state->Replicated.at(id))))
-                {
-                    continue;
-                }
-                batch.Records[batch.Count] = *record;
+                // A send attempt consumes a slot even when the socket drops the batch.
+                replica.SkippedFrames = 0;
+                batch.Records[batch.Count] = record;
                 batch.Generations[batch.Count] = replica.Generation;
                 if (++batch.Count == Batch::kCapacity)
                 {
                     send();
                 }
-                if (++record == ordered.end())
-                {
-                    break;
-                }
-            }
+            };
+
+            m_state->ForEachTransform(peer, ordered, candidates, append);
             if (batch.Count != 0)
             {
                 send();

@@ -428,6 +428,39 @@ namespace
 
         const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[window], handle);
         TestClock(server, client, objects, replicas, ids.front(), handle, now);
+
+        // Prioritize the higher ID. A hidden object must never spend the only slot.
+        const auto low = ids[2];
+        const auto high = ids[3];
+        Require(objects.SetTransformBudget(connection, 1) && objects.SetTransformPriority(high, connection, 2) &&
+            !objects.SetTransformPriority(high, connection, 0) && objects.SetTransformPriority(selectiveId, connection, 9),
+            "Invalid transform scheduling policy.");
+        std::array updates =
+        {
+            NetworkTransform{.Id = high},
+            NetworkTransform{.Id = selectiveId},
+            NetworkTransform{.Id = low},
+        };
+        auto sendUpdate = [&](int i)
+        {
+            const auto time = std::chrono::milliseconds(800 + i);
+            updates.front().Value.Position[0] = static_cast<float>(i);
+            updates.back().Value.Position[0] = static_cast<float>(i);
+            Require(!objects.SendTransforms(server, time, updates) && handle(TakeData(client, now)) == Result::Applied,
+                "Budgeted transform failed.");
+        };
+        const auto latest = std::chrono::seconds(1);
+        sendUpdate(1);
+        sendUpdate(2);
+        Require(!replicas.SampleTransform(low, latest) && replicas.SampleTransform(high, latest).value().Position[0] == 2,
+            "Exceeded the budget or ignored the weight.");
+        sendUpdate(3);
+        Require(replicas.SampleTransform(low, latest).value().Position[0] == 3 &&
+            replicas.SampleTransform(high, latest).value().Position[0] == 2,
+            "Starved the lower priority or sent a stale sample.");
+        Require(objects.SetTransformBudget(connection, 0) &&
+            !objects.SendTransforms(server, std::chrono::milliseconds(804), updates), "Failed to pause movement.");
+
         Require(!copies.contains(selectiveId) && !visible.contains(selectiveId) &&
             objects.SetRelevant(selectiveId, connection, true) &&
             objects.SetRelevant(ids.front(), connection, false), "Explicit visibility followed ownership.");
@@ -435,7 +468,8 @@ namespace
         {
             return visible.contains(selectiveId);
         });
-        Require(!copies.contains(ids.front()) && !replicas.SampleTransform(ids.front(), {}) &&
+        Require(replicas.LatestTransformTime() == std::chrono::milliseconds(803) &&
+            !copies.contains(ids.front()) && !replicas.SampleTransform(ids.front(), {}) &&
             objects.ResolveOwned(ids.front(), connection) == originals.front() && replicas.IsLocalOwner(selectiveId) &&
             handle(*first) == Result::Rejected, "Hiding lost authority, retained history or allowed a replay.");
         visible.erase(ids.front());
@@ -455,7 +489,8 @@ namespace
             handle(movement) == Result::Applied && !replicas.SampleTransform(ids.front(), {}),
             "Re-entry lost fields or accepted movement from the previous generation.");
         const std::array frame = {NetworkTransform{.Id = selectiveId}, NetworkTransform{.Id = ids.front()}};
-        Require(!objects.SendTransforms(server, std::chrono::seconds(1), frame) &&
+        Require(objects.SetTransformBudget(connection, std::nullopt) &&
+            !objects.SendTransforms(server, std::chrono::seconds(1), frame) &&
             handle(TakeData(client, now)) == Result::Applied && replicas.SampleTransform(ids.front(), {}),
             "Re-entry rejected fresh movement.");
 

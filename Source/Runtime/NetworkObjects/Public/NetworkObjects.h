@@ -77,6 +77,11 @@ namespace libe
         // Queue lifecycle changes and current fields. Retry on the next tick if a window fills.
         [[nodiscard]] LIBE_GAME_API std::error_code Flush(UdpServer& server);
 
+        // Maximum records per SendTransforms call for this peer. Zero pauses movement, nullopt removes the cap.
+        LIBE_GAME_API bool SetTransformBudget(UdpConnectionId connection, std::optional<size_t> maxRecords) noexcept;
+        // Positive weight for this peer, independent of relevancy. One restores the default.
+        LIBE_GAME_API bool SetTransformPriority(NetworkId id, UdpConnectionId connection, uint32_t weight);
+
         // After Flush, send one frame at a strictly increasing simulation time. No retries or retained values.
         [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);
