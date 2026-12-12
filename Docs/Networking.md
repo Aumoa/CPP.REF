@@ -431,6 +431,39 @@ leave. The original objects and sockets remain live at these points. Heap
 retention and OS paging can affect resident memory. Investigate sustained
 growth separately from the lifetime checks.
 
+### Replication under impaired links
+
+```sh
+python Scripts/BenchmarkNetwork.py --clients 16 --actors 256 --churn 1000 --impaired 42
+```
+
+Add `--impaired SEED` to churn to keep a separate loopback relay per
+client across reconnects. Each direction applies 35 ms delay with ±15 ms
+jitter, 10% loss, 5% duplication and a 15% chance of an extra 90 ms delay
+for reordering. Seeds start at the supplied value (1–4294967295) and
+increment per client. A seed repeats the relay decisions for the same
+packet sequence. OS scheduling and socket delivery can still vary.
+The driver advances session and relay time together in 10 ms steps,
+including the silent peer timeout. CSV `elapsed_s` measures wall time.
+Use the separate paced benchmark to measure throughput.
+
+Every cycle, returning clients must recover the previous revision of a
+field on the first object. The server then transfers each owned object
+to the next client, advances the revision and streams fresh quantized
+frames at 40 ms intervals. The first object's position encodes the cycle
+and frame number. Each client must reach at least frame four of the new
+cycle without going backwards. Missing individual frames are allowed.
+The driver verifies every client’s ownership view against server authority
+before confirming the reliable inputs. It fails on relay queue overflow,
+unexpected timeouts or failure to converge.
+
+The extra CSV columns count incoming relay packets, losses, duplicates,
+packets selected for extra delay (actual arrival order can vary), reliable
+retransmissions and `close_timeouts` across both directions. This last
+count records remote timeouts after the relay lost the initiator's close
+packet. These exits stay attributed to the initiator. The `timeouts`
+column counts only the deliberate silent peer.
+
 ## Local network simulation
 
 Include `"UdpSimulator.h"` to exercise real UDP sessions over an impaired

@@ -47,6 +47,6 @@ namespace benchmark
     };
 
     void RunClients(Load load, uint16_t port, const char* log);
-    void RunChurn(Load load, size_t cycles);
+    void RunChurn(Load load, size_t cycles, uint32_t seed);
     void RunServer(Load load, size_t ticks, size_t budget, bool quantized, const char* log);
 }

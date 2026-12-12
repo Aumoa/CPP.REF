@@ -30,14 +30,15 @@ int main(int argc, char** argv)
                 .Clients = Parse(argv[2], 32),
                 .Actors = Parse(argv[3], 1024),
             };
-            if (role == "churn" && argc == 5 && load.Actors >= load.Clients)
+            if (role == "churn" && (argc == 5 || argc == 6) && load.Actors >= load.Clients)
             {
                 const auto cycles = Parse(argv[4], 100000);
                 if (cycles < 2)
                 {
                     throw std::invalid_argument("Churn needs at least two cycles.");
                 }
-                benchmark::RunChurn(load, cycles);
+                const auto seed = argc == 6 ? static_cast<uint32_t>(Parse(argv[5], UINT32_MAX)) : 0u;
+                benchmark::RunChurn(load, cycles, seed);
                 return 0;
             }
             if (role == "clients" && (argc == 5 || argc == 6))

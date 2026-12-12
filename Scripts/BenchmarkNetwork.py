@@ -42,12 +42,16 @@ def measure(binary, clients, actors, ticks, budget, mode, directory, platform, s
                 **row, batches_received_incl_warmup=int(driver.stdout))
 
 
-def churn(binary, directory, platform, clients, actors, cycles):
+def churn(binary, directory, platform, clients, actors, cycles, seed):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
-    path = directory / f"{platform}-Churn-{clients}x{actors}-{stamp}.csv"
+    label = f"Impaired-{seed}" if seed else "Churn"
+    path = directory / f"{platform}-{label}-{clients}x{actors}-{stamp}.csv"
     print(path, flush=True)
+    command = [binary, "churn", str(clients), str(actors), str(cycles)]
+    if seed:
+        command.append(str(seed))
     with path.open("xb") as output:
-        subprocess.run([binary, "churn", str(clients), str(actors), str(cycles)], stdout=output, check=True)
+        subprocess.run(command, stdout=output, check=True)
     with path.open(newline="", encoding="utf-8") as data:
         last = None
         for last in csv.DictReader(data):
@@ -56,6 +60,10 @@ def churn(binary, directory, platform, clients, actors, cycles):
         raise RuntimeError("Incomplete churn run")
     print(f"  {cycles} cycles, {last['joined']} connections, {last['destroyed']} replicas released, "
           f"{last['handles']} final handles/descriptors", flush=True)
+    if seed:
+        print(f"  {last['lost']} packets lost, {last['duplicated']} duplicated, "
+              f"{last['extra_delayed']} delayed for reordering, {last['retries']} reliable retries, "
+              f"{last['close_timeouts']} lost closes", flush=True)
 
 
 def main():
@@ -65,7 +73,9 @@ def main():
     run = parser.add_mutually_exclusive_group()
     run.add_argument("--ticks", type=int, default=150, help="measured ticks after warmup (30..2592000)")
     parser.add_argument("--sample", action="store_true", help="record server and client resources every five seconds")
-    run.add_argument("--churn", type=int, help="run 2..100000 join/leave cycles, including one real timeout")
+    run.add_argument("--churn", type=int, help="run 2..100000 join/leave cycles, including one silent peer")
+    parser.add_argument("--impaired", type=int, metavar="SEED",
+                        help="add simulated link faults and advance virtual time during --churn (seed 1..4294967295)")
     parser.add_argument("--mode", nargs="+", choices=["full", "quantized"])
     parser.add_argument("--budget", type=int, help="maximum transforms per client per tick")
     parser.add_argument("--skip-build", action="store_true", help="use the existing Release executable")
@@ -76,6 +86,8 @@ def main():
     if args.churn is not None and (not 2 <= args.churn <= 100000 or min(args.actors) < max(args.clients)
                                    or args.budget is not None or args.mode or args.sample):
         parser.error("--churn requires 2..100000 cycles, actors >= clients and no --budget, --mode or --sample.")
+    if args.impaired is not None and (args.churn is None or not 1 <= args.impaired <= 0xffffffff):
+        parser.error("--impaired requires --churn and a seed in 1..4294967295.")
 
     platform = {"win32": "Windows", "linux": "Linux"}.get(sys.platform)
     if not platform:
@@ -94,7 +106,7 @@ def main():
     if args.churn:
         for clients in args.clients:
             for actors in args.actors:
-                churn(binary, directory, platform, clients, actors, args.churn)
+                churn(binary, directory, platform, clients, actors, args.churn, args.impaired)
         return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{platform}-{stamp}.csv"
