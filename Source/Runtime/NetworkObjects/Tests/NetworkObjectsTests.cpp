@@ -458,8 +458,43 @@ namespace
         Require(replicas.SampleTransform(low, latest).value().Position[0] == 3 &&
             replicas.SampleTransform(high, latest).value().Position[0] == 2,
             "Starved the lower priority or sent a stale sample.");
+
+        // A final pose survives a paused stream and re-entry, without competing for movement slots.
+        using namespace std::chrono_literals;
+        auto stopped = updates.front();
+        stopped.Value.Position[0] = 40;
+        Require(!objects.SleepTransform(803ms, stopped) && objects.SleepTransform(804ms, stopped) &&
+            objects.IsTransformDormant(high) && !objects.SleepTransform(805ms, stopped),
+            "Accepted an old or repeated sleep transition.");
         Require(objects.SetTransformBudget(connection, 0) &&
-            !objects.SendTransforms(server, std::chrono::milliseconds(804), updates), "Failed to pause movement.");
+            !objects.SendTransforms(server, 804ms, updates), "Failed to pause movement.");
+        pump([&]
+        {
+            return replicas.LatestTransformTime() == 804ms;
+        });
+        Require(replicas.SampleTransform(high, latest).value().Position[0] == 40 &&
+            replicas.SampleTransform(low, latest).value().Position[0] == 3 &&
+            objects.SetTransformBudget(connection, 1), "Paused stream lost the final pose or sent ordinary data.");
+        sendUpdate(5);
+        Require(replicas.SampleTransform(low, latest).value().Position[0] == 5 &&
+            replicas.SampleTransform(high, latest).value().Position[0] == 40 &&
+            objects.SetRelevant(high, connection, false), "A dormant object consumed the movement budget.");
+        pump([&]
+        {
+            return !copies.contains(high);
+        });
+        visible.erase(high);
+        Require(objects.SetRelevant(high, connection, true), "Failed to restore a sleeping replica.");
+        pump([&]
+        {
+            return visible.contains(high) && replicas.SampleTransform(high, latest);
+        });
+        Require(replicas.SampleTransform(high, latest).value().Position[0] == 40 &&
+            objects.WakeTransform(high) && !objects.IsTransformDormant(high), "Re-entry lost the resting pose.");
+        sendUpdate(100);
+        Require(replicas.SampleTransform(high, 899ms).value().Position[0] == 40 &&
+            replicas.SampleTransform(high, 900ms).value().Position[0] == 100,
+            "Interpolated across sleep or ignored the first awake frame.");
 
         Require(!copies.contains(selectiveId) && !visible.contains(selectiveId) &&
             objects.SetRelevant(selectiveId, connection, true) &&
@@ -468,7 +503,7 @@ namespace
         {
             return visible.contains(selectiveId);
         });
-        Require(replicas.LatestTransformTime() == std::chrono::milliseconds(803) &&
+        Require(replicas.LatestTransformTime() == 900ms &&
             !copies.contains(ids.front()) && !replicas.SampleTransform(ids.front(), {}) &&
             objects.ResolveOwned(ids.front(), connection) == originals.front() && replicas.IsLocalOwner(selectiveId) &&
             handle(*first) == Result::Rejected, "Hiding lost authority, retained history or allowed a replay.");
@@ -505,7 +540,7 @@ namespace
         {
             return copies.contains(addedId);
         });
-        Require(!copies.contains(ids.front()) && removed == 4 && replicas.IsLocalOwner(addedId),
+        Require(!copies.contains(ids.front()) && removed == 5 && replicas.IsLocalOwner(addedId),
             "Destroyed server object survived or new owner was lost.");
         Require(positions == std::vector<float>{2, 4, 6} && handle(*field) == Result::Rejected,
             "Redundant or stale field applied.");

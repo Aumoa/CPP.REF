@@ -23,10 +23,23 @@ namespace libe::network
         bool Decode(std::span<const std::byte> payload);
     };
 
+    struct DormantTransform
+    {
+        static constexpr uint16_t kMessageId = kNetworkObjectMessageId;
+        static constexpr bool kReliable = true;
+        static constexpr uint8_t kAction = 10;
+
+        NetworkTransform Record{};
+        uint64_t Generation = 0;
+        Milliseconds Time{};
+
+        void Serialize(Archive& archive);
+    };
+
     class TransformHistory final
     {
     public:
-        void Push(Milliseconds time, const NetworkTransform& record) noexcept;
+        void Push(Milliseconds time, const NetworkTransform& record, bool dormant) noexcept;
         Transformf Sample(Milliseconds time) const;
 
     private:
@@ -35,6 +48,7 @@ namespace libe::network
             Milliseconds Time;
             Transformf Value;
             uint32_t Continuity;
+            bool Dormant;
         };
 
         std::array<SamplePoint, 32> m_samples;

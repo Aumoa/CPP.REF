@@ -56,6 +56,7 @@ namespace libe
         };
 
         using ObjectMessages = UdpMessages<ObjectMessage>;
+        using DormantMessages = UdpMessages<network::DormantTransform>;
 
         bool IsObjectEvent(const UdpEvent& event)
         {
@@ -71,6 +72,7 @@ namespace libe
         struct FieldKey
         {
             NetworkId Id = NetworkId::Invalid;
+            // Zero is reserved for a pending reliable pose in a peer's queue.
             uint16_t FieldId = 0;
 
             auto operator<=>(const FieldKey&) const = default;
@@ -199,6 +201,8 @@ namespace libe
         {
             uint16_t TypeId;
             NetworkRelevancy Relevancy;
+            network::Milliseconds LastSleep{-1};
+            std::unique_ptr<NetworkTransform> RestingPose = nullptr;
         };
 
         struct Replica
@@ -338,9 +342,16 @@ namespace libe
 
             // A full reliable window can leave a hidden object in Known until its removal queues.
             auto record = ordered.begin();
-            for (auto it = peer.Known.lower_bound(record->Id); it != peer.Known.end(); ++it)
+            auto it = peer.Known.lower_bound(record->Id);
+            while (it != peer.Known.end())
             {
-                auto& [id, replica] = *it;
+                // Jump across runs of dormant or otherwise omitted replicas.
+                if (it->first < record->Id)
+                {
+                    it = peer.Known.lower_bound(record->Id);
+                    continue;
+                }
+                auto& [id, replica] = *it++;
                 if (record->Id < id)
                 {
                     record = std::ranges::lower_bound(record, ordered.end(), id, {}, &NetworkTransform::Id);
@@ -385,13 +396,32 @@ namespace libe
 
             // Resume at the blocked field and wrap once so frequently changed low IDs cannot starve later ones.
             auto it = peer.Queued.lower_bound(peer.Resume);
-            for (size_t remaining = peer.Queued.size(); remaining != 0; --remaining, ++it)
+            for (size_t remaining = peer.Queued.size(); remaining != 0; --remaining)
             {
                 if (it == peer.Queued.end())
                 {
                     it = peer.Queued.begin();
                 }
-                auto& [key, queued] = *it;
+                const auto current = it++;
+                auto& [key, queued] = *current;
+                if (key.FieldId == 0)
+                {
+                    const auto& registration = Replicated.at(key.Id);
+                    const network::DormantTransform pose
+                    {
+                        .Record = *registration.RestingPose,
+                        .Generation = peer.Known.at(key.Id).Generation,
+                        .Time = registration.LastSleep,
+                    };
+                    if (const auto error = DormantMessages::Send(server, connection, pose))
+                    {
+                        peer.Resume = key;
+                        return error;
+                    }
+                    // A new generation will queue its own copy. No per-peer pose history is needed.
+                    peer.Queued.erase(current);
+                    continue;
+                }
                 const auto& packet = Current.at(key);
                 if (queued == packet)
                 {
@@ -484,6 +514,11 @@ namespace libe
                     .Generation = peer.NextGeneration++,
                 });
                 // A new generation starts with no queued values, including fields unchanged while hidden.
+                if (registration.RestingPose)
+                {
+                    peer.Queued.try_emplace(FieldKey{.Id = id});
+                    peer.CheckFields = true;
+                }
                 auto field = Current.lower_bound(FieldKey{.Id = id});
                 while (field != Current.end() && field->first.Id == id)
                 {
@@ -695,6 +730,55 @@ namespace libe
         return true;
     }
 
+    bool ServerNetworkObjects::SleepTransform(std::chrono::milliseconds serverTime, NetworkTransform snapshot)
+    {
+        const auto it = m_state->Replicated.find(snapshot.Id);
+        if (it == m_state->Replicated.end() || !m_state->FindLive(snapshot.Id) || it->second.RestingPose ||
+            serverTime <= m_state->LastFrame || serverTime <= it->second.LastSleep ||
+            !network::TransformBatch::ValidateAndNormalize(std::span(&snapshot, 1)))
+        {
+            return false;
+        }
+
+        it->second.RestingPose = std::make_unique<NetworkTransform>(snapshot);
+        it->second.LastSleep = serverTime;
+        for (auto& [connection, peer] : m_state->Connections)
+        {
+            const auto known = peer.Known.find(snapshot.Id);
+            if (known != peer.Known.end())
+            {
+                known->second.SkippedFrames = 0;
+                peer.Queued.try_emplace(FieldKey{.Id = snapshot.Id});
+                peer.CheckFields = true;
+            }
+        }
+        return true;
+    }
+
+    bool ServerNetworkObjects::WakeTransform(NetworkId id) noexcept
+    {
+        const auto it = m_state->Replicated.find(id);
+        if (it == m_state->Replicated.end() || !m_state->FindLive(id))
+        {
+            return false;
+        }
+        if (it->second.RestingPose)
+        {
+            it->second.RestingPose.reset();
+            for (auto& [connection, peer] : m_state->Connections)
+            {
+                peer.Queued.erase(FieldKey{.Id = id});
+            }
+        }
+        return true;
+    }
+
+    bool ServerNetworkObjects::IsTransformDormant(NetworkId id) const noexcept
+    {
+        const auto it = m_state->Replicated.find(id);
+        return it != m_state->Replicated.end() && it->second.RestingPose && m_state->FindLive(id);
+    }
+
     std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
         std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots)
     {
@@ -714,16 +798,41 @@ namespace libe
         {
             std::ranges::sort(ordered, {}, &NetworkTransform::Id);
         }
-        const auto isReplicated = [&](const NetworkTransform& record)
-        {
-            return m_state->Replicated.contains(record.Id) && m_state->FindLive(record.Id);
-        };
-        if (!Batch::ValidateAndNormalize(ordered) || !std::ranges::all_of(ordered, isReplicated))
+        if (!Batch::ValidateAndNormalize(ordered))
         {
             return std::make_error_code(std::errc::invalid_argument);
         }
 
+        // Filter once before per-peer scheduling. A wake must advance past the reliable sample.
+        auto active = ordered.begin();
+        for (auto record = ordered.begin(); record != ordered.end(); ++record)
+        {
+            const auto it = m_state->Replicated.find(record->Id);
+            if (it == m_state->Replicated.end() || !m_state->FindLive(record->Id))
+            {
+                return std::make_error_code(std::errc::invalid_argument);
+            }
+            if (it->second.RestingPose)
+            {
+                continue;
+            }
+            if (serverTime <= it->second.LastSleep)
+            {
+                return std::make_error_code(std::errc::invalid_argument);
+            }
+            if (active != record)
+            {
+                *active = *record;
+            }
+            ++active;
+        }
+        ordered.erase(active, ordered.end());
         m_state->LastFrame = serverTime;
+        if (ordered.empty())
+        {
+            return {};
+        }
+
         std::error_code result;
         std::array<std::byte, UdpSessionOptions::kMaxPayload> buffer;
         Batch batch;
@@ -911,6 +1020,26 @@ namespace libe
             return false;
         }
 
+        void ReceiveTransform(const NetworkTransform& record, uint64_t generation,
+            network::Milliseconds time, bool dormant)
+        {
+            auto* entry = FindLive(record.Id);
+            if (!entry || entry->Owner.Generation != generation)
+            {
+                return;
+            }
+            auto& history = entry->Owner.History;
+            if (!history)
+            {
+                history = std::make_unique<network::TransformHistory>();
+            }
+            history->Push(time, record, dormant);
+            if (!LatestTime || time > *LatestTime)
+            {
+                LatestTime = time;
+            }
+        }
+
         bool ReceiveTransforms(std::span<const std::byte> payload)
         {
             network::TransformBatch batch;
@@ -921,23 +1050,7 @@ namespace libe
 
             for (size_t i = 0; i < batch.Count; ++i)
             {
-                const auto& record = batch.Records[i];
-                auto* entry = FindLive(record.Id);
-                if (!entry || entry->Owner.Generation != batch.Generations[i])
-                {
-                    // Unordered packets may cross either end of a relevancy interval.
-                    continue;
-                }
-                auto& history = entry->Owner.History;
-                if (!history)
-                {
-                    history = std::make_unique<network::TransformHistory>();
-                }
-                history->Push(batch.Time, record);
-                if (!LatestTime || batch.Time > *LatestTime)
-                {
-                    LatestTime = batch.Time;
-                }
+                ReceiveTransform(batch.Records[i], batch.Generations[i], batch.Time, false);
             }
             return true;
         }
@@ -1019,6 +1132,16 @@ namespace libe
                 return m_state->Clock.Receive(event) ? Result::Applied : Result::Rejected;
             }
             return m_state->ReceiveTransforms(event.Payload) ? Result::Applied : Result::Rejected;
+        }
+
+        if (event.Payload.size() > sizeof(uint16_t) &&
+            event.Payload[sizeof(uint16_t)] == static_cast<std::byte>(network::DormantTransform::kAction))
+        {
+            const bool decoded = DormantMessages::Dispatch(event, [&](UdpConnectionId, const network::DormantTransform& pose)
+            {
+                m_state->ReceiveTransform(pose.Record, pose.Generation, pose.Time, true);
+            });
+            return decoded ? Result::Applied : Result::Rejected;
         }
 
         bool applied = false;

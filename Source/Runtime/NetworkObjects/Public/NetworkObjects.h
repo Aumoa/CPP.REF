@@ -82,6 +82,12 @@ namespace libe
         // Positive weight for this peer, independent of relevancy. One restores the default.
         LIBE_GAME_API bool SetTransformPriority(NetworkId id, UdpConnectionId connection, uint32_t weight);
 
+        // Before Flush, save a final pose for reliable delivery to current and future relevant peers.
+        // Wake before streaming a newer pose. Fields, ownership and lifetime remain independent.
+        [[nodiscard]] LIBE_GAME_API bool SleepTransform(std::chrono::milliseconds serverTime, NetworkTransform snapshot);
+        LIBE_GAME_API bool WakeTransform(NetworkId id) noexcept;
+        [[nodiscard]] LIBE_GAME_API bool IsTransformDormant(NetworkId id) const noexcept;
+
         // After Flush, send one frame at a strictly increasing simulation time. No retries or retained values.
         [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);

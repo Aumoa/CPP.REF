@@ -396,10 +396,11 @@ creation on clients.
 - Reserve server-to-client message ID `kNetworkObjectMessageId` (65535).
   Choose stable nonzero 16-bit application type IDs on both ends. Update
   `ProtocolVersion` when adding this protocol or changing the type catalogue.
-  Each reliable message carries a one-byte action and a 64-bit network ID.
+  Each lifecycle message carries a one-byte action and a 64-bit network ID.
   Create (8) adds a type ID, 64-bit generation and local ownership bool. Ownership (2) adds only
   the bool, and remove (3) adds nothing. Field updates (4) are opt-in as
-  described below. There is no snapshot completion event.
+  described below. [Dormant transforms](#transform-dormancy) use a separate
+  reliable record (10). There is no snapshot completion event.
 
 On the client, pass **all** events from one session to `Handle` in polling
 order, including `Connected` and `Disconnected`. For example, a Scene can
@@ -590,7 +591,8 @@ Use `SendTransforms` for frequently refreshed motion. On the server call
 `Flush(server)` first, then send one frame at the application's chosen rate.
 The frame can contain any subset of live `RegisterReplicated` objects. Include
 stationary objects periodically so late joiners and clients that missed the
-last update can recover their current pose.
+last update can recover their current pose, or explicitly put their
+[transforms to sleep](#transform-dormancy).
 Keep authoritative simulation and presentation separate. Avoid writing the
 same property from a reliable field and the motion stream.
 
@@ -620,7 +622,7 @@ if (const auto error = objects.SendTransforms(server, serverTime, snapshots))
   A full reliable window still allows movement.
 - Ordinary UDP sends happen immediately. A socket error can mean partial
   delivery across batches or peers. The timestamp is consumed. Continue
-  with the next frame. The server retains no samples or retransmission queue.
+  with the next frame. The server retains no ordinary samples or retransmission queue.
 - Both `Handle` overloads buffer movement automatically. A valid packet
   returns `Applied` even if every record was skipped. The client skips
   unknown, manual or expired objects and timestamps at or before the newest
@@ -683,6 +685,59 @@ if (!objects.SetTransformBudget(connection, 38) ||
   A weight can be set before creation or while hidden. Re-entry preserves the
   weight and starts a new replica with zero skipped frames. Unregistration
   clears that object's settings and disconnect discards the peer's policy.
+
+### Transform dormancy
+
+When motion stops for an extended period, call `SleepTransform` once before
+`Flush`. The application decides when an object rests and when it moves again.
+An awake object streams as usual. Dormancy applies to its transform for all
+connections. It leaves simulation, ownership, visibility, fields and removal
+active.
+
+```cpp
+// On the transition to rest, capture the final pose before this tick's Flush.
+const NetworkTransform stopped
+{
+    .Id = id,
+    .Value = actor->GetTransform(),
+    .Continuity = continuity,
+};
+if (!objects.SleepTransform(serverTime, stopped))
+{
+    return false;
+}
+```
+
+Omit sleeping objects when assembling subsequent frames. A game that already
+tracks active objects can remove the ID from its own update list. Otherwise
+check `objects.IsTransformDormant(id)` before reading the pose. On the first
+tick of new motion, call `objects.WakeTransform(id)` and resume submitting
+fresh poses to `SendTransforms`.
+
+- Sleep requires a live, awake replicated object and a valid pose. Use the
+  same simulation clock as the stream. The timestamp must be newer than the
+  registry's last nonempty frame and any previous sleep for this ID. Several
+  objects may sleep at the same time. Send the remaining active objects at
+  that time after `Flush`. Invalid requests return false without changing state.
+- Each relevant connection gets one reliable final pose after creation,
+  including on late join and re-entry. A full window defers the pose to a
+  later `Flush`. This uses one reliable slot even with a zero movement budget.
+  A large simultaneous stop can delay field updates. Ordinary frames still
+  validate all submitted records and consume the timestamp on nonempty input,
+  then skip sleeping IDs before per-peer selection. Sleep clears skipped-frame
+  counts and preserves priority weights.
+- Wake succeeds for any live replicated ID, including one already awake.
+  It discards the retained pose and cancels any copies waiting for queue space.
+  Already queued messages drain normally. Submit the first awake sample at
+  a time strictly newer than the sleep. Wake sends no message of its own.
+- Both client `Handle` overloads feed the final pose into `SampleTransform`.
+  Playback holds it until the first newer sample, avoiding interpolation over
+  the rest interval. A late final pose cannot overwrite newer movement or a
+  different replica generation.
+- When enabling dormancy, rebuild both endpoints and increment the application's
+  `ProtocolVersion`. The reliable payload uses `kNetworkObjectMessageId`, action
+  10, an `int64_t` time in milliseconds and one 60-byte transform record in
+  the same layout as action 9. Ordinary batches and UDP sessions are unchanged.
 
 ### Server time and adaptive playback
 

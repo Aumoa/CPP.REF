@@ -8,6 +8,21 @@ namespace libe::network
     {
         constexpr uint8_t kTransformAction = 9;
 
+        void SerializeRecord(Archive& archive, NetworkTransform& record, uint64_t& generation)
+        {
+            auto& [id, value, continuity] = record;
+            auto& position = value.Position;
+            auto& rotation = value.Rotation;
+            auto& scale = value.Scale;
+            archive << id << generation << continuity << position[0] << position[1] << position[2]
+                << rotation.Vector_[0] << rotation.Vector_[1] << rotation.Vector_[2] << rotation.W
+                << scale[0] << scale[1] << scale[2];
+            if (generation == 0)
+            {
+                throw std::runtime_error("Invalid replica generation.");
+            }
+        }
+
         void Serialize(Archive& archive, TransformBatch& batch)
         {
             uint8_t action = kTransformAction;
@@ -21,18 +36,7 @@ namespace libe::network
 
             for (size_t i = 0; i < batch.Count; ++i)
             {
-                auto& [id, value, continuity] = batch.Records[i];
-                auto& generation = batch.Generations[i];
-                auto& position = value.Position;
-                auto& rotation = value.Rotation;
-                auto& scale = value.Scale;
-                archive << id << generation << continuity << position[0] << position[1] << position[2]
-                    << rotation.Vector_[0] << rotation.Vector_[1] << rotation.Vector_[2] << rotation.W
-                    << scale[0] << scale[1] << scale[2];
-                if (generation == 0)
-                {
-                    throw std::runtime_error("Invalid replica generation.");
-                }
+                SerializeRecord(archive, batch.Records[i], batch.Generations[i]);
             }
         }
 
@@ -117,14 +121,28 @@ namespace libe::network
         }) && ValidateAndNormalize(records);
     }
 
-    void TransformHistory::Push(Milliseconds time, const NetworkTransform& record) noexcept
+    void DormantTransform::Serialize(Archive& archive)
+    {
+        uint8_t action = kAction;
+        int64_t timeMs = Time.count();
+        archive << action << timeMs;
+        SerializeRecord(archive, Record, Generation);
+        if (action != kAction || timeMs < 0 ||
+            (archive.IsLoading() && !TransformBatch::ValidateAndNormalize(std::span(&Record, 1))))
+        {
+            throw std::runtime_error("Invalid dormant transform.");
+        }
+        Time = Milliseconds(timeMs);
+    }
+
+    void TransformHistory::Push(Milliseconds time, const NetworkTransform& record, bool dormant) noexcept
     {
         const size_t last = (m_next + m_samples.size() - 1) % m_samples.size();
         if (m_count != 0 && time <= m_samples[last].Time)
         {
             return;
         }
-        m_samples[m_next] = SamplePoint{time, record.Value, record.Continuity};
+        m_samples[m_next] = SamplePoint{time, record.Value, record.Continuity, dormant};
         m_next = (m_next + 1) % m_samples.size();
         m_count = std::min(m_count + 1, m_samples.size());
     }
@@ -146,7 +164,7 @@ namespace libe::network
             {
                 continue;
             }
-            if (time == before.Time || before.Continuity != after.Continuity)
+            if (time == before.Time || before.Dormant || before.Continuity != after.Continuity)
             {
                 return before.Value;
             }
