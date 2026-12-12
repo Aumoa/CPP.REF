@@ -310,13 +310,19 @@ namespace
 
         // A late join requires multiple windows. Mutate the world before the first window drains.
         constexpr size_t window = UdpSessionOptions::kReliableWindow;
+        constexpr size_t batch = (UdpSessionOptions::kMaxReliablePayload - 12) / 11;
+        constexpr size_t pending = window * batch;
         std::vector<SharedRef<Target>> originals;
         std::vector<NetworkId> ids;
-        for (size_t i = 0; i < window + 2; ++i)
+        for (size_t i = 0; i < pending + 2; ++i)
         {
             originals.push_back(MakeShared<Target>());
             ids.push_back(objects.RegisterReplicated(originals.back(), 42));
-            Require(!objects.SetState(ids.back(), Visibility{true}), "Initial visibility failed.");
+            // Exercise multiple field windows without making every extra replica send a field.
+            if (i < window || i >= pending)
+            {
+                Require(!objects.SetState(ids.back(), Visibility{true}), "Initial visibility failed.");
+            }
         }
 
         Require(objects.SetState(objects.FindId(manual), Position{}) == std::errc::invalid_argument &&
@@ -383,10 +389,12 @@ namespace
                         connection = event->Id;
                         Require(objects.AddConnection(connection), "Duplicate connection.");
                         Require(!objects.SetRelevant(objects.FindId(manual), connection, true) &&
-                            objects.SetOwner(selectiveId, connection), "Invalid relevancy target or owner.");
+                            objects.SetOwner(selectiveId, connection) && objects.SetOwner(ids[2], connection),
+                            "Invalid relevancy target or owner.");
                         Require(objects.Flush(server) == std::errc::operation_would_block, "Expected a full window.");
                         const auto queued = objects.GetStats(connection).value();
-                        Require(queued.LifecycleQueued.Messages == window && !queued.FieldsQueued.Messages &&
+                        Require(queued.LifecycleQueued.Messages == window &&
+                            queued.LifecycleQueued.Bytes == window * (12 + batch * 11) && !queued.FieldsQueued.Messages &&
                             !server.GetStats(connection).value().Traffic.SentPackets,
                             "Blocked creation counted as queued or queued data counted as sent.");
                         Require(!objects.SetState(ids.front(), Position{2}) &&
@@ -423,7 +431,7 @@ namespace
         Require(!client.Connect(server.GetLocalEndpoint()), "Connect failed.");
         pump([&]
         {
-            return copies.contains(ids[window]) && field && visible.size() == window;
+            return copies.contains(ids[pending]) && field && visible.size() == window;
         });
         Require(positions == std::vector<float>{2} && !visible.contains(ids[1]) && !visible.contains(ids.back()),
             "Stale initial field reached late joiner.");
@@ -446,18 +454,20 @@ namespace
         });
         Require(!objects.SetState(ids.front(), Position{4}) && !objects.Flush(server),
             "Repeated field write failed.");
-        Require(created == window + 1 && removed == 1 && replicas.IsLocalOwner(ids.front()) &&
+        Require(created == pending + 1 && removed == 1 && replicas.IsLocalOwner(ids.front()) &&
+            replicas.IsLocalOwner(ids[2]) && !replicas.IsLocalOwner(ids[3]) &&
             !copies.contains(ids[1]) && !copies.contains(ids.back()), "Late join diverged from server.");
         const auto joinedStats = objects.GetStats(connection).value();
-        Require(joinedStats.LifecycleQueued.Messages == created + removed + 1 &&
+        // Full batches, one remaining single create, one removal and one ownership update.
+        Require(joinedStats.LifecycleQueued.Messages == window + 3 &&
             joinedStats.FieldsQueued.Messages == visible.size() + positions.size() &&
             joinedStats.LifecycleQueued.Bytes + joinedStats.FieldsQueued.Bytes +
                 (joinedStats.LifecycleQueued.Messages + joinedStats.FieldsQueued.Messages) * 32 ==
                 server.GetStats(connection).value().Traffic.SentBytes,
             "Reliable payload totals included blocked, coalesced or unchanged updates.");
 
-        Require(first && handle(*first) == Result::Rejected && created == window + 1, "Replayed a spawn.");
-        ClientNetworkObjects limited(1);
+        Require(first && handle(*first) == Result::Rejected && created == pending + 1, "Replayed a spawn.");
+        ClientNetworkObjects limited(batch);
         const UdpEvent joined
         {
             .Type = Event::Connected,
@@ -465,22 +475,39 @@ namespace
             .Peer = first->Peer,
         };
         Require(limited.Handle(joined, create, destroy) == Result::Applied, "Missing connection.");
-        auto temporary = [](NetworkId, uint16_t) -> SharedPtr<Object>
-        {
-            return MakeShared<Target>();
-        };
-        Require(limited.Handle(*first, temporary, destroy) == Result::Rejected && !limited.Resolve(ids.front()),
-            "Accepted a replica without a local owner.");
-        Require(limited.Bind(ids.back(), manual, false) &&
-            limited.Handle(*first, create, destroy) == Result::Rejected, "Exceeded the client binding limit.");
-
         auto malformed = *first;
         malformed.Payload.pop_back();
-        Require(handle(malformed) == Result::Rejected, "Accepted a truncated spawn.");
+        Require(limited.Handle(malformed, create, destroy) == Result::Rejected, "Accepted a truncated batch.");
+        malformed = *first;
+        // A bad type in the last record must not invoke even the first factory.
+        malformed.Payload[malformed.Payload.size() - 3] = std::byte{};
+        malformed.Payload[malformed.Payload.size() - 2] = std::byte{};
+        Require(limited.Handle(malformed, create, destroy) == Result::Rejected, "Partially applied a corrupt batch.");
         malformed.Payload.front() = std::byte{};
         Require(handle(malformed) == Result::Ignored, "Consumed application traffic.");
 
-        const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[window], handle);
+        std::vector<SharedRef<Target>> staged;
+        size_t attempts = 0;
+        auto failThird = [&](NetworkId id, uint16_t) -> SharedPtr<Object>
+        {
+            Require(id == ids[attempts], "Changed creation order.");
+            if (++attempts == 3)
+            {
+                return MakeShared<Target>();
+            }
+            return staged.emplace_back(MakeShared<Target>());
+        };
+        auto rollback = [&](NetworkId id, const SharedRef<Object>& target)
+        {
+            Require(!staged.empty() && staged.back() == target && !limited.Resolve(id), "Incorrect creation rollback.");
+            staged.pop_back();
+        };
+        Require(limited.Handle(*first, failThird, rollback) == Result::Rejected &&
+            attempts == 3 && staged.empty() && !limited.Resolve(ids.front()), "Kept a partially created batch.");
+        Require(limited.Bind(ids.back(), manual, false) &&
+            limited.Handle(*first, create, destroy) == Result::Rejected, "Exceeded the client binding limit.");
+
+        const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[batch], handle);
         TestClock(server, client, objects, replicas, ids.front(), handle, now);
 
         // Prioritize the higher ID. A hidden object must never spend the only slot.
@@ -594,7 +621,7 @@ namespace
             handle(TakeData(client, now)) == Result::Applied && replicas.SampleTransform(ids.front(), {}),
             "Re-entry rejected fresh movement.");
         const auto beforePacking = objects.GetStats(connection).value();
-        TestQuantization(server, client, objects, replicas, ids.front(), ids[window], handle, now);
+        TestQuantization(server, client, objects, replicas, ids.front(), ids[batch], handle, now);
         const auto packed = objects.GetStats(connection).value();
         Require(packed.QuantizedTransforms == 2 && packed.FallbackTransforms == 1 &&
             packed.TransformsSent - beforePacking.TransformsSent == 3 &&
@@ -618,7 +645,7 @@ namespace
         Require(positions == std::vector<float>{2, 4, 6} && handle(*field) == Result::Rejected,
             "Redundant or stale field applied.");
         Require(handle(movement) == Result::Applied && !replicas.SampleTransform(ids.front(), {}) &&
-            replicas.SampleTransform(ids[window], {}), "Late movement restored a removed replica.");
+            replicas.SampleTransform(ids[batch], {}), "Late movement restored a removed replica.");
         Require(!client.Disconnect(), "Disconnect failed.");
         const auto closed = client.PollEvent();
         Require(closed && handle(*closed) == Result::Applied, "Local disconnect not applied.");
@@ -628,7 +655,7 @@ namespace
         });
         Require(copies.empty() && removed == created && !objects.GetOwner(addedId) &&
             handle(*first) == Result::Rejected && handle(movement) == Result::Rejected &&
-            !replicas.LatestTransformTime() && !replicas.SampleTransform(ids[window], {}) &&
+            !replicas.LatestTransformTime() && !replicas.SampleTransform(ids[batch], {}) &&
             !replicas.RenderTime(now) && !replicas.EstimatedServerTime(now) &&
             replicas.SyncTime(client, now) == std::errc::not_connected,
             "Replica crossed the session boundary.");

@@ -4,6 +4,7 @@
 #include "WeakPtr.h"
 #include <limits>
 #include <map>
+#include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -17,6 +18,52 @@ namespace libe
             Remove,
             Field,
             Create = 8,
+            CreateBatch = 12,
+        };
+
+        struct CreateBatch
+        {
+            struct Record
+            {
+                NetworkId Id;
+                uint16_t TypeId;
+                bool LocalOwner;
+            };
+
+            static constexpr uint16_t kMessageId = kNetworkObjectMessageId;
+            static constexpr bool kReliable = true;
+            static constexpr size_t kHeaderBytes = sizeof(kMessageId) + sizeof(Change) + sizeof(uint8_t) + sizeof(uint64_t);
+            static constexpr size_t kRecordBytes = sizeof(NetworkId) + sizeof(uint16_t) + sizeof(uint8_t);
+            static constexpr size_t kCapacity = (UdpSessionOptions::kMaxReliablePayload - kHeaderBytes) / kRecordBytes;
+            static_assert(kCapacity <= std::numeric_limits<uint8_t>::max());
+
+            uint64_t FirstGeneration = 0;
+            uint8_t Count = 0;
+            std::array<Record, kCapacity> Records;
+
+            void Serialize(Archive& archive)
+            {
+                auto action = Count == 1 ? Change::Create : Change::CreateBatch;
+                archive << action;
+                if (action == Change::Create)
+                {
+                    // Keep the original single-create layout.
+                    Count = 1;
+                    auto& record = Records.front();
+                    archive << record.Id << record.TypeId << FirstGeneration << record.LocalOwner;
+                    return;
+                }
+
+                archive << Count << FirstGeneration;
+                if (action != Change::CreateBatch || Count < 2 || Count > kCapacity)
+                {
+                    throw std::runtime_error("Invalid replica creation batch.");
+                }
+                for (auto& record : std::span(Records).first(Count))
+                {
+                    archive << record.Id << record.TypeId << record.LocalOwner;
+                }
+            }
         };
 
         struct ObjectMessage
@@ -26,8 +73,6 @@ namespace libe
 
             Change Action = {};
             NetworkId Id = NetworkId::Invalid;
-            uint16_t TypeId = 0;
-            uint64_t Generation = 0;
             bool LocalOwner = false;
             uint16_t FieldId = 0;
             std::vector<std::byte> Body = {};
@@ -35,11 +80,7 @@ namespace libe
             void Serialize(Archive& archive)
             {
                 archive << Action << Id;
-                if (Action == Change::Create)
-                {
-                    archive << TypeId << Generation;
-                }
-                if (Action == Change::Create || Action == Change::Ownership)
+                if (Action == Change::Ownership)
                 {
                     archive << LocalOwner;
                 }
@@ -56,6 +97,7 @@ namespace libe
         };
 
         using ObjectMessages = UdpMessages<ObjectMessage>;
+        using CreateMessages = UdpMessages<CreateBatch>;
         using DormantMessages = UdpMessages<network::DormantTransform>;
 
         void RecordMessage(ReplicationMessageStats& stats, size_t bytes) noexcept
@@ -77,7 +119,7 @@ namespace libe
 
         template<class Message>
         std::error_code QueueMessage(UdpServer& server, UdpConnectionId connection,
-            Message message, ReplicationMessageStats& stats)
+            Message& message, ReplicationMessageStats& stats)
         {
             static_assert(Message::kReliable);
             return udp::SendMessageTo(message, [&](std::span<const std::byte> bytes)
@@ -448,7 +490,7 @@ namespace libe
                 if (key.FieldId == 0)
                 {
                     const auto& registration = Replicated.at(key.Id);
-                    const network::DormantTransform pose
+                    network::DormantTransform pose
                     {
                         .Record = *registration.RestingPose,
                         .Generation = peer.Known.at(key.Id).Generation,
@@ -483,6 +525,42 @@ namespace libe
             return {};
         }
 
+        std::error_code QueueCreates(UdpServer& server, UdpConnectionId connection, Peer& peer, CreateBatch& batch) const
+        {
+            batch.FirstGeneration = peer.NextGeneration;
+            if (const auto error = QueueMessage(server, connection, batch, peer.Stats.LifecycleQueued))
+            {
+                // Rebuild the whole unqueued batch from the current view on retry.
+                peer.NextCreate = batch.Records.front().Id;
+                return error;
+            }
+
+            for (const auto& record : std::span(batch.Records).first(batch.Count))
+            {
+                const auto id = record.Id;
+                peer.Known.emplace_hint(peer.Known.end(), id, Replica
+                {
+                    .Local = record.LocalOwner,
+                    .Generation = peer.NextGeneration++,
+                });
+                // A new generation starts with no queued values, including fields unchanged while hidden.
+                if (Replicated.at(id).RestingPose)
+                {
+                    peer.Queued.try_emplace(FieldKey{.Id = id});
+                    peer.CheckFields = true;
+                }
+                auto field = Current.lower_bound(FieldKey{.Id = id});
+                while (field != Current.end() && field->first.Id == id)
+                {
+                    peer.Queued.try_emplace(field->first);
+                    peer.CheckFields = true;
+                    ++field;
+                }
+            }
+            batch.Count = 0;
+            return {};
+        }
+
         std::error_code FlushPeer(UdpServer& server, UdpConnectionId connection, Peer& peer) const
         {
             if (peer.CheckExisting)
@@ -499,7 +577,7 @@ namespace libe
                         continue;
                     }
 
-                    const ObjectMessage change
+                    ObjectMessage change
                     {
                         .Action = removed ? Change::Remove : Change::Ownership,
                         .Id = id,
@@ -524,6 +602,7 @@ namespace libe
             }
 
             // Re-entry can rewind the cursor below already queued IDs.
+            CreateBatch batch;
             for (auto it = Replicated.lower_bound(peer.NextCreate); it != Replicated.end(); ++it)
             {
                 const auto& [id, registration] = *it;
@@ -531,41 +610,29 @@ namespace libe
                 {
                     continue;
                 }
-                if (peer.NextGeneration == 0)
+                if (peer.NextGeneration == 0 || batch.Count > std::numeric_limits<uint64_t>::max() - peer.NextGeneration)
                 {
                     return std::make_error_code(std::errc::value_too_large);
                 }
-                const bool local = ById.at(id).Owner == connection;
-                const ObjectMessage create
+                batch.Records[batch.Count++] = CreateBatch::Record
                 {
-                    .Action = Change::Create,
                     .Id = id,
                     .TypeId = registration.TypeId,
-                    .Generation = peer.NextGeneration,
-                    .LocalOwner = local,
+                    .LocalOwner = ById.at(id).Owner == connection,
                 };
-                if (const auto error = QueueMessage(server, connection, create, peer.Stats.LifecycleQueued))
+                if (batch.Count == CreateBatch::kCapacity)
                 {
-                    peer.NextCreate = id;
+                    if (const auto error = QueueCreates(server, connection, peer, batch))
+                    {
+                        return error;
+                    }
+                }
+            }
+            if (batch.Count != 0)
+            {
+                if (const auto error = QueueCreates(server, connection, peer, batch))
+                {
                     return error;
-                }
-                peer.Known.emplace_hint(peer.Known.end(), id, Replica
-                {
-                    .Local = local,
-                    .Generation = peer.NextGeneration++,
-                });
-                // A new generation starts with no queued values, including fields unchanged while hidden.
-                if (registration.RestingPose)
-                {
-                    peer.Queued.try_emplace(FieldKey{.Id = id});
-                    peer.CheckFields = true;
-                }
-                auto field = Current.lower_bound(FieldKey{.Id = id});
-                while (field != Current.end() && field->first.Id == id)
-                {
-                    peer.Queued.try_emplace(field->first);
-                    peer.CheckFields = true;
-                    ++field;
                 }
             }
             peer.NextCreate = static_cast<NetworkId>(NextId);
@@ -1086,37 +1153,61 @@ namespace libe
         {
         }
 
-        bool Apply(const ObjectMessage& message, const CreateReplica& create, const DestroyReplica& destroy,
-            const ApplyField& apply)
+        void RemoveReplica(NetworkId id, const DestroyReplica& destroy)
         {
-            const auto id = message.Id;
-            if (message.Action == Change::Create)
+            auto replica = Resolve(id);
+            Erase(id);
+            if (replica)
             {
-                if (id == NetworkId::Invalid || message.Generation <= LastGeneration || message.TypeId == 0 ||
-                    ById.contains(id) || ById.size() >= MaxReplicas)
-                {
-                    return false;
-                }
+                destroy(id, replica.AsRef());
+            }
+        }
 
-                auto replica = create(id, message.TypeId);
-                // The returned handle is temporary. A weak binding alone would expire on return.
-                if (!replica || replica.GetStrongCount() == 1)
+        bool ApplyCreates(const CreateBatch& batch, const CreateReplica& create, const DestroyReplica& destroy)
+        {
+            // Validate the entire view change before calling an application factory.
+            if (batch.FirstGeneration <= LastGeneration ||
+                batch.Count - 1u > std::numeric_limits<uint64_t>::max() - batch.FirstGeneration ||
+                ById.size() >= MaxReplicas || batch.Count > MaxReplicas - ById.size())
+            {
+                return false;
+            }
+            auto previous = NetworkId::Invalid;
+            for (const auto& record : std::span(batch.Records).first(batch.Count))
+            {
+                if (record.Id <= previous || record.TypeId == 0 || ById.contains(record.Id))
                 {
                     return false;
                 }
-                ClientOwnership ownership
-                {
-                    .Local = message.LocalOwner,
-                    .Generation = message.Generation,
-                };
-                if (!Insert(id, replica.AsRef(), std::move(ownership)))
-                {
-                    return false;
-                }
-                LastGeneration = message.Generation;
-                return true;
+                previous = record.Id;
             }
 
+            for (size_t i = 0; i < batch.Count; ++i)
+            {
+                const auto& record = batch.Records[i];
+                auto replica = create(record.Id, record.TypeId);
+                ClientOwnership ownership
+                {
+                    .Local = record.LocalOwner,
+                    .Generation = batch.FirstGeneration + i,
+                };
+                // A weak binding alone would expire when the factory result goes out of scope.
+                if (!replica || replica.GetStrongCount() == 1 || !Insert(record.Id, replica.AsRef(), std::move(ownership)))
+                {
+                    while (i != 0)
+                    {
+                        RemoveReplica(batch.Records[--i].Id, destroy);
+                    }
+                    return false;
+                }
+            }
+            LastGeneration = batch.FirstGeneration + (batch.Count - 1u);
+            return true;
+        }
+
+        bool Apply(const ObjectMessage& message, const DestroyReplica& destroy, const ApplyField& apply)
+        {
+            const auto id = message.Id;
             const auto it = ById.find(id);
             if (it == ById.end() || it->second.Owner.Generation == 0)
             {
@@ -1134,12 +1225,7 @@ namespace libe
             }
             if (message.Action == Change::Remove)
             {
-                auto replica = it->second.Target.Lock();
-                Erase(id);
-                if (replica)
-                {
-                    destroy(id, replica.AsRef());
-                }
+                RemoveReplica(id, destroy);
                 return true;
             }
             return false;
@@ -1259,8 +1345,12 @@ namespace libe
             return m_state->ReceiveTransforms(event.Payload) ? Result::Applied : Result::Rejected;
         }
 
-        if (event.Payload.size() > sizeof(uint16_t) &&
-            event.Payload[sizeof(uint16_t)] == static_cast<std::byte>(network::DormantTransform::kAction))
+        if (event.Payload.size() <= sizeof(uint16_t))
+        {
+            return Result::Rejected;
+        }
+        const auto action = event.Payload[sizeof(uint16_t)];
+        if (action == static_cast<std::byte>(network::DormantTransform::kAction))
         {
             const bool decoded = DormantMessages::Dispatch(event, [&](UdpConnectionId, const network::DormantTransform& pose)
             {
@@ -1270,9 +1360,17 @@ namespace libe
         }
 
         bool applied = false;
+        if (action == static_cast<std::byte>(Change::Create) || action == static_cast<std::byte>(Change::CreateBatch))
+        {
+            const bool decoded = CreateMessages::Dispatch(event, [&](UdpConnectionId, const CreateBatch& batch)
+            {
+                applied = m_state->ApplyCreates(batch, create, destroy);
+            });
+            return decoded && applied ? Result::Applied : Result::Rejected;
+        }
         const bool decoded = ObjectMessages::Dispatch(event, [&](UdpConnectionId, const ObjectMessage& message)
         {
-            applied = m_state->Apply(message, create, destroy, apply);
+            applied = m_state->Apply(message, destroy, apply);
         });
         return decoded && applied ? Result::Applied : Result::Rejected;
     }

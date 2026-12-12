@@ -318,7 +318,8 @@ Each message group reports `Messages` and `Bytes` for the encoded payload,
 including the message ID and excluding session headers. These figures explain
 part of session traffic. Adding them to socket totals would count bytes twice.
 
-- `LifecycleQueued` covers creation, ownership and removal. `FieldsQueued`
+- `LifecycleQueued` covers creation, ownership and removal. Each create
+  batch counts as one message regardless of the number of objects. `FieldsQueued`
   covers state fields and `DormantQueued` covers reliable resting poses.
   Each counts once on admission to the reliable send window. Coalesced writes,
   blocked attempts and later retransmissions do not increase these counts.
@@ -586,6 +587,11 @@ creation on clients.
   compared with the last queued view of each peer. An object removed before
   its creation could be queued for that peer is skipped. Once queued, a create
   precedes its removal. Multiple owner changes between flushes can coalesce.
+- `Flush` packs up to 105 creations per reliable slot for each recipient.
+  This also applies to new spawns and re-entry. The last partial batch goes
+  out in the same flush. A full window leaves the entire blocked batch pending.
+  The next flush rebuilds it from current relevance and ownership. Generations,
+  field queues and movement eligibility advance only after successful admission.
 - `SetOwner` updates only the local ownership flag for affected recipients.
   `Unregister` schedules removal. `Flush` also collects expired replicated
   objects, including explicit destruction and release of the last owner.
@@ -594,9 +600,16 @@ creation on clients.
 - Reserve server-to-client message ID `kNetworkObjectMessageId` (65535).
   Choose stable nonzero 16-bit application type IDs on both ends. Update
   `ProtocolVersion` when adding this protocol or changing the type catalogue.
-  Each lifecycle message carries a one-byte action and a 64-bit network ID.
-  Create (8) adds a type ID, 64-bit generation and local ownership bool. Ownership (2) adds only
-  the bool, and remove (3) adds nothing. Field updates (4) are opt-in as
+  **Rebuild both ends and increment the application's `ProtocolVersion`
+  when migrating from single-create-only peers.** An older client cannot
+  decode a create batch. The UDP session framing is unchanged.
+- A single create (8) retains the 64-bit network ID, type ID, 64-bit generation
+  and local ownership bool. A create batch (12) carries a one-byte count
+  (2–105) and the first 64-bit generation. Each 11-byte record holds a
+  64-bit network ID, 16-bit type ID and local ownership bool. IDs increase
+  within the batch and can have gaps. Generations advance by one per record.
+  Ownership (2) carries the ID and bool, and remove (3) carries only the ID.
+  Field updates (4) are opt-in as
   described below. [Dormant transforms](#transform-dormancy) use a separate
   reliable record (10). There is no snapshot completion event.
 
@@ -640,6 +653,14 @@ wrong sessions, duplicate live IDs, replayed generations, failed factories and c
 drain events and rejoin to rebuild the view. Transport ACKs do not retry a
 rejected change. The default client allows creation up to 4096 total bound
 objects including manual bindings. Pass a different limit to the constructor.
+
+One `Handle` call can invoke `create` multiple times in ID order. The client
+checks the whole batch for malformed records, existing IDs, generation
+range and available capacity before calling the first factory. If a factory
+fails, the registry unbinds the earlier creations in that batch in reverse
+order and calls `destroy` for each still-live one before returning `Rejected`.
+This leaves earlier packets intact. Application side effects outside those
+callbacks remain the application's responsibility.
 
 Callbacks run synchronously. Return a fresh live object retained by the
 application, or null for an unsupported type. A sole temporary strong reference
