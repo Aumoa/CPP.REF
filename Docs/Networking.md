@@ -336,6 +336,54 @@ part of session traffic. Adding them to socket totals would count bytes twice.
   An invalid frame leaves the counters unchanged. Sleeping objects omitted
   by the caller never reach the profiler.
 
+## Dedicated server load benchmark
+
+Run [BenchmarkNetwork.py](../Scripts/BenchmarkNetwork.py) with Python 3.9+
+and the normal BuildTool prerequisites on Windows or Linux x64. Use
+`python3` on Linux. The first command builds the Release `NetworkBenchmark`
+Server target. Reuse that executable for subsequent comparisons.
+
+```sh
+python Scripts/BenchmarkNetwork.py --clients 4 16 --actors 64 256
+python Scripts/BenchmarkNetwork.py --skip-build --clients 16 --actors 256 --mode full quantized
+python Scripts/BenchmarkNetwork.py --skip-build --clients 16 --actors 256 --budget 64
+```
+
+Each combination starts a fresh native server and a separate process running
+all clients on ephemeral IPv4 loopback sockets. The server uses a native
+entry point to time the complete update around `Engine::Tick`. It mirrors
+the [Launch pacing policy](PlatformBootstrap.md#dedicated-server) at 30 Hz
+without starting Launch, managed scripts or physics. Every actor ticks,
+moves along one axis and is relevant to every client. Each client retains
+and decodes replicas and sends a synthetic 16-byte input at most 30 times
+per second once its view is complete. The server validates and counts inputs.
+The workload excludes gameplay logic and rendering.
+
+Choose 1–32 clients, 1–1024 actors and 30–18000 measured `--ticks` (150 by
+default). The default uses quantized movement for every actor. A positive
+`--budget` caps the number sent to each client per tick. A smaller budget
+reduces how often each actor gets a fresh sample. The driver checks that
+each peer sent input during measurement, the server submitted the expected
+transform count and format, and every client received movement before close.
+Connection loss, decode errors and a join exceeding 60 seconds fail the run.
+
+The script prints the CSV path under `Artifacts/Benchmarks/Network/`.
+
+| Column | Interpretation |
+| --- | --- |
+| `join_s` | Time from publishing the port through client startup, admission, initial creation ACKs and first input from every client. |
+| `elapsed_s`, `hz` | Wall time and achieved tick rate after joining and 30 warmup ticks, including waits. |
+| `mean_ms`, `p95_ms`, `max_ms`, `overruns` | Active wall time for session processing, scene tick, snapshot collection, flush and send. P95 uses nearest rank. Overruns count updates taking more than the 33.33 ms interval. |
+| `wait_ms`, `wake_late_ms` | Mean wait per measured tick and the portion past the deadline when work finished on time. |
+| `peak_mib` | Server process peak working set on Windows or peak resident set on Linux through measurement, including startup. |
+| `tx_bytes_tick`, `tx_bytes_s`, `rx_bytes_s`, `tx_packets_s`, `rx_packets_s` | Server socket deltas over measured ticks only, with session framing and heartbeats. Compare bytes per tick when achieved rates differ. |
+| `batches_sent_incl_warmup`, `batches_received_incl_warmup` | Transform datagrams accepted by the server socket and decoded across clients, including warmup. A gap can indicate loss even on loopback. |
+
+The two processes share host resources. Repeat runs on the intended host
+and check batch delivery and achieved rate before estimating capacity.
+Account separately for startup traffic, network headers, latency and the
+cost of the actual simulation.
+
 ## Local network simulation
 
 Include `"UdpSimulator.h"` to exercise real UDP sessions over an impaired
