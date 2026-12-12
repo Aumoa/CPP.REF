@@ -2730,8 +2730,10 @@ namespace
         fs::rename(originalMesh, relocated);
         fs::rename(GetAssetMetadataPath(originalMesh), GetAssetMetadataPath(relocated));
         click(55, kSearchY);
+        const auto afterMove = engine.GetScene();
+        Require(SerializeScene(*afterMove) == expected, "Refresh lost edits after a mesh moved.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
-        Require(engine.GetScene() == initial, "File > New Scene discarded unsaved changes on the first request.");
+        Require(engine.GetScene() == afterMove, "File > New Scene discarded unsaved changes on the first request.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
         const auto openSelected = [&]
         {
@@ -2743,7 +2745,8 @@ namespace
             click(24, 20);
         };
         const auto fresh = engine.GetScene();
-        Require(!initial && !actor && fresh->GetActorCount() == 2, "Confirmed New did not replace the dirty scene.");
+        Require(!afterMove && !initial && !actor && fresh->GetActorCount() == 2,
+            "Confirmed New did not replace the dirty scene.");
 
         openFirstListedScene();
         const auto loaded = engine.GetScene();
@@ -2775,10 +2778,12 @@ namespace
             metadata << "version: 1\nguid: faf91112-148d-463c-8783-69a954034516\ntype: Scene\n";
         }
         click(55, kSearchY);
+        const auto afterRefresh = engine.GetScene();
+        Require(SerializeScene(*afterRefresh) == edited, "Refresh lost the modified scene.");
         click(kContentsX, kFirstFileY);
         click(kContentsX, kFirstFileY + 22);
         openSelected();
-        Require(engine.GetScene() == loaded && restored && SerializeScene(*loaded) == edited,
+        Require(engine.GetScene() == afterRefresh && SerializeScene(*afterRefresh) == edited,
             "Opening a malformed scene changed the active scene or discarded its edits.");
 
         // Save from another folder with a filter that hides the scene's name.
@@ -2790,7 +2795,7 @@ namespace
         Require(assets.Refresh().empty() && SerializeScene(*LoadScene(scenePath, assets)) == edited,
             "Saving again did not write the edited scene.");
         openSelected();
-        Require(!loaded && SerializeScene(*engine.GetScene()) == edited,
+        Require(!afterRefresh && !loaded && SerializeScene(*engine.GetScene()) == edited,
             "Saving should reveal and select the scene in its folder so Open Selected Scene can load it again.");
 
         const auto secondScene = scenes / "000-Second.libeasset";
