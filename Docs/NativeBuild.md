@@ -120,6 +120,35 @@ uses the same target configuration, toolchain and C++ runtime as the editor.
 Use a full editor build after changing the host ABI, toolchain or build rules
 that affect the host.
 
+For a module whose only C# file is a standalone player startup, the rule
+can exclude that script from the Windows editor configuration. Keep the
+same module ID so existing scene references continue to resolve. For
+example, in the module's `Evaluate` method:
+
+```csharp
+var reloadable = context.Platform == "Windows" && context.Target == "MyGameEditor";
+if (reloadable)
+{
+    ScriptsPath.Clear();
+}
+
+return new ModuleDefinition
+{
+    Id = "MyGame.Native",
+    Role = ModuleRole.Runtime,
+    GenerateReflection = true,
+    PublicIncludePaths = ["Public"],
+    PrivateIncludePaths = ["Private"],
+    TestPaths = ["Tests"],
+    PrivateDependencies = reloadable ? ["libe.Engine"] : ["libe.Engine", "libe.Launch"],
+    ManagedReferences = reloadable ? [] : ["libe.Engine"],
+};
+```
+
+This example assumes a Windows editor and a standalone player. Keep any
+scripts needed during editing in a separate managed module. A target with
+`nativeGameModule` is Windows-only. Use a separate target for other platforms.
+
 Build the whole target to create the editor and its import library. Subsequent
 source edits to the native game module can use the module build while the editor
 is running:
@@ -137,6 +166,30 @@ up-to-date build reuses the existing publication.
 Cleaning the module preserves published versions. A full editor target clean
 removes them.
 
+#### Refresh the running editor
+
+In a Windows game editor with `libe.EditorStartup`, stop Play, save the changed
+C++ files and press **Ctrl+R**. File → Refresh Assets and the Project browser's
+Refresh button use the same operation. The editor runs BuildTool in the
+background for its own project, target, configuration and `nativeGameModule`.
+It checks incremental build inputs on every request. A current DLL remains
+published without a new link. Keep the original BuildTool output available.
+Diagnostics go to `Artifacts/Editor/Refresh.log` in the game project.
+
+On success the editor stages the latest DLL, reconstructs the edit scene and
+updates the Outliner creation menu, Add Component and Properties. Reflected
+Actor and Component fields migrate by name. New fields keep constructor
+defaults. Renames need a scene migration. Scene references become invalid
+after replacement. Stop Play before refreshing and wait for completion before
+starting Play again. See [asset refresh](AssetEditing.md#refresh) for draft,
+scene and undo behavior.
+
+The DLL shares the editor's C++ runtime and the exported engine API. This
+includes Actor, Component, StaticMeshComponent, Asset, Material and Shader.
+Other native engine symbols may need additional exports. C# scripts, engine
+code, embedded ray shaders, player and dedicated server binaries require
+their normal builds. Refresh does not restart the CLR or preserve Play state.
+
 #### Play with the native game module
 
 Use the ordinary `LIBECLASS()` Actor definition, a parameterless constructor
@@ -146,13 +199,11 @@ qualified Actor type. Edit its fields in Properties and save the scene as
 usual. Include the same native module in the player target to load the scene
 there.
 
-Play constructs the scene Actors from the selected DLL version and restores
-the named field values before `BeginPlay()`. Stop destroys the Play scene.
-Rebuild the game module with the editor open and start Play again to run the
-new code. Runtime mutations made during Play are discarded on Stop. The
-editor retains the assembly used for the edit scene and its undo history
-for the authoring session. Reopen the editor to use newly added types or
-fields in the Outliner or Properties.
+Play constructs reflected Actors and value Components from the selected
+DLL version and restores their named fields before `BeginPlay()`. Stop
+destroys the Play scene and discards its runtime mutations. An independent
+module build also takes effect on the next Play. Use Refresh to update
+the edit scene and its authoring menus after such a build.
 
 The editor checks the host executable digest and the entry ABI before using
 the publication. With a last-good Play version, it falls back if the new DLL

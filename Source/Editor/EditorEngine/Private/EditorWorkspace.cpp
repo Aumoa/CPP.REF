@@ -41,6 +41,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <set>
 #include <numbers>
 #include <stdexcept>
@@ -187,7 +188,11 @@ namespace libe
                 "Save Scene As\u2026", MenuCommand::SaveSceneAs,
             },
             {
-                "Refresh Assets", MenuCommand::RefreshAssets,
+#if PLATFORM_MACOS
+                "Refresh Assets (Cmd+R)", MenuCommand::RefreshAssets,
+#else
+                "Refresh Assets (Ctrl+R)", MenuCommand::RefreshAssets,
+#endif
             },
             {
                 "Build Settings", MenuCommand::BuildSettings,
@@ -737,6 +742,7 @@ namespace libe
                     return;
                 }
                 RefreshAssets();
+                m_assetRevision = ReadAssetRevision();
 
                 if (!RestoreLastScene())
                 {
@@ -763,9 +769,17 @@ namespace libe
                 {
                     m_tabMenuLabels[index] = MakeShared<TextBlock>(String(tabActions[index]), font, 16.0f, kTextColor);
                 }
-                for (const auto* assembly : reflection::GetTargetAssemblies())
+                RebuildComponentMenu(GetEditGameAssembly());
+                m_removeComponentLabel = MakeShared<TextBlock>(String(u"Remove Component"), font, 16.0f, kTextColor);
+            }
+
+            void RebuildComponentMenu(const Assembly* gameAssembly)
+            {
+                m_addComponentTypes.clear();
+                m_addComponentLabels.clear();
+                const auto addTypes = [&](const Assembly& assembly)
                 {
-                    for (const auto* type : assembly->GetTypes())
+                    for (const auto* type : assembly.GetTypes())
                     {
                         if (IsSceneValueComponentType(*type) ||
                             type == StaticMeshComponent::StaticType() || type == SkeletalMeshComponent::StaticType())
@@ -773,6 +787,14 @@ namespace libe
                             m_addComponentTypes.push_back(type);
                         }
                     }
+                };
+                for (const auto* assembly : reflection::GetTargetAssemblies())
+                {
+                    addTypes(*assembly);
+                }
+                if (gameAssembly)
+                {
+                    addTypes(*gameAssembly);
                 }
                 std::ranges::sort(m_addComponentTypes, [](const Type* left, const Type* right)
                 {
@@ -784,13 +806,16 @@ namespace libe
                 });
                 for (const auto* type : m_addComponentTypes)
                 {
-                    m_addComponentLabels.push_back(MakeShared<TextBlock>(type->GetName(), font, 16.0f, kTextColor));
+                    m_addComponentLabels.push_back(MakeShared<TextBlock>(type->GetName(), GetEditorFont(), 16.0f, kTextColor));
                 }
-                m_removeComponentLabel = MakeShared<TextBlock>(String(u"Remove Component"), font, 16.0f, kTextColor);
             }
 
             virtual void OnMainWindowClose() noexcept override
             {
+                if (m_refreshing)
+                {
+                    m_buildService->CancelPackage();
+                }
                 if (IsPackageModalOpen())
                 {
                     m_buildSettings->CancelBuild();
@@ -902,6 +927,7 @@ namespace libe
 
             virtual InputCapture HandleInput(std::span<const PlatformEvent> events) override
             {
+                PollRefresh();
                 CompactLayout(m_root);
                 RestoreOpenedGroups();
                 return HandleWindowInput(events, m_root, *m_mainApplication);
@@ -1262,6 +1288,14 @@ namespace libe
                                 m_sceneView->EndLook();
                             }
                         }
+                        else if (key->KeyCode == Key::R && key->HasShortcutModifier)
+                        {
+                            if (!key->IsRepeat)
+                            {
+                                RequestRefresh();
+                            }
+                            capture.Keyboard = true;
+                        }
                         else if (key->KeyCode == Key::S && key->HasShortcutModifier && !key->IsRepeat && !m_gameScene.IsExpired())
                         {
                             m_properties->GetEditor().FinishEdit(false);
@@ -1544,7 +1578,7 @@ namespace libe
                     }
                     Fill(draws, ToPixels(m_tabDrag->Marker), color);
                 }
-                if ((m_sceneStatusIsError || m_pendingSceneChange) && &application == m_mainApplication)
+                if ((m_refreshing || m_sceneStatusIsError || m_pendingSceneChange) && &application == m_mainApplication)
                 {
                     const auto bounds = ToPixels(root.GetBounds());
                     constexpr uint32_t kBannerHeight = 28;
@@ -1581,7 +1615,7 @@ namespace libe
 
             virtual bool HasAdditionalWindows() const noexcept override
             {
-                return !m_floatingWindows.empty() || IsPackageModalOpen();
+                return !m_floatingWindows.empty() || IsPackageModalOpen() || m_refreshing;
             }
 
             virtual bool TickAdditionalWindows(float deltaTime) override
@@ -1944,6 +1978,11 @@ namespace libe
 
             void TogglePlay()
             {
+                if (m_refreshing)
+                {
+                    SetSceneStatus(String(u"Wait for Refresh to finish before Play."));
+                    return;
+                }
                 CloseMenu();
                 FinishDrag(true);
                 CancelTabDrag();
@@ -2533,8 +2572,9 @@ namespace libe
                 switch (command)
                 {
                 case MenuCommand::ShowWindow:
-                case MenuCommand::RefreshAssets:
                     return true;
+                case MenuCommand::RefreshAssets:
+                    return !m_refreshing && !m_playScene && !m_gameScene.IsExpired();
                 case MenuCommand::BuildSettings:
                     return m_openNewScene && m_mainApplication->HasWindow();
                 default:
@@ -2660,9 +2700,7 @@ namespace libe
                     HandleSceneCommand(SceneCommand::SaveAs);
                     break;
                 case MenuCommand::RefreshAssets:
-                    m_project->GetBrowser().Refresh();
-                    RefreshAssets();
-                    m_paintDirty = true;
+                    RequestRefresh();
                     break;
                 case MenuCommand::BuildSettings:
                     OpenBuildSettings();
@@ -2825,6 +2863,218 @@ namespace libe
                     IsInLayout(*m_project, layout);
             }
 
+            using AssetRevision = std::map<std::filesystem::path,
+                std::pair<std::filesystem::file_time_type, std::uintmax_t>>;
+
+            AssetRevision ReadAssetRevision() const
+            {
+                namespace fs = std::filesystem;
+                AssetRevision result;
+                const auto directory = PlatformProcess::GetExecutablePath().parent_path();
+                for (const auto& root : {m_project->GetBrowser().GetRoot(), directory / "Assets", directory / "Shaders"})
+                {
+                    std::error_code error;
+                    const auto canonical = fs::canonical(root, error);
+                    if (error)
+                    {
+                        continue;
+                    }
+                    for (fs::recursive_directory_iterator file(canonical, error), end; !error && file != end;
+                        file.increment(error))
+                    {
+                        const auto status = file->symlink_status(error);
+                        if (fs::is_directory(status) && fs::canonical(file->path(), error) != file->path())
+                        {
+                            file.disable_recursion_pending();
+                        }
+                        else if (fs::is_regular_file(status))
+                        {
+                            const auto time = file->last_write_time(error);
+                            if (!error)
+                            {
+                                result.emplace(file->path(), std::pair(time, file->file_size(error)));
+                            }
+                        }
+                    }
+                }
+                return result;
+            }
+
+            void RequestRefresh()
+            {
+                if (m_refreshing || IsPackageModalOpen() || m_gameScene.IsExpired())
+                {
+                    return;
+                }
+                if (m_playScene)
+                {
+                    SetSceneStatus(String(u"Stop Play before refreshing assets."));
+                    return;
+                }
+                m_project->GetBrowser().Refresh();
+                m_project->GetBrowser().Blur();
+                m_properties->GetEditor().FinishEdit(false);
+                RefreshAssets();
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+                try
+                {
+                    if (m_buildService && m_buildService->StartRefresh())
+                    {
+                        m_refreshing = true;
+                        SetSceneStatus(String(u"Checking shaders and game code..."));
+                        return;
+                    }
+                    SetSceneStatus(String(u"Could not start Refresh. Check the build service."), true);
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Could not start Refresh.", error);
+                }
+#else
+                ApplyRefresh();
+#endif
+            }
+
+            void PollRefresh()
+            {
+                if (!m_refreshing || std::chrono::steady_clock::now() < m_nextRefreshPoll)
+                {
+                    return;
+                }
+                m_nextRefreshPoll = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+                const auto state = m_buildService->GetBuildState();
+                if (state == PackageBuildState::Running || state == PackageBuildState::Cancelling)
+                {
+                    return;
+                }
+                m_refreshing = false;
+                if (state == PackageBuildState::Succeeded)
+                {
+                    ApplyRefresh();
+                }
+                else
+                {
+                    SetSceneStatus(String(u"Build failed. See Artifacts/Editor/Refresh.log"), true);
+                }
+                if (m_mainApplication->HasWindow())
+                {
+                    UpdateNativeMenu();
+                }
+            }
+
+            void ApplyRefresh()
+            {
+                try
+                {
+                    ReloadWorkspace();
+                }
+                catch (const std::exception& error)
+                {
+                    ReportSceneError(u"Refresh failed. See the editor log.", error);
+                }
+                catch (...)
+                {
+                    SetSceneStatus(String(u"Game code failed during Refresh."), true);
+                }
+                // The exception itself can use the candidate DLL's destructor.
+                m_nativeGamePlay.FinishRefresh(false);
+            }
+
+            void ReloadWorkspace()
+            {
+                const auto current = m_gameScene.Lock();
+                if (!current)
+                {
+                    return;
+                }
+                const auto* previous = GetEditGameAssembly();
+                const auto* assembly = m_nativeGamePlay.PrepareRefresh();
+                auto revision = ReadAssetRevision();
+                const bool reloadAssets = revision != m_assetRevision;
+                if (!reloadAssets && assembly == previous)
+                {
+                    SetSceneStatus(String(u"Assets and game code are up to date."));
+                    return;
+                }
+
+                FinishDrag(true);
+                m_properties->GetEditor().FinishEdit(false);
+                auto assets = m_assets;
+                if (reloadAssets)
+                {
+                    for (const auto& [guid, editor] : m_assetEditors)
+                    {
+                        if (editor && editor->IsDirty())
+                        {
+                            SetSceneStatus(String(u"Save or revert modified Materials, then refresh again."), true);
+                            return;
+                        }
+                    }
+                    const auto directory = PlatformProcess::GetExecutablePath().parent_path();
+                    assets = std::make_shared<AssetRegistry>(std::vector<std::filesystem::path>
+                    {
+                        directory / "Assets", m_project->GetBrowser().GetRoot(),
+                    }, directory / "Shaders");
+                    for (const auto& issue : assets->Refresh())
+                    {
+                        PlatformProcess::WriteError(issue);
+                    }
+                }
+
+                auto path = m_scenePath;
+                if (!m_sceneGuid.empty())
+                {
+                    const auto resolved = assets->FindPath(m_sceneGuid);
+                    if (!resolved || !IsInsideProjectAssets(resolved->parent_path()))
+                    {
+                        throw std::runtime_error("The open scene is missing or ambiguous. Use Save As before Refresh.");
+                    }
+                    path = *resolved;
+                }
+                auto* factory = m_scriptActorFactory.Get();
+                const auto snapshot = SerializeScene(*current, factory);
+                const bool clean = snapshot == m_savedScene;
+                const bool readSceneFile = clean && reloadAssets && !path.empty();
+                const auto next = readSceneFile
+                    ? LoadScene(path, *assets, factory, assembly)
+                    : detail::DeserializeScene(snapshot, *assets, factory, assembly);
+                auto saved = clean ? SerializeScene(*next, factory) : m_savedScene;
+
+                // Keep the old scene, documents and history alive until the replacement is complete.
+                const auto selected = m_selection.GetAsset();
+                const auto row = FindOutlinerItem(m_selection.GetActor());
+                CloseMenu();
+                m_propertyChoices.clear();
+                if (m_projectAssetDrag)
+                {
+                    CancelProjectAssetDrag();
+                }
+                InstallEditorScene(next, path, std::move(saved));
+                if (reloadAssets)
+                {
+                    m_editHistory.Discard(EditHistory::Scope::Asset);
+                    m_assetEditors.clear();
+                    m_primitiveMeshes = {};
+                    m_assets = std::move(assets);
+                    m_assetRevision = std::move(revision);
+                }
+                m_addActorTypes.clear();
+                RebuildComponentMenu(assembly);
+                m_nativeGamePlay.FinishRefresh(true);
+                if (selected)
+                {
+                    if (const auto file = m_assets->FindPath(selected->Guid))
+                    {
+                        SelectAsset(LoadAssetMetadata(*file), *file);
+                    }
+                }
+                else if (!readSceneFile && row && *row > 0 && *row <= m_actors.size())
+                {
+                    SelectActor(m_actors[*row - 1].Lock());
+                }
+                SetSceneStatus(String(u"Refresh complete."));
+            }
+
             void RefreshAssets()
             {
                 for (const auto& issue : m_assets->Refresh())
@@ -2874,9 +3124,11 @@ namespace libe
 
             void InstallEditorScene(const SharedRef<Scene>& next, std::filesystem::path path, std::string snapshot)
             {
+                auto guid = path.empty() ? std::string() : LoadAssetMetadata(path).Guid;
                 CancelOutlinerDrag();
                 SelectActor(nullptr);
                 m_sceneEdits.Discard();
+                m_sceneGuid = std::move(guid);
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;
@@ -3088,6 +3340,7 @@ namespace libe
 
                 m_savedScene = SaveScene(path, *scene, m_scriptActorFactory.Get());
                 m_scenePath = std::move(path);
+                m_sceneGuid = LoadAssetMetadata(m_scenePath).Guid;
                 RememberScene();
                 m_outlinerRegion->GetTree()->SetItemText(0, GetOutlinerSceneName());
                 m_pendingSceneChange.reset();
@@ -3239,6 +3492,11 @@ namespace libe
                     return false;
                 }
 
+                if (m_refreshing)
+                {
+                    SetSceneStatus(String(u"Wait for Refresh to finish before building."));
+                    return true;
+                }
                 m_buildSettings->Click(x, y, m_scenePath, m_project->GetBrowser().GetSelectedFile(), m_inputApplication);
                 if (IsPackageModalOpen())
                 {
@@ -3275,7 +3533,7 @@ namespace libe
                 m_pendingSceneChange.reset();
                 if (action == ProjectBrowser::ClickResult::Refresh)
                 {
-                    RefreshAssets();
+                    RequestRefresh();
                 }
                 else if (action == ProjectBrowser::ClickResult::File && !m_playScene)
                 {
@@ -5117,6 +5375,10 @@ namespace libe
             SharedPtr<GpuProfilerWindow> m_gpuProfilerWindow;
             SharedPtr<RenderSettingsWindow> m_renderSettingsWindow;
             std::shared_ptr<AssetRegistry> m_assets;
+            bool m_refreshing = false;
+            std::chrono::steady_clock::time_point m_nextRefreshPoll;
+            AssetRevision m_assetRevision;
+            std::string m_sceneGuid;
             SharedPtr<ScriptActorFactory> m_scriptActorFactory;
             std::optional<ProjectAssetDrag> m_projectAssetDrag;
             std::optional<OutlinerDrag> m_outlinerDrag;

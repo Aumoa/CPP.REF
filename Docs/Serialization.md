@@ -164,7 +164,10 @@ Version 5 adds reflected native value Components. Each such record has a
 qualified native type name in `type`, its module ID in `module`, and generated
 named values in `properties`. Use a reflected Component with an accessible
 parameterless constructor and mark authored value fields with LIBEPROPERTY.
-The target's generated reflection catalog supplies its factory. The package
+The target's generated reflection catalog supplies its factory. A reloadable
+Windows editor checks the selected DLL for its module's Components during
+scene load, Refresh and Play. Named properties allow reordering and keep
+defaults for missing fields. The package
 cooker must find the same type and module in the player target, and the C++
 reader checks that the type is constructible. Scene saves and PIE reject
 unreflected derived instances instead of restoring them as their base class.

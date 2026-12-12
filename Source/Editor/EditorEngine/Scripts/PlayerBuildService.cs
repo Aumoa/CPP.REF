@@ -11,20 +11,26 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
     private CancellationTokenSource? m_cancellation;
     private volatile PackageBuildStage m_stage;
 
+    public override bool StartRefresh() => StartBuild(null, false);
+
     public override bool StartPackage(EditorText output, bool run)
+    {
+        // Copy native storage before leaving the callback.
+        return StartBuild(output.CopyText(), run);
+    }
+
+    private bool StartBuild(string? destination, bool run)
     {
         if (m_build is { IsCompleted: false })
         {
             return false;
         }
 
-        // The callback argument points into native storage and is valid only during this call.
-        var destination = output.CopyText();
         m_cancellation?.Dispose();
         m_cancellation = new CancellationTokenSource();
         var token = m_cancellation.Token;
         m_stage = PackageBuildStage.StartBuildTool;
-        m_build = Task.Run(() => PackageAsync(destination, run, token));
+        m_build = Task.Run(() => BuildAsync(destination, run, token));
         return true;
     }
 
@@ -47,9 +53,9 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
         }
     }
 
-    private async Task<PackageBuildState> PackageAsync(string destination, bool run, CancellationToken cancellationToken)
+    private async Task<PackageBuildState> BuildAsync(string? destination, bool run, CancellationToken cancellationToken)
     {
-        var log = Path.Combine(project.Root, "Artifacts", "Editor", "PlayerBuild.log");
+        var log = Path.Combine(project.Root, "Artifacts", "Editor", destination is null ? "Refresh.log" : "PlayerBuild.log");
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(log)!);
@@ -58,19 +64,10 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 AutoFlush = true,
             };
             var logWriter = TextWriter.Synchronized(writer);
-            logWriter.WriteLine($"Packaging {project.Name} into {destination}.");
-            var engine = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-                .SingleOrDefault(attribute => attribute.Key == "libe.EngineRoot")?.Value;
-            if (engine is null)
-            {
-                throw new InvalidOperationException("The editor build does not identify its source engine.");
-            }
-            var tool = Path.Combine(engine, "Source", "Tools", "BuildTool", "BuildTool.csproj");
-            if (!File.Exists(tool))
-            {
-                throw new FileNotFoundException("Could not locate the BuildTool project.", tool);
-            }
-
+            var metadata = typeof(EditorStartup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
+            string Read(string key) => metadata.SingleOrDefault(attribute => attribute.Key == "libe." + key)?.Value
+                ?? throw new InvalidOperationException($"The editor build does not identify {key}.");
+            var engine = Read("EngineRoot");
             var dotnetName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
             var dotnet = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", dotnetName));
             var build = new ProcessStartInfo(File.Exists(dotnet) ? dotnet : dotnetName)
@@ -84,11 +81,35 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
-            string[] arguments =
-            [
-                "run", "--project", tool, "--no-launch-profile", "--", "package",
-                "--project", project.ManifestPath, "--engine", engine, "--output", destination, "--editor-progress", "true",
-            ];
+            string[] arguments;
+            if (destination is null)
+            {
+                if (!string.Equals(Read("GameManifest"), project.ManifestPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("Open the project with its own editor target to refresh game code.");
+                }
+                logWriter.WriteLine($"Refreshing {project.Name}.");
+                arguments =
+                [
+                    Read("BuildTool"), "build", "--project", project.ManifestPath, "--engine", engine,
+                    "--target", Read("EditorTarget"), "--platform", "Windows",
+                    "--configuration", Read("EditorConfiguration"), "--module", Read("NativeGameModule"),
+                ];
+            }
+            else
+            {
+                var tool = Path.Combine(engine, "Source", "Tools", "BuildTool", "BuildTool.csproj");
+                if (!File.Exists(tool))
+                {
+                    throw new FileNotFoundException("Could not locate the BuildTool project.", tool);
+                }
+                logWriter.WriteLine($"Packaging {project.Name} into {destination}.");
+                arguments =
+                [
+                    "run", "--project", tool, "--no-launch-profile", "--", "package",
+                    "--project", project.ManifestPath, "--engine", engine, "--output", destination, "--editor-progress", "true",
+                ];
+            }
             foreach (var argument in arguments)
             {
                 build.ArgumentList.Add(argument);
@@ -136,7 +157,7 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 Console.Error.WriteLine($"BuildTool exited with code {process.ExitCode}. See {log}");
                 return PackageBuildState.Failed;
             }
-            if (!run || cancellationToken.IsCancellationRequested)
+            if (destination is null || !run || cancellationToken.IsCancellationRequested)
             {
                 return PackageBuildState.Succeeded;
             }

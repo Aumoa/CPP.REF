@@ -88,7 +88,7 @@ internal static class ShaderCompiler
 
         if (assets.Length != 0)
         {
-            var renderer = modules.Single(module => module.Id == "libe.RenderCore");
+            var renderer = configuration.Modules["libe.RenderCore"];
             var includes = Includes(renderer);
             foreach (var asset in assets)
             {

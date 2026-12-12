@@ -30,6 +30,60 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         target["entryModule"] = "libe.EditorEngine";
         target["scriptEntryPoint"] = "libe.EditorStartup";
         target["additionalModules"] = new JsonArray("test.PlayProbe", "test.Persistence", "test.SceneComponents");
+        var refreshHeader = Path.Combine(game.Root, "Source", "Runtime", "Live", "Private", "LiveComponent.h");
+        if (OperatingSystem.IsWindows())
+        {
+            target["additionalModules"]!.AsArray().Add("test.Live");
+            target["nativeGameModule"] = "test.Live";
+            game.Module("Live", """
+                PrivateDependencies = ["libe.Engine"],
+                GenerateReflection = true,
+                """);
+            await File.WriteAllTextAsync(refreshHeader, """
+                #pragma once
+
+                #include "Component.h"
+                #include "LiveComponent.generated.h"
+
+                namespace refresh_probe
+                {
+                    LIBECLASS()
+                    class LiveComponent final : public libe::Component
+                    {
+                        GENERATED_BODY()
+
+                    public:
+                        virtual void Tick(float deltaTime) override;
+
+                    private:
+                        LIBEPROPERTY()
+                        float m_speed = 7.25f;
+                    };
+                }
+                """);
+            await File.WriteAllTextAsync(Path.ChangeExtension(refreshHeader, ".cpp"), """
+                #include "LiveComponent.h"
+                #include "Actor.h"
+                #include "StaticMeshComponent.h"
+
+                void refresh_probe::LiveComponent::Tick(float deltaTime)
+                {
+                    auto mesh = GetOwner()->GetComponent<libe::StaticMeshComponent>();
+                    if (mesh && mesh->GetMaterial())
+                    {
+                        const auto material = mesh->GetMaterial();
+                        const auto& shader = material->GetShader();
+                        if (!shader->GetProperties().empty())
+                        {
+                            auto values = material->GetValues();
+                            values[0][0] += deltaTime * m_speed;
+                            mesh->SetMaterial(libe::MakeShared<libe::Material>(std::string(), material->GetName(),
+                                shader, values, material->GetReflectance()));
+                        }
+                    }
+                }
+                """);
+        }
         var componentRule = game.Module("SceneComponents", """
             PublicDependencies = ["libe.Engine"],
             GenerateReflection = true,
@@ -347,6 +401,24 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             Assert.DoesNotContain("SYNC-HAZARD", result, StringComparison.Ordinal);
             Assert.DoesNotContain("failed assertion", result, StringComparison.OrdinalIgnoreCase);
             return result;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            var source = await File.ReadAllTextAsync(refreshHeader, timeout.Token);
+            await File.WriteAllTextAsync(refreshHeader, source.Replace("float m_speed = 7.25f;", """
+                    float m_added = 13.0f;
+                    LIBEPROPERTY()
+                    float m_speed = 1.0f;
+                """, StringComparison.Ordinal), timeout.Token);
+            var implementation = Path.ChangeExtension(refreshHeader, ".cpp");
+            var code = await File.ReadAllTextAsync(implementation, timeout.Token);
+            await File.WriteAllTextAsync(implementation, code.Replace("auto mesh =",
+                "m_speed += m_added * deltaTime;\n    auto mesh =", StringComparison.Ordinal), timeout.Token);
+            await Run(game.Root, manifest, "refresh");
+            var log = await File.ReadAllTextAsync(Path.Combine(game.Root, "Artifacts", "Editor", "Refresh.log"), timeout.Token);
+            Assert.Contains("Building test.Live", log);
+            Assert.Contains("1 linked", log);
         }
 
         var workspaceResult = await Run(runDirectory);

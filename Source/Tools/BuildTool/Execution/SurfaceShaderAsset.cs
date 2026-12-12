@@ -186,7 +186,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     public static async Task<string> PrepareRayShaderAsync(string engine, string objectRoot,
-        SurfaceShaderAsset[] assets, CancellationToken cancellationToken)
+        SurfaceShaderAsset[] assets, CancellationToken cancellationToken, bool validateOnly = false)
     {
         var directory = Path.Combine(objectRoot, "SurfaceShaders");
         Directory.CreateDirectory(directory);
@@ -247,6 +247,10 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         {
             if (!File.Exists(path) || await File.ReadAllTextAsync(path, cancellationToken) != content)
             {
+                if (validateOnly)
+                {
+                    throw new InvalidOperationException("The embedded ray shader catalog changed. Rebuild the full editor target and reopen it.");
+                }
                 await File.WriteAllTextAsync(path, content, cancellationToken);
             }
         }

@@ -13,8 +13,10 @@ namespace libe
         NativeGamePlay();
         ~NativeGamePlay();
 
-        // Edit-world metadata stays valid through the authoring session and its undo history.
         const Assembly* GetEditAssembly();
+        // Pin both DLLs until the workspace has replaced its scene and retired the old type pointers.
+        const Assembly* PrepareRefresh();
+        void FinishRefresh(bool commit) noexcept;
         SharedPtr<Scene> Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory,
             bool& usedPrevious);
         void Commit() noexcept;

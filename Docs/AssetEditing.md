@@ -60,11 +60,27 @@ failed save retains the live draft and previous document. Serialized Float value
 use nine significant digits for round-trip precision. Legacy reflectionTint data
 is preserved for compatibility.
 
-Refresh reindexes GUID paths, allowing moved Materials to be saved at their new
-locations. It preserves loaded Material objects and open drafts; automatic
-external-file reimport, conflict merging and an exit-time unsaved
-document prompt are not implemented. Reopen the editor to reload externally
-changed Material documents or rebuilt Shader binaries.
+## Refresh
+
+Use File → Refresh Assets, the Project browser's Refresh button or Ctrl+R
+(Command+R on macOS) in edit mode. This reindexes GUID paths and checks file
+paths, sizes and write times under the project Assets directory, deployed
+engine assets and compiled Shaders. A Windows editor configured with a
+[native game DLL](NativeBuild.md#refresh-the-running-editor) also checks
+the DLL and surface shader build in the background.
+
+With no changes, selection and undo history stay intact. Changed assets
+cause a fresh registry and scene to be prepared. A clean saved scene is
+reread by GUID. A new or modified scene is reconstructed from the current
+in-memory snapshot, keeping unsaved scene values. External edits to a
+modified scene are not merged. Save or revert dirty Material documents
+before reimporting assets. A code-only refresh can keep open Materials.
+
+Successful scene replacement clears scene history. Replacing the registry
+also clears asset history and reopens the selected asset if available.
+A build error or unreadable replacement scene leaves the current scene
+in use. Fix the problem and refresh again. Internal registry scans during
+Save and Open only update the index and preserve live Material drafts.
 
 The existing offscreen editor integration case covers live Material edits,
 Escape, selection changes, Undo/Redo across a save point, failed-save recovery,

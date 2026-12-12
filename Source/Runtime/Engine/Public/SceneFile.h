@@ -24,6 +24,13 @@ namespace libe
     SharedRef<Actor> CreateSceneActor(const Type& type);
     void RestoreSceneActor(Actor& actor, const Actor& source);
 
+    namespace detail
+    {
+        const Type& FindSceneComponentType(const String& module, const String& name, const Assembly* gameAssembly);
+        SharedRef<Scene> DeserializeScene(std::string_view contents, const AssetRegistry& assets,
+            ScriptActorFactory* factory, const Assembly* gameAssembly);
+    }
+
     // Deterministic versioned YAML snapshot of the supported scene data.
     std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory = nullptr);
     // Creates a companion metadata file on first save and preserves it on later saves.

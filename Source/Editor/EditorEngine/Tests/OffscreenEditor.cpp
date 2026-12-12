@@ -34,6 +34,7 @@
 #include "SceneEdits.h"
 #include "AssetYaml.h"
 #include "PlayScene.h"
+#include "NativeGamePlay.h"
 #include "SlateRhiRenderer.h"
 #include "Splitter.h"
 #include "SkeletalMeshComponent.h"
@@ -47,6 +48,8 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <thread>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -1847,7 +1850,8 @@ namespace
 
         // Add a second Camera through Properties, then remove that exact instance.
         constexpr auto kCameraMenuRow = LIBE_TEST_PIE_PHYSICS ? 1 : 0;
-        constexpr auto kZoneMenuRow = LIBE_TEST_PIE_PHYSICS ? 7 : 5;
+        // The Windows fixture also contributes LiveComponent from its reloadable DLL.
+        constexpr auto kZoneMenuRow = (LIBE_TEST_PIE_PHYSICS ? 7 : 5) + PLATFORM_WINDOWS;
         std::vector<PlatformEvent> addCamera;
         AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
         AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345 + kCameraMenuRow * 22);
@@ -3983,6 +3987,77 @@ namespace
             engine.SetRenderSettings(settings);
 
             const auto scene = engine.GetScene();
+            if (probe.Mode == "refresh")
+            {
+                NativeGamePlay original;
+                const auto* assembly = original.GetEditAssembly();
+                Require(assembly && assembly->GetTypes().size() == 1, "Missing native game component assembly.");
+                const auto actor = scene->CreateActor();
+                actor->SetName(String(u"Unsaved"));
+                actor->AddComponent(*assembly->GetTypes().front())->SetTickEnabled(true);
+                namespace fs = std::filesystem;
+                const auto meshes = PlatformProcess::GetExecutablePath().parent_path() / "Assets" / "Meshes" / "Primitives";
+                fs::create_directories("Assets");
+                const fs::path file("Assets/LiveMesh.libeasset");
+                fs::copy_file(meshes / "Box.libeasset", file);
+                std::ofstream(GetAssetMetadataPath(file)) <<
+                    "version: 1\nguid: a11708ef-b32a-43c4-afe2-62efecf7b690\ntype: StaticMesh\n";
+                AssetRegistry assets({fs::absolute("Assets")});
+                Require(assets.Refresh().empty(), "Could not index the refresh mesh.");
+                const auto mesh = assets.LoadStaticMesh(LoadAssetMetadata(file).Guid);
+                actor->AddComponent<StaticMeshComponent>()->SetMesh(mesh);
+                fs::copy_file(meshes / "Sphere.libeasset", file, fs::copy_options::overwrite_existing);
+                const auto before = SerializeScene(*scene);
+                Require(before.find(R"("m_speed": "7.25")") != std::string::npos, "Missing original game field.");
+                const std::array<PlatformEvent, 1> refresh
+                {
+                    KeyEvent
+                    {
+                        .KeyCode = Key::R,
+                        .IsDown = true,
+                        .HasShortcutModifier = true,
+                    },
+                };
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, refresh);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+                while (scene && std::chrono::steady_clock::now() < deadline)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+                }
+                if (scene)
+                {
+                    std::ifstream log("Artifacts/Editor/Refresh.log");
+                    std::cerr << log.rdbuf();
+                    throw std::runtime_error("Ctrl+R did not install the rebuilt game DLL.");
+                }
+                const auto refreshed = engine.GetScene();
+                bool reimported = false;
+                refreshed->ForEachActor([&](const Actor& value)
+                {
+                    if (const auto component = value.GetComponent<StaticMeshComponent>())
+                    {
+                        reimported = component->GetMesh()->GetPositions().size() != mesh->GetPositions().size();
+                    }
+                });
+                Require(reimported, "Refresh did not replace the edited mesh by GUID.");
+                const auto after = SerializeScene(*refreshed);
+                Require(!actor && after.find("Unsaved") != std::string::npos &&
+                    after.find(R"("m_speed": "7.25")") != std::string::npos &&
+                    after.find(R"("m_added": "13")") != std::string::npos,
+                    "Refresh lost unsaved values or a newly introduced component default.");
+                bool previous = false;
+                String unsupported;
+                const auto oldScene = detail::DeserializeScene(before, assets, nullptr, assembly);
+                const auto play = original.Start(*oldScene, unsupported, nullptr, previous);
+                Require(play && !previous && SerializeScene(*play) == after,
+                    "Play failed to restore the refreshed component.");
+                original.Commit();
+                play->Tick(1.0f);
+                Require(SerializeScene(*play).find(R"("m_speed": "20.25")") != std::string::npos,
+                    "Play did not invoke the newly compiled Tick implementation.");
+                return 0;
+            }
             if (probe.Mode == "layout")
             {
                 Capture(engine, "layout-restored");

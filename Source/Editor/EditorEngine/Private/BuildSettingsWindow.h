@@ -45,6 +45,8 @@ namespace libe
 
     public:
         LIBEFUNCTION()
+        virtual bool StartRefresh();
+        LIBEFUNCTION()
         virtual bool StartPackage(const EditorText& output, bool run);
         LIBEFUNCTION()
         virtual PackageBuildState GetBuildState();

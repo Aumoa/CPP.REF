@@ -597,9 +597,14 @@ shader toolchains and stores the property schema and binary together under
 `Shaders/` beside the executable. DebugGame compiles game-owned Shaders as
 Debug and engine-owned Shaders as Development. The cache tracks the descriptor, source,
 includes, template and tool identities. Material values edited through Properties
-update live. Changing HLSL or a Shader descriptor requires a target
-build and reopening the editor to reload compiled Shader objects. The compiled artifact is
-replaced only after compilation succeeds.
+update live. [Refresh](AssetEditing.md#refresh) reloads rebuilt Shader assets.
+Windows editors with a native game DLL incrementally compile surface pixel
+shaders during Refresh. The ray shader code is embedded in the executable.
+Rebuild the target and reopen the editor to update that code or change the
+ray shader catalog. A changed catalog blocks the independent build to keep
+surface IDs and layouts consistent. Other editor targets require a target
+build to compile shader sources. Each compiled artifact is replaced only
+after compilation succeeds.
 
 Edit Tint and other overrides in Properties or the Material file; see [asset editing](AssetEditing.md).
 The surface contract supports two `Float` or `Color` properties in the

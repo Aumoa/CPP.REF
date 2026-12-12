@@ -19,11 +19,23 @@ internal static class ManagedBindingGenerator
             var entryPath = Path.Combine(directory, "ApplicationEntry.g.cs");
             if (project.Target.ScriptEntryPoint is { } entry && pair.Module.Id.Equals(project.Target.EntryModule, StringComparison.OrdinalIgnoreCase))
             {
+                var refreshMetadata = project.Target.NativeGameModule is { } module
+                    ? new[]
+                    {
+                        ("BuildTool", typeof(ManagedBindingGenerator).Assembly.Location),
+                        ("EditorTarget", project.Target.Name),
+                        ("EditorConfiguration", configuration.ToString()),
+                        ("NativeGameModule", module),
+                        ("GameManifest", project.ManifestPath),
+                    }
+                    : [];
                 var engineMetadata = pair.Module.Definition.Role == ModuleRole.Editor
                     ? string.Join("\n", new[]
                         {
                             $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.EngineRoot\", {JsonSerializer.Serialize(project.EngineRoot ?? project.Root)})]",
-                        }.Concat(models.Select(model => model.AssemblyName).Order(StringComparer.Ordinal)
+                        }.Concat(refreshMetadata.Select(value =>
+                            $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.{value.Item1}\", {JsonSerializer.Serialize(value.Item2)})]"))
+                        .Concat(models.Select(model => model.AssemblyName).Order(StringComparer.Ordinal)
                             .Select(name => $"[assembly: global::System.Reflection.AssemblyMetadata(\"libe.ScriptAssembly\", {JsonSerializer.Serialize(name)})]")))
                     : "";
                 Write(entryPath, $$"""

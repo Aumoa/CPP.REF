@@ -230,6 +230,7 @@ namespace libe
         std::filesystem::path Publication;
         std::string HostHash;
         std::shared_ptr<Module> Edit;
+        std::shared_ptr<Module> Refresh;
         std::shared_ptr<Module> Active;
         std::shared_ptr<Module> Pending;
 
@@ -275,6 +276,30 @@ namespace libe
             state.Edit = std::move(module);
         }
         return state.Edit->GetAssembly();
+    }
+
+    const Assembly* NativeGamePlay::PrepareRefresh()
+    {
+        auto& state = GetState();
+        state.Refresh = state.Load(ReadPublication(state.Publication));
+        const auto* assembly = state.Refresh->GetAssembly();
+        if (state.Edit && !assembly)
+        {
+            throw std::runtime_error("The refreshed game DLL no longer supplies reflected game types.");
+        }
+        return assembly;
+    }
+
+    void NativeGamePlay::FinishRefresh(bool commit) noexcept
+    {
+        if (m_state && m_state->Refresh)
+        {
+            if (commit && m_state->Refresh->GetAssembly())
+            {
+                m_state->Edit = std::move(m_state->Refresh);
+            }
+            m_state->Refresh.reset();
+        }
     }
 
     SharedPtr<Scene> NativeGamePlay::Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory,
@@ -359,6 +384,15 @@ namespace libe
     const Assembly* NativeGamePlay::GetEditAssembly()
     {
         return nullptr;
+    }
+
+    const Assembly* NativeGamePlay::PrepareRefresh()
+    {
+        return nullptr;
+    }
+
+    void NativeGamePlay::FinishRefresh(bool) noexcept
+    {
     }
 
     SharedPtr<Scene> NativeGamePlay::Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory,

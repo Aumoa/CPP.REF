@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Image.h"
+#include "NativeGameApi.h"
 #include "Shader.h"
 #include "SharedRef.h"
 #include "String_.h"
@@ -21,8 +22,12 @@ namespace libe
         Image Pixels;
     };
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Material final : public Asset
+    class LIBE_GAME_API Material final : public Asset
     {
         GENERATED_BODY()
 
@@ -49,4 +54,7 @@ namespace libe
         std::shared_ptr<const ColorTexture> m_baseColorTexture;
         std::array<float, 3> m_reflectionTint;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

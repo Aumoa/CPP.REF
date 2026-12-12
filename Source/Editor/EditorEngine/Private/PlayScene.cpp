@@ -8,6 +8,7 @@
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
 #include "Type.h"
+#include "YamlSerializer.h"
 #include <typeinfo>
 #include <unordered_map>
 
@@ -15,7 +16,7 @@ namespace libe
 {
     namespace
     {
-        SharedPtr<Component> CopyComponent(Actor& target, const Component& source)
+        SharedPtr<Component> CopyComponent(Actor& target, const Component& source, const Assembly* gameAssembly)
         {
             // Exact types prevent silently slicing native subclasses or managed virtual proxies.
             const auto& type = typeid(source);
@@ -57,6 +58,19 @@ namespace libe
                 !IsSceneValueComponentType(*reflectedType))
             {
                 return nullptr;
+            }
+
+            if (gameAssembly && reflectedType->GetAssembly()->GetName() == gameAssembly->GetName())
+            {
+                // A new DLL can change field order. Restore by name and retain defaults for new fields.
+                const auto& current = detail::FindSceneComponentType(gameAssembly->GetName(),
+                    reflectedType->GetFullName(), gameAssembly);
+                YamlWriter saved;
+                const_cast<Component&>(source).Serialize(saved);
+                const auto copy = target.AddComponent(current);
+                YamlReader input(saved.GetSerializer().GetDocument());
+                copy->Serialize(input);
+                return copy;
             }
 
             BinaryWriter values;
@@ -122,7 +136,7 @@ namespace libe
                 {
                     return;
                 }
-                if (const auto duplicate = CopyComponent(*copy, component))
+                if (const auto duplicate = CopyComponent(*copy, component, gameAssembly))
                 {
                     duplicate->SetTickEnabled(component.IsTickEnabled());
                 }

@@ -455,25 +455,37 @@ namespace libe
             Codec<SkeletalMeshComponent>("SkeletalMesh"),
         };
 
-        const Type& FindSceneComponentType(const String& module, const String& name)
+        const Type& FindSceneType(const String& module, const String& name, const Assembly* gameAssembly,
+            bool (*accept)(const Type&), std::string_view kind)
         {
-            for (const auto* assembly : reflection::GetTargetAssemblies())
+            const Assembly* selected = nullptr;
+            if (gameAssembly && gameAssembly->GetName() == module)
             {
-                if (assembly->GetName() == module)
+                selected = gameAssembly;
+            }
+            else
+            {
+                for (const auto* assembly : reflection::GetTargetAssemblies())
                 {
-                    for (const auto* type : assembly->GetTypes())
+                    if (assembly->GetName() == module)
                     {
-                        if (type->GetFullName() == name && IsSceneValueComponentType(*type))
-                        {
-                            return *type;
-                        }
+                        selected = assembly;
+                        break;
                     }
-                    break;
                 }
             }
-
-            throw std::runtime_error(fmt::format("Unsupported scene component {} from module {}.",
-                QuoteName(name), QuoteName(module)));
+            if (selected)
+            {
+                for (const auto* type : selected->GetTypes())
+                {
+                    if (type->GetFullName() == name && accept(*type))
+                    {
+                        return *type;
+                    }
+                }
+            }
+            throw std::runtime_error(fmt::format("Unsupported scene {} {} from module {}.",
+                kind, QuoteName(name), QuoteName(module)));
         }
 
         void ValidateComponentValues(Component& component)
@@ -489,13 +501,15 @@ namespace libe
             }
         }
 
-        void ReadComponent(Actor& actor, ComponentLoadContext& context, const YamlNode& node, bool permitsReflectedComponents)
+        void ReadComponent(Actor& actor, ComponentLoadContext& context, const YamlNode& node,
+            bool permitsReflectedComponents, const Assembly* gameAssembly)
         {
             const Record entry(node, 3);
             const auto name = Scalar(entry.Get("type"));
             if (permitsReflectedComponents && OptionalField(node, "module"))
             {
-                const auto& type = FindSceneComponentType(ReadName(Scalar(entry.Get("module"))), ReadName(name));
+                const auto& type = detail::FindSceneComponentType(ReadName(Scalar(entry.Get("module"))),
+                    ReadName(name), gameAssembly);
                 const auto component = actor.AddComponent(type);
                 YamlReader values(entry.Get("properties"));
                 component->Serialize(values);
@@ -574,7 +588,7 @@ namespace libe
                 (void)VectorText(loaded.Scale);
                 for (const auto& component : Sequence(entry.Get("components")))
                 {
-                    ReadComponent(*actor, context, component, permitsReflectedComponents);
+                    ReadComponent(*actor, context, component, permitsReflectedComponents, gameAssembly);
                 }
                 if (scriptValues)
                 {
@@ -713,7 +727,8 @@ namespace libe
                     {
                         const auto componentModule = input.Text();
                         const auto componentName = input.Text();
-                        const auto component = actor->AddComponent(FindSceneComponentType(componentModule, componentName));
+                        const auto component = actor->AddComponent(detail::FindSceneComponentType(
+                            componentModule, componentName, gameAssembly));
                         input.ObjectValues(*component);
                         ValidateComponentValues(*component);
                         continue;
@@ -837,36 +852,12 @@ namespace libe
 
     const Type& FindSceneActorType(const String& module, const String& name, const Assembly* gameAssembly)
     {
-        const auto find = [&](const Assembly& assembly) -> const Type*
-        {
-            if (assembly.GetName() == module)
-            {
-                for (const auto* type : assembly.GetTypes())
-                {
-                    if (type->GetFullName() == name && IsSceneActorType(*type))
-                    {
-                        return type;
-                    }
-                }
-            }
-            return nullptr;
-        };
-        if (gameAssembly != nullptr)
-        {
-            if (const auto* type = find(*gameAssembly))
-            {
-                return *type;
-            }
-        }
-        for (const auto* assembly : reflection::GetTargetAssemblies())
-        {
-            if (const auto* type = find(*assembly))
-            {
-                return *type;
-            }
-        }
-        throw std::runtime_error(fmt::format("Unsupported scene Actor {} from module {}.",
-            QuoteName(name), QuoteName(module)));
+        return FindSceneType(module, name, gameAssembly, IsSceneActorType, "Actor");
+    }
+
+    const Type& detail::FindSceneComponentType(const String& module, const String& name, const Assembly* gameAssembly)
+    {
+        return FindSceneType(module, name, gameAssembly, IsSceneValueComponentType, "component");
     }
 
     SharedRef<Actor> CreateSceneActor(const Type& type)
@@ -1085,6 +1076,12 @@ namespace libe
             throw std::runtime_error("Could not read the complete scene.");
         }
 
+        return detail::DeserializeScene(contents, assets, factory, gameAssembly);
+    }
+
+    SharedRef<Scene> detail::DeserializeScene(std::string_view contents, const AssetRegistry& assets,
+        ScriptActorFactory* factory, const Assembly* gameAssembly)
+    {
         if (contents.starts_with("LSC2") || contents.starts_with("LSC3") ||
             contents.starts_with("LSC4") || contents.starts_with("LSC5") || contents.starts_with("LSC6") ||
             contents.starts_with("LSC7"))

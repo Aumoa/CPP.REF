@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameViewport.h"
+#include "NativeGameApi.h"
 
 #include "Object.h"
 #include "ReflectionMacros.h"
@@ -11,8 +12,12 @@ namespace libe
 {
     class Actor;
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Component : public Object
+    class LIBE_GAME_API Component : public Object
     {
         GENERATED_BODY()
 
@@ -47,4 +52,7 @@ namespace libe
         Actor* m_owner = nullptr;
         uint32_t m_ownerIndex = 0;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }

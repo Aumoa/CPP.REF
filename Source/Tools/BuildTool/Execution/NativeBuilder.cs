@@ -122,11 +122,18 @@ internal static class NativeBuilder
         var modules = selected.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generatedSources = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
 
+        var refreshSurfaces = gameModuleOnly is not null && configuration.Modules.ContainsKey("libe.RenderCore");
         var (surfaceAssets, inactiveSurfaceAssets) = project.Target.OutputKind != TargetOutputKind.StaticLibrary &&
-            selected.ContainsKey("libe.RenderCore")
+            (selected.ContainsKey("libe.RenderCore") || refreshSurfaces)
             ? await SurfaceShaderAsset.PrepareAsync(project, configuration, objectRoot,
                 Path.Combine(binaryRoot, project.Target.EntryModule), cancellationToken)
             : ([], []);
+        if (refreshSurfaces)
+        {
+            // Surface IDs and parameter layouts must still agree with the host's embedded ray shaders.
+            await SurfaceShaderAsset.PrepareRayShaderAsync(project.EngineRoot ?? project.Root, objectRoot,
+                surfaceAssets, cancellationToken, validateOnly: true);
+        }
         var shaders = await ShaderCompiler.PlanAsync(project, configuration, modules, objectRoot, surfaceAssets, cancellationToken);
         var shaderHeaders = shaders.Where(shader => shader.Header is not null).ToArray();
         var shaderModules = shaderHeaders.Select(shader => shader.Module).ToHashSet(StringComparer.Ordinal);
@@ -424,7 +431,10 @@ internal static class NativeBuilder
 
             if (gameLink is not null)
             {
-                actions.Add(new(gameLink.Output, gameLink.Inputs, async token =>
+                // Publish the DLL only after the companion surface shaders have compiled successfully.
+                var inputs = gameLink.Inputs.Concat(shaders.Where(shader => shader.Asset is not null)
+                    .Select(shader => shader.Output)).ToArray();
+                actions.Add(new(gameLink.Output, inputs, async token =>
                 {
                     await RunOutputAsync(gameLink, token, gamePublication);
                     Interlocked.Increment(ref linked);

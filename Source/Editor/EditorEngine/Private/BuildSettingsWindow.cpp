@@ -14,6 +14,11 @@
 
 namespace libe
 {
+    bool EditorBuildService::StartRefresh()
+    {
+        return false;
+    }
+
     bool EditorBuildService::StartPackage(const EditorText&, bool)
     {
         return false;

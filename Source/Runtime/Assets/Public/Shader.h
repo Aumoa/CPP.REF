@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Asset.h"
+#include "NativeGameApi.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -21,8 +22,12 @@ namespace libe
         std::array<float, 4> Default;
     };
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(push)
+#pragma warning(disable: 4251 4275)
+#endif
     LIBECLASS()
-    class Shader final : public Asset
+    class LIBE_GAME_API Shader final : public Asset
     {
         GENERATED_BODY()
 
@@ -55,4 +60,7 @@ namespace libe
         uint32_t m_rayId;
         uint64_t m_parameterSchemaIdentity;
     };
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma warning(pop)
+#endif
 }
