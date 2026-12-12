@@ -8,6 +8,52 @@ namespace BuildTool.Tests;
 public sealed class GameContentTests
 {
     [Fact]
+    public void CookNativeActorUsesPlayerModuleIdentityAndDerivedSchema()
+    {
+        using var fixture = new GenerationFixture();
+        var types = HeaderTool.MetadataGenerator.ParseHeader("""
+            namespace libe
+            {
+                LIBECLASS()
+                class Actor : public Object
+                {
+                    GENERATED_BODY()
+                };
+            }
+
+            LIBECLASS()
+            class Machine : public libe::Actor
+            {
+                GENERATED_BODY()
+                LIBEPROPERTY()
+                int32_t Durability;
+            };
+            """, "Machine.h");
+        var modules = new Dictionary<string, string>
+        {
+            ["Machine"] = "Game.Runtime",
+        };
+        var schema = new ArchiveSchemaCatalog(types, modules);
+        var scene = Path.Combine(fixture.Root, "Native.libeasset");
+        void WriteScene(string module) => File.WriteAllText(scene, $$"""
+            version: 6
+            actors:
+              - type: Machine
+                module: {{module}}
+                properties: { Machine: { Durability: 100 } }
+                components: []
+            """);
+
+        WriteScene("Game.Runtime");
+        var output = BinaryAssetDocument.Compile(scene, "Scene", schema);
+        Assert.Equal("LSC7"u8.ToArray(), output[..4]);
+        // Actor values end with the derived field, followed by empty component and script payload counts.
+        Assert.Equal(100, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(output.Length - 12)));
+        WriteScene("Other.Runtime");
+        Assert.Throws<InvalidDataException>(() => BinaryAssetDocument.Compile(scene, "Scene", schema));
+    }
+
+    [Fact]
     public async Task RebuildKeepsSceneOrderAndRepackagesOnlyReferencedAssets()
     {
         using var fixture = new GenerationFixture();

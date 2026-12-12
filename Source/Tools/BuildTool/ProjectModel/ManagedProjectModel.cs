@@ -64,6 +64,15 @@ internal sealed record ManagedProjectModel(
 
             var sources = definition.ScriptsPath.SelectMany(path => AuthoredFiles(module.ProjectRoot, module.Directory, path, true))
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToImmutableArray();
+            if (configuration.IsNativeGameModule(module.Id))
+            {
+                if (!sources.IsEmpty || !definition.ManagedReferences.IsEmpty)
+                {
+                    Error("The reloadable native game module cannot supply managed scripts or references in the editor target.");
+                }
+                continue;
+            }
+
             var references = definition.ManagedReferences.AsEnumerable();
             if (!module.Id.Equals("libe.CoreObject", StringComparison.OrdinalIgnoreCase))
             {

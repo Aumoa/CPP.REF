@@ -2,11 +2,30 @@
 #include <exception>
 #include <stdexcept>
 
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+#pragma push_macro("TEXT")
+#undef TEXT
+#include <Windows.h>
+#pragma pop_macro("TEXT")
+#endif
+
 namespace libe
 {
     ObjectReferencer::ObjectReferencer(Object& object) noexcept
         : m_object(&object)
     {
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+        // A game object can outlive its scene through a deferred borrow. Keep its
+        // virtual functions and RTTI mapped until the most-derived destructor returns.
+        HMODULE module = nullptr;
+        const auto address = reinterpret_cast<LPCWSTR>(&typeid(object));
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                address, &module) && module != GetModuleHandleW(nullptr) &&
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, address, &module))
+        {
+            m_nativeModule = module;
+        }
+#endif
         object.m_referencer = this;
     }
 
@@ -121,6 +140,13 @@ namespace libe
             m_object = nullptr;
             object->m_referencer = nullptr;
             delete object;
+#if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
+            if (m_nativeModule != nullptr)
+            {
+                FreeLibrary(static_cast<HMODULE>(m_nativeModule));
+                m_nativeModule = nullptr;
+            }
+#endif
             m_isDeleting = false;
         }
     }

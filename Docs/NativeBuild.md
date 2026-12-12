@@ -107,12 +107,13 @@ a game editor target:
 }
 ```
 
-The selected module uses engine dependencies. Use separate modules for game
-code that requires native reflection registration or managed binding mappings.
-The DLL is built with the same target configuration and
-toolchain as the editor and imports the editor's `Actor`, `Object`, and
-object ownership functions. Use a full editor build after changing the host
-ABI, toolchain, or build rules that affect the host.
+The selected module uses engine dependencies. Set `GenerateReflection = true`
+in its module rule to include native reflection in the DLL. Its generated
+reflection catalog is scoped to the loaded DLL version. For the reloadable
+editor target, put C# scripts and managed bindings in other modules. The DLL
+uses the same target configuration, toolchain and C++ runtime as the editor.
+Use a full editor build after changing the host ABI, toolchain or build rules
+that affect the host.
 
 Build the whole target to create the editor and its import library. Subsequent
 source edits to the native game module can use the module build while the editor
@@ -133,50 +134,32 @@ removes them.
 
 #### Play with the native game module
 
-Export one entry point from the DLL and add the initial Actors through the
-Play context. For example, with `WorkshopMachine` declared as an
-`Actor` subclass in the game DLL:
+Use the ordinary `LIBECLASS()` Actor definition, a parameterless constructor
+and `LIBEPROPERTY()` fields for authored settings. BuildTool generates the
+DLL entry point. In the editor, open the Outliner context menu and select the
+qualified Actor type. Edit its fields in Properties and save the scene as
+usual. Include the same native module in the player target to load the scene
+there.
 
-```cpp
-#include "NativeGameModule.h"
+Play constructs the scene Actors from the selected DLL version and restores
+the named field values before `BeginPlay()`. Stop destroys the Play scene.
+Rebuild the game module with the editor open and start Play again to run the
+new code. Runtime mutations made during Play are discarded on Stop. The
+editor retains the assembly used for the edit scene and its undo history
+for the authoring session. Reopen the editor to use newly added types or
+fields in the Outliner or Properties.
 
-namespace
-{
-    void CreateActors(const libe::NativeGameContext& context)
-    {
-        const auto machine = libe::MakeShared<WorkshopMachine>();
-        machine->SetTickEnabled(true);
-        context.AddActor(machine);
-    }
-}
+The editor checks the host executable digest and the entry ABI before using
+the publication. With a last-good Play version, it falls back if the new DLL
+fails to load or reconstruct the scene. If the new version fails during
+`BeginPlay()`, it stops that Play and retries with the last-good version on
+the next Play. Live game objects keep their DLL mapped through completion
+of their C++ destructors, including destruction deferred by an active borrow.
 
-extern "C" __declspec(dllexport) const libe::NativeGameModuleApi* LibeGetNativeGameModuleApi(
-    uint32_t hostAbi) noexcept
-{
-    static const libe::NativeGameModuleApi api
-    {
-        .CreateActors = &CreateActors,
-    };
-    return hostAbi == libe::kNativeGameModuleAbi ? &api : nullptr;
-}
-```
-
-Launch the built editor with `--project <game-manifest>` and open or create a
-scene. Play creates the module Actors in the execution scene. Stop ends the
-simulation and destroys those Actors. Rebuild the module while the editor is
-open, then start Play again. The editor checks the host digest before loading
-the publication and validates the entry ABI before calling it. It falls back
-to the previous DLL if loading or Actor creation fails and a version has
-already played successfully. If the new version fails during BeginPlay, the
-current Play stops and the next Play uses that previous version until a new
-build is published. An outstanding Actor borrow defers another Play until
-physical destruction finishes.
-
-The context and its callbacks are borrowed during `CreateActors`. Submit
-live, detached `MakeShared` Actors and keep the module's work on the editor
-thread. This ABI covers the submitted Actors and their scene lifecycle methods.
-Module-owned background work, callbacks registered outside the Play scene, and
-game-defined reflected types need additional lifetime and registration support.
+Non-reflected modules can still export `LibeGetNativeGameModuleApi` and submit
+detached Actors through `NativeGameContext` using the earlier Play callback
+path. Module-owned background work and callbacks that outlive the Play scene
+require their own lifetime contract.
 
 #### Runtime lifetime probe
 

@@ -1976,15 +1976,16 @@ namespace libe
                 try
                 {
                     String unsupportedType;
-                    scene = CreatePlayScene(*source, unsupportedType, m_scriptActorFactory.Get());
-                    if (!scene)
-                    {
-                        m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
-                        return;
-                    }
                     if (s_hasConflictingPlaySessions)
                     {
                         m_playErrorLabel->SetText(String(u"Cannot play: multiple game sessions registered"));
+                        return;
+                    }
+                    bool usedPreviousGameDll = false;
+                    scene = m_nativeGamePlay.Start(*source, unsupportedType, m_scriptActorFactory.Get(), usedPreviousGameDll);
+                    if (!scene)
+                    {
+                        m_playErrorLabel->SetText(String(u"Cannot play: ") + unsupportedType);
                         return;
                     }
                     if (auto* group = GetDockGroup(*m_gameView))
@@ -1997,7 +1998,6 @@ namespace libe
                         m_playSession = s_playSessionFactory(*scene);
                     }
                     scene->SetAssets(m_assets);
-                    const bool usedPreviousGameDll = m_nativeGamePlay.Start(*scene);
                     scene->BeginPlay();
                     m_gameView->ClearInputView();
                     m_engine->SetSimulationScene(scene);
@@ -2202,7 +2202,30 @@ namespace libe
                 m_properties->GetEditor().FinishEdit(false);
                 m_outlinerFocused = true;
                 SelectOutlinerRow(*outliner, x, y);
-                OpenMenu(button.X, button.Y, MenuKind::Outliner, m_selection.GetActor() ? kParentMenuRow + 1 : kDeleteMenuRow);
+                m_addActorTypes.clear();
+                m_addActorLabels.clear();
+                const auto addActorTypes = [&](const Assembly& assembly)
+                {
+                    for (const auto* type : assembly.GetTypes())
+                    {
+                        if (IsSceneActorType(*type))
+                        {
+                            m_addActorTypes.push_back(type);
+                            m_addActorLabels.push_back(MakeShared<TextBlock>(type->GetFullName(),
+                                GetEditorFont(), 16.0f, kTextColor));
+                        }
+                    }
+                };
+                for (const auto* assembly : reflection::GetTargetAssemblies())
+                {
+                    addActorTypes(*assembly);
+                }
+                if (const auto* assembly = GetEditGameAssembly())
+                {
+                    addActorTypes(*assembly);
+                }
+                m_builtInActorMenuRows = m_selection.GetActor() ? kParentMenuRow + 1 : kDeleteMenuRow;
+                OpenMenu(button.X, button.Y, MenuKind::Outliner, m_builtInActorMenuRows + m_addActorTypes.size());
                 return true;
             }
 
@@ -2666,7 +2689,26 @@ namespace libe
             {
                 if (kind == MenuKind::Outliner)
                 {
-                    RunMenuAction(row);
+                    if (row < m_builtInActorMenuRows)
+                    {
+                        RunMenuAction(row);
+                    }
+                    else if (const auto scene = m_gameScene.Lock())
+                    {
+                        try
+                        {
+                            const auto& type = *m_addActorTypes[row - m_builtInActorMenuRows];
+                            const auto actor = CreateSceneActor(type);
+                            actor->SetName(type.GetName());
+                            m_sceneEdits.AddActor(*scene, actor);
+                            RebuildOutliner(*scene);
+                            SelectActor(actor);
+                        }
+                        catch (const std::exception& error)
+                        {
+                            ReportSceneError(u"Actor could not be created. See the editor log.", error);
+                        }
+                    }
                 }
                 else if (kind == MenuKind::OpenScene)
                 {
@@ -2746,7 +2788,9 @@ namespace libe
                         m_menu->Kind == MenuKind::Tab ? m_tabMenuLabels[index].Get() :
                         m_menu->Kind == MenuKind::OpenScene ? m_sceneChoices[index].Label.Get() :
                         m_menu->Kind == MenuKind::ActorParent ? m_parentLabels[index].Get() :
-                        m_menu->Kind == MenuKind::Outliner ? m_menuLabels[index].Get() :
+                        m_menu->Kind == MenuKind::Outliner ?
+                            (index < m_builtInActorMenuRows ? m_menuLabels[index].Get() :
+                                m_addActorLabels[index - m_builtInActorMenuRows].Get()) :
                         (m_menu->Kind == MenuKind::AddComponent ? m_addComponentLabels[index].Get() : m_removeComponentLabel.Get());
                     PaintLabel(draws, *label, row, row.Y + 2, 8);
                 }
@@ -2880,7 +2924,7 @@ namespace libe
                     {
                         throw std::runtime_error("The last scene could not be found in the project.");
                     }
-                    const auto scene = LoadScene(*path, *m_assets, m_scriptActorFactory.Get());
+                    const auto scene = LoadScene(*path, *m_assets, m_scriptActorFactory.Get(), GetEditGameAssembly());
                     auto snapshot = SerializeScene(*scene, m_scriptActorFactory.Get());
                     m_project->GetBrowser().RevealFile(*path);
                     InstallEditorScene(scene, *path, std::move(snapshot));
@@ -2995,6 +3039,19 @@ namespace libe
                 }
             }
 
+            const Assembly* GetEditGameAssembly()
+            {
+                try
+                {
+                    return m_nativeGamePlay.GetEditAssembly();
+                }
+                catch (const std::exception& error)
+                {
+                    std::fprintf(stderr, "Could not load editor native game types: %s\n", error.what());
+                    return nullptr;
+                }
+            }
+
             void OpenEditorScene(const std::filesystem::path& path)
             {
                 if (path.extension() != ".libeasset")
@@ -3002,7 +3059,7 @@ namespace libe
                     throw std::runtime_error("Select a scene asset to open.");
                 }
                 RefreshAssets();
-                const auto scene = LoadScene(path, *m_assets, m_scriptActorFactory.Get());
+                const auto scene = LoadScene(path, *m_assets, m_scriptActorFactory.Get(), GetEditGameAssembly());
                 if (CanReplaceScene(path))
                 {
                     InstallEditorScene(scene, path, SerializeScene(*scene, m_scriptActorFactory.Get()));
@@ -4757,6 +4814,13 @@ namespace libe
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_sceneEdits);
+                if (!actor->GetManagedType() && IsSceneActorType(*actor->GetType()))
+                {
+                    auto& editor = m_properties->GetEditor();
+                    const auto firstRow = editor.GetRowCount();
+                    DrawReflectedActorFields(editor, m_drawers, *actor);
+                    m_sceneEdits.TrackObjectEdits(editor, firstRow, actor.AsRef());
+                }
                 m_componentInspector.Build(m_properties->GetEditor(), m_drawers, *actor, m_componentInspectorBridge,
                     m_sceneEdits);
                 m_properties->GetEditor().AddButton(String(u"Add Component"));
@@ -5085,6 +5149,9 @@ namespace libe
             SharedPtr<TextBlock> m_playErrorLabel;
             std::array<SharedPtr<TextBlock>, 3> m_tabMenuLabels;
             std::array<SharedPtr<TextBlock>, kParentMenuRow + 1> m_menuLabels;
+            std::size_t m_builtInActorMenuRows = 0;
+            std::vector<const Type*> m_addActorTypes;
+            std::vector<SharedPtr<TextBlock>> m_addActorLabels;
             WeakPtr<Actor> m_parentTarget;
             std::vector<WeakPtr<Actor>> m_parentChoices;
             std::vector<SceneChoice> m_sceneChoices;

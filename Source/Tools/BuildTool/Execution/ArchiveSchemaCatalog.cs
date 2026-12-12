@@ -21,12 +21,18 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
             entries.ToDictionary(entry => entry.Type.QualifiedName, entry => entry.Module, StringComparer.Ordinal));
     }
 
-    public ArchiveLayout ResolveSceneComponent(string module, string name, string scenePath)
+    public ArchiveLayout ResolveSceneComponent(string module, string name, string scenePath) =>
+        ResolveSceneObject(module, name, scenePath, "Component");
+
+    public ArchiveLayout ResolveSceneActor(string module, string name, string scenePath) =>
+        ResolveSceneObject(module, name, scenePath, "Actor");
+
+    private ArchiveLayout ResolveSceneObject(string module, string name, string scenePath, string kind)
     {
         if (typeModules?.GetValueOrDefault(name) != module || !m_types.TryGetValue(name, out var type) ||
             type.IsValueType || type.Enum is not null)
         {
-            throw new InvalidDataException($"Scene '{scenePath}' references component '{name}' from module '{module}', which is absent from the player target.");
+            throw new InvalidDataException($"Scene '{scenePath}' references {kind} '{name}' from module '{module}', which is absent from the player target.");
         }
 
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -37,13 +43,13 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
             {
                 break;
             }
-            if (ancestor == "libe::Component" && name is not ("libe::StaticMeshComponent" or "libe::SkeletalMeshComponent"))
+            if (ancestor == "libe::" + kind && name is not ("libe::StaticMeshComponent" or "libe::SkeletalMeshComponent"))
             {
                 return Resolve(name);
             }
         }
 
-        throw new InvalidDataException($"Scene '{scenePath}' cannot restore '{name}' from module '{module}' as a reflected value Component.");
+        throw new InvalidDataException($"Scene '{scenePath}' cannot restore '{name}' from module '{module}' as a reflected {kind}.");
     }
 
     public ArchiveLayout Resolve(string spelling)

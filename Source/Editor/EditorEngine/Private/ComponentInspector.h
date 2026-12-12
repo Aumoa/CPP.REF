@@ -6,6 +6,8 @@
 namespace libe
 {
     class Actor;
+    void DrawReflectedActorFields(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor);
+
     class SceneEdits;
     class ScriptComponentInspectorBridge;
 

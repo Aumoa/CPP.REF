@@ -8,6 +8,7 @@
 namespace libe
 {
     class Actor;
+    class Assembly;
     class AssetRegistry;
     class Type;
     class String;
@@ -18,6 +19,10 @@ namespace libe
 
     // Native types with a reflected factory and no legacy asset-reference requirements.
     bool IsSceneValueComponentType(const Type& type);
+    bool IsSceneActorType(const Type& type);
+    const Type& FindSceneActorType(const String& module, const String& name, const Assembly* gameAssembly);
+    SharedRef<Actor> CreateSceneActor(const Type& type);
+    void RestoreSceneActor(Actor& actor, const Actor& source);
 
     // Deterministic versioned YAML snapshot of the supported scene data.
     std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory = nullptr);
@@ -26,5 +31,5 @@ namespace libe
     // Creates a detached, fully restored scene or throws without changing the active scene.
     SharedRef<Actor> ConstructSceneActor(Scene& scene, const String& scriptType, ScriptActorFactory* factory);
     SharedRef<Scene> LoadScene(const std::filesystem::path& path, const AssetRegistry& assets,
-        ScriptActorFactory* factory = nullptr);
+        ScriptActorFactory* factory = nullptr, const Assembly* gameAssembly = nullptr);
 }

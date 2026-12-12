@@ -45,18 +45,22 @@ namespace libe
             return String(std::move(label));
         }
 
-        class ReflectedComponentFields final : public PropertyVisitor
+        class ReflectedFields final : public PropertyVisitor
         {
         public:
-            ReflectedComponentFields(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
-                const WeakPtr<Component>& target)
-                : m_view(view), m_drawers(drawers), m_target(target)
+            ReflectedFields(PropertiesEditor& view, const PropertyDrawerRegistry& drawers,
+                const WeakPtr<Object>& target, bool hideActorBase = false)
+                : m_view(view), m_drawers(drawers), m_target(target), m_hideActorBase(hideActorBase)
             {
             }
 
         private:
             virtual bool BeginRecord(std::string_view name) override
             {
+                if (m_hideActorBase && m_records.empty() && name == "m_transform")
+                {
+                    return false;
+                }
                 m_records.push_back(m_prefix);
                 m_prefix = m_prefix + FieldLabel(name) + TEXT(" / ");
                 return true;
@@ -70,6 +74,11 @@ namespace libe
 
             virtual void Visit(std::string_view name, std::type_index type, void* value) override
             {
+                if (m_hideActorBase && m_records.empty() &&
+                    (name == "m_name" || name == "m_isActive" || name == "m_transform"))
+                {
+                    return;
+                }
                 const auto label = m_prefix + FieldLabel(name);
                 const auto draw = [&]<class... T>(std::type_identity<T>...)
                 {
@@ -149,7 +158,8 @@ namespace libe
 
             PropertiesEditor& m_view;
             const PropertyDrawerRegistry& m_drawers;
-            WeakPtr<Component> m_target;
+            WeakPtr<Object> m_target;
+            bool m_hideActorBase;
             String m_prefix;
             std::vector<String> m_records;
         };
@@ -325,9 +335,15 @@ namespace libe
     {
         if (const auto target = component.Lock())
         {
-            ReflectedComponentFields visitor(view, drawers, component);
+            ReflectedFields visitor(view, drawers, component);
             target->VisitProperties(visitor);
         }
+    }
+
+    void DrawReflectedActorFields(PropertiesEditor& view, const PropertyDrawerRegistry& drawers, Actor& actor)
+    {
+        ReflectedFields visitor(view, drawers, WeakPtr<Object>(actor.AsRef()), true);
+        actor.VisitProperties(visitor);
     }
 
     const Type* CameraInspector::GetComponentType() const noexcept

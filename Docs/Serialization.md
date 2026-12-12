@@ -150,7 +150,7 @@ integrals are recommended for persistent schemas; long/size_t are platform sized
 
 ## Scene assets and packages
 
-The editor writes YAML scene versions 2 through 5. Actor state and Component Tick, Camera
+The editor writes YAML scene versions 2 through 6. Actor state and Component Tick, Camera
 optics and Directional Light state use generated field payloads. Type/script
 construction, ordered component ownership and mesh/material/clip GUID links
 remain scene-envelope responsibilities. The version 1 reader remains available;
@@ -169,9 +169,15 @@ cooker must find the same type and module in the player target, and the C++
 reader checks that the type is constructible. Scene saves and PIE reject
 unreflected derived instances instead of restoring them as their base class.
 PIE and Undo restore new instances and preserve component attachment order.
-Managed Component payloads and native derived Actor persistence remain outside
-this format. Mesh Components continue to use the existing asset reference codecs.
-Use a scene migration when changing the module ID or qualified name of a saved type.
+Managed Component payloads remain outside this format. Mesh Components use
+the existing asset reference codecs.
+
+Version 6 adds constructible reflected native Actors. Their records contain
+`module`, `type` and the named values of the Actor and its reflected bases in
+`properties`. The editor restores these values into the selected game DLL's
+Actor before Play. The player resolves the same identity in its linked
+reflection catalog. Use a scene migration when changing the module ID or
+qualified name of a saved type.
 
 BuildTool package cooks Scene and Material into typed positional formats in
 its package staging directory. Sources and ordinary build staging remain YAML;
@@ -199,6 +205,10 @@ metadata representation. Failure preserves the previous installed package.
   Component tagged 255 stores its module ID and qualified type name as UTF-16LE
   archive strings, followed by its length-prefixed LRA2 values. Existing
   Component tags keep their previous layout.
+- `LSC7` is used for version 6 YAML. It adds the native module ID and
+  qualified type name after the Script Actor identity. Both strings are empty
+  for built-in Actors and Script Actors. The native type supplies the LRA2
+  schema for the Actor values.
 - `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
   parameter-layout fingerprint. The cooker reads the actual compiled Shader
   metadata and applies defaults/overrides to fixed numeric slots. Loading reads

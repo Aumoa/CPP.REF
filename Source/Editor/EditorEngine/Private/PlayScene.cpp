@@ -79,7 +79,7 @@ namespace libe
     }
 
     SharedPtr<Scene> CreatePlayScene(const Scene& source, String& unsupportedType,
-        ScriptActorFactory* factory)
+        ScriptActorFactory* factory, const Assembly* gameAssembly)
     {
         const auto target = MakeShared<Scene>();
         std::unordered_map<const Actor*, SharedRef<Actor>> copies;
@@ -91,20 +91,31 @@ namespace libe
                 return;
             }
             const auto* managedType = actor.GetManagedType();
-            if (managedType == nullptr && typeid(actor) != typeid(Actor))
+            const auto* type = actor.GetType();
+            const bool native = managedType == nullptr && typeid(actor) != typeid(Actor);
+            if (native && (!IsSceneActorType(*type) || !type->IsExactNativeType(actor)))
             {
                 unsupportedType = DescribeType(actor, *Actor::StaticType());
                 copied = false;
                 return;
             }
 
-            const auto copy = ConstructSceneActor(*target,
-                managedType == nullptr ? String() : managedType->GetQualifiedName(), factory);
+            const auto copy = native ? CreateSceneActor(FindSceneActorType(
+                type->GetAssembly()->GetName(), type->GetFullName(), gameAssembly)) :
+                ConstructSceneActor(*target, managedType == nullptr ? String() : managedType->GetQualifiedName(), factory);
+            if (native)
+            {
+                target->AddActor(copy);
+                RestoreSceneActor(*copy, actor);
+            }
+            else
+            {
+                copy->SetName(actor.GetName());
+                copy->SetTransform(actor.GetTransform());
+                copy->SetActive(actor.IsActive());
+                copy->SetTickEnabled(actor.IsTickEnabled());
+            }
             copies.emplace(&actor, copy);
-            copy->SetName(actor.GetName());
-            copy->SetTransform(actor.GetTransform());
-            copy->SetActive(actor.IsActive());
-            copy->SetTickEnabled(actor.IsTickEnabled());
             actor.ForEachComponent([&](const Component& component)
             {
                 if (!copied)

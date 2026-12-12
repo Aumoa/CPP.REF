@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NativeGameApi.h"
+
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +26,7 @@ namespace libe
     };
 
     class ArchiveSchema;
-    uint64_t CalculateArchiveSchemaIdentity(const ArchiveSchema& schema) noexcept;
+    LIBE_GAME_API uint64_t CalculateArchiveSchemaIdentity(const ArchiveSchema& schema) noexcept;
 
     // Immutable after construction; neither fields nor ordinal order can be edited by callers.
     class ArchiveSchema final

@@ -460,13 +460,13 @@ internal sealed record EvaluatedProject(
                 var module = configuration.Modules[nativeGameModule];
                 if (platform != "Windows" || !project.OpensGameProject ||
                     module.Owner != ProjectOwner.Game || module.IsThirdParty || module.Definition.Role != ModuleRole.Runtime ||
-                    module.Sources.IsEmpty || module.Definition.GenerateReflection || module.Definition.LinkWholeArchive ||
+                    module.Sources.IsEmpty || module.Definition.LinkWholeArchive ||
                     !module.Definition.BindingMappings.IsEmpty ||
                     module.Dependencies.Any(id => configuration.Modules[id].Owner == ProjectOwner.Game) ||
                     configuration.Modules.Values.Any(value => value.Dependencies.Contains(nativeGameModule, StringComparer.OrdinalIgnoreCase)))
                 {
                     throw new InvalidOperationException(
-                        $"nativeGameModule requires a Windows Game editor target and a leaf Game runtime module with native sources, engine dependencies, and no reflection or native binding mappings: {target.FilePath}");
+                        $"nativeGameModule requires a Windows Game editor target and a leaf Game runtime module with native sources, engine dependencies, and no manual native binding mappings: {target.FilePath}");
                 }
             }
             ManagedProjectModel.Create(project, configuration);

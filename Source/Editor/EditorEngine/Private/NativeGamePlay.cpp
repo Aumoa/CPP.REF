@@ -2,6 +2,7 @@
 
 #if defined(LIBE_NATIVE_GAME_MODULE_ID)
 #include "NativeGameModule.h"
+#include "Assembly.h"
 #include "PlatformLibrary.h"
 #include "PlatformProcess.h"
 #include "Scene.h"
@@ -21,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -93,6 +95,28 @@ namespace libe
                 : m_path(std::move(path))
                 , m_library(std::make_unique<PlatformLibrary>(m_path))
             {
+                using GetAssembly = const Assembly* (*)(uint32_t) noexcept;
+                GetAssembly getAssembly = nullptr;
+                try
+                {
+                    getAssembly = reinterpret_cast<GetAssembly>(m_library->GetSymbol("LibeGetNativeGameAssembly"));
+                }
+                catch (const std::system_error& error)
+                {
+                    if (error.code().value() != ERROR_PROC_NOT_FOUND)
+                    {
+                        throw;
+                    }
+                }
+                if (getAssembly != nullptr)
+                {
+                    m_assembly = getAssembly(kNativeGameModuleAbi);
+                    if (m_assembly == nullptr)
+                    {
+                        throw std::runtime_error("The native game DLL does not support this editor's reflection ABI.");
+                    }
+                    return;
+                }
                 const auto getApi = reinterpret_cast<GetNativeGameModuleApi>(
                     m_library->GetSymbol("LibeGetNativeGameModuleApi"));
                 const auto* api = getApi(kNativeGameModuleAbi);
@@ -118,16 +142,27 @@ namespace libe
                 return m_path;
             }
 
-            void Start(Scene& scene)
+            const Assembly* GetAssembly() const noexcept
             {
+                return m_assembly;
+            }
+
+            SharedPtr<Scene> Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory)
+            {
+                auto scene = CreatePlayScene(source, unsupportedType, factory, m_assembly);
+                if (!scene || m_createActors == nullptr)
+                {
+                    return scene;
+                }
+
                 try
                 {
                     m_createActors(NativeGameContext{this, &AddActor});
                     for (const auto& actor : m_actors)
                     {
-                        scene.AddActor(actor.Value.AsRef());
+                        scene->AddActor(actor.Value.AsRef());
                     }
-                    return;
+                    return scene;
                 }
                 catch (const std::exception& error)
                 {
@@ -178,6 +213,7 @@ namespace libe
 
             std::filesystem::path m_path;
             std::unique_ptr<PlatformLibrary> m_library;
+            const Assembly* m_assembly = nullptr;
             decltype(NativeGameModuleApi::CreateActors) m_createActors = nullptr;
             std::vector<RetainedActor> m_actors;
         };
@@ -193,19 +229,60 @@ namespace libe
 
         std::filesystem::path Publication;
         std::string HostHash;
-        std::unique_ptr<Module> Active;
-        std::unique_ptr<Module> Pending;
+        std::shared_ptr<Module> Edit;
+        std::shared_ptr<Module> Active;
+        std::shared_ptr<Module> Pending;
+
+        std::shared_ptr<Module> Load(std::filesystem::path path) const
+        {
+            if (ReadLine(path.parent_path() / "host.sha256") != HostHash)
+            {
+                throw std::runtime_error("The native game DLL was built for a different editor executable.");
+            }
+            if (Edit && Edit->GetPath() == path)
+            {
+                return Edit;
+            }
+            if (Active && Active->GetPath() == path)
+            {
+                return Active;
+            }
+            return std::make_shared<Module>(std::move(path));
+        }
+
         std::filesystem::path FailedStartup;
     };
 
-    bool NativeGamePlay::Start(Scene& scene)
+    NativeGamePlay::State& NativeGamePlay::GetState()
     {
         if (!m_state)
         {
             m_state = std::make_unique<State>(PlatformProcess::GetExecutablePath());
         }
-        auto& active = m_state->Active;
-        auto& pending = m_state->Pending;
+        return *m_state;
+    }
+
+    const Assembly* NativeGamePlay::GetEditAssembly()
+    {
+        auto& state = GetState();
+        if (!state.Edit)
+        {
+            auto module = state.Load(ReadPublication(state.Publication));
+            if (module->GetAssembly() == nullptr)
+            {
+                return nullptr;
+            }
+            state.Edit = std::move(module);
+        }
+        return state.Edit->GetAssembly();
+    }
+
+    SharedPtr<Scene> NativeGamePlay::Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory,
+        bool& usedPrevious)
+    {
+        auto& state = GetState();
+        auto& active = state.Active;
+        auto& pending = state.Pending;
         Stop();
         if ((active && !active->CanUnload()) || (pending && !pending->CanUnload()))
         {
@@ -217,34 +294,38 @@ namespace libe
             m_state->FailedStartup = pending->GetPath();
             pending.reset();
         }
-        bool fallback = false;
+        // Retain the candidate across the catch so any DLL-owned exception is destroyed first.
+        std::shared_ptr<Module> candidate;
         try
         {
             auto path = ReadPublication(m_state->Publication);
-            fallback = active && path == m_state->FailedStartup;
-            if (!fallback && (!active || active->GetPath() != path))
+            usedPrevious = active && path == state.FailedStartup;
+            if (!usedPrevious && (!active || active->GetPath() != path))
             {
-                if (ReadLine(path.parent_path() / "host.sha256") != m_state->HostHash)
+                candidate = state.Load(std::move(path));
+                auto scene = candidate->Start(source, unsupportedType, factory);
+                if (scene)
                 {
-                    throw std::runtime_error("The native game DLL was built for a different editor executable.");
+                    pending = std::move(candidate);
                 }
-                auto candidate = std::make_unique<Module>(std::move(path));
-                candidate->Start(scene);
-                pending = std::move(candidate);
-                return false;
+                return scene;
             }
         }
         catch (const std::exception& error)
         {
-            if (!active)
-            {
-                throw;
-            }
-            std::fprintf(stderr, "Native game DLL update failed, using the previous version: %s\n", error.what());
-            fallback = true;
+            std::fprintf(stderr, "Could not prepare the published native game DLL%s: %s\n",
+                active ? ", using the previous version" : "", error.what());
         }
-        active->Start(scene);
-        return fallback;
+        catch (...)
+        {
+            std::fputs("Could not prepare the published native game DLL.\n", stderr);
+        }
+        if (!active)
+        {
+            throw std::runtime_error("No usable native game DLL is available for Play.");
+        }
+        usedPrevious = true;
+        return active->Start(source, unsupportedType, factory);
     }
 
     void NativeGamePlay::Commit() noexcept
@@ -275,9 +356,15 @@ namespace libe
     {
     };
 
-    bool NativeGamePlay::Start(Scene&)
+    const Assembly* NativeGamePlay::GetEditAssembly()
     {
-        return false;
+        return nullptr;
+    }
+
+    SharedPtr<Scene> NativeGamePlay::Start(const Scene& source, String& unsupportedType, ScriptActorFactory* factory,
+        bool&)
+    {
+        return CreatePlayScene(source, unsupportedType, factory);
     }
 
     void NativeGamePlay::Commit() noexcept

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "NativeGameApi.h"
+
 #include "ArchiveSchema.h"
 #include <array>
 #include <bit>
@@ -92,10 +94,10 @@ namespace libe
             return *this;
         }
 
-        Archive& operator<<(bool& value);
-        Archive& operator<<(float& value);
-        Archive& operator<<(double& value);
-        Archive& operator<<(String& value);
+        LIBE_GAME_API Archive& operator<<(bool& value);
+        LIBE_GAME_API Archive& operator<<(float& value);
+        LIBE_GAME_API Archive& operator<<(double& value);
+        LIBE_GAME_API Archive& operator<<(String& value);
 
         template<class T>
             requires (std::is_enum_v<T> && !std::is_const_v<T>)
@@ -244,11 +246,11 @@ namespace libe
             }
         }
 
-        bool BeginSlot(std::size_t index);
-        void PopSlot() noexcept;
-        void ValidateFrame() const;
+        LIBE_GAME_API bool BeginSlot(std::size_t index);
+        LIBE_GAME_API void PopSlot() noexcept;
+        LIBE_GAME_API void ValidateFrame() const;
         void ValidateValue(ArchiveScalar kind, std::size_t width);
-        void SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes);
+        LIBE_GAME_API void SerializeScalar(ArchiveScalar kind, std::span<std::byte> bytes);
         std::vector<Frame> m_frames;
         std::size_t m_typeDepth = 0;
         ArchiveMode m_mode;

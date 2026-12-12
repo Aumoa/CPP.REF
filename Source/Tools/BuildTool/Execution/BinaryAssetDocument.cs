@@ -11,6 +11,7 @@ internal static class BinaryAssetDocument
     internal const string ScriptSceneWire = "scene/3;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string];scriptProperties:optional-LRA2]";
     internal const string SkeletalSceneWire = "scene/4;actors[script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
     internal const string HierarchySceneWire = "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
+    internal const string NativeActorSceneWire = "scene/7;actors[parent:u32;script:string;module:string;type:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
     internal const string ReflectedSceneWire = "scene/6;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
     private const byte ReflectedComponentTag = 255;
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
@@ -263,20 +264,21 @@ internal static class BinaryAssetDocument
         if (type == "Scene")
         {
             var version = Text(Required(root, "version"));
-            if (version is not ("1" or "2" or "3" or "4" or "5"))
+            if (version is not ("1" or "2" or "3" or "4" or "5" or "6"))
             {
                 throw new InvalidDataException("Unsupported scene version.");
             }
             var actors = ((YamlSequenceNode)Required(root, "actors")).Children;
-            var hasReflectedComponents = version == "5";
-            var hasHierarchy = version is "4" or "5";
+            var hasNativeActors = version == "6";
+            var hasReflectedComponents = hasNativeActors || version == "5";
+            var hasHierarchy = hasReflectedComponents || version == "4";
             var parents = ReadSceneParents(actors, hasHierarchy);
             var hasSkeletalMeshes = actors.SelectMany(actor => ((YamlSequenceNode)Required(actor, "components")).Children)
                 .Any(component => Text(Required(component, "type")) == "SkeletalMesh");
             var hasScriptPayloads = version == "3" || hasHierarchy;
-            writer.Write(hasReflectedComponents ? "LSC6"u8 : hasHierarchy ? "LSC5"u8 :
+            writer.Write(hasNativeActors ? "LSC7"u8 : hasReflectedComponents ? "LSC6"u8 : hasHierarchy ? "LSC5"u8 :
                 hasSkeletalMeshes ? "LSC4"u8 : hasScriptPayloads ? "LSC3"u8 : "LSC2"u8);
-            writer.Write(Hash(hasReflectedComponents ? ReflectedSceneWire : hasHierarchy ? HierarchySceneWire : hasSkeletalMeshes ? SkeletalSceneWire :
+            writer.Write(Hash(hasNativeActors ? NativeActorSceneWire : hasReflectedComponents ? ReflectedSceneWire : hasHierarchy ? HierarchySceneWire : hasSkeletalMeshes ? SkeletalSceneWire :
                 hasScriptPayloads ? ScriptSceneWire : SceneWire));
             writer.Write((uint)actors.Count);
             for (var index = 0; index < actors.Count; ++index)
@@ -288,7 +290,22 @@ internal static class BinaryAssetDocument
                 }
                 var script = Find(actor, "script") is { } scriptName ? StringValue(scriptName) : "";
                 WriteString(writer, script);
-                WriteObject(writer, schemas.Resolve("libe::Actor"), Find(actor, "properties") ?? LegacyActor(actor));
+                var module = Find(actor, "module") is { } actorModule ? Text(actorModule) : "";
+                var name = Find(actor, "type") is { } actorName ? Text(actorName) : "";
+                var isNative = Find(actor, "module") is not null || Find(actor, "type") is not null;
+                if (isNative && (!hasNativeActors || module.Length == 0 || name.Length == 0 ||
+                    Find(actor, "script") is not null || Find(actor, "scriptProperties") is not null))
+                {
+                    throw new InvalidDataException($"Invalid reflected Actor record in scene '{source}'.");
+                }
+                if (hasNativeActors)
+                {
+                    WriteString(writer, module);
+                    WriteString(writer, name);
+                }
+                var actorSchema = isNative ? schemas.ResolveSceneActor(module, name, source) : schemas.Resolve("libe::Actor");
+                WriteObject(writer, actorSchema, isNative ? Required(actor, "properties") :
+                    Find(actor, "properties") ?? LegacyActor(actor));
                 var components = ((YamlSequenceNode)Required(actor, "components")).Children;
                 writer.Write((uint)components.Count);
                 foreach (var component in components)
@@ -301,10 +318,10 @@ internal static class BinaryAssetDocument
                             throw new InvalidDataException($"Invalid reflected component record for '{componentType}' in scene '{source}'.");
                         }
 
-                        var module = Text(moduleNode);
-                        var schema = schemas.ResolveSceneComponent(module, componentType, source);
+                        var componentModule = Text(moduleNode);
+                        var schema = schemas.ResolveSceneComponent(componentModule, componentType, source);
                         writer.Write(ReflectedComponentTag);
-                        WriteString(writer, module);
+                        WriteString(writer, componentModule);
                         WriteString(writer, componentType);
                         WriteObject(writer, schema, Required(component, "properties"));
                         continue;

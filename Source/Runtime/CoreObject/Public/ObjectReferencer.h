@@ -98,6 +98,9 @@ namespace libe
         void* m_lifetimeContext = nullptr;
         void (*m_lifetimeObserver)(void*, std::size_t) noexcept = nullptr;
 
+#if PLATFORM_WINDOWS
+        void* m_nativeModule = nullptr;
+#endif
         Object* m_object;
         std::thread::id m_ownerThread = std::this_thread::get_id();
         std::size_t m_strongCount = 1;

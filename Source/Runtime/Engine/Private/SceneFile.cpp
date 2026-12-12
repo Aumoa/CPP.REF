@@ -39,6 +39,8 @@ namespace libe
         constexpr uint32_t kNoParent = std::numeric_limits<uint32_t>::max();
         constexpr std::string_view kHierarchySceneWire =
             "scene/5;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;properties:LRA2;mesh:string;material:string;tag5:clip:string];scriptProperties:optional-LRA2]";
+        constexpr std::string_view kNativeActorSceneWire =
+            "scene/7;actors[parent:u32;script:string;module:string;type:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
         constexpr std::string_view kReflectedSceneWire =
             "scene/6;actors[parent:u32;script:string;properties:LRA2;components[tag:u8;tag255:{module:string;type:string;properties:LRA2};legacy:{properties:LRA2;mesh:string;material:string;tag5:clip:string}];scriptProperties:optional-LRA2]";
         constexpr uint8_t kReflectedComponentTag = 255;
@@ -522,12 +524,13 @@ namespace libe
 
         SharedRef<Actor> ReadActor(Scene& scene, ComponentLoadContext& context, const YamlNode& node,
             ScriptActorFactory* factory, SceneScriptProperties& scriptProperties, bool permitsScriptProperties,
-            bool hasParent, bool permitsReflectedComponents)
+            bool hasParent, bool permitsReflectedComponents, bool permitsNativeActors, const Assembly* gameAssembly)
         {
             const bool scripted = OptionalField(node, "script") != nullptr;
+            const bool native = OptionalField(node, "type") != nullptr || OptionalField(node, "module") != nullptr;
             const bool generated = OptionalField(node, "properties") != nullptr;
             const auto* scriptValues = OptionalField(node, "scriptProperties");
-            const Record entry(node, (generated ? 2 : 7) + scripted + (scriptValues != nullptr) + hasParent);
+            const Record entry(node, (generated ? 2 : 7) + scripted + (scriptValues != nullptr) + hasParent + (native ? 2 : 0));
             const auto name = generated ? std::string_view("serialized actor") : Scalar(entry.Get("name"));
             try
             {
@@ -536,7 +539,17 @@ namespace libe
                 {
                     throw std::runtime_error("Script actor type is empty.");
                 }
-                const auto actor = ConstructSceneActor(scene, scriptType, factory);
+                if (native && (!permitsNativeActors || !generated || scripted))
+                {
+                    throw std::runtime_error("Invalid reflected Actor record.");
+                }
+                const auto actor = native ? CreateSceneActor(FindSceneActorType(
+                    ReadName(Scalar(entry.Get("module"))), ReadName(Scalar(entry.Get("type"))), gameAssembly)) :
+                    ConstructSceneActor(scene, scriptType, factory);
+                if (native)
+                {
+                    scene.AddActor(actor);
+                }
                 if (!generated)
                 {
                     const auto [x, y, z, w] = ReadNumbers<4>(entry.Get("rotation"));
@@ -645,15 +658,16 @@ namespace libe
         }
 
         SharedRef<Scene> ReadCookedScene(std::string_view contents, const AssetRegistry& assets,
-            ScriptActorFactory* factory)
+            ScriptActorFactory* factory, const Assembly* gameAssembly)
         {
-            const bool hasReflectedComponents = contents.starts_with("LSC6");
+            const bool hasNativeActors = contents.starts_with("LSC7");
+            const bool hasReflectedComponents = hasNativeActors || contents.starts_with("LSC6");
             const bool hasHierarchy = hasReflectedComponents || contents.starts_with("LSC5");
             const bool hasSkeletalMeshes = hasHierarchy || contents.starts_with("LSC4");
             const bool hasScriptPayloads = hasSkeletalMeshes || contents.starts_with("LSC3");
-            CookedAssetReader input(contents, hasReflectedComponents ? "LSC6" :
+            CookedAssetReader input(contents, hasNativeActors ? "LSC7" : hasReflectedComponents ? "LSC6" :
                 hasHierarchy ? "LSC5" : hasSkeletalMeshes ? "LSC4" : hasScriptPayloads ? "LSC3" : "LSC2",
-                CookedWireIdentity(hasReflectedComponents ? kReflectedSceneWire :
+                CookedWireIdentity(hasNativeActors ? kNativeActorSceneWire : hasReflectedComponents ? kReflectedSceneWire :
                     hasHierarchy ? kHierarchySceneWire : hasSkeletalMeshes ? kSkeletalSceneWire :
                     hasScriptPayloads ? kScriptSceneWire : kSceneWire));
             const auto result = MakeShared<Scene>();
@@ -668,7 +682,19 @@ namespace libe
                     parents.push_back(input.Value<uint32_t>());
                 }
                 const auto script = input.Text();
-                const auto actor = ConstructSceneActor(*result, script, factory);
+                const auto module = hasNativeActors ? input.Text() : String();
+                const auto name = hasNativeActors ? input.Text() : String();
+                const bool native = !module.IsEmpty() || !name.IsEmpty();
+                if (native && (!script.IsEmpty() || module.IsEmpty() || name.IsEmpty()))
+                {
+                    throw std::runtime_error("Invalid cooked native scene Actor.");
+                }
+                const auto actor = native ? CreateSceneActor(FindSceneActorType(module, name, gameAssembly)) :
+                    ConstructSceneActor(*result, script, factory);
+                if (native)
+                {
+                    result->AddActor(actor);
+                }
                 if (hasHierarchy)
                 {
                     loadedActors.push_back(actor);
@@ -684,9 +710,9 @@ namespace libe
                     const auto tag = input.Value<uint8_t>();
                     if (hasReflectedComponents && tag == kReflectedComponentTag)
                     {
-                        const auto module = input.Text();
-                        const auto name = input.Text();
-                        const auto component = actor->AddComponent(FindSceneComponentType(module, name));
+                        const auto componentModule = input.Text();
+                        const auto componentName = input.Text();
+                        const auto component = actor->AddComponent(FindSceneComponentType(componentModule, componentName));
                         input.ObjectValues(*component);
                         ValidateComponentValues(*component);
                         continue;
@@ -803,12 +829,68 @@ namespace libe
             !SkeletalMeshComponent::StaticType()->IsAssignableFrom(type);
     }
 
+    bool IsSceneActorType(const Type& type)
+    {
+        return &type != Actor::StaticType() && Actor::StaticType()->IsAssignableFrom(type) && type.CanCreateInstance();
+    }
+
+    const Type& FindSceneActorType(const String& module, const String& name, const Assembly* gameAssembly)
+    {
+        const auto find = [&](const Assembly& assembly) -> const Type*
+        {
+            if (assembly.GetName() == module)
+            {
+                for (const auto* type : assembly.GetTypes())
+                {
+                    if (type->GetFullName() == name && IsSceneActorType(*type))
+                    {
+                        return type;
+                    }
+                }
+            }
+            return nullptr;
+        };
+        if (gameAssembly != nullptr)
+        {
+            if (const auto* type = find(*gameAssembly))
+            {
+                return *type;
+            }
+        }
+        for (const auto* assembly : reflection::GetTargetAssemblies())
+        {
+            if (const auto* type = find(*assembly))
+            {
+                return *type;
+            }
+        }
+        throw std::runtime_error(fmt::format("Unsupported scene Actor {} from module {}.",
+            QuoteName(name), QuoteName(module)));
+    }
+
+    SharedRef<Actor> CreateSceneActor(const Type& type)
+    {
+        if (!IsSceneActorType(type))
+        {
+            throw std::invalid_argument("A scene Actor must be a constructible reflected Actor subclass.");
+        }
+        return static_pointer_cast<Actor>(type.CreateInstance());
+    }
+
+    void RestoreSceneActor(Actor& actor, const Actor& source)
+    {
+        const auto values = ParseAssetDocument(WriteProperties(source));
+        YamlReader reader(values);
+        actor.Serialize(reader);
+    }
+
     std::string SerializeScene(const Scene& scene, ScriptActorFactory* factory)
     {
         std::string result = "\nactors:";
         SceneScriptProperties scriptProperties(factory);
         bool hasScriptPayloads = false;
         bool hasActors = false;
+        bool hasNativeActors = false;
         bool hasHierarchy = false;
         bool hasReflectedComponents = false;
         std::map<const Actor*, std::size_t> indices;
@@ -821,9 +903,11 @@ namespace libe
             try
             {
                 const auto* managedType = actor.GetManagedType();
-                if (managedType == nullptr && typeid(actor) != typeid(Actor))
+                const auto* nativeType = actor.GetType();
+                const bool native = managedType == nullptr && typeid(actor) != typeid(Actor);
+                if (native && (!nativeType->IsExactNativeType(actor) || !IsSceneActorType(*nativeType)))
                 {
-                    throw std::runtime_error("Native derived Actor construction is not supported by this scene format.");
+                    throw std::runtime_error("Scene requires a constructible reflected native Actor.");
                 }
                 const auto& transform = actor.GetTransform();
                 const auto& rotation = transform.Rotation;
@@ -850,6 +934,12 @@ namespace libe
                         result += "\n    scriptProperties: " + scriptValues;
                         hasScriptPayloads = true;
                     }
+                }
+                if (native)
+                {
+                    result += fmt::format("\n    type: {}\n    module: {}",
+                        QuoteName(nativeType->GetFullName()), QuoteName(nativeType->GetAssembly()->GetName()));
+                    hasNativeActors = true;
                 }
                 result += "\n    components:";
 
@@ -893,7 +983,7 @@ namespace libe
         {
             result += " []";
         }
-        result.insert(0, hasReflectedComponents ? "version: 5" :
+        result.insert(0, hasNativeActors ? "version: 6" : hasReflectedComponents ? "version: 5" :
             hasHierarchy ? "version: 4" : hasScriptPayloads ? "version: 3" : "version: 2");
         result += '\n';
         if (result.size() > kMaxSceneBytes)
@@ -974,7 +1064,8 @@ namespace libe
         return actor;
     }
 
-    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets, ScriptActorFactory* factory)
+    SharedRef<Scene> LoadScene(const fs::path& path, const AssetRegistry& assets,
+        ScriptActorFactory* factory, const Assembly* gameAssembly)
     {
         if (LoadAssetMetadata(path).Type != kSceneAssetType)
         {
@@ -994,14 +1085,16 @@ namespace libe
         }
 
         if (contents.starts_with("LSC2") || contents.starts_with("LSC3") ||
-            contents.starts_with("LSC4") || contents.starts_with("LSC5") || contents.starts_with("LSC6"))
+            contents.starts_with("LSC4") || contents.starts_with("LSC5") || contents.starts_with("LSC6") ||
+            contents.starts_with("LSC7"))
         {
-            return ReadCookedScene(contents, assets, factory);
+            return ReadCookedScene(contents, assets, factory, gameAssembly);
         }
         const auto yaml = ParseAssetDocument(contents);
         const Record root(yaml, 2);
         const auto version = Scalar(root.Get("version"));
-        const bool hasReflectedComponents = version == "5";
+        const bool hasNativeActors = version == "6";
+        const bool hasReflectedComponents = hasNativeActors || version == "5";
         const bool hasHierarchy = hasReflectedComponents || version == "4";
         if (version != "1" && version != "2" && version != "3" && !hasHierarchy)
         {
@@ -1022,7 +1115,7 @@ namespace libe
         {
             const auto* parent = hasHierarchy ? OptionalField(actor, "parent") : nullptr;
             const auto loaded = ReadActor(*scene, context, actor, factory, scriptProperties,
-                version == "3" || hasHierarchy, parent != nullptr, hasReflectedComponents);
+                version == "3" || hasHierarchy, parent != nullptr, hasReflectedComponents, hasNativeActors, gameAssembly);
             if (hasHierarchy)
             {
                 loadedActors.push_back(loaded);

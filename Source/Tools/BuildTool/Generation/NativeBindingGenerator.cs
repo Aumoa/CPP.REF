@@ -75,7 +75,8 @@ internal static class NativeBindingGenerator
             }
         }
         var targetPath = Path.Combine(DirectoryFor(project.Target.EntryModule), "TargetObjectBindings.gen.cpp");
-        var reflectedModules = configuration.Modules.Values.Where(module => module.Definition.GenerateReflection &&
+        var reflectedModules = configuration.Modules.Values.Where(module => !configuration.IsNativeGameModule(module.Id) &&
+            module.Definition.GenerateReflection &&
             (!module.ReflectedTypes.IsEmpty || module.Id == "libe.CoreObject")).Select(module => module.Id).ToArray();
         var needsTargetCatalog = functions.Count > 0 || reflectedModules.Length > 0 ||
             project.Target.ScriptEntryPoint is not null || configuration.Modules.ContainsKey("libe.Launch");
