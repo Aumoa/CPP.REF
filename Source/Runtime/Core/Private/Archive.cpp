@@ -62,7 +62,7 @@ namespace libe
         }
         const auto* child = &parent.Layout->GetFields()[index];
         ++parent.Next;
-        if (UsesFieldNames() && !BeginField(child->GetKey()))
+        if (UsesFieldNames() && !BeginNamedSlot(*child))
         {
             return false;
         }

@@ -177,7 +177,7 @@ public sealed class MetadataGeneratorTests
                 LIBEFUNCTION(Property)
                 int GetCount() const;
             protected:
-                LIBEPROPERTY()
+                LIBEPROPERTY(FormerlySerializedAs = "m_total")
                 int32_t m_count = Compute(1, 2);
             private:
                 LIBEPROPERTY()
@@ -194,6 +194,12 @@ public sealed class MetadataGeneratorTests
             "m_count",
             "m_name",
         ], type.Fields.Select(field => field.Name));
+        Assert.Equal("m_total", type.Fields[0].FormerlySerializedAs);
+        foreach (var invalid in new[] { "m_name", "m_count", "not a name", "" })
+        {
+            Assert.Throws<InvalidOperationException>(() => MetadataGenerator.ParseHeader(
+                source.Replace("m_total", invalid), "Example.h"));
+        }
         Assert.Equal("protected", type.Fields[0].Access);
         Assert.Equal("int32_t", type.Fields[0].Type);
         Assert.Equal("Count", Assert.Single(type.Functions).PropertyName);

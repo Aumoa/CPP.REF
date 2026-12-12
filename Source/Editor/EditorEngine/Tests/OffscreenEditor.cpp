@@ -4087,7 +4087,7 @@ namespace
                 Require(reimported, "Refresh did not replace the edited mesh by GUID.");
                 const auto after = SerializeScene(*refreshed);
                 Require(!actor && after.find("Unsaved") != std::string::npos &&
-                    after.find(R"("m_speed": "7.25")") != std::string::npos &&
+                    after.find(R"("m_moveSpeed": "7.25")") != std::string::npos &&
                     after.find(R"("m_added": "13")") != std::string::npos,
                     "Refresh lost unsaved values or a newly introduced component default.");
                 bool previous = false;
@@ -4098,7 +4098,7 @@ namespace
                     "Play failed to restore the refreshed component.");
                 original.Commit();
                 play->Tick(1.0f);
-                Require(SerializeScene(*play).find(R"("m_speed": "20.25")") != std::string::npos,
+                Require(SerializeScene(*play).find(R"("m_moveSpeed": "20.25")") != std::string::npos,
                     "Play did not invoke the newly compiled Tick implementation.");
                 return 0;
             }

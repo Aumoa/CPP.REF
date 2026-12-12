@@ -114,7 +114,12 @@ internal static class BinaryAssetDocument
             }
             foreach (var field in schema.Fields)
             {
-                WriteValues(writer, field.Value, Required(value, field.Key));
+                var previous = field.FormerlySerializedAs is { } former ? Find(value, former) : null;
+                if (previous is not null && Find(value, field.Key) is not null)
+                {
+                    throw new InvalidDataException($"Both current and former names supplied for '{field.Key}'.");
+                }
+                WriteValues(writer, field.Value, previous ?? Required(value, field.Key));
             }
             return;
         }

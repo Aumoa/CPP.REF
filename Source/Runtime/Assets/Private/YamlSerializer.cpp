@@ -99,7 +99,7 @@ namespace libe
         return WriteAssetYaml(m_document);
     }
 
-    bool YamlSerializerState::BeginField(std::string_view name)
+    bool YamlSerializerState::BeginField(std::string_view name, std::string_view formerName)
     {
         auto& parent = *m_stack.back();
         if (parent.Type != YamlKind::Mapping)
@@ -117,7 +117,8 @@ namespace libe
             {
                 throw std::runtime_error("YAML archive keys must be scalar names.");
             }
-            if (parent.Children[index].Text == name)
+            const auto& key = parent.Children[index].Text;
+            if (key == name || (m_mode == ArchiveMode::Loading && !formerName.empty() && key == formerName))
             {
                 if (found != nullptr || m_mode == ArchiveMode::Saving)
                 {

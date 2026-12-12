@@ -59,6 +59,10 @@ namespace libe
         {
             return m_key;
         }
+        std::string_view GetFormerKey() const noexcept
+        {
+            return m_formerKey;
+        }
         std::span<const ArchiveSchema> GetFields() const noexcept
         {
             return m_fields;
@@ -74,6 +78,7 @@ namespace libe
         uint8_t m_width;
         std::string m_name;
         std::string m_key;
+        std::string m_formerKey;
         std::vector<ArchiveSchema> m_fields;
         uint64_t m_identity;
     };
@@ -101,17 +106,18 @@ namespace libe
             }
         }
 
-        void Field(std::string_view name, const ArchiveSchema& schema)
+        void Field(std::string_view name, const ArchiveSchema& schema, std::string_view formerKey = {})
         {
             auto field = schema;
             field.m_key = name;
+            field.m_formerKey = formerKey;
             m_fields.push_back(std::move(field));
         }
 
         template<class T>
-        void Field(std::string_view name)
+        void Field(std::string_view name, std::string_view formerKey = {})
         {
-            Field(name, GetArchiveSchema<T>());
+            Field(name, GetArchiveSchema<T>(), formerKey);
         }
 
         ArchiveSchema Build()

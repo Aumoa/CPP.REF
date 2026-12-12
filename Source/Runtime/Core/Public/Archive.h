@@ -216,6 +216,10 @@ namespace libe
 
         virtual void BeginSchema(const ArchiveSchema& schema);
         virtual bool UsesFieldNames() const noexcept;
+        virtual bool BeginNamedSlot(const ArchiveSchema& field)
+        {
+            return BeginField(field.GetKey());
+        }
         virtual bool BeginField(std::string_view name);
         virtual void EndField() noexcept;
         virtual void TransferScalar(ArchiveScalar kind, std::span<std::byte> bytes);

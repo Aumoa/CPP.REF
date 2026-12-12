@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace HeaderTool;
 
-public sealed record ReflectedField(string Name, string Type, string Access, int Line);
+public sealed record ReflectedField(string Name, string Type, string Access, int Line,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FormerlySerializedAs = null);
 
 public sealed record ReflectedType(
     string Name,
@@ -796,6 +797,7 @@ public static partial class MetadataGenerator
 
                 if (current is '"' or '\'')
                 {
+                    var literalStart = index;
                     var quote = current;
                     index++;
                     while (index < source.Length)
@@ -817,6 +819,11 @@ public static partial class MetadataGenerator
                         }
                     }
 
+                    // Preserve the literal only for the field migration annotation.
+                    if (quote == '"' && tokens.Count >= 2 && tokens[^2].Text == "FormerlySerializedAs" && tokens[^1].Text == "=")
+                    {
+                        tokens.Add(new(source[literalStart..index], line));
+                    }
                     continue;
                 }
 

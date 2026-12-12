@@ -408,13 +408,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             var source = await File.ReadAllTextAsync(refreshHeader, timeout.Token);
             await File.WriteAllTextAsync(refreshHeader, source.Replace("float m_speed = 7.25f;", """
                     float m_added = 13.0f;
-                    LIBEPROPERTY()
-                    float m_speed = 1.0f;
+                    LIBEPROPERTY(FormerlySerializedAs = "m_speed")
+                    float m_moveSpeed = 1.0f;
                 """, StringComparison.Ordinal), timeout.Token);
             var implementation = Path.ChangeExtension(refreshHeader, ".cpp");
             var code = await File.ReadAllTextAsync(implementation, timeout.Token);
-            await File.WriteAllTextAsync(implementation, code.Replace("auto mesh =",
-                "m_speed += m_added * deltaTime;\n    auto mesh =", StringComparison.Ordinal), timeout.Token);
+            await File.WriteAllTextAsync(implementation, code.Replace("m_speed", "m_moveSpeed", StringComparison.Ordinal)
+                .Replace("auto mesh =", "m_moveSpeed += m_added * deltaTime;\n    auto mesh =", StringComparison.Ordinal), timeout.Token);
             await Run(game.Root, manifest, "refresh");
             var log = await File.ReadAllTextAsync(Path.Combine(game.Root, "Artifacts", "Editor", "Refresh.log"), timeout.Token);
             Assert.Contains("Building test.Live", log);

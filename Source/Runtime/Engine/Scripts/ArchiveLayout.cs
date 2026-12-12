@@ -119,4 +119,4 @@ internal sealed record ArchiveLayout(byte Kind, byte Width, string Name, Archive
     public static ArchiveLayout Scalar(byte kind, byte width) => new(kind, width, "", []);
 }
 
-internal sealed record ArchiveSlot(string Key, ArchiveLayout Value);
+internal sealed record ArchiveSlot(string Key, ArchiveLayout Value, string? FormerlySerializedAs = null);

@@ -28,9 +28,16 @@ public static partial class MetadataGenerator
             parsedFields.Add(index);
             var line = tokens[index].Line;
             var end = FindCallEnd(tokens, index, sourcePath, "LIBEPROPERTY");
+            string? former = null;
             if (end != index + 2)
             {
-                throw Error(sourcePath, line, "Only LIBEPROPERTY() is currently supported.");
+                if (end != index + 5 || tokens[index + 2].Text != "FormerlySerializedAs" ||
+                    tokens[index + 3].Text != "=" || tokens[index + 4].Text is not ['"', .., '"'] literal ||
+                    !IsIdentifier(literal[1..^1]))
+                {
+                    throw Error(sourcePath, line, "Expected LIBEPROPERTY(FormerlySerializedAs = \"oldName\").");
+                }
+                former = literal[1..^1];
             }
             var start = end + 1;
             var cursor = start;
@@ -63,9 +70,10 @@ public static partial class MetadataGenerator
             }
             var name = tokens[cursor - 1].Text;
             var type = string.Join(" ", tokens.Skip(start).Take(cursor - start - 1).Select(token => token.Text));
-            if (fields.Any(field => field.Name == name))
+            if (former == name || fields.Any(field => field.Name == name || field.FormerlySerializedAs == name ||
+                former is not null && (field.Name == former || field.FormerlySerializedAs == former)))
             {
-                throw Error(sourcePath, line, $"Duplicate serialized field {name}.");
+                throw Error(sourcePath, line, $"Duplicate serialized field name or alias on {name}.");
             }
             // Skip complete calls and braced values without treating their commas as declarations.
             for (; cursor < close && tokens[cursor].Text != ";"; ++cursor)
@@ -87,7 +95,7 @@ public static partial class MetadataGenerator
             {
                 throw Error(sourcePath, line, "Unterminated LIBEPROPERTY declaration.");
             }
-            fields.Add(new(name, type, access, line));
+            fields.Add(new(name, type, access, line, former));
             index = cursor;
         }
         return fields.ToImmutable();

@@ -71,6 +71,18 @@ namespace libe
             return Serializer::Structured;
         }
 
+        virtual bool BeginNamedSlot(const ArchiveSchema& field) override
+        {
+            if constexpr (requires { m_serializer.BeginField(field.GetKey(), field.GetFormerKey()); })
+            {
+                return m_serializer.BeginField(field.GetKey(), field.GetFormerKey());
+            }
+            else
+            {
+                return BeginField(field.GetKey());
+            }
+        }
+
         virtual bool BeginField(std::string_view name) override
         {
             return m_serializer.BeginField(name);

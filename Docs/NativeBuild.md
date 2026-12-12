@@ -184,7 +184,8 @@ Diagnostics go to `Artifacts/Editor/Refresh.log` in the game project.
 On success the editor stages the latest DLL, reconstructs the edit scene and
 updates the Outliner creation menu, Add Component and Properties. Reflected
 Actor and Component fields migrate by name. New fields keep constructor
-defaults. Renames need a scene migration. Scene references become invalid
+defaults. Use [FormerlySerializedAs](Serialization.md#reflected-fields) to
+read a renamed field's previous key. Scene references become invalid
 after replacement. Stop Play before refreshing and wait for completion before
 starting Play again. See [asset refresh](AssetEditing.md#refresh) for draft,
 scene and undo behavior.

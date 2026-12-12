@@ -82,7 +82,23 @@ Do not declare a second Serialize in an automatically generated class.
 The bounded parser supports one mutable ordinary value declaration per
 LIBEPROPERTY(), including qualified/template type spellings. Static, const,
 volatile, pointer/reference, C array and bit-field declarations are rejected.
-Only empty annotation options are supported. Object-derived classes generate
+To rename a field, declare its previous identifier in the same record.
+
+```cpp
+LIBEPROPERTY(FormerlySerializedAs = "m_speed")
+float m_moveSpeed = 10.0f;
+```
+
+HeaderTool accepts one former name per field. Names and aliases in a record
+must be unique. YAML loading (including edit and Play reconstruction) and
+cooking accept either key. Supplying both is ambiguous and fails. Saving
+writes only the current name. Keep the alias until all old documents have
+been resaved. Values must be readable as the new type, including its range
+and shape. Unreadable values abort loading. There is no custom type conversion.
+The alias itself does not affect the binary fingerprint. A rename changes
+the current key and requires recooking existing binary assets.
+
+Object-derived classes generate
 virtual serializers; LIBESTRUCT values generate nonvirtual serializers.
 
 Custom values can provide ADL DescribeArchive(builder, std::type_identity<T>)

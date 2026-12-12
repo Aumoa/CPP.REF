@@ -141,7 +141,7 @@ public static partial class MetadataGenerator
                         .Append("        ::libe::ArchiveSchemaBuilder fields;\n");
                     foreach (var field in type.Fields)
                     {
-                        source.Append("        fields.Field<decltype(").Append(field.Name).Append(")>(\"").Append(field.Name).Append("\");\n");
+                        AppendArchiveField(source, "fields", field);
                     }
                     source.Append("        builder.Field(\"").Append(type.QualifiedName).Append("\", fields.Build());\n")
                         .Append("        return builder.Build();\n    }();\n    return schema;\n}\n\n")
@@ -254,6 +254,16 @@ public static partial class MetadataGenerator
         return sources.ToImmutable();
     }
 
+    private static void AppendArchiveField(StringBuilder source, string builder, ReflectedField field)
+    {
+        source.Append("        ").Append(builder).Append(".Field<decltype(").Append(field.Name).Append(")>(\"").Append(field.Name).Append('"');
+        if (field.FormerlySerializedAs is { } former)
+        {
+            source.Append(", \"").Append(former).Append('"');
+        }
+        source.Append(");\n");
+    }
+
     private static void AppendStructArchive(StringBuilder source, ReflectedType type)
     {
         source.Append("const ::libe::ArchiveSchema& ").Append(type.QualifiedName).Append("::StaticArchiveSchema()\n{\n")
@@ -261,7 +271,7 @@ public static partial class MetadataGenerator
             .Append("        ::libe::ArchiveSchemaBuilder builder(\"").Append(type.QualifiedName).Append("\");\n");
         foreach (var field in type.Fields)
         {
-            source.Append("        builder.Field<decltype(").Append(field.Name).Append(")>(\"").Append(field.Name).Append("\");\n");
+            AppendArchiveField(source, "builder", field);
         }
         source.Append("        return builder.Build();\n    }();\n    return schema;\n}\n\n")
             .Append("void ").Append(type.QualifiedName).Append("::Serialize(::libe::Archive& archive)\n{\n")

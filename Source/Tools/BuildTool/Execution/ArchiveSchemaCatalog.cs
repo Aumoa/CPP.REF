@@ -177,9 +177,9 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
             var candidate = string.Join("::", scope.Take(length).Append(spelling.TrimStart(':')));
             if (m_types.ContainsKey(candidate))
             {
-                return new(field.Name, Resolve(candidate));
+                return new(field.Name, Resolve(candidate), field.FormerlySerializedAs);
             }
         }
-        return new(field.Name, Resolve(spelling));
+        return new(field.Name, Resolve(spelling), field.FormerlySerializedAs);
     }
 }

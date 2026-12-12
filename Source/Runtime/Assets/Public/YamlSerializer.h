@@ -24,7 +24,7 @@ namespace libe
         {
             m_options = options;
         }
-        bool BeginField(std::string_view name);
+        bool BeginField(std::string_view name, std::string_view formerName = {});
         void EndField() noexcept;
         void TransferScalar(ArchiveScalar kind, std::span<std::byte> bytes);
         void TransferString(String& value);

@@ -25,7 +25,7 @@ public sealed class GameContentTests
             class Machine : public libe::Actor
             {
                 GENERATED_BODY()
-                LIBEPROPERTY()
+                LIBEPROPERTY(FormerlySerializedAs = "Health")
                 int32_t Durability;
             };
             """, "Machine.h");
@@ -49,6 +49,11 @@ public sealed class GameContentTests
         Assert.Equal("LSC7"u8.ToArray(), output[..4]);
         // Actor values end with the derived field, followed by empty component and script payload counts.
         Assert.Equal(100, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(output.AsSpan(output.Length - 12)));
+        var document = File.ReadAllText(scene);
+        File.WriteAllText(scene, document.Replace("Durability:", "Health:"));
+        Assert.Equal(output, BinaryAssetDocument.Compile(scene, "Scene", schema));
+        File.WriteAllText(scene, document.Replace("Durability:", "Health: 1, Durability:"));
+        Assert.Throws<InvalidDataException>(() => BinaryAssetDocument.Compile(scene, "Scene", schema));
         WriteScene("Other.Runtime");
         Assert.Throws<InvalidDataException>(() => BinaryAssetDocument.Compile(scene, "Scene", schema));
     }
