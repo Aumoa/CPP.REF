@@ -16,9 +16,10 @@
 #include <psapi.h>
 #pragma pop_macro("TEXT")
 #elif PLATFORM_LINUX
-#include <fstream>
+#include <filesystem>
 #include <limits>
 #include <string>
+#include <unistd.h>
 #else
 #include <sys/resource.h>
 #endif
@@ -31,6 +32,7 @@ namespace benchmark
     namespace
     {
         constexpr size_t kWarmupTicks = 30;
+        constexpr size_t kInputCheckTicks = 150;
 
         double PeakResidentMiB()
         {
@@ -185,17 +187,70 @@ namespace benchmark
         };
     }
 
-    void RunServer(Load load, size_t ticks, size_t budget, bool quantized)
+    Resources SampleResources()
+    {
+#if PLATFORM_WINDOWS
+        PROCESS_MEMORY_COUNTERS memory{};
+        DWORD handles;
+        if (!GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)) ||
+            !GetProcessHandleCount(GetCurrentProcess(), &handles))
+        {
+            throw std::runtime_error("Cannot sample process resources.");
+        }
+        return Resources{.ResidentBytes = memory.WorkingSetSize, .Handles = handles};
+#elif PLATFORM_LINUX
+        std::ifstream memory("/proc/self/statm");
+        uint64_t total;
+        uint64_t resident;
+        const auto pageSize = sysconf(_SC_PAGESIZE);
+        if (!(memory >> total >> resident) || pageSize <= 0)
+        {
+            throw std::runtime_error("Cannot read process resident size.");
+        }
+        memory.close();
+        // Exclude the directory descriptor opened by the iterator itself.
+        const auto descriptors = std::ranges::distance(std::filesystem::directory_iterator("/proc/self/fd"));
+        return Resources{.ResidentBytes = resident * pageSize, .Handles = static_cast<size_t>(descriptors - 1)};
+#else
+        throw std::runtime_error("Resource sampling requires Windows or Linux.");
+#endif
+    }
+
+    ResourceLog::ResourceLog(const char* path)
+    {
+        if (path)
+        {
+            m_output.exceptions(std::ios::failbit | std::ios::badbit);
+            m_output.open(path, std::ios::out | std::ios::noreplace);
+            m_output << "elapsed_s,resident_bytes,handles\n";
+        }
+    }
+
+    void ResourceLog::Sample(Clock::time_point now, bool final)
+    {
+        if (!m_output.is_open() || (!final && now < m_next))
+        {
+            return;
+        }
+        const auto resources = SampleResources();
+        m_output << fmt::format("{:.3f},{},{}\n", std::chrono::duration<double>(now - m_start).count(),
+            resources.ResidentBytes, resources.Handles);
+        m_output.flush();
+        m_next = now + 5s;
+    }
+
+    void RunServer(Load load, size_t ticks, size_t budget, bool quantized, const char* log)
     {
         Server server(load);
+        ResourceLog resources(log);
         fmt::print("{}\n", server.Session.GetLocalEndpoint().Port);
         std::fflush(stdout);
         const auto start = Clock::now();
         server.Join(load, budget);
         const auto joined = Clock::now();
 
-        std::vector<double> workMs;
-        workMs.reserve(ticks);
+        // Touch the complete timing buffer before sampling so it cannot mimic steady memory growth.
+        std::vector<double> workMs(ticks);
         using Milliseconds = std::chrono::duration<double, std::milli>;
         Clock::duration waiting{};
         Clock::duration late{};
@@ -219,13 +274,27 @@ namespace benchmark
             // Match ServerLoop's cap, including its lack of catch-up after a late wake.
             const auto deadline = now + kInterval;
             server.Tick(now, now - previous, std::chrono::duration_cast<std::chrono::milliseconds>(now - start), quantized);
+            const auto measured = index < kWarmupTicks ? 0 : index - kWarmupTicks + 1;
+            // Keep at least one full input window for the final workload check.
+            if (log && measured && measured % kInputCheckTicks == 0 && ticks - measured >= kInputCheckTicks)
+            {
+                for (auto& [connection, inputs] : server.Inputs)
+                {
+                    if (!inputs)
+                    {
+                        throw std::runtime_error("Client input stalled during the soak run.");
+                    }
+                    inputs = 0;
+                }
+            }
+            resources.Sample(now, measured == ticks);
             const auto done = Clock::now();
             previous = now;
             PlatformProcess::SleepUntil(deadline);
             now = Clock::now();
             if (index >= kWarmupTicks)
             {
-                workMs.push_back(Milliseconds(done - previous).count());
+                workMs[index - kWarmupTicks] = Milliseconds(done - previous).count();
                 waiting += now - done;
                 if (done < deadline && now > deadline)
                 {
@@ -248,7 +317,11 @@ namespace benchmark
             }
             batches += stats.TransformBatchesSent.Messages;
             Check(server.Session.Disconnect(connection));
-            server.Objects.RemoveConnection(connection);
+            if (!server.Objects.RemoveConnection(connection) || server.Session.GetStats(connection) ||
+                server.Objects.GetStats(connection))
+            {
+                throw std::runtime_error("Server retained state after disconnect.");
+            }
         }
 
         std::ranges::sort(workMs);

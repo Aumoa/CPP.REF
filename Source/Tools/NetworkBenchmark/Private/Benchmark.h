@@ -3,6 +3,7 @@
 #include "UdpSession.h"
 #include <array>
 #include <chrono>
+#include <fstream>
 #include <stdexcept>
 
 namespace benchmark
@@ -25,6 +26,27 @@ namespace benchmark
         size_t Actors;
     };
 
-    void RunClients(Load load, uint16_t port);
-    void RunServer(Load load, size_t ticks, size_t budget, bool quantized);
+    struct Resources
+    {
+        uint64_t ResidentBytes;
+        size_t Handles;
+    };
+
+    Resources SampleResources();
+
+    class ResourceLog
+    {
+    public:
+        explicit ResourceLog(const char* path);
+        void Sample(Clock::time_point now, bool final);
+
+    private:
+        std::ofstream m_output;
+        Clock::time_point m_start = Clock::now();
+        Clock::time_point m_next = m_start;
+    };
+
+    void RunClients(Load load, uint16_t port, const char* log);
+    void RunChurn(Load load, size_t cycles);
+    void RunServer(Load load, size_t ticks, size_t budget, bool quantized, const char* log);
 }

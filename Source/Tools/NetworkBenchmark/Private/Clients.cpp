@@ -21,6 +21,7 @@ namespace benchmark
             ClientNetworkObjects Objects;
             std::unordered_map<NetworkId, SharedRef<Replica>> Live;
             Clock::time_point NextInput{};
+            Clock::time_point LastMotion{};
             uint64_t Batches = 0;
             bool Closed = false;
 
@@ -49,10 +50,15 @@ namespace benchmark
                     }
                     if (event->Type == UdpEventType::Data)
                     {
+                        LastMotion = now;
                         ++Batches;
                     }
                     if (event->Type == UdpEventType::Disconnected)
                     {
+                        if (!Live.empty() || Session.GetStats() || Objects.LatestTransformTime())
+                        {
+                            throw std::runtime_error("Client retained state after disconnect.");
+                        }
                         Closed = true;
                     }
                 }
@@ -67,9 +73,10 @@ namespace benchmark
         };
     }
 
-    void RunClients(Load load, uint16_t port)
+    void RunClients(Load load, uint16_t port, const char* log)
     {
         std::vector<Client> clients(load.Clients);
+        ResourceLog resources(log);
         for (auto& client : clients)
         {
             Check(client.Session.Connect(Ipv4Endpoint::Loopback(port)));
@@ -85,6 +92,10 @@ namespace benchmark
                 if (!client.Closed)
                 {
                     client.Tick(now, load.Actors);
+                    if (log && client.Batches && now - client.LastMotion >= std::chrono::seconds(5))
+                    {
+                        throw std::runtime_error("Replication stalled during the soak run.");
+                    }
                     if (client.Closed)
                     {
                         --remaining;
@@ -92,6 +103,7 @@ namespace benchmark
                     }
                 }
             }
+            resources.Sample(now, remaining == 0);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
         fmt::print("{}\n", batches);

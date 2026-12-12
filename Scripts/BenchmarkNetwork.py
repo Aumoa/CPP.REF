@@ -12,16 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "NetworkBenchmark"
 
 
-def measure(binary, clients, actors, ticks, budget, mode):
+def measure(binary, clients, actors, ticks, budget, mode, directory, platform, sample):
     common = [str(clients), str(actors)]
+    server_log, client_log = [], []
+    if sample:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        prefix = f"{platform}-{clients}x{actors}-{mode}-{stamp}"
+        server_log = [f"{prefix}-Server.csv"]
+        client_log = [f"{prefix}-Clients.csv"]
+        print(directory / server_log[0], directory / client_log[0], sep="\n", flush=True)
     # The server keeps its ephemeral socket open while handing the port to the driver.
-    with subprocess.Popen([binary, "server", *common, str(ticks), str(budget), mode],
+    with subprocess.Popen([binary, "server", *common, str(ticks), str(budget), mode, *server_log], cwd=directory,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         try:
             port = server.stdout.readline().strip()
             if not port.isdecimal():
                 raise RuntimeError("Server failed to publish its loopback port")
-            driver = subprocess.run([binary, "clients", *common, port], stdout=subprocess.PIPE,
+            driver = subprocess.run([binary, "clients", *common, port, *client_log], cwd=directory, stdout=subprocess.PIPE,
                                     text=True, timeout=75 + ticks / 10, check=True)
             output = server.communicate(input="\n", timeout=10)[0]
             if server.returncode:
@@ -35,18 +42,40 @@ def measure(binary, clients, actors, ticks, budget, mode):
                 **row, batches_received_incl_warmup=int(driver.stdout))
 
 
+def churn(binary, directory, platform, clients, actors, cycles):
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    path = directory / f"{platform}-Churn-{clients}x{actors}-{stamp}.csv"
+    print(path, flush=True)
+    with path.open("xb") as output:
+        subprocess.run([binary, "churn", str(clients), str(actors), str(cycles)], stdout=output, check=True)
+    with path.open(newline="", encoding="utf-8") as data:
+        last = None
+        for last in csv.DictReader(data):
+            pass
+    if not last or int(last["cycle"]) != cycles or last["created"] != last["destroyed"]:
+        raise RuntimeError("Incomplete churn run")
+    print(f"  {cycles} cycles, {last['joined']} connections, {last['destroyed']} replicas released, "
+          f"{last['handles']} final handles/descriptors", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", type=int, nargs="+", default=[4, 16], help="1..32")
     parser.add_argument("--actors", type=int, nargs="+", default=[64, 256], help="1..1024")
-    parser.add_argument("--ticks", type=int, default=150, help="measured ticks after warmup (30..18000)")
-    parser.add_argument("--mode", nargs="+", choices=["full", "quantized"], default=["quantized"])
+    run = parser.add_mutually_exclusive_group()
+    run.add_argument("--ticks", type=int, default=150, help="measured ticks after warmup (30..2592000)")
+    parser.add_argument("--sample", action="store_true", help="record server and client resources every five seconds")
+    run.add_argument("--churn", type=int, help="run 2..100000 join/leave cycles, including one real timeout")
+    parser.add_argument("--mode", nargs="+", choices=["full", "quantized"])
     parser.add_argument("--budget", type=int, help="maximum transforms per client per tick")
     parser.add_argument("--skip-build", action="store_true", help="use the existing Release executable")
     args = parser.parse_args()
     if not (all(1 <= n <= 32 for n in args.clients) and all(1 <= n <= 1024 for n in args.actors)
-            and 30 <= args.ticks <= 18000 and (args.budget is None or args.budget > 0)):
+            and 30 <= args.ticks <= 2592000 and (args.budget is None or args.budget > 0)):
         parser.error("Invalid load. See --help for supported ranges.")
+    if args.churn is not None and (not 2 <= args.churn <= 100000 or min(args.actors) < max(args.clients)
+                                   or args.budget is not None or args.mode or args.sample):
+        parser.error("--churn requires 2..100000 cycles, actors >= clients and no --budget, --mode or --sample.")
 
     platform = {"win32": "Windows", "linux": "Linux"}.get(sys.platform)
     if not platform:
@@ -62,6 +91,11 @@ def main():
         binary = Path(str(binary) + ".exe")
     directory = ROOT / "Artifacts" / "Benchmarks" / "Network"
     directory.mkdir(parents=True, exist_ok=True)
+    if args.churn:
+        for clients in args.clients:
+            for actors in args.actors:
+                churn(binary, directory, platform, clients, actors, args.churn)
+        return
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     path = directory / f"{platform}-{stamp}.csv"
     print(path, flush=True)
@@ -70,9 +104,9 @@ def main():
         for clients in args.clients:
             for actors in args.actors:
                 budget = min(args.budget or actors, actors)
-                for mode in args.mode:
+                for mode in args.mode or ["quantized"]:
                     print(f"{clients} clients, {actors} actors, {mode}, budget {budget}", flush=True)
-                    row = measure(binary, clients, actors, args.ticks, budget, mode)
+                    row = measure(binary, clients, actors, args.ticks, budget, mode, directory, platform, args.sample)
                     if writer is None:
                         writer = csv.DictWriter(output, fieldnames=row.keys())
                         writer.writeheader()

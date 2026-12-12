@@ -361,7 +361,7 @@ and decodes replicas and sends a synthetic 16-byte input at most 30 times
 per second once its view is complete. The server validates and counts inputs.
 The workload excludes gameplay logic and rendering.
 
-Choose 1–32 clients, 1–1024 actors and 30–18000 measured `--ticks` (150 by
+Choose 1–32 clients, 1–1024 actors and 30–2592000 measured `--ticks` (150 by
 default). The default uses quantized movement for every actor. A positive
 `--budget` caps the number sent to each client per tick. A smaller budget
 reduces how often each actor gets a fresh sample. The driver checks that
@@ -385,6 +385,51 @@ The two processes share host resources. Repeat runs on the intended host
 and check batch delivery and achieved rate before estimating capacity.
 Account separately for startup traffic, network headers, latency and the
 cost of the actual simulation.
+
+### Sustained load and repeated connections
+
+Use the same Release build for both checks. At 30 Hz, 18000 measured
+ticks take about ten minutes and 2592000 take at least 24 hours.
+
+```sh
+python Scripts/BenchmarkNetwork.py --clients 16 --actors 256 --ticks 18000 --sample
+python Scripts/BenchmarkNetwork.py --skip-build --clients 16 --actors 256 --churn 10000
+```
+
+`--sample` keeps the same sessions throughout the load run. It adds separate
+server and client process CSVs under `Artifacts/Benchmarks/Network/`. Each
+records elapsed seconds, resident bytes and Windows handles or Linux file
+descriptors at the first update, about every five seconds and at completion.
+The client process includes all simulated clients. Sampling and file writes
+contribute to measured time. The server allocates eight bytes of timing
+storage per measured tick up front. Compare memory at equal run lengths.
+The server checks input from each client in 150-tick windows, combining any
+short remainder with the last window. After first motion, five seconds
+without another batch on an active client fails the sampled run.
+
+`--churn` runs a separate lifecycle test for 2–100000 cycles. It needs at
+least one object per client and takes no `--ticks`, `--sample`, `--mode` or
+`--budget`. One process drives a persistent server and all clients over real
+loopback sockets. It retains the same registries, client ports and original
+objects. Each cycle fills every connection slot, checks replica creation
+and local ownership, sends a quantized frame and confirms one reliable
+input per client against its owner and cycle number. The driver advances
+as soon as each phase completes, independently of simulation tick rate.
+
+Roughly half the clients leave in alternating groups. Every tenth cycle
+and the last cycle drain everyone. Both ends initiate closes. On the
+penultimate cycle one client stops processing packets through the default
+ten-second timeout and reconnects in the final cycle. Unexpected exits,
+stalled phases, stale ownership, leftover session or replica state and
+unbalanced lifetimes fail the run. The live object count uses destructors
+in addition to the create and destroy callback counts.
+
+The churn CSV records cumulative admissions, exits by initiator, timeouts
+and replica counts after each cycle alongside combined process resources.
+Compare rows where `created == destroyed` to track memory after all peers
+leave. The original objects and sockets remain live at these points. Heap
+retention and OS paging can affect resident memory. Investigate sustained
+growth separately from the lifetime checks.
 
 ## Local network simulation
 

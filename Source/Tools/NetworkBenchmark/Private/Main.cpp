@@ -22,7 +22,7 @@ int main(int argc, char** argv)
 {
     try
     {
-        if (argc == 5 || argc == 7)
+        if (argc >= 5 && argc <= 8)
         {
             const std::string_view role = argv[1];
             const benchmark::Load load
@@ -30,17 +30,28 @@ int main(int argc, char** argv)
                 .Clients = Parse(argv[2], 32),
                 .Actors = Parse(argv[3], 1024),
             };
-            if (role == "clients" && argc == 5)
+            if (role == "churn" && argc == 5 && load.Actors >= load.Clients)
             {
-                benchmark::RunClients(load, static_cast<uint16_t>(Parse(argv[4], 65535)));
+                const auto cycles = Parse(argv[4], 100000);
+                if (cycles < 2)
+                {
+                    throw std::invalid_argument("Churn needs at least two cycles.");
+                }
+                benchmark::RunChurn(load, cycles);
                 return 0;
             }
-            if (role == "server" && argc == 7)
+            if (role == "clients" && (argc == 5 || argc == 6))
+            {
+                benchmark::RunClients(load, static_cast<uint16_t>(Parse(argv[4], 65535)), argv[5]);
+                return 0;
+            }
+            if (role == "server" && (argc == 7 || argc == 8))
             {
                 const std::string_view mode = argv[6];
                 if (mode == "full" || mode == "quantized")
                 {
-                    benchmark::RunServer(load, Parse(argv[4], 18000), Parse(argv[5], load.Actors), mode == "quantized");
+                    benchmark::RunServer(load, Parse(argv[4], 2'592'000), Parse(argv[5], load.Actors),
+                        mode == "quantized", argv[7]);
                     return 0;
                 }
             }
