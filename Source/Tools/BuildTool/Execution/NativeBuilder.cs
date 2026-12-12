@@ -230,6 +230,14 @@ internal static class NativeBuilder
 
         OutputAction? gameLink = null;
         (string Pointer, string Host)? gamePublication = null;
+        var hostStamp = Path.Combine(objectRoot, "NativeGameHost.sha256");
+        string? hostContract = null;
+
+        async Task<string> HostStampAsync(string host, CancellationToken token)
+        {
+            var binaries = await ActionCache.SnapshotAsync([host, Path.ChangeExtension(host, ".lib")], token);
+            return ActionCache.Hash(hostContract + JsonSerializer.Serialize(binaries));
+        }
         if (configuration.NativeGameModule is { } gameModuleId && selected.TryGetValue(gameModuleId, out var gameModule))
         {
             var host = Binary(configuration.Modules[project.Target.EntryModule]);
@@ -237,6 +245,14 @@ internal static class NativeBuilder
             if (link is null && (!File.Exists(host) || !File.Exists(importLibrary)))
             {
                 throw new InvalidOperationException("Build the full editor target before rebuilding its nativeGameModule.");
+            }
+
+            hostContract = await HostContractAsync(configuration, identity, objectRoot, cancellationToken);
+            if (gameModuleOnly is not null && (!File.Exists(hostStamp) ||
+                await File.ReadAllTextAsync(hostStamp, cancellationToken) != await HostStampAsync(host, cancellationToken)))
+            {
+                throw new InvalidOperationException("The native game host contract changed or is missing. " +
+                    "Close the editor and rebuild the full editor target before refreshing.");
             }
 
             var objects = Objects(gameModule);
@@ -374,6 +390,10 @@ internal static class NativeBuilder
                     var diagnostics = await RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token);
                     if (publication is { } game)
                     {
+                        if (hostContract != await HostContractAsync(configuration, identity, objectRoot, token))
+                        {
+                            throw new InvalidOperationException("Host headers changed during compilation. Rebuild the full editor target.");
+                        }
                         await PublishGameModuleAsync(action.Output, game.Pointer, game.Host, token);
                     }
                     return diagnostics;
@@ -467,6 +487,10 @@ internal static class NativeBuilder
             }
 
             await NativeActionScheduler.ExecuteAsync(actions, jobs, cancellationToken);
+            if (buildsTarget && gamePublication is { } publication)
+            {
+                await File.WriteAllTextAsync(hostStamp, await HostStampAsync(publication.Host, cancellationToken), cancellationToken);
+            }
             gameContent?.RemoveObsoleteAssets();
             if (entry is not null && inactiveSurfaceAssets.Length != 0)
             {
@@ -508,6 +532,27 @@ internal static class NativeBuilder
             output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
         }
         return new(compiled, archived, linked, managedCompiled);
+    }
+
+    // A module-only link sees the current headers but uses a previously linked host.
+    // Fingerprint the two sides' compile settings and all host headers, including generated reflection.
+    private static async Task<string> HostContractAsync(EvaluatedConfiguration configuration, string toolchain,
+        string objectRoot, CancellationToken cancellationToken)
+    {
+        var modules = configuration.Modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
+        var settings = modules.Select(module => new
+        {
+            module.Id,
+            Settings = ModuleSettings.For(configuration, module),
+        });
+        var host = modules.Where(module => !configuration.IsNativeGameModule(module.Id)).ToArray();
+        var generated = host.Where(module => module.Definition.GenerateReflection)
+            .SelectMany(module => Directory.EnumerateFiles(module.PublicIncludes[^1], "*.generated.h", SearchOption.AllDirectories));
+        // Shader headers in Obj are generated after planning and never exported to game code.
+        var headers = host.SelectMany(module => module.Headers)
+            .Where(path => !path.StartsWith(objectRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        var inputs = await ActionCache.SnapshotAsync(headers.Concat(generated), cancellationToken);
+        return ActionCache.Hash(JsonSerializer.Serialize(new { toolchain, settings, inputs }));
     }
 
     internal static string GameModulePointer(string binaryRoot, string moduleId) =>

@@ -118,7 +118,12 @@ reflection catalog is scoped to the loaded DLL version. For the reloadable
 editor target, put C# scripts and managed bindings in other modules. The DLL
 uses the same target configuration, toolchain and C++ runtime as the editor.
 Use a full editor build after changing the host ABI, toolchain or build rules
-that affect the host.
+that affect the host. A full build records the compiler, module compile
+settings, host headers (including generated reflection), executable and
+import library. A module-only build rejects a missing or mismatched stamp
+before linking. Close the editor, build the full target and reopen it after
+such a change. This intentionally also catches header edits that happen to
+leave the ABI unchanged.
 
 For a module whose only C# file is a standalone player startup, the rule
 can exclude that script from the Windows editor configuration. Keep the

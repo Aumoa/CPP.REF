@@ -87,7 +87,16 @@ public sealed class NativeBuildTests
         var hostHash = (await ActionCache.SnapshotAsync([executable], default))[executable];
         Assert.Equal(hostHash, File.ReadAllText(Path.Combine(Path.GetDirectoryName(first)!, "host.sha256")).Trim());
 
+        var header = Path.Combine(Path.GetDirectoryName(editor)!, "Public", "Entry.h");
+        var original = File.ReadAllText(header);
+        var timestamp = File.GetLastWriteTimeUtc(header);
+        File.WriteAllText(header, original + "struct ChangedLayout { double Value; };\n");
+        File.SetLastWriteTimeUtc(header, timestamp);
         WriteGame(2);
+        var mismatch = await Assert.ThrowsAsync<InvalidOperationException>(() => Build("test.Game"));
+        Assert.Contains("rebuild the full editor target", mismatch.Message);
+        Assert.Equal(first, ReadPublishedDll());
+        File.WriteAllText(header, original);
         Assert.Equal(new BuildResult(1, 0, 1), await Build("test.Game"));
         var second = ReadPublishedDll();
         Assert.NotEqual(first, second);
