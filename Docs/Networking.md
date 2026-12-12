@@ -582,44 +582,11 @@ if (const auto error = objects.SendTransforms(server, serverTime, snapshots))
   space change. Keep that value on subsequent frames. Between different
   values the previous pose holds until the newer sample's time.
 
-For rendering, advance a shared playback clock between packets. The example
-below anchors it once per connection using `LatestTransformTime()`, the
-greatest server timestamp accepted for a live replica during the session.
-The 100 ms delay is an example. Choose it for the send interval and jitter.
-Reset the local anchor on disconnect or `Clear()`. Both operations clear the
-registry's histories and timestamp. A long pause or clock drift may require
-adjusting the playback clock. The registry provides no clock synchronization,
-prediction or extrapolation.
-
-```cpp
-using namespace std::chrono;
-// Keep this state across frames for one connection.
-std::optional<steady_clock::time_point> anchor;
-milliseconds startTime{};
-
-// Once per frame after handling the client's events.
-const auto now = steady_clock::now();
-if (const auto latest = replicas.LatestTransformTime())
-{
-    if (!anchor)
-    {
-        anchor = now;
-        startTime = *latest - milliseconds(100);
-    }
-    const auto renderTime = startTime + duration_cast<milliseconds>(now - *anchor);
-    for (const auto& [id, actor] : remoteActors)
-    {
-        if (const auto pose = replicas.SampleTransform(id, renderTime))
-        {
-            actor->SetTransform(*pose);
-        }
-    }
-}
-```
-
-The application selects the displayed objects and coordinate space. Actor
-transforms in these examples are parent-relative. Keep both hierarchies
-consistent. The registry never changes an Actor directly.
+Use [adaptive playback](#server-time-and-adaptive-playback) or supply your
+own render time. `LatestTransformTime()` gives the greatest server timestamp
+accepted for a live replica during this session. The application selects
+the displayed objects and coordinate space. Actor transforms in these
+examples are parent-relative. Keep both hierarchies consistent.
 
 Update `ProtocolVersion` on both ends when enabling this stream. Ordinary
 data uses the same reserved message ID followed by action 5, an `int64_t`
@@ -628,6 +595,86 @@ Each 52-byte record carries a network ID, continuity and ten floats in
 position XYZ, rotation XYZW and scale XYZ order. The datagram length gives
 the record count. Budget for the 64-datagram receive limit per session tick,
 including other traffic. Batches from a single frame can arrive independently.
+
+### Server time and adaptive playback
+
+Enable time probes on both peers together. Reserve `kNetworkObjectMessageId`
+(65535) in **both directions** and update the application's `ProtocolVersion`.
+The UDP session wire version stays unchanged. Manual sampling still works
+without probes.
+
+On the server, route events through `HandleTimeRequest` before application
+dispatch. Continue processing admission, `AddConnection`, `RemoveConnection`
+and other events as usual. Pass current nonnegative simulation time in
+milliseconds on the same timeline as `SendTransforms`. Reply promptly,
+including on ticks without movement.
+
+```cpp
+while (auto event = server.PollEvent())
+{
+    const auto result = objects.HandleTimeRequest(server, *event, serverTime);
+    if (result == NetworkObjectResult::Ignored)
+    {
+        handleServerEvent(*event);
+    }
+    else if (result == NetworkObjectResult::Rejected)
+    {
+        recordDroppedProbe();
+    }
+}
+```
+
+`Applied` means the server sent a reply to the registered session sender.
+`Rejected` includes malformed requests, unknown connections, invalid server
+time and local send failure. Drop that probe. The client will try again.
+Each ordinary UDP request (action 6) and response (7) carries a nonzero
+32-bit sequence followed by a signed 64-bit millisecond count, zero for
+requests. The client sends at most once per second, keeps one pending
+request and replaces it after two seconds without a timely reply.
+
+On the client, use one nondecreasing `steady_clock` time point per frame.
+Call `client.Tick(now)`, drain **all** events through either `Handle`
+overload as above, then run this while connected.
+
+```cpp
+if (const auto error = replicas.SyncTime(client, now))
+{
+    report(error);
+}
+if (const auto renderTime = replicas.RenderTime(now))
+{
+    for (const auto& [id, actor] : remoteActors)
+    {
+        if (const auto pose = replicas.SampleTransform(id, *renderTime))
+        {
+            actor->SetTransform(*pose);
+        }
+    }
+}
+```
+
+- `SyncTime` timestamps the first matching reply and newest accepted frame
+  from this drain. Duplicate or obsolete replies have no effect. A failed
+  probe send returns its socket error. Outside a session the call returns
+  `not_connected`. Disconnect and `Clear()` reset all timing and sample state.
+- `EstimatedServerTime(now)` is empty until a reply has been processed by
+  `SyncTime`. It advances the server's reply time by half the measured round
+  trip and elapsed local time. Shorter round trips take precedence for up to
+  five seconds. Corrections can move this estimate in either direction.
+  Unequal path delays, polling latency, pauses and simulation speed changes
+  affect accuracy. Use the estimate only for presentation or diagnostics.
+- `RenderTime(now)` starts once `SyncTime` observes movement, even before a
+  reply arrives. It follows the estimated server time less half the round
+  trip, falling back to the latest frame plus local elapsed time when probes
+  are missing or disagree by more than the buffer. The buffer starts at
+  100 ms and targets twice the sum of the smoothed frame interval and
+  arrival jitter, bounded to 30–250 ms. Jitter measures the difference
+  between arrival spacing and server timestamp spacing. Use periodic frames.
+- Playback normally adjusts speed by up to 10 percent to approach the
+  target. It can skip ahead after a long gap and holds at the latest
+  accepted frame during loss. It never reverses within a session.
+  `SampleTransform` still clamps each object's history independently.
+  The registry performs no prediction, extrapolation or Actor updates.
 
 ## Raw datagram loopback example
 

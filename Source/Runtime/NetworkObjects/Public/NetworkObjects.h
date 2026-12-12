@@ -17,7 +17,7 @@ namespace libe
         Invalid = 0,
     };
 
-    // Reserve this server-to-client UdpMessages ID only when lifecycle synchronization is enabled.
+    // Reserve server-to-client for replication and client-to-server when enabling time probes.
     inline constexpr uint16_t kNetworkObjectMessageId = 0xffff;
 
     enum class NetworkObjectResult
@@ -72,6 +72,10 @@ namespace libe
         [[nodiscard]] LIBE_GAME_API std::error_code SendTransforms(UdpServer& server,
             std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots);
 
+        // Pass server events before application dispatch. Use the same time base as SendTransforms.
+        [[nodiscard]] LIBE_GAME_API NetworkObjectResult HandleTimeRequest(UdpServer& server,
+            const UdpEvent& event, std::chrono::milliseconds serverTime) const;
+
         LIBE_GAME_API bool Unregister(NetworkId id) noexcept;
         LIBE_GAME_API bool SetOwner(NetworkId id, UdpConnectionId owner) noexcept;
         [[nodiscard]] LIBE_GAME_API UdpConnectionId GetOwner(NetworkId id) const noexcept;
@@ -125,6 +129,15 @@ namespace libe
                 return ((fieldId == Fields::kFieldId && Deliver<Fields>(id, object, body, apply)) || ...);
             });
         }
+
+        // Optional. After draining events, advance once per frame with the same now as client.Tick(now).
+        [[nodiscard]] LIBE_GAME_API std::error_code SyncTime(UdpClient& client,
+            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> EstimatedServerTime(
+            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const noexcept;
+        // One nondecreasing, delayed playback time for all replicas. Requires SyncTime and a transform.
+        [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> RenderTime(
+            std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) noexcept;
 
         // Sample in server time. Hold endpoints outside the buffered range. Empty until a live replica has data.
         [[nodiscard]] LIBE_GAME_API std::optional<std::chrono::milliseconds> LatestTransformTime() const noexcept;

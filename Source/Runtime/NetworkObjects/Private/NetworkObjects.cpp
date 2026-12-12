@@ -1,4 +1,5 @@
 #include "NetworkObjects.h"
+#include "ReplicaClock.h"
 #include "TransformSnapshots.h"
 #include "WeakPtr.h"
 #include <map>
@@ -52,6 +53,14 @@ namespace libe
         };
 
         using ObjectMessages = UdpMessages<ObjectMessage>;
+
+        bool IsObjectEvent(const UdpEvent& event)
+        {
+            return (event.Type == UdpEventType::Data || event.Type == UdpEventType::ReliableData) &&
+                event.Payload.size() >= sizeof(uint16_t) &&
+                event.Payload[0] == static_cast<std::byte>(kNetworkObjectMessageId >> 8) &&
+                event.Payload[1] == static_cast<std::byte>(kNetworkObjectMessageId & 0xff);
+        }
 
         // Each peer retains its last queued packet. Identical versions share immutable storage.
         using Packet = std::shared_ptr<const std::vector<std::byte>>;
@@ -447,6 +456,20 @@ namespace libe
         return result;
     }
 
+    NetworkObjectResult ServerNetworkObjects::HandleTimeRequest(UdpServer& server, const UdpEvent& event,
+        std::chrono::milliseconds serverTime) const
+    {
+        if (!IsObjectEvent(event))
+        {
+            return NetworkObjectResult::Ignored;
+        }
+        if (serverTime.count() < 0 || !m_state->Connections.contains(event.Id))
+        {
+            return NetworkObjectResult::Rejected;
+        }
+        return network::ReplicaClock::Reply(server, event, serverTime);
+    }
+
     std::error_code ServerNetworkObjects::SendTransforms(UdpServer& server,
         std::chrono::milliseconds serverTime, std::span<const NetworkTransform> snapshots)
     {
@@ -579,6 +602,7 @@ namespace libe
         UdpConnectionId Connection = 0;
         NetworkId LastCreated = NetworkId::Invalid;
         std::optional<std::chrono::milliseconds> LatestTime;
+        network::ReplicaClock Clock;
         size_t MaxReplicas;
 
         explicit State(size_t maxReplicas) : MaxReplicas(maxReplicas)
@@ -678,6 +702,7 @@ namespace libe
             Connection = 0;
             LastCreated = NetworkId::Invalid;
             LatestTime.reset();
+            Clock = {};
             ByObject.clear();
             decltype(ById) detached;
             detached.swap(ById);
@@ -732,10 +757,7 @@ namespace libe
             m_state->Disconnect(destroy);
             return Result::Applied;
         }
-        if ((event.Type != UdpEventType::Data && event.Type != UdpEventType::ReliableData) ||
-            event.Payload.size() < sizeof(uint16_t) ||
-            event.Payload[0] != static_cast<std::byte>(kNetworkObjectMessageId >> 8) ||
-            event.Payload[1] != static_cast<std::byte>(kNetworkObjectMessageId & 0xff))
+        if (!IsObjectEvent(event))
         {
             return Result::Ignored;
         }
@@ -746,6 +768,11 @@ namespace libe
 
         if (event.Type == UdpEventType::Data)
         {
+            if (event.Payload.size() > sizeof(uint16_t) &&
+                event.Payload[sizeof(uint16_t)] == static_cast<std::byte>(network::ReplicaClock::kReply))
+            {
+                return m_state->Clock.Receive(event) ? Result::Applied : Result::Rejected;
+            }
             return m_state->ReceiveTransforms(event.Payload) ? Result::Applied : Result::Rejected;
         }
 
@@ -755,6 +782,27 @@ namespace libe
             applied = m_state->Apply(message, create, destroy, apply);
         });
         return decoded && applied ? Result::Applied : Result::Rejected;
+    }
+
+    std::error_code ClientNetworkObjects::SyncTime(UdpClient& client, std::chrono::steady_clock::time_point now)
+    {
+        if (!m_state->Connection)
+        {
+            return std::make_error_code(std::errc::not_connected);
+        }
+        return m_state->Clock.Sync(client, now, m_state->LatestTime);
+    }
+
+    std::optional<std::chrono::milliseconds> ClientNetworkObjects::EstimatedServerTime(
+        std::chrono::steady_clock::time_point now) const noexcept
+    {
+        return m_state->Clock.Estimate(now);
+    }
+
+    std::optional<std::chrono::milliseconds> ClientNetworkObjects::RenderTime(
+        std::chrono::steady_clock::time_point now) noexcept
+    {
+        return m_state->Clock.Render(now);
     }
 
     std::optional<std::chrono::milliseconds> ClientNetworkObjects::LatestTransformTime() const noexcept
@@ -824,6 +872,7 @@ namespace libe
         m_state->Connection = 0;
         m_state->LastCreated = NetworkId::Invalid;
         m_state->LatestTime.reset();
+        m_state->Clock = {};
         m_state->ByObject.clear();
         m_state->ById.clear();
     }

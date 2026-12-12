@@ -85,6 +85,23 @@ namespace
             "Logical destruction left an authorized object.");
     }
 
+    UdpEvent TakeData(auto& session, std::chrono::steady_clock::time_point now)
+    {
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = Clock::now() + std::chrono::seconds(3);
+        while (Clock::now() < deadline)
+        {
+            Require(!session.Tick(now), "Session tick failed.");
+            if (auto event = session.PollEvent())
+            {
+                Require(event->Type == UdpEventType::Data, "Expected an unordered packet.");
+                return std::move(*event);
+            }
+            std::this_thread::yield();
+        }
+        throw std::runtime_error("Missing session data.");
+    }
+
     UdpEvent TestTransforms(UdpServer& server, UdpClient& client, ServerNetworkObjects& objects,
         ClientNetworkObjects& replicas, NetworkId id, NetworkId other, auto&& handle)
     {
@@ -96,18 +113,7 @@ namespace
         auto capture = [&](std::chrono::milliseconds time)
         {
             Require(!objects.SendTransforms(server, time, frame), "Transform send failed.");
-            const auto deadline = Clock::now() + 3s;
-            while (Clock::now() < deadline)
-            {
-                Require(!client.Tick(Clock::time_point{}), "Transform tick failed.");
-                if (auto event = client.PollEvent())
-                {
-                    Require(event->Type == UdpEventType::Data, "Transform used the ordered window.");
-                    return std::move(*event);
-                }
-                std::this_thread::yield();
-            }
-            throw std::runtime_error("Missing transform batch.");
+            return TakeData(client, Clock::time_point{});
         };
 
         moving.Value.Position[0] = std::numeric_limits<float>::infinity();
@@ -149,6 +155,65 @@ namespace
         Require(handle(teleport) == Result::Applied && replicas.SampleTransform(id, 199ms).value().Position[0] == 10 &&
             replicas.SampleTransform(id, 200ms).value().Position[0] == 1000, "Interpolated through a teleport.");
         return teleport;
+    }
+
+    void TestClock(UdpServer& server, UdpClient& client, ServerNetworkObjects& objects,
+        ClientNetworkObjects& replicas, NetworkId id, auto&& handle, std::chrono::steady_clock::time_point& now)
+    {
+        using namespace std::chrono_literals;
+        using Result = NetworkObjectResult;
+        Require(!replicas.EstimatedServerTime(now) && !replicas.RenderTime(now) &&
+            !replicas.SyncTime(client, now) && replicas.RenderTime(now) == 100ms,
+            "Playback did not start from the buffered 200 ms frame.");
+        const auto request = TakeData(server, now);
+        auto bad = request;
+        bad.Id = 0;
+        Require(objects.HandleTimeRequest(server, bad, 200ms) == Result::Rejected &&
+            objects.HandleTimeRequest(server, request, -1ms) == Result::Rejected, "Accepted invalid time request.");
+        bad = request;
+        bad.Payload.pop_back();
+        Require(objects.HandleTimeRequest(server, bad, 200ms) == Result::Rejected, "Accepted partial probe.");
+        bad.Payload.front() = std::byte{};
+        Require(objects.HandleTimeRequest(server, bad, 200ms) == Result::Ignored &&
+            objects.HandleTimeRequest(server, request, 220ms) == Result::Applied, "Time probe dispatch failed.");
+
+        now += 40ms;
+        const auto reply = TakeData(client, now);
+        bad = reply;
+        bad.Payload.push_back(std::byte{});
+        Require(handle(bad) == Result::Rejected && handle(reply) == Result::Applied &&
+            !replicas.SyncTime(client, now) && replicas.EstimatedServerTime(now) == 240ms,
+            "Expected half the round trip added to the server timestamp.");
+        auto played = replicas.RenderTime(now).value();
+        Require(played > 100ms && played < 150ms, "Playback jumped on the first reply.");
+
+        const std::array frame = {NetworkTransform{.Id = id}};
+        for (int i = 1; i <= 12; ++i)
+        {
+            const auto time = 200ms + i * 50ms;
+            now += i % 2 == 1 ? 90ms : 10ms;
+            Require(!objects.SendTransforms(server, time, frame) && handle(TakeData(client, now)) == Result::Applied &&
+                !replicas.SyncTime(client, now), "Jittered frame failed.");
+            const auto render = replicas.RenderTime(now).value();
+            Require(render >= played && render <= time && replicas.RenderTime(now) == render,
+                "Playback reversed, extrapolated or changed within a frame.");
+            played = render;
+        }
+        Require(played < 700ms, "Jitter did not increase the playback delay.");
+
+        now += 360ms;
+        Require(!replicas.SyncTime(client, now) && replicas.RenderTime(now) == 800ms,
+            "Playback advanced beyond the newest frame.");
+        const auto lost = TakeData(server, now);
+        Require(lost.Payload != request.Payload, "Repeated a sequence number.");
+        now += 2s;
+        Require(!replicas.SyncTime(client, now), "Lost probe stalled synchronization.");
+        const auto retry = TakeData(server, now);
+        Require(objects.HandleTimeRequest(server, retry, 3220ms) == Result::Applied, "Probe retry failed.");
+        now += 20ms;
+        Require(handle(reply) == Result::Applied && handle(TakeData(client, now)) == Result::Applied &&
+            !replicas.SyncTime(client, now) && replicas.EstimatedServerTime(now) == 3230ms,
+            "A delayed reply replaced a fresh measurement.");
     }
 
     void TestLifecycle()
@@ -221,7 +286,7 @@ namespace
         UdpConnectionId connection = 0;
         std::optional<UdpEvent> first;
         std::optional<UdpEvent> field;
-        const Clock::time_point now{};
+        Clock::time_point now{};
         auto pump = [&](auto done)
         {
             const auto deadline = Clock::now() + std::chrono::seconds(3);
@@ -324,6 +389,7 @@ namespace
         Require(handle(malformed) == Result::Ignored, "Consumed application traffic.");
 
         const auto movement = TestTransforms(server, client, objects, replicas, ids.front(), ids[window], handle);
+        TestClock(server, client, objects, replicas, ids.front(), handle, now);
         Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();
         Require(objects.SetState(ids.front(), Position{}) == std::errc::invalid_argument,
@@ -349,7 +415,9 @@ namespace
         });
         Require(copies.empty() && removed == created && !objects.GetOwner(addedId) &&
             handle(*first) == Result::Rejected && handle(movement) == Result::Rejected &&
-            !replicas.LatestTransformTime() && !replicas.SampleTransform(ids[window], {}),
+            !replicas.LatestTransformTime() && !replicas.SampleTransform(ids[window], {}) &&
+            !replicas.RenderTime(now) && !replicas.EstimatedServerTime(now) &&
+            replicas.SyncTime(client, now) == std::errc::not_connected,
             "Replica crossed the session boundary.");
     }
 
