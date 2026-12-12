@@ -46,6 +46,51 @@ world-translucent mesh, the renderer sorts and draws world translucency per
 view in raster. World transparency can use its shared RT path when the submitted
 translucent meshes are visible in every view.
 
+### Projected decals
+
+`ProjectedDecalComponent` applies unlit color from a world-space projection
+box to an opaque `StaticMeshComponent` in the same scene. Create one on an
+active actor and keep it while the target mesh changes. In this example, the
+caller has already chosen a point and a rotation for the projector.
+
+```cpp
+const auto decal = previewActor->AddComponent<libe::ProjectedDecalComponent>();
+decal->SetReceiver(receiver);
+decal->SetMaterial(libe::ProjectedDecalMaterial
+{
+    .Tint = libe::Vector4f(0.15f, 0.8f, 0.7f, 0.75f),
+    .Texture = scene.LoadColorTexture(textureGuid),
+});
+decal->SetEnabled(decal->SetProjection(libe::Transformf
+{
+    .Position = center,
+    .Rotation = rotation,
+    .Scale = libe::Vector3f(halfWidth, halfHeight, halfDepth),
+}));
+```
+
+The projection box uses the transform in world coordinates, with positive scale
+giving its half-extents in world units. Texture axes follow local +X to the
+right and +Y toward the top. Local Z bounds the projection depth. A missing
+texture gives solid coverage inside the box. Texture RGB is decoded as sRGB and
+its straight alpha multiplies the tint's alpha. An invalid projection setter
+returns false and keeps the last valid transform.
+
+Set these runtime values on the scene owner thread after loading the scene or
+entering Play. The receiver is a weak reference to the component. Assigning a
+new mesh to that component updates the projection on the next captured frame.
+Removing the receiver, turning it off through its actor, or hiding it in a
+camera also hides the decal for that view. Captured frames retain the mesh,
+projection and texture they used at capture time. The component's runtime
+projection, material and receiver are configured by code.
+
+The renderer redraws the selected static receiver's existing geometry and
+blends into HDR scene color where fragments are inside the box and match
+the opaque depth. It leaves the depth and surface material unchanged. Overlapping
+decals blend in scene traversal order. Opaque scene sampling sees the result,
+including refraction in raster and RT transparency. Shadow, AO and secondary
+reflection hit shading continue to use the underlying receiver surface.
+
 ### Directional shadows
 
 The renderer prefers inline ray queries when available. A separate ray pass

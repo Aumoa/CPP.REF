@@ -27,6 +27,7 @@
 #include "MovementComponent.h"
 #include "PlatformDefines.h"
 #include "PlatformProcess.h"
+#include "ProjectedDecalComponent.h"
 #include "RhiDevice.h"
 #include "RhiOffscreenTarget.h"
 #include "RhiTexture.h"
@@ -1944,7 +1945,7 @@ namespace
         // Add a second Camera through Properties, then remove that exact instance.
         constexpr auto kCameraMenuRow = LIBE_TEST_PIE_PHYSICS ? 1 : 0;
         // The Windows fixture also contributes LiveComponent from its reloadable DLL.
-        constexpr auto kZoneMenuRow = (LIBE_TEST_PIE_PHYSICS ? 7 : 5) + PLATFORM_WINDOWS;
+        constexpr auto kZoneMenuRow = (LIBE_TEST_PIE_PHYSICS ? 8 : 6) + PLATFORM_WINDOWS;
         std::vector<PlatformEvent> addCamera;
         AppendClick(addCamera, MouseButton::Left, checkboxX, 330);
         AppendClick(addCamera, MouseButton::Left, checkboxX + 10, 345 + kCameraMenuRow * 22);
@@ -3498,6 +3499,98 @@ namespace
         Require(renderer.RenderOffscreen(frame) == on, "Bloom did not use the seeded auto exposure.");
     }
 
+    void VerifyProjectedDecals(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
+    {
+        constexpr uint32_t kSize = 96;
+        const auto scene = MakeShared<Scene>();
+        const auto ground = scene->CreateActor();
+        ground->GetTransform().Position[2] = -4.0f;
+        const auto receiver = ground->AddComponent<StaticMeshComponent>();
+        receiver->SetMesh(quad);
+        const auto rock = scene->CreateActor();
+        rock->GetTransform().Position[2] = -3.75f;
+        rock->GetTransform().Scale = Vector3f(0.12f, 0.16f, 1.0f);
+        rock->AddComponent<StaticMeshComponent>()->SetMesh(quad);
+        const auto decal = scene->CreateActor()->AddComponent<ProjectedDecalComponent>();
+        decal->SetReceiver(receiver);
+        auto projection = Transformf
+        {
+            .Position = Vector3f(0.0f, 0.0f, -4.0f),
+            .Scale = Vector3f(0.6f, 0.55f, 0.65f),
+        };
+        Require(decal->SetProjection(projection), "Could not set the decal projection.");
+
+        constexpr std::array<uint8_t, 26> tga
+        {
+            0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 0x28,
+            255, 255, 255, 0, 255, 255, 255, 255,
+        };
+        decal->SetMaterial(ProjectedDecalMaterial
+        {
+            .Tint = Vector4f(0.0f, 1.0f, 1.0f, 1.0f),
+            .Texture = std::make_shared<ColorTexture>(ColorTexture
+            {
+                .Guid = {},
+                .Pixels = Image::Decode(std::as_bytes(std::span(tga))),
+            }),
+        });
+        const Camera orthographic
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 3.0f,
+        };
+        const std::array views
+        {
+            OverlayView{.View = orthographic.CreateRenderView(Transformf(), RhiViewport{0, 0, kSize, kSize})},
+            OverlayView{.View = Camera().CreateRenderView(Transformf(), RhiViewport{kSize, 0, kSize, kSize})},
+        };
+        const RenderSettings settings
+        {
+            .Shadows = ShadowMethod::None,
+            .AmbientOcclusion = AmbientOcclusionMethod::None,
+            .Reflections = ReflectionMethod::None,
+            .SmaaEnabled = false,
+            .ToneMapping = {.Method = ToneMappingMethod::Clamp},
+            .Bloom = {.Enabled = false},
+        };
+        const auto capture = [&]
+        {
+            return CaptureRenderFrame(kSize * 2, kSize, *scene, views, {}, nullptr, settings);
+        };
+        const auto pixel = [](const std::vector<uint8_t>& pixels, uint32_t x)
+        {
+            const auto offset = (48 * kSize * 2 + x) * 4;
+            return std::array{pixels[offset], pixels[offset + 1], pixels[offset + 2]};
+        };
+
+        const auto textured = renderer.RenderOffscreen(capture());
+        decal->SetEnabled(false);
+        const auto baseline = renderer.RenderOffscreen(capture());
+        Require(pixel(textured, 36) == pixel(baseline, 36) && pixel(textured, 48) == pixel(baseline, 48) &&
+            pixel(textured, 73) == pixel(baseline, 73) && pixel(textured, 62)[1] > 210 && pixel(textured, 155)[1] > 210,
+            "Projected UV, opaque receiver occlusion, or volume clipping disagrees with the scene in two views.");
+
+        decal->SetEnabled(true);
+        auto sloped = *quad->GetData();
+        for (auto& position : sloped.Positions)
+        {
+            position[2] = -0.25f + position[0] * 0.12f;
+        }
+        receiver->SetMesh(MakeShared<StaticMesh>(std::move(sloped)));
+        decal->SetMaterial(ProjectedDecalMaterial{.Tint = Vector4f(0.0f, 1.0f, 0.0f, 0.5f)});
+        projection.Position[0] = 0.3f;
+        projection.Scale[0] = 0.28f;
+        Require(decal->SetProjection(projection), "Could not move and resize the decal.");
+        const auto saved = capture();
+        const auto lowered = renderer.RenderOffscreen(saved);
+        Require(pixel(lowered, 61)[1] > 155 && pixel(lowered, 61)[1] < 235 &&
+            pixel(lowered, 61)[2] < pixel(textured, 61)[2], "The replacement sloped mesh lost the resized decal and opacity.");
+
+        Require(ground->RemoveComponent(receiver) && capture().Decals.empty() && renderer.RenderOffscreen(saved) == lowered,
+            "Removing the receiver invalidated or retargeted a previously captured decal.");
+        std::cout << "Projected decals follow the current receiver and keep previous frames immutable.\n";
+    }
+
     void VerifyTransparency()
     {
         static_assert(ResolveTransparency(RenderSettings().Transparency, false) == TransparencyMethod::Rasterized);
@@ -3662,6 +3755,7 @@ namespace
         VerifyAutomaticExposure(renderer, assets, quad);
         VerifyLensFlare(renderer, quad);
         VerifyBloom(renderer, quad);
+        VerifyProjectedDecals(renderer, quad);
 
         // Output UV0 directly, with neither a base-color texture nor a reflection pass.
         occluder->SetActive(false);
@@ -3736,6 +3830,30 @@ namespace
                 "Scene sampling leaked over a foreground object after a resize.");
             occluder->GetTransform().Position[2] = -4.0f;
         }
+
+        const auto sceneDecal = scene->CreateActor()->AddComponent<ProjectedDecalComponent>();
+        sceneDecal->SetReceiver(occluder->GetComponent<StaticMeshComponent>());
+        Require(sceneDecal->SetProjection(Transformf
+        {
+            .Position = Vector3f(0.0f, 0.0f, -4.0f),
+            .Scale = Vector3f(0.45f, 0.18f, 0.1f),
+        }), "Could not project the transparent scene's decal.");
+        sceneDecal->SetMaterial(ProjectedDecalMaterial{.Tint = Vector4f(0.0f, 0.25f, 1.0f, 1.0f)});
+        red->SetActive(false);
+        const auto decalOnly = renderProbe(kSize * 2);
+        red->SetActive(true);
+        for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
+        {
+            settings.Transparency = method;
+            const auto throughSheet = renderProbe(kSize * 2);
+            for (const auto& view : views)
+            {
+                const auto x = view.View.GetViewport().X + 48;
+                Require(sample(decalOnly, x, 48)[2] > 100 && sample(throughSheet, x, 60) == sample(decalOnly, x, 48),
+                    "The opaque snapshot lost the projected decal in world transparency.");
+            }
+        }
+        sceneDecal->SetEnabled(false);
 
         const auto overlayShader = assets.LoadShader("859d063e-ae64-43a4-b850-477336d77330");
         Require(overlayShader->IsOpaqueSceneOverlay() && overlayShader->GetVertexShaderData() &&

@@ -99,6 +99,7 @@ namespace libe
         SharedRef<AnimationClip> LoadAnimationClip(const ScriptText& guid) const;
         LIBEFUNCTION()
         SharedRef<Material> LoadMaterial(const ScriptText& guid) const;
+        std::shared_ptr<const ColorTexture> LoadColorTexture(const ScriptText& guid) const;
 
         template<class Visitor>
             requires std::invocable<Visitor&, Actor&>

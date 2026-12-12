@@ -272,6 +272,15 @@ namespace libe
         return m_state->Assets->LoadMaterial(guid.ToAscii());
     }
 
+    std::shared_ptr<const ColorTexture> Scene::LoadColorTexture(const ScriptText& guid) const
+    {
+        if (!m_state->Assets)
+        {
+            throw std::logic_error("This scene has no asset registry.");
+        }
+        return m_state->Assets->LoadColorTexture(guid.ToAscii());
+    }
+
     SharedRef<SkeletalMesh> Scene::LoadSkeletalMesh(const ScriptText& guid) const
     {
         if (!m_state->Assets)

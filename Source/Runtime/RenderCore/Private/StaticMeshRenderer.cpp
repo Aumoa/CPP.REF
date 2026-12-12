@@ -12,6 +12,8 @@
 #include "SelectionOutlinePixel.generated.h"
 #include "StaticMeshVertex.generated.h"
 #include "StaticMeshPixel.generated.h"
+#include "ProjectedDecalVertex.generated.h"
+#include "ProjectedDecalPixel.generated.h"
 #include "Skinning.generated.h"
 #include "RayTransparencyPixel.generated.h"
 #include "RaySurfacePixel.generated.h"
@@ -401,6 +403,10 @@ namespace libe
         std::erase_if(m_colorTextures, [](const auto& entry)
         {
             return entry.first.expired() || entry.second.expired();
+        });
+        std::erase_if(m_decalTextures, [](const auto& entry)
+        {
+            return entry.first.expired();
         });
     }
 
@@ -798,8 +804,85 @@ namespace libe
         }).first->second.Pipeline;
     }
 
+    void StaticMeshRenderer::RecordProjectedDecals(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+        std::span<const StaticMeshInstance> instances, std::span<const ProjectedDecal> decals)
+    {
+        for (const auto& decal : decals)
+        {
+            check(decal.ReceiverIndex < instances.size());
+            const auto& receiver = instances[decal.ReceiverIndex];
+            const auto& tint = decal.Material.Tint.Values;
+            if (receiver.DeformationSource || IsTranslucent(receiver) || !HasDirectView(receiver) ||
+                tint[3] <= 0.0f || !std::ranges::all_of(tint, [](float channel)
+                {
+                    return std::isfinite(channel);
+                }))
+            {
+                continue;
+            }
+
+            auto& mesh = GetMesh(device, receiver);
+            if (!mesh.ProjectedDecalPipeline)
+            {
+                auto pipeline = std::make_shared<RhiPipeline>();
+                pipeline->Initialize(device, RhiPipelineDesc
+                {
+                    .VertexShader = std::as_bytes(std::span(shaders::kProjectedDecalVertex)),
+                    .PixelShader = std::as_bytes(std::span(shaders::kProjectedDecalPixel)),
+                    .AlphaBlend = true,
+                    .SamplesTexture = true,
+                    .UsesVertexNormal = true,
+                    .SamplesGBuffer = true,
+                    .WritesHdrSceneColor = true,
+                    .GeometrySource = mesh.Pipeline,
+                });
+                mesh.ProjectedDecalPipeline = std::move(pipeline);
+            }
+
+            const auto& source = decal.Material.Texture;
+            const auto cached = m_decalTextures.find(source);
+            const auto texture = cached != m_decalTextures.end() ? cached->second : GetBaseColorTexture(device, source);
+            if (source && cached == m_decalTextures.end())
+            {
+                m_decalTextures.emplace(source, texture);
+            }
+
+            const auto localToWorld = receiver.WorldMatrix ? *receiver.WorldMatrix : receiver.Transform.GetMatrix();
+            const auto localToProjector = localToWorld * decal.WorldToProjector;
+            RhiDrawConstants constants{};
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                for (std::size_t row = 0; row < 4; ++row)
+                {
+                    constants[16 + axis * 4 + row] = localToProjector[row][axis];
+                }
+            }
+            std::ranges::copy(tint, constants.begin() + 28);
+
+            for (std::size_t index = 0; index < views.size(); ++index)
+            {
+                if (!IsVisibleInView(receiver, index))
+                {
+                    continue;
+                }
+                const auto& view = views[index];
+                WriteMatrix(localToWorld * view.WorldToClip, std::span(constants).first<16>());
+                target.Draw(RhiDrawCommand
+                {
+                    .Pipeline = mesh.ProjectedDecalPipeline,
+                    .Constants = constants,
+                    .ConstantCount = static_cast<uint32_t>(constants.size()),
+                    .VertexCount = mesh.VertexCount,
+                    .Viewport = view.Viewport,
+                    .Texture = texture,
+                });
+            }
+        }
+    }
+
     void StaticMeshRenderer::Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
-        std::span<const StaticMeshInstance> instances, const DirectionalLight& sourceLight, const RenderSettings& settings)
+        std::span<const StaticMeshInstance> instances, const DirectionalLight& sourceLight, const RenderSettings& settings,
+        std::span<const ProjectedDecal> decals)
     {
         if (instances.empty() || views.empty())
         {
@@ -1428,6 +1511,7 @@ namespace libe
         {
             RecordRasterTransparency(target, views, surfaceOverlays, viewConstants, false);
         }
+        RecordProjectedDecals(device, target, views, instances, decals);
         const auto captureScene = [&](const std::shared_ptr<RhiTexture>& snapshot)
         {
             target.FinishOpaqueScene(snapshot);
@@ -1631,6 +1715,7 @@ namespace libe
     {
         m_meshes.clear();
         m_colorTextures.clear();
+        m_decalTextures.clear();
         m_whiteTexture.reset();
         m_rayColorSources.clear();
         m_rayColorRegions.clear();

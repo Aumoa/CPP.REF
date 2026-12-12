@@ -3,9 +3,11 @@
 #if !LIBE_SERVER
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
+#include "ProjectedDecalComponent.h"
 #include "RenderThread.h"
 #include "SkeletalMeshComponent.h"
 #include "StaticMeshComponent.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <stdexcept>
@@ -89,6 +91,8 @@ namespace libe
 
         frame.Light = FindDirectionalLight(scene);
         uint32_t nextFaceShadowGroup = 0;
+        std::vector<std::pair<const StaticMeshComponent*, std::size_t>> receiverIndices;
+        std::vector<std::pair<const StaticMeshComponent*, ProjectedDecal>> decals;
         scene.ForEachActor([&](const Actor& actor)
         {
             if (!actor.IsActiveInHierarchy())
@@ -106,7 +110,8 @@ namespace libe
                 std::shared_ptr<const MeshDeformation> deformation;
                 SharedPtr<Material> material;
                 const MeshViewFilter* viewFilter = nullptr;
-                if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
+                const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component);
+                if (staticMesh)
                 {
                     if (const auto mesh = staticMesh->GetMesh())
                     {
@@ -124,6 +129,22 @@ namespace libe
                         deformation = skeletalMesh->GetDeformation();
                         material = skeletalMesh->GetMaterial();
                         viewFilter = &skeletalMesh->GetViewFilter();
+                    }
+                }
+                else if (const auto* decal = dynamic_cast<const ProjectedDecalComponent*>(&component))
+                {
+                    const auto& projection = decal->GetWorldToProjector();
+                    if (decal->IsEnabled() && projection)
+                    {
+                        if (const auto receiver = decal->GetReceiver())
+                        {
+                            decals.emplace_back(receiver.Get(), ProjectedDecal
+                            {
+                                .ReceiverIndex = 0,
+                                .WorldToProjector = *projection,
+                                .Material = decal->GetMaterial(),
+                            });
+                        }
                     }
                 }
                 if (!geometry)
@@ -195,6 +216,10 @@ namespace libe
                 {
                     faceShadowGroup = ++nextFaceShadowGroup;
                 }
+                if (staticMesh && (!surface || !surface->IsTranslucent))
+                {
+                    receiverIndices.emplace_back(staticMesh, frame.Meshes.size());
+                }
                 frame.Meshes.push_back(StaticMeshInstance
                 {
                     .Mesh = std::move(geometry),
@@ -211,6 +236,15 @@ namespace libe
                 });
             });
         });
+        for (auto& [receiver, decal] : decals)
+        {
+            const auto found = std::ranges::find(receiverIndices, receiver, &decltype(receiverIndices)::value_type::first);
+            if (found != receiverIndices.end())
+            {
+                decal.ReceiverIndex = found->second;
+                frame.Decals.push_back(std::move(decal));
+            }
+        }
         return frame;
     }
 
@@ -658,7 +692,7 @@ namespace libe
                 });
             }
 
-            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings);
+            m_staticMeshRenderer.Record(device, target, meshViews, frame.Meshes, light, frame.Settings, frame.Decals);
             m_postProcessRenderer.Record(device, target, frame.Width, frame.Height, postProcessViews, frame.Settings,
                 frame.DeltaTime, light.TowardLight, light.Radiance);
         }

@@ -2,6 +2,7 @@
 
 #include "Matrix.h"
 #include "Material.h"
+#include "ProjectedDecalMaterial.h"
 #include "Renderer.h"
 #include "RenderSettings.h"
 #include "RhiViewport.h"
@@ -74,6 +75,13 @@ namespace libe
         bool IsCameraOnly = false;
     };
 
+    struct ProjectedDecal
+    {
+        std::size_t ReceiverIndex;
+        Matrix4x4f WorldToProjector;
+        ProjectedDecalMaterial Material;
+    };
+
     class StaticMeshRenderer final : public Renderer
     {
     public:
@@ -82,7 +90,8 @@ namespace libe
         void RemoveExpiredMeshes();
         void Record(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances,
-            const DirectionalLight& light, const RenderSettings& settings = RenderSettings());
+            const DirectionalLight& light, const RenderSettings& settings = RenderSettings(),
+            std::span<const ProjectedDecal> decals = {});
         virtual void Shutdown() noexcept override;
 
     private:
@@ -104,6 +113,7 @@ namespace libe
             uint32_t VertexCount;
             Vector3f Minimum;
             Vector3f Maximum;
+            std::shared_ptr<RhiPipeline> ProjectedDecalPipeline = nullptr;
         };
 
         struct OffsetMesh
@@ -125,11 +135,14 @@ namespace libe
             const StaticMeshSurface& surface, bool raySurface = false);
         std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
         void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances);
+        void RecordProjectedDecals(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
+            std::span<const StaticMeshInstance> instances, std::span<const ProjectedDecal> decals);
 
         std::unordered_map<const void*, MeshEntry> m_meshes;
         std::vector<OffsetMesh> m_offsetMeshes;
         std::vector<RhiVertex> m_vertices;
         std::map<std::weak_ptr<const ColorTexture>, std::weak_ptr<RhiTexture>, std::owner_less<>> m_colorTextures;
+        std::map<std::weak_ptr<const ColorTexture>, std::shared_ptr<RhiTexture>, std::owner_less<>> m_decalTextures;
         std::shared_ptr<RhiTexture> m_whiteTexture;
         std::vector<std::shared_ptr<const ColorTexture>> m_rayColorSources;
         std::unordered_map<const ColorTexture*, std::array<uint32_t, 3>> m_rayColorRegions;

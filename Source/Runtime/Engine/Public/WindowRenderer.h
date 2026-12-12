@@ -23,6 +23,7 @@ namespace libe
         DirectionalLight Light;
         RenderSettings Settings;
         float DeltaTime = 0.0f;
+        std::vector<ProjectedDecal> Decals = {};
     };
 
     // Capture on the scene and widget owner thread. Views and draw lists are copied.

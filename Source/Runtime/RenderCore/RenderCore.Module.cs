@@ -40,6 +40,8 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "VertexMain", "vs_6_0", "StaticMeshVertex"),
             new("../../../Assets/Shaders/Skinning.hlsl", "SkinVertices", "cs_6_0", "Skinning"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "PixelMain", "ps_6_0", "StaticMeshPixel"),
+            new("../../../Assets/Shaders/ProjectedDecal.hlsl", "VertexMain", "vs_6_0", "ProjectedDecalVertex"),
+            new("../../../Assets/Shaders/ProjectedDecal.hlsl", "PixelMain", "ps_6_0", "ProjectedDecalPixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingVertex", "vs_6_0", "DeferredLightingVertex"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "SelectionOutlinePixel", "ps_6_0", "SelectionOutlinePixel"),
             new("../../../Assets/Shaders/StaticMesh.hlsl", "LightingPixel", "ps_6_0", "DeferredLightingPixel"),
