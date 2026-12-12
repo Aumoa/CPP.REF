@@ -21,6 +21,8 @@ namespace libe
         bool ShowsSelectionOutline = false;
         // Defaults to this view's position in the window's view list.
         std::optional<uint8_t> ExposureSlot = std::nullopt;
+        // A frame shares captured material values (and deformed ray geometry) across its views.
+        std::optional<float> AnimationPreviewSeconds = std::nullopt;
     };
 
     // Optional application UI composed by Engine over the frame clear.

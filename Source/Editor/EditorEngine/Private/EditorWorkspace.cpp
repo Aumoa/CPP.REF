@@ -722,6 +722,7 @@ namespace libe
                 const auto& font = GetEditorFont();
                 m_playErrorLabel = MakeShared<TextBlock>(String(), font, 16.0f, kTextColor);
                 m_gameView->Prepare(font);
+                m_sceneView->Prepare(font);
                 m_properties->Prepare();
                 m_properties->GetEditor().AddHeading(String(u"No selection"));
                 std::vector<SharedPtr<EditorTabGroup>> groups;
@@ -1483,7 +1484,7 @@ namespace libe
                     bool changed = false;
                     const InputState noInput;
                     if (auto view = m_sceneView->UpdateView(IsPackageModalOpen() ? noInput : input,
-                        deltaTime, selected, pointer, changed))
+                        deltaTime, selected, pointer, !m_playScene, changed))
                     {
                         m_views.push_back(std::move(*view));
                     }
@@ -5096,6 +5097,11 @@ namespace libe
                 }
                 if (const auto scene = m_gameScene.Lock())
                 {
+                    if (m_sceneView->ClickAnimationPreview(static_cast<float>(x), static_cast<float>(y)))
+                    {
+                        m_paintDirty = true;
+                        return true;
+                    }
                     if (const auto picked = m_sceneView->Pick(*scene, m_selection.GetActor(), x, y))
                     {
                         if (*picked && !FindOutlinerItem(*picked))
@@ -5623,6 +5629,38 @@ namespace libe
         }
     }
 
+    void SceneViewWindow::Prepare(const std::shared_ptr<FontFace>& font)
+    {
+        m_animationPreviewLabel = MakeShared<TextBlock>(String(u"Animation Preview"), font, 14.0f, kTextColor);
+    }
+
+    SlateRect SceneViewWindow::GetAnimationPreviewBounds() const noexcept
+    {
+        constexpr float kMargin = 8.0f;
+        constexpr float kWidth = 153.0f;
+        constexpr float kHeight = 26.0f;
+        const auto bounds = GetBounds();
+        if (bounds.Width < kWidth + 2 * kMargin || bounds.Height < kHeight + 2 * kMargin)
+        {
+            return {};
+        }
+        return SlateRect
+        {
+            bounds.X + bounds.Width - kWidth - kMargin, bounds.Y + kMargin, kWidth, kHeight,
+        };
+    }
+
+    bool SceneViewWindow::ClickAnimationPreview(float x, float y)
+    {
+        if (!HitsWindowControl(*this, GetAnimationPreviewBounds(), x, y))
+        {
+            return false;
+        }
+        m_isAnimationPreviewPlaying = !m_isAnimationPreviewPlaying;
+        InvalidatePaint();
+        return true;
+    }
+
     bool SceneViewWindow::BeginLook(const MouseButtonEvent& button) noexcept
     {
         if (!ContainsPoint(static_cast<float>(button.X), static_cast<float>(button.Y)))
@@ -5666,7 +5704,7 @@ namespace libe
     }
 
     std::optional<OverlayView> SceneViewWindow::UpdateView(const InputState& input, float deltaTime,
-        const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool& paintDirty)
+        const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool isEditing, bool& paintDirty)
     {
         const auto viewport = ToPixels(GetGeometry().GetVisibleBounds());
         if (viewport.IsEmpty())
@@ -5685,6 +5723,13 @@ namespace libe
             pointer.reset();
         }
 
+        paintDirty |= m_showsAnimationPreview != isEditing;
+        m_showsAnimationPreview = isEditing;
+        if (isEditing && m_isAnimationPreviewPlaying && std::isfinite(deltaTime) && deltaTime > 0.0f)
+        {
+            m_animationPreviewSeconds += deltaTime;
+        }
+
         const auto view = m_camera.CreateRenderView(m_pose, viewport);
         paintDirty |= selected ? m_gizmo.Update(view, Transformf
         {
@@ -5698,6 +5743,7 @@ namespace libe
             .ShowsGroundGrid = true,
             .ShowsSelectionOutline = true,
             .ExposureSlot = uint8_t(1),
+            .AnimationPreviewSeconds = isEditing ? std::optional(static_cast<float>(m_animationPreviewSeconds)) : std::nullopt,
         };
     }
 
@@ -5738,6 +5784,15 @@ namespace libe
     void SceneViewWindow::PaintContent(SlatePaintContext& draws) const
     {
         m_gizmo.Paint(draws);
+        const auto preview = GetAnimationPreviewBounds();
+        const auto bounds = ToPixels(preview);
+        if (m_showsAnimationPreview && m_animationPreviewLabel && !bounds.IsEmpty())
+        {
+            Fill(draws, bounds, kMenuBackground);
+            PaintCheckbox(draws, SlateRect{preview.X + 6, preview.Y + 5, 16, 16}, bounds.Y + bounds.Height,
+                m_isAnimationPreviewPlaying);
+            PaintLabel(draws, *m_animationPreviewLabel, bounds, bounds.Y + 4, 27);
+        }
     }
 
     std::optional<Vector3f> SceneViewWindow::FindPlacement(Scene& scene, int32_t x, int32_t y) const

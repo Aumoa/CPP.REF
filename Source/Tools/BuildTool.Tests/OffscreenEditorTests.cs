@@ -662,6 +662,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "samplesOpaqueScene": true,
                 "source": "OffsetProbe.hlsl",
                 "vertexOffsetEntry": "Offset",
+                "animationPreviewTimeProperty": "Slope",
                 "entry": "EvaluateTransparency",
                 "properties": {
                     "Shift": { "type": "Color", "default": [0, 0, 0, 0] },

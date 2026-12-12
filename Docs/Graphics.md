@@ -877,6 +877,22 @@ require separate renderer contracts. Draws using the same mesh
 and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
 pass and ray geometry use the mesh before any local vertex offset.
 
+### Scene View animation preview
+
+Turn on **Animation Preview** in the upper right of Scene View to play
+shader animation while editing. Turn it off to pause at the current frame.
+The clock starts at zero and advances only while Scene View is visible
+outside Play. Views rendered together share the same captured materials
+and ray scene.
+
+Bind a Shader's existing `Float` property to the preview clock by adding
+`"animationPreviewTimeProperty": "Phase"` to its descriptor, where `Phase`
+is the property name. Rebuild the target and reopen the editor. Preview
+seconds add to the authored value in the captured frame. Raster shading,
+ray hits, and vertex deformation all read the same result. The editor scene
+and its materials retain their authored values. Play In Editor and packaged
+games use their ordinary material values and game ticks.
+
 ## Image decoding and texture upload
 
 `Image::Load` reads a filesystem path and `Image::Decode` accepts encoded bytes. Both enforce a 64 MiB encoded-input limit. The pinned stb_image decoder limits PNG, JPEG and TGA to 16384 pixels per axis and 33,554,432 pixels total before allocating pixel buffers. Its local PNG changes reject invalid palette indices and bound decompression by the expected scanline bytes, including Adam7 passes. Successful decoding produces tightly packed, top-to-bottom RGBA8 with straight alpha. Unsupported formats and rejected inputs fail with an exception. Color profiles, EXIF orientation, HDR, mipmaps and color-space conversion are not handled. JPEG has opaque alpha. `LoadTexture` in RenderCore connects file decoding to `RhiTexture::Initialize`, which also accepts caller-supplied RGBA8 pixels. The decoded-image texture assumes sRGB and uses a single RGBA8 SRGB mip (RGB is decoded to linear on sampling; alpha is unchanged), and retains its device state independently of the `RhiDevice` wrapper. The upload synchronously waits for GPU completion and consumes its input before returning. D3D12 uses an aligned staging buffer, copy and transition; Vulkan uses a coherent staging buffer, transfer and image barriers. These operations use the device's graphics queue and follow the existing main-thread device contract.

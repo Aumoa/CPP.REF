@@ -11,14 +11,16 @@ namespace BuildTool.Execution;
 internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePath, string WrapperPath, string Output, string Name,
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
-    bool SamplesOpaqueScene, bool IsOpaqueSceneOverlay, string? VertexWrapperPath, string? DeformationWrapperPath)
+    bool SamplesOpaqueScene, bool IsOpaqueSceneOverlay, string? VertexWrapperPath, string? DeformationWrapperPath,
+    int AnimationPreviewTimeSlot)
 {
     internal sealed record Property(string Name, bool IsColor, float[] Values);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
         bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
-        float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false, string? VertexOffsetEntry = null);
+        float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false, string? VertexOffsetEntry = null,
+        string? AnimationPreviewTimeProperty = null);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -165,6 +167,15 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         File.Exists(source))
                     {
                         var properties = descriptor.Properties.Select(pair => ParseProperty(pair.Key, pair.Value)).ToArray();
+                        var previewTimeSlot = -1;
+                        if (descriptor.AnimationPreviewTimeProperty is { } previewTimeProperty)
+                        {
+                            previewTimeSlot = Array.FindIndex(properties, property => property.Name == previewTimeProperty && !property.IsColor);
+                            if (previewTimeSlot < 0)
+                            {
+                                throw new InvalidDataException("animationPreviewTimeProperty requires a declared Float property.");
+                            }
+                        }
                         if (descriptor.ToonShadowStrengthProperty is { } shadowProperty &&
                             (descriptor.ShadingModel != "Toon" ||
                                 !properties.Any(property => property.Name == shadowProperty && !property.IsColor)))
@@ -205,7 +216,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         results.Add(new(path, source, wrapper, output, descriptor.Name, assetConfiguration, properties, descriptor.ShadingModel,
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
-                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, opaqueSceneOverlay, vertexWrapper, deformationWrapper));
+                            descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, opaqueSceneOverlay, vertexWrapper, deformationWrapper,
+                            previewTimeSlot));
                         continue;
                     }
 
@@ -324,7 +336,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
                     (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
                     (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128) |
-                    (IsOpaqueSceneOverlay ? 256 : 0));
+                    (IsOpaqueSceneOverlay ? 256 : 0) | ((AnimationPreviewTimeSlot + 1) << 9));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);

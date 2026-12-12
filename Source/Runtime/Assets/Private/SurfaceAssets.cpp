@@ -315,8 +315,10 @@ namespace libe
         constexpr uint32_t kVertexOffset = 64u;
         constexpr uint32_t kDeformation = 128u;
         constexpr uint32_t kOpaqueSceneOverlay = 256u;
+        // Bits 9 and up encode the one-based preview time property index. Zero is unbound.
+        const auto previewTimeProperty = flags >> 9;
         const bool isOpaqueSceneOverlay = (flags & kOpaqueSceneOverlay) != 0;
-        if (flags > 511 || ((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u) ||
+        if (((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u) ||
             ((flags & kDeformation) != 0 && (flags & kVertexOffset) == 0) ||
             (isOpaqueSceneOverlay && (flags & (kSamplesOpaqueScene | kDeformation)) != kSamplesOpaqueScene))
         {
@@ -324,9 +326,9 @@ namespace libe
         }
         auto name = reader.Text();
         const auto count = reader.Word();
-        if (count > kSurfacePropertySlots)
+        if (count > kSurfacePropertySlots || previewTimeProperty > count)
         {
-            throw AssetError(path, "too many compiled Shader properties.");
+            throw AssetError(path, "invalid compiled Shader property count or preview time property index.");
         }
 
         std::vector<SurfaceProperty> properties;
@@ -338,8 +340,10 @@ namespace libe
                 .Name = reader.Text(),
                 .ComponentCount = reader.Word(),
                 .Default = {},
+                .UsesAnimationPreviewTime = previewTimeProperty == index + 1,
             };
             if ((property.ComponentCount != 1 && property.ComponentCount != 4) ||
+                (property.UsesAnimationPreviewTime && property.ComponentCount != 1) ||
                 std::ranges::find(properties, property.Name, &SurfaceProperty::Name) != properties.end())
             {
                 throw AssetError(path, "invalid compiled Shader property.");

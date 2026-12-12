@@ -89,6 +89,11 @@ namespace libe
             return frame;
         }
 
+        const auto previewView = std::ranges::find_if(views, [](const OverlayView& view)
+        {
+            return view.AnimationPreviewSeconds.has_value();
+        });
+        const float previewSeconds = previewView == views.end() ? 0.0f : *previewView->AnimationPreviewSeconds;
         frame.Light = FindDirectionalLight(scene);
         uint32_t nextFaceShadowGroup = 0;
         std::vector<std::pair<const StaticMeshComponent*, std::size_t>> receiverIndices;
@@ -209,6 +214,17 @@ namespace libe
                             .CastsFaceShadow = shader->CastsFaceShadow(),
                             .ReceivesFaceShadow = shader->ReceivesFaceShadow(),
                         };
+                        if (previewSeconds != 0.0f)
+                        {
+                            const auto properties = shader->GetProperties();
+                            for (std::size_t slot = 0; slot < properties.size(); ++slot)
+                            {
+                                if (properties[slot].UsesAnimationPreviewTime)
+                                {
+                                    surface->Values[slot][0] += previewSeconds;
+                                }
+                            }
+                        }
                     }
                 }
                 if (LIBE_WITH_TOON_RENDERING && !isCameraOnly && surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&

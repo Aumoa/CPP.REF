@@ -19,6 +19,8 @@ namespace libe
         GENERATED_BODY()
 
     public:
+        void Prepare(const std::shared_ptr<FontFace>& font);
+        bool ClickAnimationPreview(float x, float y);
         bool BeginLook(const MouseButtonEvent& button) noexcept;
         bool IsLooking() const noexcept;
         void EndLook() noexcept;
@@ -34,10 +36,11 @@ namespace libe
         virtual void OnDeactivate() override;
 
         std::optional<OverlayView> UpdateView(const InputState& input, float deltaTime,
-            const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool& paintDirty);
+            const SharedPtr<Actor>& selected, std::optional<Vector2f> pointer, bool isEditing, bool& paintDirty);
         virtual void PaintContent(SlatePaintContext& draws) const override;
 
     private:
+        SlateRect GetAnimationPreviewBounds() const noexcept;
         void MoveCamera(const KeyboardState& keyboard, float deltaTime);
         Camera m_camera;
         Transformf m_pose
@@ -50,6 +53,10 @@ namespace libe
         float m_yaw = 0.0f;
         float m_pitch = -0.20f;
         bool m_isLooking = false;
+        SharedPtr<TextBlock> m_animationPreviewLabel;
+        double m_animationPreviewSeconds = 0.0;
+        bool m_isAnimationPreviewPlaying = false;
+        bool m_showsAnimationPreview = true;
     };
 
     LIBECLASS()

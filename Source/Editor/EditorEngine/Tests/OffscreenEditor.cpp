@@ -1119,7 +1119,7 @@ namespace
             input.BeginFrame();
             input.Apply(events);
             bool paintDirty = false;
-            sceneView->UpdateView(input, 0.1f, nullptr, std::nullopt, paintDirty);
+            sceneView->UpdateView(input, 0.1f, nullptr, std::nullopt, true, paintDirty);
             return sceneView->GetCameraPose().Position - previous;
         };
         const auto fullSpeed = step(Key::D, true);
@@ -3991,6 +3991,11 @@ namespace
             settings.Transparency = method;
             const auto raised = shift(1.0f, 1.0f);
             const auto reversed = shift(-1.0f, 1.0f);
+            auto previewViews = views;
+            previewViews[0].AnimationPreviewSeconds = 2.0f;
+            const auto preview = CaptureRenderFrame(kSize * 2, kSize, *scene, previewViews, {}, nullptr, settings);
+            Require(renderer.RenderOffscreen(preview) == raised && render() == reversed && material->GetValues()[1][0] == -1.0f,
+                "Animation preview must move the deformed surface without changing its Material.");
             const auto behind = shift(0.0f, 0.0f);
             for (const auto& view : views)
             {

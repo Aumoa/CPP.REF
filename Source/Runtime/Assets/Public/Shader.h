@@ -20,6 +20,7 @@ namespace libe
         std::string Name;
         uint32_t ComponentCount;
         std::array<float, 4> Default;
+        bool UsesAnimationPreviewTime = false;
     };
 
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
