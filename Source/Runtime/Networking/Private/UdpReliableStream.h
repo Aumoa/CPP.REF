@@ -34,6 +34,11 @@ namespace libe::udp
             New,
         };
 
+        size_t WindowUsed() const noexcept
+        {
+            return m_outgoing.size();
+        }
+
         std::error_code Queue(std::span<const std::byte> bytes)
         {
             if (bytes.size() > UdpSessionOptions::kMaxReliablePayload)
@@ -75,7 +80,7 @@ namespace libe::udp
                     message.FirstAttempt = now;
                 }
                 message.LastAttempt = now;
-                const auto error = send(m_sendBase + i, message.Bytes);
+                const auto error = send(m_sendBase + i, message.Bytes, message.WasSent);
                 if (!error)
                 {
                     message.WasSent = true;

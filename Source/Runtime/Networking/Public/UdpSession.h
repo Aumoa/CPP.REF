@@ -21,6 +21,25 @@ namespace libe
         std::chrono::milliseconds Timeout{10000};
     };
 
+    // Bytes include session framing and exclude UDP/IP headers.
+    struct UdpTrafficStats
+    {
+        uint64_t SentPackets = 0;
+        uint64_t SentBytes = 0;
+        uint64_t ReceivedPackets = 0;
+        uint64_t ReceivedBytes = 0;
+    };
+
+    struct UdpConnectionStats
+    {
+        UdpTrafficStats Traffic;
+        // Successful repeat sends are already included in Traffic.
+        uint64_t ReliableRetransmissions = 0;
+        uint64_t RetransmittedBytes = 0;
+        // Includes acknowledged slots waiting on an earlier gap.
+        size_t ReliableWindowUsed = 0;
+    };
+
     enum class UdpEventType
     {
         ConnectionRequested,
@@ -60,6 +79,9 @@ namespace libe
         UdpServer& operator=(const UdpServer&) = delete;
 
         [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        // Socket totals survive disconnects. Per-peer stats exist only while connected.
+        [[nodiscard]] LIBE_GAME_API UdpTrafficStats GetTraffic() const noexcept;
+        [[nodiscard]] LIBE_GAME_API std::optional<UdpConnectionStats> GetStats(UdpConnectionId id) const noexcept;
         [[nodiscard]] LIBE_GAME_API std::error_code Tick(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
         [[nodiscard]] LIBE_GAME_API std::optional<UdpEvent> PollEvent();
@@ -87,6 +109,9 @@ namespace libe
         UdpClient& operator=(const UdpClient&) = delete;
 
         [[nodiscard]] LIBE_GAME_API Ipv4Endpoint GetLocalEndpoint() const noexcept;
+        // Socket totals include all attempts. Per-peer stats reset on reconnect.
+        [[nodiscard]] LIBE_GAME_API UdpTrafficStats GetTraffic() const noexcept;
+        [[nodiscard]] LIBE_GAME_API std::optional<UdpConnectionStats> GetStats() const noexcept;
         [[nodiscard]] LIBE_GAME_API std::error_code Tick(
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
         [[nodiscard]] LIBE_GAME_API std::optional<UdpEvent> PollEvent();

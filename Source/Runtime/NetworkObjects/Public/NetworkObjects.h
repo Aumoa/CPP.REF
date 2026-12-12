@@ -48,6 +48,34 @@ namespace libe
         float ScaleStep = 0.001f;
     };
 
+    // Encoded payloads including message IDs, excluding UDP session framing.
+    struct ReplicationMessageStats
+    {
+        uint64_t Messages = 0;
+        uint64_t Bytes = 0;
+    };
+
+    struct NetworkReplicationStats
+    {
+        // Reliable payloads counted once when accepted into the send window.
+        ReplicationMessageStats LifecycleQueued;
+        ReplicationMessageStats FieldsQueued;
+        ReplicationMessageStats DormantQueued;
+
+        // Ordinary batches accepted by the socket. Quantized and fallback counts are subsets.
+        ReplicationMessageStats TransformBatchesSent;
+        uint64_t TransformsSent = 0;
+        uint64_t QuantizedTransforms = 0;
+        uint64_t FallbackTransforms = 0;
+
+        // Each omitted input record is attributed to the first applicable stage.
+        uint64_t SkippedDormant = 0;
+        uint64_t SkippedPaused = 0;
+        uint64_t SkippedOutsideView = 0;
+        uint64_t SkippedOverBudget = 0;
+        uint64_t FailedTransforms = 0;
+    };
+
     // One authority per simulation. Registrations are weak and confined to the Object owner thread.
     class ServerNetworkObjects final
     {
@@ -60,6 +88,8 @@ namespace libe
         // Feed Connected and Disconnected in event order. Removal revokes ownership without destroying objects.
         LIBE_GAME_API bool AddConnection(UdpConnectionId connection);
         LIBE_GAME_API bool RemoveConnection(UdpConnectionId connection) noexcept;
+        // Cumulative for one AddConnection to RemoveConnection interval.
+        [[nodiscard]] LIBE_GAME_API std::optional<NetworkReplicationStats> GetStats(UdpConnectionId connection) const noexcept;
 
         // Owner zero means no client. Invalid IDs are never issued and signal registration failure.
         [[nodiscard]] LIBE_GAME_API NetworkId Register(const SharedRef<Object>& object, UdpConnectionId owner = 0);

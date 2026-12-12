@@ -190,6 +190,8 @@ namespace
         const auto id = join();
         Require(id != rejected && server.Accept(rejected) == std::errc::not_connected, "Reused rejected request.");
         Check(server.Accept(id));
+        Require(!server.GetStats(id) && !client.GetStats() && server.GetTraffic().SentPackets == 4 &&
+            client.GetTraffic().SentPackets == 4, "Handshake leaked into connected stats or escaped socket totals.");
         Require(server.Send(id, {}) == std::errc::not_connected, "Sent before confirmation.");
         Require(server.SendReliable(id, {}) == std::errc::not_connected, "Queued before confirmation.");
         Require(Next(client, now, Event::Connected).Id == id && Next(server, now, Event::Connected).Id == id,
@@ -225,6 +227,7 @@ namespace
         Check(client.Send({}));
         Require(Next(server, now, Event::Data).Payload.empty(), "Lost empty datagram.");
 
+        const auto beforeQueue = server.GetTraffic();
         large.resize(UdpSessionOptions::kMaxReliablePayload + 1);
         Require(server.SendReliable(id, large) == std::errc::message_size, "Queued oversized reliable message.");
         large.pop_back();
@@ -234,6 +237,8 @@ namespace
             Check(server.SendReliable(id, {}));
         }
         Require(server.SendReliable(id, {}) == std::errc::operation_would_block, "Exceeded send window.");
+        Require(server.GetStats(id).value().ReliableWindowUsed == UdpSessionOptions::kReliableWindow &&
+            server.GetTraffic().SentBytes == beforeQueue.SentBytes, "Queued messages counted as transmissions.");
         Check(server.Tick(now));
         Require(Next(client, now, Event::ReliableData).Payload == large, "Lost maximum reliable payload.");
         for (size_t i = 1; i < UdpSessionOptions::kReliableWindow; ++i)
@@ -391,6 +396,9 @@ namespace
         Require(capture(client) == confirmation, "Lost confirmation was not retried.");
         Check(relay.SendTo(toServer, confirmation));
         Require(Next(server, now, Event::Connected).Id == id, "Duplicate admission.");
+        const auto initial = client.GetStats().value();
+        Require(initial.Traffic.SentBytes == confirmation.size() * 2 && initial.Traffic.ReceivedPackets == 0 &&
+            server.GetStats(id).value().Traffic.ReceivedBytes == confirmation.size(), "Wrong confirmation stats.");
 
         // Drop the first message. Its successor must wait, but ordinary data must pass.
         std::vector payload = {std::byte{42}};
@@ -405,8 +413,10 @@ namespace
         Require(capture(server) == laterAck, "Buffered duplicate was not acknowledged.");
         Check(relay.SendTo(toClient, laterAck));
         Check(client.Send({}));
-        Check(relay.SendTo(toServer, capture(client)));
+        const auto ordinary = capture(client);
+        Check(relay.SendTo(toServer, ordinary));
         Next(server, now, Event::Data);
+        Require(client.GetStats().value().ReliableWindowUsed == 2, "Selective ACK freed a blocked window slot.");
 
         now += kOptions.RetryInterval;
         Require(capture(client) == first, "Missing message was not retried.");
@@ -418,12 +428,27 @@ namespace
         Require(capture(client) == first, "Lost ACK did not cause a selective retry.");
         Check(relay.SendTo(toServer, first));
         Require(capture(server) == lostAck && !server.PollEvent(), "Delivered a retransmission twice.");
+        const auto retries = client.GetStats().value();
+        const auto received = server.GetStats(id).value().Traffic;
+        Require(retries.ReliableRetransmissions == 2 && retries.RetransmittedBytes == first.size() * 2 &&
+            retries.Traffic.SentPackets - initial.Traffic.SentPackets == 5 &&
+            retries.Traffic.SentBytes - initial.Traffic.SentBytes == first.size() * 3 + later.size() + ordinary.size() &&
+            received.ReceivedPackets == 6 && received.ReceivedBytes == confirmation.size() + ordinary.size() +
+                2 * (first.size() + later.size()) && received.SentBytes == 2 * (laterAck.size() + lostAck.size()),
+            "Incorrect retry, duplicate or ACK accounting.");
         Check(relay.SendTo(toClient, lostAck));
-        Check(client.Tick(now));
+        WaitUntil([&]()
+        {
+            Check(client.Tick(now));
+            return client.GetStats().value().ReliableWindowUsed == 0;
+        });
+        const auto beforeClose = client.GetTraffic();
         Check(client.Disconnect());
         Next(client, now, Event::Disconnected, Reason::Local);
         Check(relay.SendTo(toServer, capture(client)));
         Next(server, now, Event::Disconnected, Reason::Remote);
+        Require(!client.GetStats() && !server.GetStats(id) && client.GetTraffic().SentPackets == beforeClose.SentPackets + 1,
+            "Disconnect retained peer stats or lost socket totals.");
 
         Check(client.Connect(relay.GetLocalEndpoint()));
         Check(relay.SendTo(toServer, capture(client)));
@@ -439,11 +464,16 @@ namespace
         capture(client);
         Check(client.SendReliable({}));
         const auto current = capture(client);
+        const auto beforeStale = server.GetTraffic();
         Check(relay.SendTo(toServer, first));
         Check(relay.SendTo(toServer, std::span(current).first(current.size() - 1)));
         Check(relay.SendTo(toServer, current));
         Require(Next(server, now, Event::Connected).Id == second, "Failed to confirm the new connection.");
         Require(Next(server, now, Event::ReliableData).Payload.empty(), "Stale reliable data crossed sessions.");
+        Require(client.GetStats().value().ReliableRetransmissions == 0 &&
+            server.GetStats(second).value().Traffic.ReceivedBytes == current.size() &&
+            server.GetTraffic().ReceivedBytes - beforeStale.ReceivedBytes == first.size() + 2 * current.size() - 1,
+            "Stale or truncated traffic attributed to the new connection.");
         const auto ack = capture(server);
 
         // Neither a stale ACK nor a malformed ACK may clear the new session's deadline.

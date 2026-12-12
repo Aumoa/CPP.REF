@@ -14,6 +14,25 @@ namespace libe
             const std::function<void(Archive&)>& serialize);
         LIBE_GAME_API bool DecodeMessage(std::span<const std::byte> body,
             const std::function<void(Archive&)>& serialize);
+
+        // Let replication account for the actual encoded payload at the same send boundary.
+        template<class Message, class Sender>
+        std::error_code SendMessageTo(Message& message, Sender send)
+        {
+            constexpr size_t limit = Message::kReliable
+                ? UdpSessionOptions::kMaxReliablePayload
+                : UdpSessionOptions::kMaxPayload;
+            std::array<std::byte, limit> buffer;
+            const auto size = EncodeMessage(buffer, Message::kMessageId, [&](Archive& archive)
+            {
+                message.Serialize(archive);
+            });
+            if (size == 0)
+            {
+                return std::make_error_code(std::errc::message_size);
+            }
+            return send(std::span(buffer).first(size));
+        }
     }
 
     // An explicit set of allowed message types, typically one set per direction.
@@ -37,7 +56,7 @@ namespace libe
         template<class Message> requires kContains<Message>
         [[nodiscard]] static std::error_code Send(UdpClient& client, Message message)
         {
-            return SendTo(message, [&](std::span<const std::byte> bytes)
+            return udp::SendMessageTo(message, [&](std::span<const std::byte> bytes)
             {
                 return Message::kReliable ? client.SendReliable(bytes) : client.Send(bytes);
             });
@@ -46,7 +65,7 @@ namespace libe
         template<class Message> requires kContains<Message>
         [[nodiscard]] static std::error_code Send(UdpServer& server, UdpConnectionId id, Message message)
         {
-            return SendTo(message, [&](std::span<const std::byte> bytes)
+            return udp::SendMessageTo(message, [&](std::span<const std::byte> bytes)
             {
                 return Message::kReliable ? server.SendReliable(id, bytes) : server.Send(id, bytes);
             });
@@ -76,24 +95,6 @@ namespace libe
         }
 
     private:
-        template<class Message, class Sender>
-        static std::error_code SendTo(Message& message, Sender send)
-        {
-            constexpr size_t limit = Message::kReliable
-                ? UdpSessionOptions::kMaxReliablePayload
-                : UdpSessionOptions::kMaxPayload;
-            std::array<std::byte, limit> buffer;
-            const auto size = udp::EncodeMessage(buffer, Message::kMessageId, [&](Archive& archive)
-            {
-                message.Serialize(archive);
-            });
-            if (size == 0)
-            {
-                return std::make_error_code(std::errc::message_size);
-            }
-            return send(std::span(buffer).first(size));
-        }
-
         template<class Message, class Handler>
         static bool Deliver(UdpConnectionId id, std::span<const std::byte> body, Handler&& handler)
         {

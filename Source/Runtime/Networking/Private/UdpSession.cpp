@@ -27,6 +27,18 @@ namespace libe
             Connected,
         };
 
+        void RecordSent(UdpTrafficStats& traffic, size_t bytes) noexcept
+        {
+            ++traffic.SentPackets;
+            traffic.SentBytes += bytes;
+        }
+
+        void RecordReceived(UdpTrafficStats& traffic, size_t bytes) noexcept
+        {
+            ++traffic.ReceivedPackets;
+            traffic.ReceivedBytes += bytes;
+        }
+
         struct Peer
         {
             Ipv4Endpoint Address;
@@ -36,6 +48,24 @@ namespace libe
             TimePoint LastReceived = {};
             TimePoint LastControl = {};
             UdpReliableStream Reliable = {};
+            UdpTrafficStats Traffic = {};
+            uint64_t ReliableRetransmissions = 0;
+            uint64_t RetransmittedBytes = 0;
+
+            std::optional<UdpConnectionStats> GetStats() const noexcept
+            {
+                if (Status != Phase::Connected)
+                {
+                    return std::nullopt;
+                }
+                return UdpConnectionStats
+                {
+                    .Traffic = Traffic,
+                    .ReliableRetransmissions = ReliableRetransmissions,
+                    .RetransmittedBytes = RetransmittedBytes,
+                    .ReliableWindowUsed = Reliable.WindowUsed(),
+                };
+            }
 
             bool HasExpired(TimePoint now, std::chrono::milliseconds timeout) const
             {
@@ -54,6 +84,7 @@ namespace libe
             UdpSessionOptions Options;
             std::random_device Random;
             std::deque<UdpEvent> Events;
+            UdpTrafficStats Traffic;
 
             Session(Ipv4Endpoint local, UdpSessionOptions options)
                 : Socket(local), Options(options)
@@ -95,8 +126,8 @@ namespace libe
                 return event;
             }
 
-            std::error_code SendPacket(const Peer& peer, Kind type, std::span<const std::byte> bytes = {},
-                uint64_t sequence = 0)
+            std::error_code SendPacket(Peer& peer, Kind type, std::span<const std::byte> bytes = {},
+                uint64_t sequence = 0, bool retransmission = false)
             {
                 const auto maxSize = HasSequence(type)
                     ? UdpSessionOptions::kMaxReliablePayload
@@ -116,14 +147,31 @@ namespace libe
                     .Payload = bytes,
                     .Sequence = sequence,
                 };
-                return Socket.SendTo(peer.Address, Encode(buffer, packet));
+                const auto datagram = Encode(buffer, packet);
+                const auto error = Socket.SendTo(peer.Address, datagram);
+                if (error)
+                {
+                    return error;
+                }
+
+                RecordSent(Traffic, datagram.size());
+                if (peer.Status == Phase::Connected)
+                {
+                    RecordSent(peer.Traffic, datagram.size());
+                    if (retransmission)
+                    {
+                        ++peer.ReliableRetransmissions;
+                        peer.RetransmittedBytes += datagram.size();
+                    }
+                }
+                return {};
             }
 
             std::error_code FlushReliable(Peer& peer, TimePoint now)
             {
-                return peer.Reliable.Flush(now, Options.RetryInterval, [&](uint64_t sequence, const auto& bytes)
+                return peer.Reliable.Flush(now, Options.RetryInterval, [&](uint64_t sequence, const auto& bytes, bool retry)
                 {
-                    return SendPacket(peer, Kind::ReliableData, bytes, sequence);
+                    return SendPacket(peer, Kind::ReliableData, bytes, sequence, retry);
                 });
             }
 
@@ -148,6 +196,7 @@ namespace libe
                         break;
                     }
 
+                    RecordReceived(Traffic, result.Size);
                     if (const auto packet = Decode(std::span(buffer).first(result.Size)))
                     {
                         Record(error, handle(result.Sender, *packet));
@@ -179,7 +228,12 @@ namespace libe
             {
                 if (packet.Type == Kind::Ack)
                 {
-                    if (peer.Status == Phase::Connected && peer.Reliable.Acknowledge(packet.Sequence))
+                    if (peer.Status != Phase::Connected)
+                    {
+                        return {};
+                    }
+                    RecordReceived(peer.Traffic, packet.ReceivedBytes);
+                    if (peer.Reliable.Acknowledge(packet.Sequence))
                     {
                         peer.LastReceived = now;
                     }
@@ -193,6 +247,7 @@ namespace libe
                     {
                         return {};
                     }
+                    RecordReceived(peer.Traffic, packet.ReceivedBytes);
                     if (receipt == Receipt::New)
                     {
                         Confirm(peer, now);
@@ -206,6 +261,7 @@ namespace libe
                 }
                 if (packet.Type == Kind::Heartbeat || packet.Type == Kind::Data)
                 {
+                    RecordReceived(peer.Traffic, packet.ReceivedBytes);
                     Confirm(peer, now);
                     if (packet.Type == Kind::Data)
                     {
@@ -259,7 +315,7 @@ namespace libe
             {
                 return SendPacket(peer, Kind::Full);
             }
-            for (const auto& challenge : Challenges)
+            for (auto& challenge : Challenges)
             {
                 if (challenge.Address == sender && challenge.Attempt == packet.Attempt)
                 {
@@ -363,6 +419,17 @@ namespace libe
     Ipv4Endpoint UdpServer::GetLocalEndpoint() const noexcept
     {
         return m_state->Socket.GetLocalEndpoint();
+    }
+
+    UdpTrafficStats UdpServer::GetTraffic() const noexcept
+    {
+        return m_state->Traffic;
+    }
+
+    std::optional<UdpConnectionStats> UdpServer::GetStats(UdpConnectionId id) const noexcept
+    {
+        const auto it = m_state->Peers.find(id);
+        return it == m_state->Peers.end() ? std::nullopt : it->second.GetStats();
     }
 
     std::optional<UdpEvent> UdpServer::PollEvent()
@@ -579,6 +646,16 @@ namespace libe
     Ipv4Endpoint UdpClient::GetLocalEndpoint() const noexcept
     {
         return m_state->Socket.GetLocalEndpoint();
+    }
+
+    UdpTrafficStats UdpClient::GetTraffic() const noexcept
+    {
+        return m_state->Traffic;
+    }
+
+    std::optional<UdpConnectionStats> UdpClient::GetStats() const noexcept
+    {
+        return m_state->Server ? m_state->Server->GetStats() : std::nullopt;
     }
 
     std::optional<UdpEvent> UdpClient::PollEvent()

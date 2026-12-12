@@ -34,6 +34,7 @@ namespace libe::udp
         UdpConnectionId Id;
         std::span<const std::byte> Payload = {};
         uint64_t Sequence = 0;
+        size_t ReceivedBytes = 0;
     };
 
     // Fixed network byte order. Never copy a native struct onto the wire.
@@ -93,6 +94,7 @@ namespace libe::udp
             .Attempt = Read64(bytes.subspan<8, 8>()),
             .Id = Read64(bytes.subspan<16, 8>()),
             .Payload = bytes.subspan(kHeaderSize),
+            .ReceivedBytes = bytes.size(),
         };
         if (HasSequence(packet.Type))
         {

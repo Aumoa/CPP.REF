@@ -385,6 +385,10 @@ namespace
                         Require(!objects.SetRelevant(objects.FindId(manual), connection, true) &&
                             objects.SetOwner(selectiveId, connection), "Invalid relevancy target or owner.");
                         Require(objects.Flush(server) == std::errc::operation_would_block, "Expected a full window.");
+                        const auto queued = objects.GetStats(connection).value();
+                        Require(queued.LifecycleQueued.Messages == window && !queued.FieldsQueued.Messages &&
+                            !server.GetStats(connection).value().Traffic.SentPackets,
+                            "Blocked creation counted as queued or queued data counted as sent.");
                         Require(!objects.SetState(ids.front(), Position{2}) &&
                             objects.SetOwner(ids.front(), connection) && objects.Unregister(ids[1]) &&
                             objects.Unregister(ids.back()), "Failed to change the pending snapshot.");
@@ -393,6 +397,7 @@ namespace
                     {
                         Require(event->Type == Event::Disconnected && objects.RemoveConnection(event->Id),
                             "Unexpected server event.");
+                        Require(!objects.GetStats(event->Id), "Retained removed connection stats.");
                         connection = 0;
                     }
                 }
@@ -443,6 +448,13 @@ namespace
             "Repeated field write failed.");
         Require(created == window + 1 && removed == 1 && replicas.IsLocalOwner(ids.front()) &&
             !copies.contains(ids[1]) && !copies.contains(ids.back()), "Late join diverged from server.");
+        const auto joinedStats = objects.GetStats(connection).value();
+        Require(joinedStats.LifecycleQueued.Messages == created + removed + 1 &&
+            joinedStats.FieldsQueued.Messages == visible.size() + positions.size() &&
+            joinedStats.LifecycleQueued.Bytes + joinedStats.FieldsQueued.Bytes +
+                (joinedStats.LifecycleQueued.Messages + joinedStats.FieldsQueued.Messages) * 32 ==
+                server.GetStats(connection).value().Traffic.SentBytes,
+            "Reliable payload totals included blocked, coalesced or unchanged updates.");
 
         Require(first && handle(*first) == Result::Rejected && created == window + 1, "Replayed a spawn.");
         ClientNetworkObjects limited(1);
@@ -492,6 +504,7 @@ namespace
                 "Budgeted transform failed.");
         };
         const auto latest = std::chrono::seconds(1);
+        const auto beforeBudget = objects.GetStats(connection).value();
         sendUpdate(1);
         sendUpdate(2);
         Require(!replicas.SampleTransform(low, latest) && replicas.SampleTransform(high, latest).value().Position[0] == 2,
@@ -518,6 +531,16 @@ namespace
             replicas.SampleTransform(low, latest).value().Position[0] == 3 &&
             objects.SetTransformBudget(connection, 1), "Paused stream lost the final pose or sent ordinary data.");
         sendUpdate(5);
+        const auto budget = objects.GetStats(connection).value();
+        Require(budget.SkippedOutsideView - beforeBudget.SkippedOutsideView == 4 &&
+            budget.SkippedOverBudget - beforeBudget.SkippedOverBudget == 3 &&
+            budget.SkippedDormant == 2 && budget.SkippedPaused == 2 &&
+            budget.TransformsSent - beforeBudget.TransformsSent == 4 &&
+            budget.DormantQueued.Messages == 1 && budget.DormantQueued.Bytes == 71,
+            "Paused, hidden, dormant and budgeted updates were not counted separately.");
+        Require(!objects.SendTransforms(server, 806ms, std::span(updates).first(1)) &&
+            objects.GetStats(connection).value().SkippedDormant == 3,
+            "An entirely dormant frame disappeared from the counters.");
         Require(replicas.SampleTransform(low, latest).value().Position[0] == 5 &&
             replicas.SampleTransform(high, latest).value().Position[0] == 40 &&
             objects.SetRelevant(high, connection, false), "A dormant object consumed the movement budget.");
@@ -570,7 +593,14 @@ namespace
             !objects.SendTransforms(server, std::chrono::seconds(1), frame) &&
             handle(TakeData(client, now)) == Result::Applied && replicas.SampleTransform(ids.front(), {}),
             "Re-entry rejected fresh movement.");
+        const auto beforePacking = objects.GetStats(connection).value();
         TestQuantization(server, client, objects, replicas, ids.front(), ids[window], handle, now);
+        const auto packed = objects.GetStats(connection).value();
+        Require(packed.QuantizedTransforms == 2 && packed.FallbackTransforms == 1 &&
+            packed.TransformsSent - beforePacking.TransformsSent == 3 &&
+            packed.TransformBatchesSent.Messages - beforePacking.TransformBatchesSent.Messages == 2 &&
+            packed.TransformBatchesSent.Bytes - beforePacking.TransformBatchesSent.Bytes == 19 + 2 * 44 + 11 + 60,
+            "Incorrect compressed or fallback payload totals.");
 
         Require(!objects.SetState(ids.front(), Position{5}), "Pending field write failed.");
         originals.front().Destroy();
@@ -602,6 +632,8 @@ namespace
             !replicas.RenderTime(now) && !replicas.EstimatedServerTime(now) &&
             replicas.SyncTime(client, now) == std::errc::not_connected,
             "Replica crossed the session boundary.");
+        Require(objects.AddConnection(closed->Id) && !objects.GetStats(closed->Id).value().SkippedDormant &&
+            objects.RemoveConnection(closed->Id), "New registration inherited previous dormant frames.");
     }
 
     void TestReplicas()

@@ -58,6 +58,34 @@ namespace libe
         using ObjectMessages = UdpMessages<ObjectMessage>;
         using DormantMessages = UdpMessages<network::DormantTransform>;
 
+        void RecordMessage(ReplicationMessageStats& stats, size_t bytes) noexcept
+        {
+            ++stats.Messages;
+            stats.Bytes += bytes;
+        }
+
+        std::error_code QueuePacket(UdpServer& server, UdpConnectionId connection,
+            std::span<const std::byte> bytes, ReplicationMessageStats& stats)
+        {
+            const auto error = server.SendReliable(connection, bytes);
+            if (!error)
+            {
+                RecordMessage(stats, bytes.size());
+            }
+            return error;
+        }
+
+        template<class Message>
+        std::error_code QueueMessage(UdpServer& server, UdpConnectionId connection,
+            Message message, ReplicationMessageStats& stats)
+        {
+            static_assert(Message::kReliable);
+            return udp::SendMessageTo(message, [&](std::span<const std::byte> bytes)
+            {
+                return QueuePacket(server, connection, bytes, stats);
+            });
+        }
+
         bool IsObjectEvent(const UdpEvent& event)
         {
             return (event.Type == UdpEventType::Data || event.Type == UdpEventType::ReliableData) &&
@@ -237,6 +265,13 @@ namespace libe
             Fields Queued;
             FieldKey Resume{};
             bool CheckFields = false;
+            NetworkReplicationStats Stats;
+            uint64_t DormantAtJoin;
+
+            explicit Peer(uint64_t dormantAtJoin) noexcept
+                : DormantAtJoin(dormantAtJoin)
+            {
+            }
 
             bool IsRelevant(NetworkId id, const Registration& registration) const noexcept
             {
@@ -293,6 +328,8 @@ namespace libe
         std::map<NetworkId, Registration> Replicated;
         Fields Current;
         std::chrono::milliseconds LastFrame{-1};
+        // Dormancy is filtered globally, even on frames with no per-peer work.
+        uint64_t DormantSkipped = 0;
         uint64_t NextId = 1;
 
         bool AllowsOwner(UdpConnectionId owner) const noexcept
@@ -341,6 +378,7 @@ namespace libe
             }
 
             // A full reliable window can leave a hidden object in Known until its removal queues.
+            size_t eligible = 0;
             auto record = ordered.begin();
             auto it = peer.Known.lower_bound(record->Id);
             while (it != peer.Known.end())
@@ -364,6 +402,7 @@ namespace libe
                 {
                     continue;
                 }
+                ++eligible;
                 if (limited)
                 {
                     candidates.push_back(Candidate{&*record, &replica, peer.TransformPriority(id)});
@@ -377,9 +416,11 @@ namespace libe
                     break;
                 }
             }
+            peer.Stats.SkippedOutsideView += ordered.size() - eligible;
             if (limited)
             {
                 peer.SelectTransforms(candidates);
+                peer.Stats.SkippedOverBudget += eligible - candidates.size();
                 for (const auto& candidate : candidates)
                 {
                     append(*candidate.Record, *candidate.Target);
@@ -413,7 +454,7 @@ namespace libe
                         .Generation = peer.Known.at(key.Id).Generation,
                         .Time = registration.LastSleep,
                     };
-                    if (const auto error = DormantMessages::Send(server, connection, pose))
+                    if (const auto error = QueueMessage(server, connection, pose, peer.Stats.DormantQueued))
                     {
                         peer.Resume = key;
                         return error;
@@ -430,7 +471,7 @@ namespace libe
                 // A field may have changed and reverted before this peer could queue it.
                 if (!queued || *queued != *packet)
                 {
-                    if (const auto error = server.SendReliable(connection, *packet))
+                    if (const auto error = QueuePacket(server, connection, *packet, peer.Stats.FieldsQueued))
                     {
                         peer.Resume = key;
                         return error;
@@ -464,7 +505,7 @@ namespace libe
                         .Id = id,
                         .LocalOwner = local,
                     };
-                    if (const auto error = ObjectMessages::Send(server, connection, change))
+                    if (const auto error = QueueMessage(server, connection, change, peer.Stats.LifecycleQueued))
                     {
                         return error;
                     }
@@ -503,7 +544,7 @@ namespace libe
                     .Generation = peer.NextGeneration,
                     .LocalOwner = local,
                 };
-                if (const auto error = ObjectMessages::Send(server, connection, create))
+                if (const auto error = QueueMessage(server, connection, create, peer.Stats.LifecycleQueued))
                 {
                     peer.NextCreate = id;
                     return error;
@@ -540,7 +581,7 @@ namespace libe
 
     bool ServerNetworkObjects::AddConnection(UdpConnectionId connection)
     {
-        return connection != 0 && m_state->Connections.try_emplace(connection).second;
+        return connection != 0 && m_state->Connections.try_emplace(connection, m_state->DormantSkipped).second;
     }
 
     bool ServerNetworkObjects::RemoveConnection(UdpConnectionId connection) noexcept
@@ -558,6 +599,18 @@ namespace libe
             }
         }
         return true;
+    }
+
+    std::optional<NetworkReplicationStats> ServerNetworkObjects::GetStats(UdpConnectionId connection) const noexcept
+    {
+        const auto it = m_state->Connections.find(connection);
+        if (it == m_state->Connections.end())
+        {
+            return std::nullopt;
+        }
+        auto stats = it->second.Stats;
+        stats.SkippedDormant = m_state->DormantSkipped - it->second.DormantAtJoin;
+        return stats;
     }
 
     NetworkId ServerNetworkObjects::Register(const SharedRef<Object>& object, UdpConnectionId owner)
@@ -846,6 +899,7 @@ namespace libe
         }
         ordered.erase(active, ordered.end());
         m_state->LastFrame = serverTime;
+        m_state->DormantSkipped += snapshots.size() - ordered.size();
         if (ordered.empty())
         {
             return {};
@@ -872,25 +926,41 @@ namespace libe
         std::vector<State::Candidate> candidates;
         for (auto& [connection, peer] : m_state->Connections)
         {
+            auto& stats = peer.Stats;
             if (peer.TransformBudget == 0)
             {
+                stats.SkippedPaused += ordered.size();
                 continue;
             }
 
             auto send = [&]<class PacketBatch>(PacketBatch& outgoing)
             {
                 const size_t size = outgoing.Encode(buffer);
-                const size_t expected = PacketBatch::kHeaderBytes + outgoing.Count * PacketBatch::kRecordBytes;
+                const size_t count = outgoing.Count;
+                const size_t expected = PacketBatch::kHeaderBytes + count * PacketBatch::kRecordBytes;
                 outgoing.Count = 0;
-                if (size != expected)
+                const auto error = size == expected
+                    ? server.Send(connection, std::span(buffer).first(size))
+                    : std::make_error_code(std::errc::message_size);
+                if (error)
                 {
-                    result = std::make_error_code(std::errc::message_size);
+                    stats.FailedTransforms += count;
+                    if (!result || result == std::errc::operation_would_block)
+                    {
+                        result = error;
+                    }
                     return;
                 }
-                const auto error = server.Send(connection, std::span(buffer).first(size));
-                if (error && (!result || result == std::errc::operation_would_block))
+
+                RecordMessage(stats.TransformBatchesSent, size);
+                stats.TransformsSent += count;
+                if constexpr (std::same_as<PacketBatch, network::QuantizedBatch>)
                 {
-                    result = error;
+                    stats.QuantizedTransforms += count;
+                }
+                else if (quantization)
+                {
+                    stats.FallbackTransforms += count;
                 }
             };
 

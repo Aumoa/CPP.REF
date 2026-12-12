@@ -259,6 +259,83 @@ protection. The fixed retry interval and bounded window provide no adaptive
 congestion control. Keep credentials out of these packets. Application
 admission policy, replication and Steam integration remain outside this module.
 
+## Network profiling
+
+Read snapshots by value on the owning thread. Sampling never resets a counter
+or sends a packet. Take differences between two samples over a measured interval.
+For example, keep the initial values outside the server loop and call the lambda
+after ticking the session and flushing replication.
+
+```cpp
+using Clock = std::chrono::steady_clock;
+auto previousTime = Clock::now();
+auto previous = server.GetTraffic();
+auto sample = [&]()
+{
+    const auto now = Clock::now();
+    const std::chrono::duration<double> elapsed = now - previousTime;
+    if (elapsed.count() < 1.0)
+    {
+        return;
+    }
+
+    const auto current = server.GetTraffic();
+    const auto bytes = current.SentBytes - previous.SentBytes;
+    const auto packets = current.SentPackets - previous.SentPackets;
+    ReportEgress(static_cast<double>(bytes) / elapsed.count(), packets);
+    previousTime = now;
+    previous = current;
+};
+```
+
+`ReportEgress` is an application callback taking bytes per second and the
+packet count over the interval. Use socket totals to include short connections
+that start and end between samples.
+
+| Query | Scope | What it measures |
+| --- | --- | --- |
+| `server.GetTraffic()`, `client.GetTraffic()` | Lifetime of the socket | `SentPackets`, `SentBytes`, `ReceivedPackets`, `ReceivedBytes` for successful socket operations, including handshake, close and incoming packets later discarded by the session. Oversized datagrams that fail the socket read are excluded. |
+| `server.GetStats(id)`, `client.GetStats()` | Only while connected | `Traffic` for data, reliable data, ACKs and heartbeats, including the first confirmation. Matching duplicates cost traffic even when they never raise an event. A stale connection ID or a reliable message outside the receive window contributes only to socket totals. |
+| `objects.GetStats(id)` | From `ServerNetworkObjects::AddConnection` to `RemoveConnection` | Reliable replication queued by `Flush` and ordinary movement sent by `SendTransforms`. Time probes and application messages are excluded. |
+
+Both `GetStats` queries return `std::nullopt` outside their respective
+lifetimes. Capture the final replication snapshot before removing a connection.
+Start a fresh baseline for each new connection. The session drops peer stats
+when it closes the connection, before the disconnect event is polled.
+
+Socket and peer bytes include the 24-byte session header and the extra 8 bytes
+on reliable data and ACKs. They exclude UDP, IP and lower-layer overhead.
+A successful send means the socket accepted the datagram. It can still be
+lost on the way. `ReliableRetransmissions` and `RetransmittedBytes` count
+successful repeat sends of previously sent reliable data and are already in
+`Traffic`. `ReliableWindowUsed` is the current number of occupied send slots,
+including queued data and later acknowledgments held behind an earlier gap.
+Compare it directly with `UdpSessionOptions::kReliableWindow`.
+
+### Replication breakdown
+
+Each message group reports `Messages` and `Bytes` for the encoded payload,
+including the message ID and excluding session headers. These figures explain
+part of session traffic. Adding them to socket totals would count bytes twice.
+
+- `LifecycleQueued` covers creation, ownership and removal. `FieldsQueued`
+  covers state fields and `DormantQueued` covers reliable resting poses.
+  Each counts once on admission to the reliable send window. Coalesced writes,
+  blocked attempts and later retransmissions do not increase these counts.
+- `TransformBatchesSent` measures ordinary packets accepted by the socket.
+  `TransformsSent` counts the records in them. `QuantizedTransforms` and
+  `FallbackTransforms` count the compressed and out-of-range records from
+  calls that opted into quantization.
+- For each valid frame and registered peer, each submitted record ends up
+  in exactly one of the following counters, in processing order.
+  `SkippedDormant` counts sleeping inputs, `SkippedPaused` counts remaining
+  inputs when the budget is zero, `SkippedOutsideView` counts hidden or
+  pending-create objects, and `SkippedOverBudget` counts eligible records
+  that lost priority selection. Selected records contribute to
+  `FailedTransforms` on local failure or `TransformsSent` on success.
+  An invalid frame leaves the counters unchanged. Sleeping objects omitted
+  by the caller never reach the profiler.
+
 ## Local network simulation
 
 Include `"UdpSimulator.h"` to exercise real UDP sessions over an impaired
