@@ -4177,10 +4177,21 @@ namespace
         scene->Clear();
         addMesh(waterMesh, Vector3f(0.0f))->SetMaterial(poolMaterial);
         addMesh(waterMesh, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 1.0f, 0.5f))->SetMaterial(lakeMaterial);
-        addMesh(box, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 0.2f, 0.5f))->SetMaterial(
+        const auto refractedBox = addMesh(box, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 0.2f, 0.5f));
+        refractedBox->SetMaterial(
             MakeShared<Material>(std::string(), String(u"Refracted red"), unlit, SurfacePropertyValues{{1.0f, 0.0f, 0.0f, 1.0f}}));
-        addMesh(box, Vector3f(0.0f, -4.0f, -6.93f), Vector3f(2.0f, 0.2f, 2.0f))->SetMaterial(
+        const auto directBox = addMesh(box, Vector3f(0.0f, -4.0f, -6.93f), Vector3f(2.0f, 0.2f, 2.0f));
+        directBox->SetMaterial(
             MakeShared<Material>(std::string(), String(u"Direct blue"), unlit, SurfacePropertyValues{{0.0f, 0.0f, 1.0f, 1.0f}}));
+        const auto decal = scene->CreateActor()->AddComponent<ProjectedDecalComponent>();
+        decal->SetMaterial({.Tint = Vector4f(0.0f, 0.0f, 1.0f, 0.5f)});
+        const Transformf projectionBox
+        {
+            .Position = Vector3f(0.0f, -3.0f, -2.57f),
+            .Scale = Vector3f(1.0f),
+        };
+        Require(decal->SetProjection(projectionBox), "Could not project onto the submerged box.");
+        decal->SetEnabled(false);
         set(pool, "RippleStrength", {});
         set(pool, "AbsorptionRgb", {});
         set(lake, "WaterUvScale", {4.0f, 2.0f});
@@ -4219,6 +4230,26 @@ namespace
                 "Raster and zero refraction must retain the direct snapshot.");
             Require(trough[0] > 230 && trough[1] < 100 && crest[0] > 140 && crest[0] < 215 && crest[1] > 140 &&
                 crest == sample(3.0f, 1.0f), "Water lost the offscreen hit, partial coverage or current wave phase.");
+
+            decal->SetReceiver(refractedBox);
+            decal->SetEnabled(true);
+            const auto marked = sample(1.0f, 1.0f);
+            Require(marked[0] < trough[0] && marked[2] > trough[2] + 100 && marked[0] > 120,
+                "RT transmission lost the offscreen receiver's straight-alpha decal.");
+            Require(sample(3.0f, 0.0f) == direct,
+                "A decal on the refracted hit affected the zero-refraction snapshot.");
+            decal->SetReceiver(directBox);
+            Require(sample(1.0f, 1.0f) == trough,
+                "A decal leaked from an unrelated receiver into the refracted hit.");
+            decal->SetReceiver(refractedBox);
+            auto moved = projectionBox;
+            moved.Position[0] += 5.0f;
+            Require(decal->SetProjection(moved) && sample(1.0f, 1.0f) == trough,
+                "The previous projector remained on the offscreen receiver after it moved.");
+            Require(decal->SetProjection(projectionBox) && sample(1.0f, 1.0f) == marked,
+                "The new projector failed to return to the offscreen receiver.");
+            decal->SetEnabled(false);
+            Require(sample(1.0f, 1.0f) == trough, "Disabling the decal did not restore transmission.");
         }
     }
 

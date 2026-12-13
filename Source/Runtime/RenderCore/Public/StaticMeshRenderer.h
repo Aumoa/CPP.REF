@@ -138,7 +138,8 @@ namespace libe
         const std::shared_ptr<RhiPipeline>& GetSurfacePipeline(RhiDevice& device, MeshEntry& mesh,
             const StaticMeshSurface& surface, bool raySurface = false);
         std::shared_ptr<RhiTexture> GetBaseColorTexture(RhiDevice& device, const std::shared_ptr<const ColorTexture>& source);
-        void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances);
+        void PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances,
+            std::span<const ProjectedDecal> decals);
         void RecordProjectedDecals(RhiDevice& device, RhiFrame& target, std::span<const StaticMeshView> views,
             std::span<const StaticMeshInstance> instances, std::span<const ProjectedDecal> decals);
 

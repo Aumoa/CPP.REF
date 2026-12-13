@@ -93,7 +93,7 @@ SceneTransmission SampleSceneTransmission(SurfaceInput input, float3 normalWS, f
     const RayDesc ray = {Pass.CameraPosition.xyz + position + direction * kSurfaceRayBias, 0.0,
         direction, kReflectionDistance - kSurfaceRayBias};
     const LayeredRayHit hit = TraceRayLayers(ray, kSecondaryTranslucentRayMask, input.RaySource, input.RayPrimitive);
-    result.Radiance = hit.Layers.rgb + (1.0 - hit.Layers.a) * ShadeRayReflection(hit.Opaque, ray.Origin, direction);
+    result.Radiance = hit.Layers.rgb + (1.0 - hit.Layers.a) * ShadeRayTransmission(hit.Opaque, ray.Origin, direction);
     result.Distance = hit.Opaque.Distance >= 0.0 ? hit.Opaque.Distance + kSurfaceRayBias : -1.0;
     result.Valid = true;
 #endif

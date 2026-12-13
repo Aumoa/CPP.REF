@@ -90,6 +90,32 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
         Pass.InverseScaleOrRadiance.xyz, HasShadow());
 }
 
+float3 ShadeRayTransmission(RayHit hit, float3 origin, float3 direction)
+{
+    float3 radiance = ShadeRayReflection(hit, origin, direction);
+    if (hit.Distance < 0.0)
+    {
+        return radiance;
+    }
+
+    const float2 decals = RaySurfaces[hit.Instance * kRaySurfaceHeaderRows + 4u].zw;
+    const float4 world = float4(origin + direction * hit.Distance, 1.0);
+    for (uint layer = 0u; layer < uint(decals.y); ++layer)
+    {
+        const uint row = uint(decals.x) + 5u * layer;
+        const float3 projector = float3(dot(world, RaySurfaces[row]), dot(world, RaySurfaces[row + 1u]),
+            dot(world, RaySurfaces[row + 2u]));
+        if (all(abs(projector) <= 1.0))
+        {
+            // The atlas sampler flips Y to image coordinates, as the raster projector does.
+            const float4 tint = RaySurfaces[row + 3u];
+            const float4 color = SampleRayBaseColor(projector.xy * 0.5 + 0.5, RaySurfaces[row + 4u]);
+            radiance = lerp(radiance, color.rgb * tint.rgb, color.a * saturate(tint.a));
+        }
+    }
+    return radiance;
+}
+
 float4 CompositeRayOverlayLayers(RayHit hit)
 {
     const uint header = hit.Instance * kRaySurfaceHeaderRows;

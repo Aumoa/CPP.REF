@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -22,6 +23,7 @@ namespace libe
         constexpr uint32_t kMaxRows = 1u << 24;
         constexpr std::size_t kRowsPerInstance = 6;
         constexpr std::size_t kRowsPerOverlayLayer = 2;
+        constexpr std::size_t kRowsPerDecal = 5;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
@@ -40,13 +42,29 @@ namespace libe
             prefixRows += instance.OverlayLayers.size() * kRowsPerOverlayLayer;
         }
 
+        auto decalRow = prefixRows;
+        const auto countDecals = [](std::span<const RhiRayInstance> source)
+        {
+            return std::accumulate(source.begin(), source.end(), std::size_t(0),
+                [](std::size_t count, const RhiRayInstance& instance)
+                {
+                    return count + instance.ProjectedDecals.size();
+                });
+        };
+        const auto decalCount = countDecals(instances);
+        if (decalCount > (kMaxRows - prefixRows) / kRowsPerDecal)
+        {
+            throw std::length_error("Ray surface table exceeds its addressable size.");
+        }
+        prefixRows += decalCount * kRowsPerDecal;
+
         const bool reuse = !resident.empty() && std::ranges::equal(instances, resident,
             [](const RhiRayInstance& a, const RhiRayInstance& b)
             {
                 return a.Geometry == b.Geometry && a.SkinVertexCount == b.SkinVertexCount &&
                     a.VertexNormals == b.VertexNormals && a.VertexUvs == b.VertexUvs &&
                     a.OverlayLayers.size() == b.OverlayLayers.size();
-            });
+            }) && decalCount == countDecals(resident);
         RhiRaySurfaceTable table
         {
             .Rows = std::vector<RhiRaySurfaceRow>(prefixRows),
@@ -94,6 +112,20 @@ namespace libe
             const float uvOffset = instance.VertexUvs ? static_cast<float>(staticOffsets.at(instance.VertexUvs.get())) : 0.0f;
             const auto& layers = instance.OverlayLayers;
             table.Rows[first] = instance.SurfaceInfo;
+            if (!instance.ProjectedDecals.empty())
+            {
+                table.Rows[first + 4][2] = static_cast<float>(decalRow);
+                table.Rows[first + 4][3] = static_cast<float>(instance.ProjectedDecals.size());
+                for (const auto& decal : instance.ProjectedDecals)
+                {
+                    for (const auto& axis : decal.WorldToProjector)
+                    {
+                        table.Rows[decalRow++] = axis;
+                    }
+                    table.Rows[decalRow++] = decal.Tint;
+                    table.Rows[decalRow++] = textureRow(decal.Texture, 0.0f);
+                }
+            }
             if (layers.empty())
             {
                 table.Rows[first + 5] = textureRow(instance.BaseColorTexture, uvOffset);

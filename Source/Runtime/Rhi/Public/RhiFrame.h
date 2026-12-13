@@ -84,6 +84,16 @@ namespace libe
         // Coincident surface layers in raster submission order.
         std::vector<RhiRayOverlayLayer> OverlayLayers = {};
 
+        struct ProjectedDecal
+        {
+            std::array<RhiRaySurfaceRow, 3> WorldToProjector;
+            RhiRaySurfaceRow Tint;
+            std::array<uint32_t, 3> Texture;
+
+            bool operator==(const ProjectedDecal&) const = default;
+        };
+        std::vector<ProjectedDecal> ProjectedDecals = {};
+
         bool operator==(const RhiRayInstance&) const = default;
     };
 

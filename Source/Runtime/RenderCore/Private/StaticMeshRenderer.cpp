@@ -841,7 +841,8 @@ namespace libe
         return texture;
     }
 
-    void StaticMeshRenderer::PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances)
+    void StaticMeshRenderer::PrepareRayColors(RhiDevice& device, std::span<const StaticMeshInstance> instances,
+        std::span<const ProjectedDecal> decals)
     {
         std::vector<std::shared_ptr<const ColorTexture>> sources;
         for (const auto& instance : instances)
@@ -850,6 +851,13 @@ namespace libe
                 instance.Surface->SamplesBaseColorTexture && instance.Surface->BaseColorTexture)
             {
                 sources.push_back(instance.Surface->BaseColorTexture);
+            }
+        }
+        for (const auto& decal : decals)
+        {
+            if (decal.Material.Texture)
+            {
+                sources.push_back(decal.Material.Texture);
             }
         }
         std::ranges::sort(sources, std::ranges::less{}, &std::shared_ptr<const ColorTexture>::get);
@@ -1236,7 +1244,45 @@ namespace libe
         const bool usesRayColors = opaqueRayReflections || rayTransmission;
         if (usesRayColors)
         {
-            PrepareRayColors(device, instances);
+            PrepareRayColors(device, instances, rayTransmission ? decals : std::span<const ProjectedDecal>());
+        }
+        std::unordered_map<std::size_t, std::vector<RhiRayInstance::ProjectedDecal>> rayDecals;
+        if (rayTransmission)
+        {
+            for (const auto& decal : decals)
+            {
+                check(decal.ReceiverIndex < instances.size());
+                const auto& receiver = instances[decal.ReceiverIndex];
+                const auto& tint = decal.Material.Tint.Values;
+                if (receiver.DeformationSource || receiver.IsCameraOnly || IsTranslucent(receiver) ||
+                    tint[3] <= 0.0f || !std::ranges::all_of(tint, [](float channel)
+                    {
+                        return std::isfinite(channel);
+                    }))
+                {
+                    continue;
+                }
+                const auto region = m_rayColorRegions.find(decal.Material.Texture.get());
+                if (decal.Material.Texture && region == m_rayColorRegions.end())
+                {
+                    continue;
+                }
+
+                RhiRayInstance::ProjectedDecal record
+                {
+                    .WorldToProjector = {},
+                    .Tint = tint,
+                    .Texture = decal.Material.Texture ? region->second : std::array<uint32_t, 3>(),
+                };
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                {
+                    for (std::size_t row = 0; row < 4; ++row)
+                    {
+                        record.WorldToProjector[axis][row] = decal.WorldToProjector[row][axis];
+                    }
+                }
+                rayDecals[decal.ReceiverIndex].push_back(record);
+            }
         }
         const bool hasSecondaryTargets = rayTransparency && std::ranges::any_of(instances, isSecondaryRayTarget);
         const bool hasReflectionTargets = opaqueRayReflections || hasSecondaryTargets;
@@ -1417,6 +1463,10 @@ namespace libe
                 else
                 {
                     ray.BaseColorTexture = textureRegion;
+                    if (const auto found = rayDecals.find(instanceIndex); found != rayDecals.end())
+                    {
+                        ray.ProjectedDecals = std::move(found->second);
+                    }
                     target.AddRayInstance(ray);
                 }
             }

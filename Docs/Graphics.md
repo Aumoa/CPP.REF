@@ -166,9 +166,16 @@ projection, material and receiver are configured by code.
 The renderer redraws the selected static receiver's existing geometry and
 blends into HDR scene color where fragments are inside the box and match
 the opaque depth. It leaves the depth and surface material unchanged. Overlapping
-decals blend in scene traversal order. Opaque scene sampling sees the result,
-including refraction in raster and RT transparency. Shadow, AO and secondary
-reflection hit shading continue to use the underlying receiver surface.
+decals blend in scene traversal order. Screen-space refraction samples this
+opaque scene snapshot. In RT transparency, `SampleSceneTransmission` composites
+the same decal layers at the opaque hit in world space, including receivers
+outside the camera viewport. Nearer opaque geometry terminates the ray before
+it reaches a decal receiver. The ray path uses the shared color texture atlas
+for masks and texture colors. Shadow, AO and secondary reflection hit shading
+use the underlying receiver surface.
+
+D3D12 can reuse the static vertex rows while projectors move and the table layout
+stays stable. Changing the number of active projections can change the layout.
 
 ### Directional shadows
 
