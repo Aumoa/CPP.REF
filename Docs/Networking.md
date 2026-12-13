@@ -403,6 +403,42 @@ both probe clients to complete its shutdown sequence. Release server
 `Artifacts/Symbols/` tree. Linux packaging requires GNU `objcopy` on the
 build host.
 
+### Dedicated server crash dump test
+
+Run this opt-in test with 64-bit Python 3.9+ on Windows or Linux x64.
+It deliberately terminates a temporary copy of the Release `ProbeServer`.
+The default invocation builds the package first. Use `--skip-build` with
+the matching source checkout, package and [symbol archive](NativeBuild.md#release-server-symbols).
+
+```sh
+python Scripts/TestServerCrash.py
+python Scripts/TestServerCrash.py --skip-build
+```
+
+The runner checks the hashes of every deployed file and the archived native
+symbols before starting the child. Only the test target recognizes
+`LIBE_PROBE_CRASH=1`. After managed startup and scene initialization, the
+third simulation tick triggers an illegal instruction. A timeout, normal
+shutdown, unexpected exit code, missing dump or incorrect source line fails
+the test. The normal process test clears this flag in its child environment.
+
+* Windows uses a test-only vectored exception handler to write a minidump
+  before the managed host terminates. It lets exception processing continue.
+  The runner reads the exception address and module base from the dump
+  and resolves the fault with DbgHelp and the verified PDB.
+* Linux uses the .NET 11 runtime's `createdump` helper and requires GDB.
+  The host must allow the helper to inspect the child. The runner checks
+  for `SIGILL` and uses the archived `.debug` file to resolve the interrupted
+  frame below the runtime signal handler. The top frame can be the runtime
+  waiting for its dump helper.
+
+The runner removes the temporary deployment and its dump on exit. Add
+`--keep-dump` to keep the dump under `Tests/DedicatedServer/Artifacts/Tests/Crash-*/`.
+Keep it private because it can contain process memory. Record the printed
+archive ID with the dump. The test leaves system crash policies unchanged.
+It covers this native fault in the managed probe. Production collection
+and retention remain deployment decisions.
+
 ## Dedicated server load benchmark
 
 Run [BenchmarkNetwork.py](../Scripts/BenchmarkNetwork.py) with Python 3.9+

@@ -84,6 +84,7 @@ async def run(server, client, deployment_cwd=None, signal=False):
                         "DISPLAY", "WAYLAND_DISPLAY"):
                 env.pop(key, None)
         env.pop("LIBE_PROBE_SIGTERM", None)
+        env.pop("LIBE_PROBE_CRASH", None)
         if signal:
             env["LIBE_PROBE_SIGTERM"] = "1"
         host = await start(server, env=env)

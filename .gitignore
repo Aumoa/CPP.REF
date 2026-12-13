@@ -1,5 +1,6 @@
 # Generated code, IDE projects, and build outputs
 Artifacts/
+/Scripts/__pycache__/
 [Bb]in/
 [Oo]bj/
 

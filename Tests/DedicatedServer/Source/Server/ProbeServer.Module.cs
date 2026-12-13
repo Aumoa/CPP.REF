@@ -10,6 +10,7 @@ public sealed class ProbeServer : ModuleRules
         PrivateIncludePaths = ["Private", "../Shared"],
         TestPaths = [],
         PrivateDependencies = ["libe.Launch", "libe.Engine", "libe.NetworkObjects"],
+        SystemLibraries = context.Platform == "Windows" ? ["dbghelp.lib"] : [],
         ManagedReferences = ["libe.Engine"],
     };
 }

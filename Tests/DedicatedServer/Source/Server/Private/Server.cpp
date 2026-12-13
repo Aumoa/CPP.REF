@@ -6,10 +6,37 @@
 #include "WeakPtr.h"
 #include <cstdio>
 #include <cstdlib>
+#if PLATFORM_WINDOWS
+#pragma push_macro("TEXT")
+#undef TEXT
+#include <Windows.h>
+#include <DbgHelp.h>
+#pragma pop_macro("TEXT")
+#include <intrin.h>
+#endif
 
 namespace probe
 {
     using namespace libe;
+
+#if PLATFORM_WINDOWS
+    static LONG WINAPI WriteProbeDump(EXCEPTION_POINTERS* exception)
+    {
+        if (exception->ExceptionRecord->ExceptionCode != EXCEPTION_ILLEGAL_INSTRUCTION)
+        {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+
+        const auto file = CreateFileW(L"Probe.dmp", GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            MINIDUMP_EXCEPTION_INFORMATION context{GetCurrentThreadId(), exception, FALSE};
+            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &context, nullptr, nullptr);
+            CloseHandle(file);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+#endif
 
     class Simulation final : public Actor
     {
@@ -40,6 +67,25 @@ namespace probe
             ++m_ticks;
             Check(m_server.Tick());
             DrainEvents();
+
+            if (m_ticks == 3)
+            {
+#if PLATFORM_WINDOWS
+                wchar_t enabled[2]{};
+                if (GetEnvironmentVariableW(L"LIBE_PROBE_CRASH", enabled, 2) == 1 && enabled[0] == L'1')
+                {
+                    // The managed host can terminate before a top-level Windows filter runs.
+                    AddVectoredExceptionHandler(1, WriteProbeDump);
+                    __ud2();
+                }
+#elif PLATFORM_LINUX
+                const auto* enabled = std::getenv("LIBE_PROBE_CRASH");
+                if (enabled && enabled[0] == '1' && enabled[1] == '\0')
+                {
+                    __builtin_trap();
+                }
+#endif
+            }
 
             if (m_ownerReady && m_observerReady)
             {
