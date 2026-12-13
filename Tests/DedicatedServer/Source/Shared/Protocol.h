@@ -1,7 +1,9 @@
 #pragma once
 
 #include "NetworkObjects.h"
+#include <charconv>
 #include <stdexcept>
+#include <string_view>
 
 namespace probe
 {
@@ -47,4 +49,16 @@ namespace probe
             throw std::system_error(error);
         }
     }
+
+    inline uint16_t ParsePort(std::string_view text)
+    {
+        uint16_t port = 0;
+        const auto end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, port);
+        Require(result.ec == std::errc{} && result.ptr == end, "Invalid server port.");
+        return port;
+    }
+
+    // The replacement starts at zero even when it reuses the same network ID.
+    inline constexpr auto kOldServerTime = std::chrono::hours(1);
 }

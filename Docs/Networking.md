@@ -367,12 +367,34 @@ fresh session ID and recovers the same actor ID, revision, ownership and
 advancing position. Both clients must confirm revision 2.
 
 The actor calls `Engine::RequestExit()` with both peers connected. Linux
-also runs a second session where the driver sends SIGTERM at that point.
+also runs a session where the driver sends SIGTERM at that point.
 EndPlay disconnects both peers and unregisters the actor. Success requires
 remote disconnects, cleared replicas, completion of EndPlay and zero exit
 codes from all three processes. Each run has a 30-second deadline after
 the build. The actor, role assignment and port belong to this fixture.
 Launch opens no sockets itself.
+
+### Restart after abrupt server loss
+
+The same commands include a restart scenario on both platforms. Once
+both clients have reported revision 1 and moving replicas, the driver
+kills its own loopback server without EndPlay. It leaves the port vacant
+until both clients report `Disconnected(Timeout)` with the default
+10-second timeout. Each client checks destruction of its replica and
+removal of its ownership, transform history and connection statistics.
+During the outage the probe keeps ticking through connection reset or
+refusal errors from traffic to the closed UDP port.
+
+Both client processes reuse their original sockets and object registries.
+They call `Connect` again while the driver starts a fresh server on the
+same port. Each must obtain a new session ID, recreate the same numeric
+object ID at revision 0 and receive moving samples on the new timeline.
+The first server offsets sample timestamps by one hour so leftover
+history would mask the replacement's samples. The replacement repeats
+the normal owner rejoin and clean shutdown checks. Roles are assigned
+by arrival order on each server. The test covers a fresh simulation.
+Process supervision, reconnect policy and restoring saved game state
+remain application and deployment responsibilities.
 
 ### Relocated server package
 

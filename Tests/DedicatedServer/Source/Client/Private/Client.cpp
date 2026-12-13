@@ -1,5 +1,4 @@
 #include "Protocol.h"
-#include <charconv>
 #include <cstdio>
 #include <string_view>
 #include <thread>
@@ -13,6 +12,14 @@ namespace probe
     {
     };
 
+    enum class Phase
+    {
+        BeforeFailure,
+        Start,
+        AfterRestart,
+        Rejoin,
+    };
+
     struct Client
     {
         UdpClient Session{Ipv4Endpoint::Loopback(0)};
@@ -22,28 +29,39 @@ namespace probe
         float LastPosition = 0;
         bool Owner = false;
 
-        void RunSession(Ipv4Endpoint server, bool reconnect)
+        void RunSession(Ipv4Endpoint server, Phase phase)
         {
+            const bool expectTimeout = phase == Phase::BeforeFailure;
+            const bool rejoin = phase == Phase::Rejoin;
             Check(Session.Connect(server));
             SharedPtr<Replica> live = nullptr;
             std::optional<uint32_t> revision;
-            const uint32_t initial = reconnect ? 1 : 0;
+            const uint32_t initial = rejoin ? 1 : 0;
             std::optional<float> firstPosition;
             bool reported = false;
+            bool connected = false;
             const auto deadline = std::chrono::steady_clock::now() + 15s;
             while (std::chrono::steady_clock::now() < deadline)
             {
-                Check(Session.Tick());
+                const auto error = Session.Tick();
+                // A heartbeat or handshake can reach the closed port during the outage.
+                const bool outage = (expectTimeout && reported && revision == 1u) ||
+                    (phase == Phase::AfterRestart && !connected);
+                if (!outage || (error != std::errc::connection_reset && error != std::errc::connection_refused))
+                {
+                    Check(error);
+                }
                 while (const auto event = Session.PollEvent())
                 {
                     if (event->Type == UdpEventType::Connected)
                     {
-                        Require(event->Id && event->Id != Connection, "Reused session ID.");
+                        Require(!connected && event->Id && event->Id != Connection, "Invalid or reused session ID.");
+                        connected = true;
                         Connection = event->Id;
                     }
                     const auto result = Objects.Handle<Revision>(*event, [&](NetworkId id, uint16_t type)
                     {
-                        Require(!live && type == 1 && (!reconnect || id == Id), "Invalid actor identity.");
+                        Require(!live && type == 1 && (Id == NetworkId::Invalid || id == Id), "Invalid actor identity.");
                         Id = id;
                         live = MakeShared<Replica>();
                         return live;
@@ -64,9 +82,11 @@ namespace probe
                     Require(result == NetworkObjectResult::Applied, "Unexpected replication event.");
                     if (event->Type == UdpEventType::Disconnected)
                     {
-                        const auto expected = Owner && !reconnect ? 1u : 2u;
-                        Require(event->Reason == UdpDisconnectReason::Remote && reported && revision == expected &&
-                            !live && !Objects.Resolve(Id) && !Objects.LatestTransformTime() && !Session.GetStats(),
+                        const auto expected = expectTimeout || (Owner && !rejoin) ? 1u : 2u;
+                        const auto reason = expectTimeout ? UdpDisconnectReason::Timeout : UdpDisconnectReason::Remote;
+                        Require(event->Reason == reason && reported && revision == expected &&
+                            !live && !Objects.Resolve(Id) && !Objects.IsLocalOwner(Id) && !Objects.LatestTransformTime() &&
+                            !Objects.SampleTransform(Id, kOldServerTime) && !Session.GetStats(),
                             "Premature disconnect or stale replica.");
                         return;
                     }
@@ -78,6 +98,7 @@ namespace probe
                     const auto pose = latest ? Objects.SampleTransform(Id, *latest) : std::nullopt;
                     if (pose && pose->Position[1] == static_cast<float>(*revision))
                     {
+                        Require((*latest >= kOldServerTime) == expectTimeout, "Unexpected server timeline.");
                         Require(pose->Position[2] == 37.0f, "Expected the startup scene's Z coordinate.");
                         if (!firstPosition)
                         {
@@ -108,19 +129,26 @@ int main(int argc, char** argv)
 {
     try
     {
-        probe::Require(argc == 2, "Expected the server port.");
-        const std::string_view text = argv[1];
-        uint16_t port = 0;
-        const auto end = text.data() + text.size();
-        const auto result = std::from_chars(text.data(), end, port);
-        probe::Require(result.ec == std::errc{} && result.ptr == end && port, "Invalid server port.");
+        const bool restart = argc == 3 && std::string_view(argv[2]) == "--restart";
+        probe::Require(argc == 2 || restart, "Expected the server port and optional --restart.");
+        const auto port = probe::ParsePort(argv[1]);
+        probe::Require(port != 0, "Expected a nonzero port.");
         const auto server = libe::Ipv4Endpoint::Loopback(port);
         probe::Client client;
-        client.RunSession(server, false);
+        const auto local = client.Session.GetLocalEndpoint();
+        if (restart)
+        {
+            client.RunSession(server, probe::Phase::BeforeFailure);
+            std::puts(client.Owner ? "timeout owner" : "timeout observer");
+            std::fflush(stdout);
+            client.LastPosition = 0;
+        }
+        client.RunSession(server, restart ? probe::Phase::AfterRestart : probe::Phase::Start);
         if (client.Owner)
         {
-            client.RunSession(server, true);
+            client.RunSession(server, probe::Phase::Rejoin);
         }
+        probe::Require(client.Session.GetLocalEndpoint() == local, "Client socket changed.");
         std::puts(client.Owner ? "owner" : "observer");
         return 0;
     }

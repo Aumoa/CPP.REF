@@ -19,6 +19,23 @@ namespace probe
 {
     using namespace libe;
 
+    static std::optional<uint16_t> RestartPort()
+    {
+#if PLATFORM_WINDOWS
+        char value[6]{};
+        const auto length = GetEnvironmentVariableA("LIBE_PROBE_RESTART", value, sizeof(value));
+        Require(length < sizeof(value), "Invalid restart port.");
+        if (!length)
+#else
+        const auto* value = std::getenv("LIBE_PROBE_RESTART");
+        if (!value)
+#endif
+        {
+            return std::nullopt;
+        }
+        return ParsePort(value);
+    }
+
 #if PLATFORM_WINDOWS
     static LONG WINAPI WriteProbeDump(EXCEPTION_POINTERS* exception)
     {
@@ -89,6 +106,12 @@ namespace probe
 
             if (m_ownerReady && m_observerReady)
             {
+                if (m_revision.Value == 1 && m_restartPort == 0)
+                {
+                    // Both replicas are live. Only the parent may end this process.
+                    AnnounceStop();
+                    return;
+                }
                 if (m_revision.Value == 1 && !m_reconnected)
                 {
                     // Keep the observer connected while the owner rebuilds its view on the same socket.
@@ -101,11 +124,9 @@ namespace probe
                     {
                         m_engine.RequestExit();
                     }
-                    else if (!m_announced)
+                    else
                     {
-                        std::puts("stop");
-                        std::fflush(stdout);
-                        m_announced = true;
+                        AnnounceStop();
                     }
                     return;
                 }
@@ -141,6 +162,16 @@ namespace probe
         }
 
     private:
+        void AnnounceStop()
+        {
+            if (!m_announced)
+            {
+                std::puts("stop");
+                std::fflush(stdout);
+                m_announced = true;
+            }
+        }
+
         void Join(const UdpEvent& event)
         {
             Require(m_objects.AddConnection(event.Id), "Duplicate connection.");
@@ -220,7 +251,8 @@ namespace probe
 #endif
         bool m_announced = false;
         Engine& m_engine;
-        UdpServer m_server{Ipv4Endpoint::Loopback(0), 2};
+        const std::optional<uint16_t> m_restartPort = RestartPort();
+        UdpServer m_server{Ipv4Endpoint::Loopback(m_restartPort.value_or(0)), 2};
         ServerNetworkObjects m_objects;
         WeakPtr<Actor> m_subject = nullptr;
         NetworkId m_id = NetworkId::Invalid;
@@ -233,7 +265,7 @@ namespace probe
         bool m_observerReady = false;
         bool m_reconnected = false;
         uint32_t m_ticks = 0;
-        std::chrono::duration<double> m_elapsed{};
+        std::chrono::duration<double> m_elapsed = m_restartPort == 0 ? kOldServerTime : std::chrono::hours::zero();
     };
 }
 

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,7 @@ def check_package(directory):
     print(f"Server package contains {len(files)} files, {sum(path.stat().st_size for path in files)} bytes", flush=True)
 
 
-async def run(server, client, deployment_cwd=None, signal=False):
+async def run(server, client, deployment_cwd=None, scenario="RequestExit"):
     children = []
 
     async def start(binary, *args, env=None):
@@ -75,6 +76,15 @@ async def run(server, client, deployment_cwd=None, signal=False):
             raise RuntimeError(f"Process {child.pid} exited with {child.returncode}")
         return output.decode().strip()
 
+    async def launch(env):
+        host = await start(server, env=env)
+        if (await host.stdout.readline()).strip() != b"startup":
+            raise RuntimeError("Managed startup did not complete")
+        ready = (await host.stdout.readline()).decode().split()
+        if len(ready) != 2 or ready[0] != "begin" or not ready[1].isdecimal() or not 0 < int(ready[1]) <= 65535:
+            raise RuntimeError(f"Expected BeginPlay and a loopback port, got {ready!r}")
+        return host, ready[1]
+
     try:
         env = os.environ.copy()
         if deployment_cwd:
@@ -85,29 +95,48 @@ async def run(server, client, deployment_cwd=None, signal=False):
                 env.pop(key, None)
         env.pop("LIBE_PROBE_SIGTERM", None)
         env.pop("LIBE_PROBE_CRASH", None)
-        if signal:
+        env.pop("LIBE_PROBE_RESTART", None)
+        restart = scenario == "Restart"
+        if scenario == "SIGTERM":
             env["LIBE_PROBE_SIGTERM"] = "1"
-        host = await start(server, env=env)
-        if (await host.stdout.readline()).strip() != b"startup":
-            raise RuntimeError("Managed startup did not complete")
-        ready = (await host.stdout.readline()).decode().split()
-        if len(ready) != 2 or ready[0] != "begin" or not ready[1].isdecimal() or not 0 < int(ready[1]) <= 65535:
-            raise RuntimeError(f"Expected BeginPlay and a loopback port, got {ready!r}")
-        await start(client, ready[1])
-        await start(client, ready[1])
-        if signal:
+        if restart:
+            env["LIBE_PROBE_RESTART"] = "0"
+        host, port = await launch(env)
+        args = [port, "--restart"] if restart else [port]
+        peers = [await start(client, *args) for _ in range(2)]
+        if restart or scenario == "SIGTERM":
             if (await host.stdout.readline()).strip() != b"stop":
                 raise RuntimeError("Server did not reach the shutdown barrier")
+        if restart:
+            lost_at = asyncio.get_running_loop().time()
+            host.kill()
+            output, _ = await host.communicate()
+            expected = 1 if sys.platform == "win32" else -signal.SIGKILL
+            if host.returncode != expected or output:
+                raise RuntimeError(f"Expected abrupt server loss, got {host.returncode} and {output!r}")
+            # Keep both clients alive and the port vacant until both sessions expire.
+            reports = await asyncio.gather(*(peer.stdout.readline() for peer in peers))
+            elapsed = asyncio.get_running_loop().time() - lost_at
+            if sorted(line.strip() for line in reports) != [b"timeout observer", b"timeout owner"]:
+                raise RuntimeError(f"Expected both clients to time out and release their replicas, got {reports!r}")
+            env["LIBE_PROBE_RESTART"] = port
+            host, rebound = await launch(env)
+            if rebound != port:
+                raise RuntimeError(f"Server changed port from {port} to {rebound}")
+        elif scenario == "SIGTERM":
             host.terminate()
-        ended, *roles = await asyncio.gather(*(finish(child) for child in children))
+        ended, *roles = await asyncio.gather(finish(host), *(finish(peer) for peer in peers))
         if sorted(roles) != ["observer", "owner"]:
             raise RuntimeError(f"Expected one returning owner and one observer, got {roles!r}")
         result = ended.split()
         # The owner sees four revisions across two sessions, each at two distinct tick positions.
         if len(result) != 2 or result[0] != "end" or not result[1].isdecimal() or int(result[1]) < 8:
             raise RuntimeError(f"Missing or invalid EndPlay result {ended!r}")
-        shutdown = "SIGTERM" if signal else "RequestExit"
-        print(f"{shutdown} passed in {result[1]} ticks, owner reconnected, observer stayed connected, all processes exited")
+        if restart:
+            print(f"Restart passed on port {port}, both clients timed out in {elapsed:.2f}s and reconnected, "
+                  f"new server ran {result[1]} ticks")
+        else:
+            print(f"{scenario} passed in {result[1]} ticks, owner reconnected, observer stayed connected, all processes exited")
     finally:
         for child in children:
             if child.returncode is None:
@@ -119,9 +148,11 @@ async def run(server, client, deployment_cwd=None, signal=False):
 
 
 def exercise(server, client, deployment_cwd=None):
-    asyncio.run(asyncio.wait_for(run(server, client, deployment_cwd), timeout=30))
+    scenarios = ["RequestExit", "Restart"]
     if sys.platform == "linux":
-        asyncio.run(asyncio.wait_for(run(server, client, deployment_cwd, signal=True), timeout=30))
+        scenarios.append("SIGTERM")
+    for scenario in scenarios:
+        asyncio.run(asyncio.wait_for(run(server, client, deployment_cwd, scenario), timeout=30))
 
 
 def main():
