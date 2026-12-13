@@ -19,6 +19,8 @@ namespace libe
     {
     public:
 #if LIBE_WITH_ENGINE
+        std::filesystem::path ContentRoot;
+
         PlatformApplication& GetPlatform() noexcept
         {
             return m_engine.m_application;
@@ -36,7 +38,7 @@ namespace libe
                 if (!m_player)
                 {
                     m_engine.SetSimulationScene(m_engine.GetScene());
-                    m_player.emplace().Start(m_engine, application);
+                    m_player.emplace().Start(m_engine, application, ContentRoot);
                 }
             }
 

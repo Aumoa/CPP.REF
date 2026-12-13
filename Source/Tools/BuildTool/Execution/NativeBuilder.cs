@@ -38,10 +38,6 @@ internal static class NativeBuilder
         {
             throw new NotSupportedException($"{project.Platform} packaging requires a Development WindowedExecutable game target.");
         }
-        if (mobilePackage && configuration.Modules.Values.Any(module => !module.Definition.RuntimeAssets.IsEmpty))
-        {
-            throw new NotSupportedException($"{project.Platform} packaging does not support runtime assets yet.");
-        }
         if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
             project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
             configuration.Modules.Values.Any(module => module.Definition.Role == ModuleRole.Editor) ||
@@ -303,7 +299,10 @@ internal static class NativeBuilder
         GameContent? gameContent = null;
         if (entry is not null)
         {
-            packageFiles?.Add(Binary(entry));
+            if (!mobilePackage)
+            {
+                packageFiles?.Add(Binary(entry));
+            }
             if (await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken) is { } host)
             {
                 deployments.Add(host);
@@ -320,15 +319,8 @@ internal static class NativeBuilder
             if (project.Manifest.Owner == ProjectOwner.Game && !isEditor &&
                 selected.ContainsKey("libe.Launch") && selected.ContainsKey("libe.Engine"))
             {
-                if (project.IsMobile)
-                {
-                    GameContent.ValidateMobileScenes(project);
-                }
-                else
-                {
-                    gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
-                    await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
-                }
+                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
+                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
             }
 
             async Task StageRuntimeAssetAsync(string source, string relative)
@@ -341,6 +333,10 @@ internal static class NativeBuilder
                 if (gameContent?.IncludeRuntimeAsset(source) == true)
                 {
                     return;
+                }
+                if (mobilePackage)
+                {
+                    throw new NotSupportedException($"{project.Platform} requires a registered runtime asset in an Engine game: {source}");
                 }
 
                 var destination = Path.Combine(executableDirectory, relative);
@@ -565,11 +561,19 @@ internal static class NativeBuilder
             {
                 ValidateOutputTree(project.Root, symbolRoot);
             }
+            string? content = null;
+            if (mobilePackage && packageFiles.Count != 0)
+            {
+                content = Path.Combine(objectRoot, "PlayerContent");
+                ValidateOutputTree(project.Root, content);
+                await GamePackage.WriteAsync(Path.GetDirectoryName(Binary(entry!))!, content, packageFiles, cancellationToken,
+                    schemas: ArchiveSchemaCatalog.ForTarget(configuration.Modules.Values));
+            }
             if (mobilePackage && project.Platform != "Android")
             {
                 var staging = Path.Combine(objectRoot, "App");
                 RemoveOutputTree(project.Root, staging);
-                var bundle = await IosPackage.CreateAsync(project, staging, Binary(entry!), cancellationToken);
+                var bundle = await IosPackage.CreateAsync(project, staging, Binary(entry!), content, cancellationToken);
                 await GamePackage.WriteAsync(staging, packageDestination, Directory.EnumerateFiles(bundle, "*", SearchOption.AllDirectories),
                     cancellationToken, replaceExisting: packageOutput is null);
                 var kind = project.Platform == "iOSSimulator" ? "Simulator" : "Unsigned device";
@@ -583,7 +587,7 @@ internal static class NativeBuilder
                 ValidateOutputTree(project.Root, staging);
                 ValidateOutputTree(project.Root, keyDirectory);
                 var signed = await AndroidPackage.CreateAsync(project, staging, keyDirectory,
-                    (AndroidNdkInstallation)installation, Binary(entry!), cancellationToken);
+                    (AndroidNdkInstallation)installation, Binary(entry!), content, cancellationToken);
                 await GamePackage.WriteAsync(staging, packageDestination, [signed], cancellationToken,
                     replaceExisting: packageOutput is null);
                 output.WriteLine("Development APK (test key): " + Path.Combine(packageDestination, Path.GetFileName(signed)));

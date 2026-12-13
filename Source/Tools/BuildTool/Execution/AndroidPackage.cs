@@ -9,7 +9,7 @@ internal static class AndroidPackage
     private const string TargetSdk = "36";
 
     public static async Task<string> CreateAsync(EvaluatedProject project, string staging, string keyDirectory,
-        AndroidNdkInstallation ndk, string library, CancellationToken cancellationToken)
+        AndroidNdkInstallation ndk, string library, string? content, CancellationToken cancellationToken)
     {
         var sdk = Home("ANDROID_HOME");
         var jdk = Path.Combine(Home("JAVA_HOME"), "bin");
@@ -54,10 +54,11 @@ internal static class AndroidPackage
         await Run(aapt, "link", "-I", platform, "--manifest", "AndroidManifest.xml", "-o", "base.apk");
         using (var archive = ZipFile.Open(Path.Combine(staging, "base.apk"), ZipArchiveMode.Update))
         {
-            var entry = archive.CreateEntry("lib/arm64-v8a/libmain.so", CompressionLevel.NoCompression);
-            await using var output = entry.Open();
-            await using var input = File.OpenRead(library);
-            await input.CopyToAsync(output, cancellationToken);
+            await AddFileAsync(archive, "lib/arm64-v8a/libmain.so", library, cancellationToken);
+            if (content is not null)
+            {
+                await AddContentAsync(archive, content, cancellationToken);
+            }
         }
         await Run(align, "-f", "-P", "16", "4", "base.apk", "aligned.apk");
 
@@ -69,6 +70,34 @@ internal static class AndroidPackage
         await Run(java, "-jar", signer, "verify", signed);
         await Run(align, "-c", "-P", "16", "4", signed);
         return Path.Combine(staging, signed);
+    }
+
+    internal static async Task AddContentAsync(ZipArchive archive, string content, CancellationToken cancellationToken)
+    {
+        // The NDK asset manager cannot enumerate a directory tree recursively.
+        var paths = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(content, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            var path = Path.GetRelativePath(content, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (path.IndexOfAny(['\r', '\n', '\\']) >= 0)
+            {
+                throw new InvalidDataException($"Unsupported Android asset path: {path}");
+            }
+            await AddFileAsync(archive, "assets/" + path, file, cancellationToken);
+            paths.Add(path);
+        }
+
+        var index = archive.CreateEntry("assets/Content.txt", CompressionLevel.NoCompression);
+        await using var writer = new StreamWriter(index.Open());
+        await writer.WriteAsync(string.Join('\n', paths).AsMemory(), cancellationToken);
+    }
+
+    private static async Task AddFileAsync(ZipArchive archive, string path, string source, CancellationToken cancellationToken)
+    {
+        var entry = archive.CreateEntry(path, CompressionLevel.NoCompression);
+        await using var output = entry.Open();
+        await using var input = File.OpenRead(source);
+        await input.CopyToAsync(output, cancellationToken);
     }
 
     // Share the test identity across clean builds and targets of this game.

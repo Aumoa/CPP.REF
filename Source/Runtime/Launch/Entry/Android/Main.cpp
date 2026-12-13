@@ -1,6 +1,9 @@
 #include "Launch.h"
 #include "PlatformApplication.h"
 #include "MobileGraphics.h"
+#if LIBE_WITH_ENGINE
+#include "AndroidContent.h"
+#endif
 #include <android/choreographer.h>
 #include <android/input.h>
 #include <android/log.h>
@@ -26,6 +29,9 @@ namespace
         explicit Activity(ANativeActivity* owner)
             : ReadyFrame(std::make_unique<FrameRequest>(owner))
         {
+#if LIBE_WITH_ENGINE
+            Graphics.ContentRoot = libe::PrepareAndroidContent(*owner);
+#endif
         }
 
         libe::ApplicationDesc Application = libe::GetApplicationDesc();

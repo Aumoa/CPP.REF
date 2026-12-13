@@ -6,13 +6,17 @@ namespace BuildTool.Execution;
 internal static class IosPackage
 {
     public static async Task<string> CreateAsync(EvaluatedProject project, string staging, string executable,
-        CancellationToken cancellationToken)
+        string? content, CancellationToken cancellationToken)
     {
         var simulator = project.Platform == "iOSSimulator";
         var name = project.Manifest.Name;
         var identifier = "dev.libe." + name.ToLowerInvariant().Replace('_', '-');
         var bundle = Path.Combine(staging, project.Target.Name + ".app");
         Directory.CreateDirectory(bundle);
+        if (content is not null)
+        {
+            Directory.Move(content, Path.Combine(bundle, "Content"));
+        }
         File.Copy(executable, Path.Combine(bundle, name));
         await File.WriteAllTextAsync(Path.Combine(bundle, "Info.plist"), $$"""
             <?xml version="1.0" encoding="UTF-8"?>

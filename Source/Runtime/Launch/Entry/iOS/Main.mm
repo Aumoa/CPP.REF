@@ -99,6 +99,9 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
         if (!platform.HasWindow())
         {
             m_application = libe::GetApplicationDesc();
+#if LIBE_WITH_ENGINE
+            m_graphics.ContentRoot = std::filesystem::path(NSBundle.mainBundle.bundlePath.fileSystemRepresentation) / "Content";
+#endif
             platform.AttachWindow(reinterpret_cast<uintptr_t>(self.view));
         }
         const auto surface = platform.GetWindowSurface();

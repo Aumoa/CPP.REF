@@ -57,7 +57,7 @@ The Target's `entryModule` remains the product module (`libe.EditorEngine`), pre
 
 A native game selects `libe.Launch` and `libe.Engine` in its module rules. Its
 [configuration callback](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp)
-adds Actors and components to `engine.GetScene()` on every platform.
+can customize `engine.GetScene()` and configure rendering on every platform.
 
 ```cpp
 libe::ApplicationDesc libe::GetApplicationDesc()
@@ -69,8 +69,10 @@ libe::ApplicationDesc libe::GetApplicationDesc()
 }
 ```
 
-Launch calls `Configure(Engine&)` once after graphics initialization and starts
-play on the configured scene. The player session ends play at teardown. On mobile,
+After graphics initialization the player loads the first GUID in
+`GameContent/Scenes.txt`, calls `Configure(Engine&)` once and starts play on the
+resulting scene. An absent or empty list leaves the fresh scene in place.
+The player session ends play at teardown. On mobile,
 the first drawable starts the session. Display callbacks apply input, advance
 simulation, capture the same RenderViews and draw lists as desktop, and submit
 synchronously through WindowRenderer. The first active touch drives the existing
@@ -79,6 +81,14 @@ left pointer path. Suspension cancels capture and resets elapsed time.
 The Engine and scene live across surface loss and backgrounding within a session.
 The next drawable rebuilds GPU resources. Activity or controller destruction ends
 the session. Process restart creates new game state.
+
+The player resolves `GameContent` and `Shaders` under a single root. Desktop uses
+the executable directory and iOS reads the signed bundle's `Content` directory.
+Android stores both trees under APK `assets/` and uses `Content.txt` to extract
+them into the app's private `files/libe-player` directory on activity creation.
+This requires an extra copy on disk and synchronous startup I/O. It replaces
+the extracted files to avoid indexing stale assets after an update. Returning
+to the same activity reuses the scene without repeating extraction.
 
 ## Android native activity
 

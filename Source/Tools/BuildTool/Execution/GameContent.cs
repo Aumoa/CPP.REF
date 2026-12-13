@@ -23,6 +23,7 @@ internal sealed class GameContent(string directory, bool server = false)
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
+    private bool m_isMobile;
 
     private static string SceneSettings(EvaluatedProject project)
     {
@@ -30,18 +31,10 @@ internal sealed class GameContent(string directory, bool server = false)
         return File.Exists(settings) ? settings : Path.Combine(project.Root, "Build", "Scenes.yaml");
     }
 
-    public static void ValidateMobileScenes(EvaluatedProject project)
-    {
-        var settings = SceneSettings(project);
-        if (File.Exists(settings) && ReadSceneList(settings).Length != 0)
-        {
-            throw new InvalidDataException($"Mobile packages cannot load startup scenes from '{settings}'. Create the scene in ApplicationDesc.Configure.");
-        }
-    }
-
     public async Task PrepareAsync(EvaluatedProject project, string objectRoot, List<FileDeployment> deployments,
         CancellationToken cancellationToken, IReadOnlySet<string>? inactiveShaders = null)
     {
+        m_isMobile = project.IsMobile;
         var settings = SceneSettings(project);
         m_scenes = File.Exists(settings) ? ReadSceneList(settings) : [];
         var selected = m_scenes.ToHashSet();
@@ -183,6 +176,10 @@ internal sealed class GameContent(string directory, bool server = false)
                 var scene = ReadMapping(asset.Source, 32 * 1024 * 1024);
                 foreach (var actor in ReadSequence(scene, "actors", asset.Source))
                 {
+                    if (m_isMobile && ReadField(actor, "script") is not null)
+                    {
+                        throw new InvalidDataException($"Mobile players cannot load Script Actors in '{asset.Source}'.");
+                    }
                     foreach (var component in ReadSequence(actor, "components", asset.Source))
                     {
                         var componentType = ReadScalar(component, "type");
