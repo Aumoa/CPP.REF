@@ -442,10 +442,10 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException($"Server target '{target.Name}' cannot include modules that compile shaders.");
             }
 
-            if (platform == "Android" && (target.OutputKind == TargetOutputKind.WindowedExecutable ||
-                target.ScriptEntryPoint is not null || selected.Values.Any(module => !module.Definition.Shaders.IsEmpty)))
+            if (platform == "Android" && (target.ScriptEntryPoint is not null ||
+                selected.Values.Any(module => !module.Definition.Shaders.IsEmpty)))
             {
-                throw new InvalidOperationException("Android supports native static libraries and console executables without shaders or managed startup.");
+                throw new InvalidOperationException("Android supports native targets without shaders or managed startup.");
             }
 
             var refreshed = await ReadReflectionAsync(root, selected.Values, cancellationToken);

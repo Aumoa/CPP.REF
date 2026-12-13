@@ -29,7 +29,7 @@ See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [
 
 ## Android native build
 
-Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. The sample runs from an Android shell and does not require the desktop editor.
+Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. Run it from an Android shell or [package MobileSmokeApp as a development APK](Docs/NativeBuild.md#android-development-apk) to test native startup and inspect the result in logcat.
 
 ## Project Generation
 

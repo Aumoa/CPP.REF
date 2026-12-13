@@ -13,7 +13,7 @@ internal static class VisualStudioCodeGenerator
         string compiler, CancellationToken cancellationToken)
     {
         ManagedProjectGenerator.Generate(project);
-        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
+        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken, project.Target.OutputKind);
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var modules = configuration.Modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generated = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);

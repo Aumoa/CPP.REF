@@ -24,7 +24,9 @@ Windows defaults to Visual Studio; Linux/macOS scripts default to VS Code. Examp
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --ide vscode --configuration Debug
 ```
 
-`--project` accepts a directory or a `*.libeproj` manifest for an engine or game. Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS|Android` defaults to the host. The selected target platform determines the default and supported architecture, x64 for Windows/Linux and arm64 for macOS/Android. See the [Android native smoke build](NativeBuild.md#android-arm64) for NDK setup and limits.
+`--project` accepts a directory or a `*.libeproj` manifest for an engine or game. Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required for generation and builds. `--platform Windows|Linux|MacOS|Android` defaults to the host. The selected target platform determines the default and supported architecture, x64 for Windows/Linux and arm64 for macOS/Android. See the [Android native smoke build](NativeBuild.md#android-arm64) for NDK setup and limits.
+
+On Android, `Executable` builds a console program and `WindowedExecutable` builds a NativeActivity library. Use `package --platform Android` on the latter for a [Development APK](NativeBuild.md#android-development-apk) signed with a local test key.
 
 BuildTool and the generated standalone native and Script projects default to `Development`. Visual Studio uses the active solution configuration. MSBuild's solution entry point chooses `Debug` when it exists and no configuration is passed. Use `/p:Configuration=Development` to select it explicitly for a solution build. See [native build configurations](NativeBuild.md#commands-and-host-selection).
 

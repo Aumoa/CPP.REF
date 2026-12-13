@@ -56,11 +56,11 @@ internal static class Program
         {
             output.WriteLine("BuildTool init --project <new or empty game directory> [--name <game name>]");
             output.WriteLine("BuildTool generate|build|rebuild|clean|package --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS|Android] [--architecture x64|arm64]");
-            output.WriteLine("Android arm64: native libraries and console executables only. Set NDK_HOME for builds. No APK packaging.");
+            output.WriteLine("Android arm64 requires NDK_HOME. Packaging a WindowedExecutable requires ANDROID_HOME and JAVA_HOME and produces a Development test APK.");
             output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
             output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
-            output.WriteLine("Package options: --output <empty directory> --configuration Development|Release (default Release) --compiler default|clang|gcc --jobs <count>");
+            output.WriteLine("Package options: --output <empty directory> --configuration Development|Release (default Release, Android Development only) --compiler default|clang|gcc --jobs <count>");
             output.WriteLine("package may omit --target to use the game's player target.");
             return args.Length == 0 ? 1 : 0;
         }
@@ -148,7 +148,7 @@ internal static class Program
                 options.GetValueOrDefault("--architecture", platform is "MacOS" or "Android" ? "arm64" : "x64"),
                 cancellationToken, options.TryGetValue("--engine", out var engine) ? Manifest.ResolvePath(engine) : null);
             var name = options.GetValueOrDefault("--configuration",
-                args[0] == "package" ? nameof(BuildConfiguration.Release) : nameof(BuildConfiguration.Development));
+                args[0] == "package" && platform != "Android" ? nameof(BuildConfiguration.Release) : nameof(BuildConfiguration.Development));
             if (!Enum.TryParse<BuildConfiguration>(name, out var configuration) || !Enum.IsDefined(configuration) || configuration.ToString() != name)
             {
                 throw new InvalidOperationException("--configuration must be Debug, DebugGame, Development, or Release.");

@@ -46,11 +46,12 @@ internal abstract class Installation
     public abstract Task<string[]> ReadDependenciesAsync(string path, CancellationToken cancellationToken);
     public virtual string[] ResponseFileArguments(string path) => ["@" + path];
 
-    public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken)
+    public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken,
+        TargetOutputKind outputKind = TargetOutputKind.Executable)
     {
         if (platform == "Android")
         {
-            return AndroidNdkInstallation.DiscoverAsync(compiler, cancellationToken);
+            return AndroidNdkInstallation.DiscoverAsync(compiler, outputKind, cancellationToken);
         }
 
         if (platform == "Windows" && OperatingSystem.IsWindows() && compiler == "default")

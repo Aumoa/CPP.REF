@@ -32,9 +32,15 @@ internal static class NativeBuilder
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var package = operation == "package";
-        if (package && project.Platform == "Android")
+        var apk = package && project.Platform == "Android";
+        if (apk && (project.Target.OutputKind != TargetOutputKind.WindowedExecutable ||
+            project.Target.Type == TargetType.Server || configurationName != BuildConfiguration.Development))
         {
-            throw new NotSupportedException("Android APK packaging is not supported. Use build for a native executable.");
+            throw new NotSupportedException("Android APK packaging requires a Development WindowedExecutable game target.");
+        }
+        if (apk && configuration.Modules.Values.Any(module => !module.Definition.RuntimeAssets.IsEmpty))
+        {
+            throw new NotSupportedException("Android APK packaging does not support runtime assets yet.");
         }
         if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
             project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
@@ -107,7 +113,7 @@ internal static class NativeBuilder
 
         project = await project.RefreshReflectionAsync(configurationName, cancellationToken);
         configuration = project.Configurations.Single(value => value.Name == configurationName);
-        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
+        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken, project.Target.OutputKind);
         output.WriteLine($"Toolchain: {installation.Name}");
         var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(installation.Tools, cancellationToken)));
         var selected = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
@@ -551,6 +557,20 @@ internal static class NativeBuilder
             {
                 ValidateOutputTree(project.Root, symbolRoot);
             }
+            if (apk)
+            {
+                var staging = Path.Combine(objectRoot, "Apk");
+                var keyDirectory = Path.Combine(project.Root, "Artifacts", "Android");
+                ValidateOutputTree(project.Root, staging);
+                ValidateOutputTree(project.Root, keyDirectory);
+                var signed = await AndroidPackage.CreateAsync(project, staging, keyDirectory,
+                    (AndroidNdkInstallation)installation, Binary(entry!), cancellationToken);
+                await GamePackage.WriteAsync(staging, packageDestination, [signed], cancellationToken,
+                    replaceExisting: packageOutput is null);
+                output.WriteLine("Development APK (test key): " + Path.Combine(packageDestination, Path.GetFileName(signed)));
+                return new(compiled, archived, linked, managedCompiled);
+            }
+
             var executable = Path.GetRelativePath(binaryRoot, Binary(entry!));
             var (count, symbols) = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
                 replaceExisting: packageOutput is null,

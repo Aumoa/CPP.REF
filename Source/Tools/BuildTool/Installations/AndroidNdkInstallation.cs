@@ -7,30 +7,38 @@ namespace BuildTool.Installations;
 internal sealed class AndroidNdkInstallation : UnixInstallation
 {
     private const string Triple = "aarch64-linux-android";
-    private const string ApiLevel = "26";
+    internal const string ApiLevel = "26";
+    private readonly bool activity;
     private readonly string linker;
     private readonly string libraries;
     private readonly string runtime;
 
     private AndroidNdkInstallation(string compiler, string archiver, string linker, string version,
-        string sysroot, string resourceDirectory)
+        string sysroot, string resourceDirectory, bool activity)
         : base(compiler, archiver,
             [Path.Combine(sysroot, "usr", "include"), Path.Combine(resourceDirectory, "include")], version)
     {
         this.linker = linker;
+        this.activity = activity;
         libraries = Path.Combine(sysroot, "usr", "lib", Triple);
         runtime = Path.Combine(resourceDirectory, "lib", "linux");
     }
 
     public override string[] Tools => [.. base.Tools, linker];
-    protected override string[] TargetArguments => ["--target=" + Triple + ApiLevel];
-    protected override string[] LinkArguments => ["-static-libstdc++"];
+    protected override string[] TargetArguments => ["--target=" + Triple + ApiLevel, "-fPIC"];
+    protected override string[] LinkArguments => activity
+        ? ["-static-libstdc++", "-shared", "-Wl,--no-undefined,-soname,libmain.so,-z,max-page-size=16384"]
+        : ["-static-libstdc++"];
+
+    public override string BinaryName(string module, bool executable) =>
+        activity && executable ? "libmain.so" : base.BinaryName(module, executable);
 
     // NDK Clang defaults to POSIX escaping even on Windows, dropping path separators.
     public override string[] ResponseFileArguments(string path) => OperatingSystem.IsWindows()
         ? ["--rsp-quoting=windows", "@" + path] : base.ResponseFileArguments(path);
 
-    public new static async Task<Installation> DiscoverAsync(string selection, CancellationToken cancellationToken)
+    public static async Task<Installation> DiscoverAsync(string selection, TargetOutputKind outputKind,
+        CancellationToken cancellationToken)
     {
         if (selection is not ("default" or "clang" or "clang++"))
         {
@@ -71,7 +79,8 @@ internal sealed class AndroidNdkInstallation : UnixInstallation
             .RunAsync(cancellationToken);
         var resources = await new NativeCommand(compiler, ["--print-resource-dir"], root, environment, Utf8Output: true)
             .RunAsync(cancellationToken);
-        return new AndroidNdkInstallation(compiler, archiver, linker, version, sysroot, Path.GetFullPath(resources.Trim()));
+        return new AndroidNdkInstallation(compiler, archiver, linker, version, sysroot, Path.GetFullPath(resources.Trim()),
+            outputKind == TargetOutputKind.WindowedExecutable);
     }
 
     public override Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks,
@@ -99,8 +108,8 @@ internal sealed class AndroidNdkInstallation : UnixInstallation
         // libc++.a is an NDK linker script. Track both archives it references as well.
         return Task.FromResult<string[]>(
         [
-            Path.Combine(api, "crtbegin_dynamic.o"),
-            Path.Combine(api, "crtend_android.o"),
+            Path.Combine(api, activity ? "crtbegin_so.o" : "crtbegin_dynamic.o"),
+            Path.Combine(api, activity ? "crtend_so.o" : "crtend_android.o"),
             Path.Combine(api, "libc++.a"),
             Path.Combine(libraries, "libc++_static.a"),
             Path.Combine(libraries, "libc++abi.a"),

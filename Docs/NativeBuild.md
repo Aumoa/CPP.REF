@@ -73,13 +73,46 @@ Success prints `MobileSmoke passed` and exits with code 0. For a desktop check
 use the same build command with `--platform Windows` and run
 `Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/Windows/x64/Debug/MobileSmoke.Game/MobileSmoke.Game.exe`.
 
-Android currently supports native static libraries and console executables.
-The desktop Engine, RenderCore, window lifecycle, shaders, managed modules and
-APK/AAB packaging are outside this build path. Use `build` for the ELF binary.
+### Android development APK
+
+The same game has a second target, `MobileSmokeApp`. Select it explicitly since
+the sample's default player is the console test. In addition to `NDK_HOME`,
+set `ANDROID_HOME` to an SDK with Platform 36 and Build Tools 36.0.0 and
+`JAVA_HOME` to a JDK containing `java` and `keytool`. Install Platform Tools
+for device checks. Run from the engine root.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileSmoke --engine . --target MobileSmokeApp --platform Android
+$apk = "Samples/MobileSmoke/Artifacts/Packages/MobileSmokeApp/Android/arm64/Development/MobileSmokeApp-development.apk"
+$adb = Join-Path $env:ANDROID_HOME "platform-tools/adb"
+& $adb install -r $apk
+& $adb shell am start -W -n dev.libe.mobilesmoke/android.app.NativeActivity
+& $adb logcat -d -s MobileSmoke:I
+```
+
+The activity runs the console test's Core checks, logs `MobileSmoke passed` or
+`MobileSmoke failed` and calls `ANativeActivity_finish` immediately. Look for a
+fresh log entry on each launch. No persistent window or rendering is expected.
+Use a device or emulator that lists `arm64-v8a` in `adb shell getprop ro.product.cpu.abilist`.
+
+On Android, `build` for a `WindowedExecutable` produces `libmain.so` in the entry
+module's binary directory. The native entry must export `ANativeActivity_onCreate`.
+`package` selects Development by default and accepts only this configuration for
+Android. It generates a [NativeActivity](https://developer.android.com/ndk/samples/sample_na)
+manifest with the app ID `dev.libe.<lowercase project name>`, min SDK 26 and target
+SDK 36. It checks the entry symbol, embeds the uncompressed library, runs
+[zipalign](https://developer.android.com/tools/zipalign) with 16 KiB page alignment,
+then signs and verifies the APK with [apksigner](https://developer.android.com/tools/apksigner).
+Each package request assembles a fresh APK and reuses current native outputs.
+
+The game keeps a local test key in `Artifacts/Android/debug.keystore` across
+clean builds. Removing it changes the signing identity on the next package.
+These debuggable APKs are for local testing only. Release signing, AABs, runtime
+assets, managed modules, shaders, Engine and RenderCore integration remain unsupported.
 
 ## Standalone game packages
 
-`package` incrementally builds the whole standalone game target and collects
+On desktop, `package` incrementally builds the whole standalone game target and collects
 its runtime files in `Artifacts/Packages/<Target>/<Platform>/<Architecture>/<Configuration>/`
 under the game project. Release is the default for this command. Development is
 also supported. Copy that folder as a unit and run the executable under the

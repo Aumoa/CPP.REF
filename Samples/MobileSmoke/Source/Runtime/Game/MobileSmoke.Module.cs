@@ -4,14 +4,28 @@ namespace MobileSmokeModules;
 
 public sealed class MobileSmoke : ModuleRules
 {
-    public override ModuleDefinition Evaluate(BuildContext context) => new()
+    public override ModuleDefinition Evaluate(BuildContext context)
     {
-        Id = "MobileSmoke.Game",
-        Role = ModuleRole.Runtime,
-        PublicIncludePaths = [],
-        PrivateIncludePaths = ["Private"],
-        TestPaths = [],
-        PrivateDependencies = ["libe.Core"],
-        PrivateDefinitions = context.Platform == "Android" ? ["LIBE_EXPECT_ANDROID=1"] : ["LIBE_EXPECT_ANDROID=0"],
-    };
+        var activity = context.OutputKind == TargetOutputKind.WindowedExecutable;
+        if (activity && context.Platform != "Android")
+        {
+            throw new InvalidOperationException("MobileSmokeApp requires Android. Use MobileSmoke for the console test.");
+        }
+
+        return new()
+        {
+            Id = "MobileSmoke.Game",
+            Role = ModuleRole.Runtime,
+            PublicIncludePaths = [],
+            PrivateIncludePaths = ["Private"],
+            TestPaths = [],
+            PrivateDependencies = ["libe.Core"],
+            PrivateDefinitions =
+            [
+                context.Platform == "Android" ? "LIBE_EXPECT_ANDROID=1" : "LIBE_EXPECT_ANDROID=0",
+                activity ? "LIBE_SMOKE_ACTIVITY=1" : "LIBE_SMOKE_ACTIVITY=0",
+            ],
+            SystemLibraries = activity ? ["android", "log"] : [],
+        };
+    }
 }
