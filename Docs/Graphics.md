@@ -12,6 +12,65 @@ RHI exposes a narrow generic pipeline and frame command contract. Each pipeline 
 
 The opaque geometry pass rasterizes meshes into one RGBA32F G-buffer per frame target. The texel stores a world normal in octahedral form, packed linear RGB8 albedo, and device depth. The pass clears depth to a negative sentinel in the G-buffer and uses a separate forward depth attachment for visibility. Each view records meshes into its own viewport rectangle. Deferred Lighting draws one screen triangle per view, discards uncovered pixels, and evaluates Lambert diffuse lighting and ambient light. Sky and the editor grid appear behind the resolved opaque pixels. Slate draws after the resolve. Window and offscreen targets share the same pass encoder in each backend.
 
+### Runtime dynamic meshes
+
+For editable opaque geometry, create one `DynamicMeshSection` per independently
+replaceable triangle list. Supply local positions, triangle indices, optional UV0,
+and one 32-bit source ID for each indexed vertex. Sections sharing IDs use the
+same local coordinates and should have the same world transform. Use distinct IDs
+at hard edges. UVs can differ across a smooth seam. The surface derives normals
+by summing unnormalized face cross products across all sections sharing each ID.
+It ignores input normals and uses zero for a degenerate fan.
+
+```cpp
+// sections is a std::vector<DynamicMeshSection>. Keep surface on the owner thread.
+auto surface = MakeShared<DynamicMeshSurface>(std::move(sections));
+left->SetDynamicMesh(surface, 0);
+right->SetDynamicMesh(surface, 1);
+
+auto update = surface->BeginUpdate();
+if (replaceLeft)
+{
+    update.ReplaceSection(0, std::move(newLeft));
+}
+update.SetHeights(edits); // std::span<const HeightFieldEdit>, absolute local Y
+if (!update.Commit())
+{
+    // The owner expired or another transaction advanced the surface.
+    return;
+}
+```
+
+- The constructor establishes a fixed section count. Recreate and rebind the
+  surface when restoring a different ID space. Calling `SetMesh` clears the
+  dynamic binding. `GetMesh` returns null for dynamic geometry. Recreate this
+  runtime binding after scene load. Scene picking reads the current positions.
+- Each setter consumes its inputs synchronously. A transaction replaces sections
+  first, then applies edits in call order. `SetPositions` accepts a span of
+  `DynamicMeshPositionEdit` with absolute local XYZ. A height edit changes only Y.
+  IDs must be referenced by the resulting triangles. Shared positions must agree
+  or be resolved by edits in that transaction. Invalid data throws before
+  publication. Discarding a transaction has no effect.
+- Frame capture retains immutable snapshots. `Source` holds the topology and
+  original channels. Current positions and normals are stored by triangle corner
+  in 32-entry pages. Edits copy only changed pages and expand conservative bounds.
+  Each consumer compares page revisions with its own completed upload revision.
+  Skipping a packet needs no special acknowledgement. Replaying an older packet
+  refreshes the whole section. No per-frame history accumulates on the surface.
+- `RhiDeviceInfo::SupportsDynamicMeshUpdates` enables the D3D12 path. Adjacent
+  dirty pages are coalesced into copies to a persistent default-heap buffer.
+  Each changed corner transfers a 36-byte vertex and a 16-byte ray normal.
+  Position changes request BLAS refit on the next ray use. Normal-only edits
+  update shading without touching the BLAS. Replacing a section creates a new
+  buffer and BLAS for that section. A changed ray-table layout can still require
+  repacking the scene table. TLAS construction follows the existing scene path.
+  Vulkan and Metal cache a full expansion per changed section snapshot.
+- Enable the GPU profiler to inspect `DynamicMeshUploadBytes`,
+  `DynamicMeshInitializations`, `DynamicMeshBlasBuilds` and
+  `DynamicMeshBlasRefits` on D3D12. Upload bytes count CPU staging for vertices
+  and the packed normal stream. Ray-table headers and static rows are measured
+  separately by `RaySurfaceUploadBytes`. Device-local copies are excluded.
+
 ### Camera-relative mesh visibility
 
 Static and skeletal mesh components support one runtime rule for a specific

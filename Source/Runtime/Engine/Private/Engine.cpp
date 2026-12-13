@@ -111,6 +111,7 @@ namespace libe
             actor.ForEachComponent([&](const Component& component)
             {
                 std::shared_ptr<const MeshGeometry> geometry;
+                std::shared_ptr<const DynamicMeshSnapshot> dynamic;
                 std::shared_ptr<const MeshDeformationSource> deformationSource;
                 std::shared_ptr<const MeshDeformation> deformation;
                 SharedPtr<Material> material;
@@ -121,9 +122,13 @@ namespace libe
                     if (const auto mesh = staticMesh->GetMesh())
                     {
                         geometry = mesh->GetData();
-                        material = staticMesh->GetMaterial();
-                        viewFilter = &staticMesh->GetViewFilter();
                     }
+                    else if ((dynamic = staticMesh->GetDynamicMesh()))
+                    {
+                        geometry = std::shared_ptr<const MeshGeometry>(dynamic->Source, &dynamic->Source->Geometry);
+                    }
+                    material = staticMesh->GetMaterial();
+                    viewFilter = &staticMesh->GetViewFilter();
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
                 {
@@ -251,6 +256,10 @@ namespace libe
                 {
                     faceShadowGroup = ++nextFaceShadowGroup;
                 }
+                if (dynamic && surface && surface->IsTranslucent)
+                {
+                    throw std::invalid_argument("Dynamic mesh sections require opaque materials.");
+                }
                 if (staticMesh && (!surface || !surface->IsTranslucent))
                 {
                     receiverIndices.emplace_back(staticMesh, frame.Meshes.size());
@@ -268,6 +277,7 @@ namespace libe
                     .WorldMatrix = worldMatrix,
                     .VisibleInViews = std::move(visibleInViews),
                     .IsCameraOnly = isCameraOnly,
+                    .Dynamic = std::move(dynamic),
                 });
             });
         });

@@ -64,6 +64,10 @@ namespace libe
         // Render-thread intervals. Ray surface preparation and uploads are included in Encode.
         std::array<std::optional<double>, kCpuPassCount> CpuMilliseconds;
         uint64_t RaySurfaceUploadBytes = 0;
+        uint64_t DynamicMeshUploadBytes = 0;
+        uint32_t DynamicMeshInitializations = 0;
+        uint32_t DynamicMeshBlasBuilds = 0;
+        uint32_t DynamicMeshBlasRefits = 0;
     };
 
     // Native telemetry shared by the render worker and the editor owner thread.

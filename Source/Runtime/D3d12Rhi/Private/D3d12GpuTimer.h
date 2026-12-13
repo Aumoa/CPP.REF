@@ -72,6 +72,24 @@ namespace libe
             }
         }
 
+        void RecordDynamicUpload(uint64_t bytes, bool initial)
+        {
+            m_timings.DynamicMeshUploadBytes += bytes;
+            m_timings.DynamicMeshInitializations += initial ? 1 : 0;
+        }
+
+        void RecordDynamicBlas(bool refit)
+        {
+            if (refit)
+            {
+                ++m_timings.DynamicMeshBlasRefits;
+            }
+            else
+            {
+                ++m_timings.DynamicMeshBlasBuilds;
+            }
+        }
+
         void SetRaySurfaceUploadBytes(uint64_t bytes)
         {
             m_timings.RaySurfaceUploadBytes = bytes;

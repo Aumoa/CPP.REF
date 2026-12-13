@@ -23,6 +23,7 @@ namespace libe
         bool SupportsRayDispatch = false;
         uint32_t MaxTextureDimension = 0;
         bool SupportsRaySurfaceConstants = true;
+        bool SupportsDynamicMeshUpdates = false;
     };
 
     // One backend supplies device construction through link-time selection.

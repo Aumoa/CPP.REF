@@ -250,7 +250,8 @@ namespace libe
         }
 
         const auto& geometry = desc.GeometrySource;
-        const bool hasVertices = geometry || !desc.Vertices.empty() || !desc.Skinning.Vertices.empty();
+        const bool hasVertices = geometry || !desc.Vertices.empty() || !desc.Skinning.Vertices.empty() ||
+            desc.DynamicVertexCount != 0;
         auto* native = device.m_state->Device.Get();
         const D3D12_ROOT_PARAMETER parameter
         {
@@ -512,15 +513,18 @@ namespace libe
         }
         else if (hasVertices)
         {
+            const bool dynamic = desc.DynamicVertexCount != 0;
+            const auto bytes = dynamic ? desc.DynamicVertexCount * sizeof(RhiVertex) : desc.Vertices.size_bytes();
             ComPtr<ID3D12Resource> buffer;
             const D3D12_HEAP_PROPERTIES heap
             {
-                .Type = D3D12_HEAP_TYPE_UPLOAD,
+                .Type = dynamic ? D3D12_HEAP_TYPE_DEFAULT : D3D12_HEAP_TYPE_UPLOAD,
             };
             const D3D12_RESOURCE_DESC bufferDesc
             {
                 .Dimension = D3D12_RESOURCE_DIMENSION_BUFFER,
-                .Width = desc.Vertices.size_bytes(),
+                // The ray table consumes packed float4 normals from the tail.
+                .Width = bytes + desc.DynamicVertexCount * sizeof(RhiRaySurfaceRow),
                 .Height = 1,
                 .DepthOrArraySize = 1,
                 .MipLevels = 1,
@@ -532,19 +536,22 @@ namespace libe
             };
 
             Check(native->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDesc,
-                D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
-            void* mapped = nullptr;
-            const D3D12_RANGE readRange
+                dynamic ? d3d12::kSkinnedVertexReadState : D3D12_RESOURCE_STATE_GENERIC_READ,
+                nullptr, IID_PPV_ARGS(&buffer)), "Create vertex buffer");
+            if (!dynamic)
             {
-                0, 0,
-            };
-            Check(buffer->Map(0, &readRange, &mapped), "Map vertex buffer");
-            std::memcpy(mapped, desc.Vertices.data(), desc.Vertices.size_bytes());
-            buffer->Unmap(0, nullptr);
+                void* mapped = nullptr;
+                const D3D12_RANGE readRange
+                {
+                };
+                Check(buffer->Map(0, &readRange, &mapped), "Map vertex buffer");
+                std::memcpy(mapped, desc.Vertices.data(), bytes);
+                buffer->Unmap(0, nullptr);
+            }
             result->VertexView = D3D12_VERTEX_BUFFER_VIEW
             {
                 .BufferLocation = buffer->GetGPUVirtualAddress(),
-                .SizeInBytes = static_cast<UINT>(desc.Vertices.size_bytes()),
+                .SizeInBytes = static_cast<UINT>(bytes),
                 .StrideInBytes = sizeof(RhiVertex),
             };
             result->VertexBuffer = std::move(buffer);

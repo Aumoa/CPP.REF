@@ -54,7 +54,14 @@ namespace libe
         }
         const auto& skin = desc.Skinning;
         const bool hasSkinning = !skin.Vertices.empty();
-        const bool hasVertices = geometry || !desc.Vertices.empty() || hasSkinning;
+        if (desc.DynamicVertexCount && (!device.GetInfo().SupportsDynamicMeshUpdates ||
+            geometry || !desc.Vertices.empty() || hasSkinning || !desc.WritesGBuffer ||
+            desc.DynamicVertexCount % 3 != 0 ||
+            desc.DynamicVertexCount > std::numeric_limits<uint32_t>::max() / sizeof(RhiVertex)))
+        {
+            throw std::invalid_argument("Invalid dynamic vertex input.");
+        }
+        const bool hasVertices = geometry || !desc.Vertices.empty() || hasSkinning || desc.DynamicVertexCount;
         if (hasSkinning && (geometry || !desc.Vertices.empty() || !desc.WritesGBuffer ||
             skin.Shader.empty() || skin.PaletteBytes == 0 || skin.PaletteBytes % 64 != 0 ||
             skin.Vertices.size() > (1u << 24) / 3u))
@@ -110,7 +117,8 @@ namespace libe
     void RhiPipeline::SetDrawContract(const RhiDevice& device, const RhiPipelineDesc& desc) noexcept
     {
         m_deviceIdentity = device.m_state.get();
-        m_vertexCount = desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
+        m_dynamic = desc.DynamicVertexCount != 0;
+        m_vertexCount = m_dynamic ? desc.DynamicVertexCount : desc.GeometrySource ? desc.GeometrySource->m_vertexCount :
             static_cast<uint32_t>(desc.Skinning.Vertices.empty() ? desc.Vertices.size() : desc.Skinning.Vertices.size());
         m_textures = desc.Textures;
         m_samplesTexture = desc.SamplesTexture;
