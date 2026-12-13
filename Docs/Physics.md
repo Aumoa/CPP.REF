@@ -134,3 +134,31 @@ inside a collider, it returns the starting pose with `StartedOverlapping`
 set. The caller resolves teleports or spawn overlap. Outside Play it returns
 the starting pose with `WasBlocked` set. Use the same layer mask and
 `FindGround` for short ankle probes when driving foot IK.
+
+Use `MoveGroundedCharacter` with the same `CapsuleMove` to query ground
+contact and opt in to initial-overlap recovery.
+
+```cpp
+const auto result = libe::MoveGroundedCharacter(scene, request, 0.06f);
+if (result.Grounded && !result.UnresolvedOverlap && CanEnter(result.Feet))
+{
+    character.GetTransform().Position = result.Feet;
+}
+```
+
+`Grounded` and `GroundNormal` describe walkable support at the final feet
+position, including with zero displacement or zero snap distance. The normal
+is zero without support. `AppliedDisplacement` is the difference between
+the returned and starting feet, including steps, ground snap and recovery.
+`WasBlocked` can be true with partial or tangential progress. Use the applied
+displacement to drive animation. The game chooses whether to apply airborne
+poses and retains its own movement restrictions and gravity.
+
+Choose the recovery budget in world units. A value of zero disables recovery.
+A successful adjustment sets both `StartedOverlapping` and `RecoveredOverlap`
+and uses the recovered position to resolve the requested displacement. If
+the adjustments exceed the budget or a separate collider obstructs recovery,
+`UnresolvedOverlap` is set and the original pose is returned. Call with zero
+displacement to recover after terrain or colliders move under an idle character.
+Use a small budget appropriate for the capsule and the level geometry. Recovery
+uses the local collision snapshot and has no history of the last safe pose.

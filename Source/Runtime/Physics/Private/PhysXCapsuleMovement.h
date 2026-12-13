@@ -11,6 +11,7 @@ namespace physx
 
 namespace libe::physics
 {
-    CapsuleMoveResult SweepCapsule(physx::PxScene* scene, const CapsuleMove& move,
-        const physx::PxQueryFilterData& filterData, physx::PxQueryFilterCallback& filter);
+    GroundedCharacterMoveResult SweepCapsule(physx::PxScene* scene, const CapsuleMove& move,
+        const physx::PxQueryFilterData& filterData, physx::PxQueryFilterCallback& filter,
+        float maxRecoveryDistance, bool reportSupport);
 }

@@ -49,12 +49,30 @@ namespace libe
         bool StartedOverlapping = false;
     };
 
+    struct GroundedCharacterMoveResult
+    {
+        Vector3f Feet;
+        Vector3f AppliedDisplacement;
+        Vector3f GroundNormal;
+        bool Grounded = false;
+        bool WasBlocked = false;
+        bool StartedOverlapping = false;
+        bool RecoveredOverlap = false;
+        bool UnresolvedOverlap = false;
+    };
+
     // Query downward along world -Y from Origin. Only available during Play.
     LIBE_GAME_API std::optional<GroundHit> FindGround(Scene& scene, const GroundQuery& query);
 
     // Resolve a world-space displacement for an upright capsule during Play.
     // Height includes both hemispheres. The caller owns and applies the resulting pose.
     LIBE_GAME_API CapsuleMoveResult MoveCapsule(Scene& scene, const CapsuleMove& move);
+
+    // Resolve a candidate pose with optional initial-overlap recovery. The budget is
+    // the total distance allowed for recovery, in world units. Zero disables recovery.
+    // Grounded describes contact at the resulting pose, and GroundNormal is zero otherwise.
+    LIBE_GAME_API GroundedCharacterMoveResult MoveGroundedCharacter(Scene& scene, const CapsuleMove& move,
+        float maxRecoveryDistance);
 
     // Refresh the snapshot after editing box colliders or their transforms during a tick.
     // The first query and each simulation update also synchronize the scene.

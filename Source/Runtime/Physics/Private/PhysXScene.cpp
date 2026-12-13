@@ -267,11 +267,13 @@ namespace libe
                 };
             }
 
-            CapsuleMoveResult MoveCapsule(Scene& scene, const CapsuleMove& move)
+            GroundedCharacterMoveResult SweepCapsule(Scene& scene, const CapsuleMove& move,
+                float maxRecoveryDistance, bool reportSupport)
             {
                 auto* native = move.CollisionLayers == 0 ? nullptr : GetQueryScene(scene);
                 QueryFilter filter(move.IgnoredActor);
-                return physics::SweepCapsule(native, move, MakeQueryFilterData(move.CollisionLayers), filter);
+                return physics::SweepCapsule(native, move, MakeQueryFilterData(move.CollisionLayers), filter,
+                    maxRecoveryDistance, reportSupport);
             }
 
             bool SetHeightField(Actor& actor, const HeightField& field, uint32_t layers)
@@ -661,9 +663,29 @@ namespace libe
     {
         if (auto* physics = GetPhysics(&scene))
         {
-            return physics->MoveCapsule(scene, move);
+            const auto result = physics->SweepCapsule(scene, move, 0.0f, false);
+            return CapsuleMoveResult
+            {
+                .Feet = result.Feet,
+                .WasBlocked = result.WasBlocked,
+                .StartedOverlapping = result.StartedOverlapping,
+            };
         }
         return CapsuleMoveResult
+        {
+            .Feet = move.Feet,
+            .WasBlocked = true,
+        };
+    }
+
+    GroundedCharacterMoveResult MoveGroundedCharacter(Scene& scene, const CapsuleMove& move,
+        float maxRecoveryDistance)
+    {
+        if (auto* physics = GetPhysics(&scene))
+        {
+            return physics->SweepCapsule(scene, move, maxRecoveryDistance, true);
+        }
+        return GroundedCharacterMoveResult
         {
             .Feet = move.Feet,
             .WasBlocked = true,
