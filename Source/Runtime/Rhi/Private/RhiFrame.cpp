@@ -138,6 +138,8 @@ namespace libe
                         .Geometry = geometry,
                         .VertexCount = instance.SkinVertexCount,
                         .DestinationRow = table.RowCount,
+                        .ResidentRevision = reuse ? resident[index].SkinRevision : 0,
+                        .Revision = instance.SkinRevision,
                     });
                     table.RowCount += instance.SkinVertexCount;
                 }
@@ -349,7 +351,8 @@ namespace libe
         if (!instance.Geometry || instance.Geometry->m_deviceIdentity != m_deviceIdentity ||
             !instance.Geometry->m_writesGBuffer || instance.Geometry->m_vertexCount == 0 ||
             (instance.SkinRevision != 0
-                ? (instance.VertexNormals || instance.Geometry->m_skinPaletteBytes == 0 ||
+                ? (instance.VertexNormals ||
+                    (!instance.Geometry->m_dynamic && instance.Geometry->m_skinPaletteBytes == 0) ||
                     instance.SkinVertexCount != instance.Geometry->m_vertexCount)
                 : (!instance.VertexNormals || instance.VertexNormals->size() != instance.Geometry->m_vertexCount)))
         {
@@ -358,6 +361,58 @@ namespace libe
         check(!instance.VertexUvs || instance.VertexUvs->size() == (instance.Geometry->m_vertexCount + 1u) / 2u);
         check((instance.Mask == kRhiSurfaceOverlayRayMask) == !instance.OverlayLayers.empty());
         m_framePasses.RayInstances.push_back(instance);
+    }
+
+    void RhiFrame::AddVertexUpdate(RhiVertexUpdate update)
+    {
+        check(m_recording);
+        const auto& mesh = update.Geometry;
+        const bool compute = !update.Edits.empty();
+        if (!mesh || mesh->m_deviceIdentity != m_deviceIdentity || !mesh->m_dynamic || !update.Revision ||
+            compute != update.Vertices.empty() || (!mesh->m_uploadedRevision && update.Vertices.size() != mesh->m_vertexCount))
+        {
+            throw std::invalid_argument("Invalid dynamic mesh update.");
+        }
+        uint32_t end = 0;
+        std::size_t total = 0;
+        for (const auto range : update.Ranges)
+        {
+            if (!range.Count || range.First < end || range.First >= mesh->m_vertexCount ||
+                range.Count > mesh->m_vertexCount - range.First)
+            {
+                throw std::invalid_argument("Invalid dynamic mesh range.");
+            }
+            end = range.First + range.Count;
+            total += range.Count;
+        }
+        // Each thread must own a distinct, complete fan. A second writer
+        // following the same corner chain would race the first one.
+        uint32_t next = 0;
+        for (const auto& edit : update.Edits)
+        {
+            if (edit.FirstCorner < next || edit.FirstCorner >= mesh->m_dynamicHeads.size() ||
+                !mesh->m_dynamicHeads[edit.FirstCorner])
+            {
+                throw std::invalid_argument("Invalid dynamic mesh fan head.");
+            }
+            next = edit.FirstCorner + 1;
+        }
+        if (!total || (!compute && total != update.Vertices.size()))
+        {
+            throw std::invalid_argument("Dynamic mesh upload size mismatch.");
+        }
+        for (const auto& other : m_framePasses.VertexUpdates)
+        {
+            if (other.Geometry == mesh)
+            {
+                if (other.Revision != update.Revision)
+                {
+                    throw std::logic_error("One mesh cannot have two revisions in a frame.");
+                }
+                return;
+            }
+        }
+        m_framePasses.VertexUpdates.push_back(std::move(update));
     }
 
     void RhiFrame::AddSkinning(const RhiSkinningJob& job)
@@ -405,6 +460,7 @@ namespace libe
         }
         m_framePasses.RayInstances.clear();
         m_framePasses.Skinning.clear();
+        m_framePasses.VertexUpdates.clear();
         m_framePasses.SurfaceMaterials.clear();
         m_recording = false;
     }

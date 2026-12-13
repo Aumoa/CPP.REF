@@ -72,6 +72,8 @@ namespace libe
         void InitializeFence();
         void InitializeRayDispatch(std::span<const std::byte> library, std::string_view entryPoint);
         void InitializeSkinning(const RhiSkinningDesc& desc);
+        void InitializeDeformation(std::span<const std::byte> shader);
+        std::vector<uint32_t> DynamicLinks;
 
         ComPtr<ID3D12RootSignature> RootSignature;
         UINT MaterialRootIndex = UINT_MAX;
@@ -80,8 +82,8 @@ namespace libe
         ComPtr<ID3D12PipelineState> Pipeline;
         ComPtr<ID3D12DescriptorHeap> TextureHeap;
         ComPtr<ID3D12Resource> VertexBuffer;
-        ComPtr<ID3D12RootSignature> SkinningRoot;
-        ComPtr<ID3D12PipelineState> SkinningPipeline;
+        ComPtr<ID3D12RootSignature> DeformationRoot;
+        ComPtr<ID3D12PipelineState> DeformationPipeline;
         ComPtr<ID3D12Resource> SkinVertices;
         ComPtr<ID3D12Resource> SkinSourceUpload;
         ComPtr<ID3D12Resource> SkinPalette;

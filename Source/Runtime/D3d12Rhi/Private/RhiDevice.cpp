@@ -137,6 +137,7 @@ namespace libe
             .SupportsRayQuery = supportsRayQuery,
             .SupportsRayDispatch = supportsRayDispatch,
             .MaxTextureDimension = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION,
+            .SupportsDynamicMeshUpdates = true,
         };
         m_state = std::move(state);
     }

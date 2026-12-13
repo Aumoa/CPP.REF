@@ -2,6 +2,7 @@
 
 #include "Component.h"
 #include "NativeGameApi.h"
+#include "DynamicMeshSurface.h"
 #include "Material.h"
 #include "MeshViewVisibility.h"
 #include "SharedPtr.h"
@@ -26,6 +27,10 @@ namespace libe
         LIBEFUNCTION(Property)
         void SetMesh(const SharedPtr<StaticMesh>& mesh) noexcept;
 
+        // Runtime-only opaque geometry. SetMesh and SetDynamicMesh replace each other.
+        void SetDynamicMesh(const SharedPtr<DynamicMeshSurface>& surface, uint32_t section);
+        std::shared_ptr<const DynamicMeshSnapshot> GetDynamicMesh() const;
+
         LIBEFUNCTION(Property)
         SharedPtr<Material> GetMaterial() const noexcept;
 
@@ -45,6 +50,8 @@ namespace libe
 
     private:
         SharedPtr<StaticMesh> m_mesh;
+        SharedPtr<DynamicMeshSurface> m_dynamic;
+        uint32_t m_section = 0;
         SharedPtr<Material> m_material;
         MeshViewFilter m_viewFilter;
     };

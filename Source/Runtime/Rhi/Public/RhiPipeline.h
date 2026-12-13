@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace libe
 {
@@ -89,6 +90,9 @@ namespace libe
         std::string_view RayEntryPoint = {}; // Required for a ray dispatch pipeline.
         RhiSkinningDesc Skinning = {};
         bool UsesSurfaceMaterials = false;
+        uint32_t DynamicVertexCount = 0;
+        std::span<const std::byte> DynamicShader = {};
+        std::span<const uint32_t> DynamicCornerIds = {};
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -104,6 +108,11 @@ namespace libe
 
         void Initialize(RhiDevice& device, const RhiPipelineDesc& desc);
 
+        uint64_t GetUploadedRevision() const noexcept
+        {
+            return m_uploadedRevision;
+        }
+
     private:
         friend class D3d12FrameTarget;
         friend struct VulkanFrameTarget;
@@ -116,6 +125,9 @@ namespace libe
         std::unique_ptr<State> m_state;
         const void* m_deviceIdentity = nullptr;
         uint32_t m_vertexCount = 0;
+        bool m_dynamic = false;
+        std::vector<bool> m_dynamicHeads;
+        uint64_t m_uploadedRevision = 0;
         RhiPipelineTextures m_textures{};
         bool m_samplesTexture = false;
         bool m_writesTexture = false;

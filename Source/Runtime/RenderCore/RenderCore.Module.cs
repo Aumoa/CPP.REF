@@ -56,6 +56,7 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "RayAmbientOcclusionPixel", "ps_6_5", "DeferredRayAmbientOcclusionPixel"),
             .. context.Platform == "Windows" ? new ShaderDefinition[]
             {
+                new("../../../Assets/Shaders/DynamicMesh.hlsl", "UpdateFans", "cs_6_0", "DynamicMesh"),
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "RayShadowRefinementPixel", "ps_6_5", "RayShadowRefinementPixel"),
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "AdaptiveCompositePixel", "ps_6_0", "AdaptiveCompositePixel"),
             } : [],

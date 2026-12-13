@@ -74,6 +74,7 @@ namespace libe
 
         uint32_t MaterialRow = 0;
         RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, face shadow group.
+        // Includes GPU-resident normal streams for non-skeletal deformations.
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
         uint8_t Mask = kRhiOpaqueRayMask;
@@ -91,6 +92,8 @@ namespace libe
         const RhiPipeline* Geometry;
         uint32_t VertexCount;
         uint32_t DestinationRow;
+        uint64_t ResidentRevision = 0;
+        uint64_t Revision = 0;
     };
 
     struct RhiRaySurfaceTable
@@ -107,6 +110,33 @@ namespace libe
     // Rows only contains the mutable prefix. GPU-generated normals still need copying.
     RhiRaySurfaceTable BuildRaySurfaceUpdate(std::span<const RhiRayInstance> instances,
         std::span<const RhiRayInstance> resident);
+
+    struct RhiVertexRange
+    {
+        uint32_t First;
+        uint32_t Count;
+    };
+
+    struct RhiVertexEdit
+    {
+        uint32_t FirstCorner;
+        std::array<float, 3> Position;
+        // Adjacent sections can be culled or independently resident.
+        std::optional<std::array<float, 3>> SharedNormal;
+    };
+
+    // Packed triangle-list slices, in destination order. The first update covers
+    // the whole buffer. Advance the revision only after successful submission.
+    struct RhiVertexUpdate
+    {
+        std::shared_ptr<RhiPipeline> Geometry;
+        uint64_t Revision;
+        bool PositionsChanged;
+        std::vector<RhiVertexRange> Ranges;
+        std::vector<RhiVertex> Vertices;
+        // Alternatively, sorted fan heads. Ranges still describe the ray normal copies.
+        std::vector<RhiVertexEdit> Edits = {};
+    };
 
     struct RhiSkinningJob
     {
@@ -178,6 +208,7 @@ namespace libe
         std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
         std::vector<RhiSkinningJob> Skinning;
+        std::vector<RhiVertexUpdate> VertexUpdates;
         std::vector<RhiRaySurfaceRow> SurfaceMaterials;
         std::shared_ptr<RhiGpuProfiler> Profiler;
 
@@ -218,6 +249,7 @@ namespace libe
         void SetPostProcess(const std::shared_ptr<class RhiTexture>& sceneColor,
             std::span<const RhiTexturePass> passes);
         void AddRayInstance(const RhiRayInstance& instance);
+        void AddVertexUpdate(RhiVertexUpdate update);
         void AddSkinning(const RhiSkinningJob& job);
         uint32_t AddSurfaceMaterial(RhiRaySurfaceRow header, std::span<const RhiRaySurfaceRow> values);
         void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);

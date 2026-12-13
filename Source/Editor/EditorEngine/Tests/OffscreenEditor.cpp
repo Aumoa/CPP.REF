@@ -3691,6 +3691,179 @@ namespace
         Require(renderer.RenderOffscreen(frame) == on, "Bloom did not use the seeded auto exposure.");
     }
 
+    void VerifyDynamicMesh(WindowRenderer& renderer, bool compute)
+    {
+        constexpr uint32_t kRows = 24;
+        constexpr uint32_t kSize = 96;
+        std::vector<DynamicMeshSection> sections(2);
+        for (uint32_t side = 0; side < 2; ++side)
+        {
+            auto& section = sections[side];
+            section.PreferCompute = compute;
+            auto& mesh = section.Geometry;
+            for (uint32_t row = 0; row <= kRows; ++row)
+            {
+                for (uint32_t x = 0; x < 2; ++x)
+                {
+                    section.SourceVertexIds.push_back(3 * row + side + x);
+                    mesh.Positions.emplace_back(float(side + x) - 1, float(row) / 12 - 1, -4.0f);
+                    mesh.Uv0.emplace_back(float(x), float(row) / kRows);
+                }
+                if (row)
+                {
+                    const auto i = 2 * (row - 1);
+                    mesh.Indices.insert(mesh.Indices.end(), {i, i + 1, i + 2, i + 1, i + 3, i + 2});
+                }
+            }
+        }
+
+        const auto scene = MakeShared<Scene>();
+        const auto surface = MakeShared<DynamicMeshSurface>(sections);
+        const auto actor = scene->CreateActor();
+        const auto left = actor->AddComponent<StaticMeshComponent>();
+        const auto right = actor->AddComponent<StaticMeshComponent>();
+        left->SetDynamicMesh(surface, 0);
+        right->SetDynamicMesh(surface, 1);
+        const Camera camera
+        {
+            .Projection = CameraProjection::Orthographic,
+            .OrthographicHeight = 2.4f,
+        };
+        const std::array views
+        {
+            OverlayView{.View = camera.CreateRenderView(Transformf(), RhiViewport{0, 0, kSize, kSize})},
+        };
+        const bool rays = renderer.SupportsRayTracing();
+        const auto capture = [&]
+        {
+            auto frame = CaptureRenderFrame(kSize, kSize, *scene, views, {}, nullptr, RenderSettings
+            {
+                .Shadows = rays ? ShadowMethod::RayTraced8 : ShadowMethod::None,
+                .AmbientOcclusion = AmbientOcclusionMethod::None,
+                .Reflections = ReflectionMethod::None,
+                .SmaaEnabled = false,
+                .ToneMapping = {.Method = ToneMappingMethod::Clamp},
+                .Bloom = {.Enabled = false},
+            });
+            frame.Light.TowardLight = Vector3f(1, 0, 0.35f).Normalized();
+            frame.Light.Radiance = Vector3f(1.0f);
+            return frame;
+        };
+        const auto& profiler = renderer.GetGpuProfiler();
+        profiler->SetEnabled(true);
+        const auto original = capture();
+        const auto flat = renderer.RenderOffscreen(original);
+        const auto initial = profiler->Read();
+        auto expired = surface->BeginUpdate();
+        auto change = surface->BeginUpdate();
+        // Only the left section moves. The right shares two affected normals.
+        change.SetPositions(std::array{DynamicMeshPositionEdit{9, Vector3f(-1, -0.75f, -3.4f)}});
+        Require(change.Commit() && !expired.Commit(), "Stale dynamic update was accepted.");
+        const auto neighbor = surface->GetSection(1);
+        Require(neighbor->PositionRevision == 1 && neighbor->Revision == 2 &&
+            neighbor->Pages.back() == original.Meshes[1].Dynamic->Pages.back(),
+            "A normal-only edit should retain the neighboring section's positions and untouched pages.");
+        Require(renderer.RenderOffscreen(capture()) != flat, "Dynamic mesh edit did not change the frame.");
+        const auto outer = profiler->Read();
+
+        // Skip one submission, overwrite an absolute height, and edit another page.
+        auto move = surface->BeginUpdate();
+        move.SetPositions(std::array{DynamicMeshPositionEdit{61, Vector3f(0, 0.6f, -3.25f)}});
+        move.SetHeights(std::array{HeightFieldEdit{61, 0.62f}});
+        Require(move.Commit(), "Dynamic position update failed.");
+        auto finish = surface->BeginUpdate();
+        finish.SetHeights(std::array{HeightFieldEdit{61, 0.66f}, HeightFieldEdit{7, -0.84f}});
+        Require(finish.Commit(), "Dynamic height update failed.");
+        const auto saved = capture();
+        const auto beforeInvalid = surface->GetSection(0);
+        auto invalid = surface->BeginUpdate();
+        invalid.SetHeights(std::array{HeightFieldEdit{7, 0.2f}, HeightFieldEdit{999, -2.0f}});
+        bool rejected = false;
+        try
+        {
+            invalid.Commit();
+        }
+        catch (const std::invalid_argument&)
+        {
+            rejected = true;
+        }
+        Require(rejected && surface->GetSection(0) == beforeInvalid, "Invalid transaction partially published.");
+        const auto moved = renderer.RenderOffscreen(saved);
+        const auto seam = profiler->Read();
+        Require(moved == renderer.RenderOffscreen(capture()), "Cached dynamic mesh changed.");
+        const auto paused = profiler->Read();
+        if (PLATFORM_WINDOWS)
+        {
+            std::cout << "Dynamic mesh compute " << compute << ", edits " << seam.DynamicMeshComputeEdits
+                << ", bytes initial/outer/seam/idle " << initial.DynamicMeshUploadBytes << '/'
+                << outer.DynamicMeshUploadBytes << '/' << seam.DynamicMeshUploadBytes << '/' << paused.DynamicMeshUploadBytes
+                << ", BLAS builds/refits " << initial.DynamicMeshBlasBuilds << '/' << outer.DynamicMeshBlasRefits
+                << '/' << seam.DynamicMeshBlasRefits << ", rays " << rays << '\n';
+            Require((outer.DynamicMeshComputeEdits > 0) == compute && (seam.DynamicMeshComputeEdits > 0) == compute &&
+                paused.DynamicMeshComputeEdits == 0 && initial.DynamicMeshComputeEdits == 0,
+                "Expected the selected dynamic mesh path only on edits.");
+            Require(!compute || (outer.DynamicMeshUploadBytes < 3328 && seam.DynamicMeshUploadBytes < 7488),
+                "Sparse fan updates exceeded CPU page copies.");
+            Require(initial.DynamicMeshInitializations == 2 && outer.DynamicMeshUploadBytes > 0 &&
+                outer.DynamicMeshUploadBytes < initial.DynamicMeshUploadBytes && seam.DynamicMeshInitializations == 0 &&
+                seam.DynamicMeshUploadBytes < initial.DynamicMeshUploadBytes && paused.DynamicMeshUploadBytes == 0,
+                "Expected partial uploads and zero unchanged mesh work.");
+            Require(!rays || (initial.DynamicMeshBlasBuilds == 2 && outer.DynamicMeshBlasRefits == 1 &&
+                outer.DynamicMeshBlasBuilds == 0 && seam.DynamicMeshBlasRefits == 2 && seam.DynamicMeshBlasBuilds == 0 &&
+                paused.DynamicMeshBlasRefits == 0 && paused.DynamicMeshBlasBuilds == 0 && paused.RaySurfaceUploadBytes == 0),
+                "BLAS updates must follow moved positions, not normal changes.");
+        }
+
+        // Compare against a fresh expansion, including all copies on both sides of the UV seam.
+        sections[0].Geometry.Positions[6][2] = -3.4f;
+        for (uint32_t side = 0; side < 2; ++side)
+        {
+            sections[side].Geometry.Positions[41 - side] = Vector3f(0, 0.66f, -3.25f);
+            sections[side].Geometry.Positions[5 - side][1] = -0.84f;
+        }
+        const auto reference = MakeShared<DynamicMeshSurface>(sections);
+        for (uint32_t side = 0; side < 2; ++side)
+        {
+            const auto actual = surface->GetSection(side);
+            const auto expected = reference->GetSection(side);
+            for (std::size_t i = 0; i < actual->Pages.size(); ++i)
+            {
+                Require(actual->Pages[i]->Positions == expected->Pages[i]->Positions &&
+                    actual->Pages[i]->Normals == expected->Pages[i]->Normals,
+                    "Accumulated positions or area-weighted normals disagree with a fresh expansion.");
+            }
+        }
+        left->SetDynamicMesh(reference, 0);
+        right->SetDynamicMesh(reference, 1);
+        Require(moved == renderer.RenderOffscreen(capture()), "Partial mesh disagrees with full reconstruction.");
+        Require(renderer.RenderOffscreen(original) == flat && renderer.RenderOffscreen(saved) == moved,
+            "Captured mesh data changed after publication or replay.");
+
+        left->SetDynamicMesh(surface, 0);
+        right->SetDynamicMesh(surface, 1);
+        auto replace = surface->BeginUpdate();
+        auto& mesh = sections[0].Geometry;
+        mesh.Positions.emplace_back(-0.5f, -0.98f, -4.0f);
+        mesh.Uv0.emplace_back(0.5f, 0.01f);
+        sections[0].SourceVertexIds.push_back(1000);
+        const auto extra = static_cast<uint32_t>(mesh.Positions.size() - 1);
+        mesh.Indices.erase(mesh.Indices.begin(), mesh.Indices.begin() + 3);
+        mesh.Indices.insert(mesh.Indices.end(), {0, 1, extra, 1, 2, extra, 2, 0, extra});
+        replace.ReplaceSection(0, std::move(sections[0]));
+        replace.SetHeights(std::array{HeightFieldEdit{1000, -0.97f}});
+        Require(replace.Commit(), "Combined topology and height update failed.");
+        const auto refinedSection = surface->GetSection(0);
+        const auto last = refinedSection->Source->Geometry.Indices.size() - 1;
+        Require(refinedSection->Pages.back()->Positions[last % DynamicMeshPage::kSize][1] == -0.97f,
+            "The new vertex did not receive its edit in the topology transaction.");
+        (void)renderer.RenderOffscreen(capture());
+        const auto refined = profiler->Read();
+        Require(!PLATFORM_WINDOWS || (refined.DynamicMeshInitializations == 1 && (!rays ||
+            (refined.DynamicMeshBlasBuilds == 1 && refined.DynamicMeshBlasRefits == 0))),
+            "Refinement should rebuild only one section.");
+        profiler->SetEnabled(false);
+    }
+
     void VerifyProjectedDecals(WindowRenderer& renderer, const SharedRef<StaticMesh>& quad)
     {
         constexpr uint32_t kSize = 96;
@@ -4215,6 +4388,10 @@ namespace
         VerifyLensFlare(renderer, quad);
         VerifyBloom(renderer, quad);
         VerifyProjectedDecals(renderer, quad);
+        VerifyDynamicMesh(renderer, false);
+#if PLATFORM_WINDOWS
+        VerifyDynamicMesh(renderer, true);
+#endif
 
         // Output UV0 directly, with neither a base-color texture nor a reflection pass.
         occluder->SetActive(false);
