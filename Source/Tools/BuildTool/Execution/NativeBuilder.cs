@@ -320,8 +320,15 @@ internal static class NativeBuilder
             if (project.Manifest.Owner == ProjectOwner.Game && !isEditor &&
                 selected.ContainsKey("libe.Launch") && selected.ContainsKey("libe.Engine"))
             {
-                gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
-                await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
+                if (project.IsMobile)
+                {
+                    GameContent.ValidateMobileScenes(project);
+                }
+                else
+                {
+                    gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
+                    await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
+                }
             }
 
             async Task StageRuntimeAssetAsync(string source, string relative)

@@ -1,5 +1,15 @@
 #include "AssetYaml.h"
+#include "PlatformDefines.h"
 
+#include <charconv>
+#include <concepts>
+#if PLATFORM_IOS
+#include <cerrno>
+#include <cmath>
+#include <memory>
+#include <type_traits>
+#include <xlocale.h>
+#endif
 #include <new>
 #include <cstdint>
 #include <stdexcept>
@@ -7,6 +17,58 @@
 
 namespace libe
 {
+    namespace detail
+    {
+        template<YamlNumber T>
+        bool TryParseYamlNumber(std::string_view text, T& value)
+        {
+#if PLATFORM_IOS
+            // Floating-point from_chars requires iOS 26. Match its general format on older systems.
+            if constexpr (std::floating_point<T>)
+            {
+                const auto magnitude = text.substr(text.starts_with('-') ? 1 : 0);
+                if (magnitude.empty() || text.front() == '+' || text.find_first_of(" \t\n\r\f\v") != text.npos ||
+                    magnitude.starts_with("0x") || magnitude.starts_with("0X"))
+                {
+                    return false;
+                }
+
+                const std::string terminated(text);
+                static const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)> locale
+                {
+                    newlocale(LC_NUMERIC_MASK, "C", nullptr), freelocale,
+                };
+                if (!locale)
+                {
+                    throw std::bad_alloc();
+                }
+                char* end = nullptr;
+                errno = 0;
+                if constexpr (std::same_as<T, float>)
+                {
+                    value = strtof_l(terminated.c_str(), &end, locale.get());
+                }
+                else
+                {
+                    value = strtod_l(terminated.c_str(), &end, locale.get());
+                }
+                const bool outOfRange = errno == ERANGE && (value == 0 || !std::isfinite(value));
+                return !outOfRange && end == terminated.c_str() + terminated.size();
+            }
+            else
+#endif
+            {
+                const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+                return error == std::errc() && end == text.data() + text.size();
+            }
+        }
+
+        template bool TryParseYamlNumber(std::string_view, float&);
+        template bool TryParseYamlNumber(std::string_view, double&);
+        template bool TryParseYamlNumber(std::string_view, int64_t&);
+        template bool TryParseYamlNumber(std::string_view, uint64_t&);
+    }
+
     namespace
     {
         class YamlReader final

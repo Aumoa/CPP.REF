@@ -4,12 +4,7 @@ namespace LibeModules;
 
 public sealed class RenderCore : ModuleRules
 {
-    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms { get; } = new Dictionary<string, string>
-    {
-        ["Android"] = "libe.RenderCore",
-        ["iOS"] = "libe.RenderCore",
-        ["iOSSimulator"] = "libe.RenderCore",
-    };
+    private static bool UsesMetal(BuildContext context) => context.Platform is "MacOS" or "iOS" or "iOSSimulator";
 
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
@@ -19,6 +14,7 @@ public sealed class RenderCore : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Assets", "libe.Numerics", "libe.Rhi"],
+        OptionalPrivateDependencies = ["libe.ToonRendering"],
         Shaders =
         [
             new("../../../Assets/Shaders/ToneMap.hlsl", "VertexMain", "vs_6_0", "FullscreenVertex"),
@@ -36,7 +32,7 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/SmaaEdges.hlsl", "PixelMain", "ps_6_0", "SmaaEdges")
             {
                 // The unoptimized Metal edge kernel faults on the validated Apple GPU.
-                OptimizeInDebug = context.Platform == "MacOS",
+                OptimizeInDebug = UsesMetal(context),
             },
             new("../../../Assets/Shaders/SmaaWeights.hlsl", "PixelMain", "ps_6_0", "SmaaWeights"),
             new("../../../Assets/Shaders/SmaaBlend.hlsl", "PixelMain", "ps_6_0", "SmaaBlend"),
@@ -71,12 +67,12 @@ public sealed class RenderCore : ModuleRules
             new("../../../Assets/Shaders/StaticMesh.hlsl", "CompositePixel", "ps_6_0", "DeferredCompositePixel")
             {
                 // Unoptimized Metal resolve can produce inconsistent visibility and reflection pixels.
-                OptimizeInDebug = context.Platform == "MacOS",
+                OptimizeInDebug = UsesMetal(context),
             },
-            context.Platform == "MacOS"
+            UsesMetal(context)
                 ? new("../../../Assets/Shaders/StaticMesh.hlsl", "ShadowCompute", "cs_6_5", "DeferredRayDispatch")
                 : new("../../../Assets/Shaders/StaticMesh.hlsl", "", "lib_6_3", "DeferredRayDispatch"),
-            .. context.Platform == "MacOS" ? new ShaderDefinition[]
+            .. UsesMetal(context) ? new ShaderDefinition[]
             {
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "AmbientOcclusionCompute", "cs_6_5", "DeferredAmbientOcclusionCompute"),
                 new("../../../Assets/Shaders/StaticMesh.hlsl", "ReflectionCompute", "cs_6_5", "DeferredReflectionCompute"),
@@ -86,8 +82,8 @@ public sealed class RenderCore : ModuleRules
         PrivateDependencies = context.Platform switch
         {
             "Windows" => ["libe.D3d12Rhi", "libe.Image", "ThirdParty.Smaa"],
-            "Linux" => ["libe.VulkanRhi", "libe.Image", "ThirdParty.Smaa"],
-            "MacOS" => ["libe.MetalRhi", "libe.Image", "ThirdParty.Smaa"],
+            "Linux" or "Android" => ["libe.VulkanRhi", "libe.Image", "ThirdParty.Smaa"],
+            "MacOS" or "iOS" or "iOSSimulator" => ["libe.MetalRhi", "libe.Image", "ThirdParty.Smaa"],
             _ => throw new NotSupportedException($"Unsupported render platform: {context.Platform}"),
         },
     };

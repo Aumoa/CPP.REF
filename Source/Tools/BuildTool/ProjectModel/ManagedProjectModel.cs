@@ -28,6 +28,12 @@ internal sealed record ManagedProjectModel(
 
     public static ImmutableArray<ManagedProjectModel> Create(EvaluatedProject project, EvaluatedConfiguration configuration)
     {
+        // Native reflection and CoreObject lifetime do not require a CLR host.
+        if (project.IsMobile)
+        {
+            return [];
+        }
+
         var modules = configuration.Modules;
         var eligibility = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         bool IsEligible(string id)

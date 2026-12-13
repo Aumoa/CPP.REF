@@ -24,14 +24,25 @@ internal sealed class GameContent(string directory, bool server = false)
     private readonly HashSet<string> m_runtimeAssetGuids = new(StringComparer.Ordinal);
     private string[] m_scenes = [];
 
+    private static string SceneSettings(EvaluatedProject project)
+    {
+        var settings = Path.Combine(project.Root, "ProjectSettings", "BuildSettings.yaml");
+        return File.Exists(settings) ? settings : Path.Combine(project.Root, "Build", "Scenes.yaml");
+    }
+
+    public static void ValidateMobileScenes(EvaluatedProject project)
+    {
+        var settings = SceneSettings(project);
+        if (File.Exists(settings) && ReadSceneList(settings).Length != 0)
+        {
+            throw new InvalidDataException($"Mobile packages cannot load startup scenes from '{settings}'. Create the scene in ApplicationDesc.Configure.");
+        }
+    }
+
     public async Task PrepareAsync(EvaluatedProject project, string objectRoot, List<FileDeployment> deployments,
         CancellationToken cancellationToken, IReadOnlySet<string>? inactiveShaders = null)
     {
-        var settings = Path.Combine(project.Root, "ProjectSettings", "BuildSettings.yaml");
-        if (!File.Exists(settings))
-        {
-            settings = Path.Combine(project.Root, "Build", "Scenes.yaml");
-        }
+        var settings = SceneSettings(project);
         m_scenes = File.Exists(settings) ? ReadSceneList(settings) : [];
         var selected = m_scenes.ToHashSet();
         var missing = m_scenes.ToHashSet();

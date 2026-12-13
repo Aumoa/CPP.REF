@@ -204,7 +204,7 @@ internal static class ShaderCompiler
 
         // The Metal ray path needs optimized SPIR-V even when the native target is Debug.
         var isDebug = configuration == BuildConfiguration.Debug;
-        var optimize = !isDebug || shader.OptimizeInDebug || (project.Platform == "MacOS" && isRayProfile);
+        var optimize = !isDebug || shader.OptimizeInDebug || (project.UsesMetal && isRayProfile);
         arguments.Add(optimize ? "-O3" : "-Od");
         if (isDebug && project.Platform == "Windows")
         {

@@ -127,8 +127,7 @@ namespace libe
         {
             const auto text = Scalar(node);
             float result;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), result);
-            if (error != std::errc() || end != text.data() + text.size() || !std::isfinite(result))
+            if (!detail::TryParseYamlNumber(text, result) || !std::isfinite(result))
             {
                 throw std::runtime_error("Expected a finite float.");
             }

@@ -19,6 +19,7 @@ internal sealed record EvaluatedModule(
     public string Id => Definition.Id;
     public bool IsThirdParty => RulesPath.EndsWith(".ThirdParty.cs", StringComparison.Ordinal);
     public IEnumerable<string> Dependencies => Definition.PublicDependencies.Concat(Definition.PrivateDependencies);
+    public IEnumerable<string> DeclaredDependencies => Dependencies.Concat(Definition.OptionalPrivateDependencies);
 }
 
 internal sealed record EvaluatedConfiguration(BuildConfiguration Name, ImmutableDictionary<string, EvaluatedModule> Modules)
@@ -128,6 +129,7 @@ internal sealed record EvaluatedProject(
                 {
                     definition.PublicDependencies,
                     definition.PrivateDependencies,
+                    definition.OptionalPrivateDependencies,
                     definition.PublicDefinitions,
                     definition.PrivateDefinitions,
                     definition.SystemLibraries,
@@ -163,7 +165,8 @@ internal sealed record EvaluatedProject(
                     }
                 }
 
-                foreach (var dependency in definition.PublicDependencies.Concat(definition.PrivateDependencies))
+                foreach (var dependency in definition.PublicDependencies.Concat(definition.PrivateDependencies)
+                    .Concat(definition.OptionalPrivateDependencies))
                 {
                     Manifest.ValidateName(dependency);
                 }
@@ -178,8 +181,8 @@ internal sealed record EvaluatedProject(
                     (shader.Profile switch
                     {
                         "metal-library" => platform is not ("MacOS" or "iOS" or "iOSSimulator") || shader.EntryPoint != "",
-                        "lib_6_3" => platform is not ("Windows" or "Linux") || shader.EntryPoint != "",
-                        "cs_6_5" => platform != "MacOS" ||
+                        "lib_6_3" => platform is not ("Windows" or "Linux" or "Android") || shader.EntryPoint != "",
+                        "cs_6_5" => platform is not ("MacOS" or "iOS" or "iOSSimulator") ||
                             !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
                             !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase),
                         "vs_6_0" or "ps_6_0" or "ps_6_5" or "cs_6_0" =>
@@ -242,7 +245,8 @@ internal sealed record EvaluatedProject(
                     throw new InvalidOperationException($"{definition.Id} has no C++ sources or headers.");
                 }
 
-                if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.PrivateDefinitions.IsEmpty ||
+                if (sources.IsEmpty && (!definition.PrivateDependencies.IsEmpty || !definition.OptionalPrivateDependencies.IsEmpty ||
+                    !definition.PrivateDefinitions.IsEmpty ||
                     !definition.SystemLibraries.IsEmpty || !definition.Frameworks.IsEmpty || !definition.Shaders.IsEmpty || definition.LinkWholeArchive))
                 {
                     throw new InvalidOperationException($"Header-only module {definition.Id} cannot declare private dependencies, private definitions, system libraries, or whole-archive linking.");
@@ -291,7 +295,7 @@ internal sealed record EvaluatedProject(
                 }
 
                 active.Add(id);
-                foreach (var dependency in module.Dependencies)
+                foreach (var dependency in module.DeclaredDependencies)
                 {
                     if (unsupported.Contains(dependency))
                     {
@@ -363,13 +367,13 @@ internal sealed record EvaluatedProject(
                         throw new InvalidOperationException($"Runtime module {runtime.Id} cannot depend on Editor module {id} (transitively).");
                     }
 
-                    foreach (var next in dependency.Dependencies)
+                    foreach (var next in dependency.DeclaredDependencies)
                     {
                         CheckRole(next);
                     }
                 }
 
-                foreach (var id in runtime.Dependencies)
+                foreach (var id in runtime.DeclaredDependencies)
                 {
                     CheckRole(id);
                 }
@@ -424,6 +428,22 @@ internal sealed record EvaluatedProject(
             {
                 Select(id);
             }
+
+            // Resolve after all roots have been visited so selection order cannot affect compilation.
+            foreach (var module in selected.Values.Where(m => !m.Definition.OptionalPrivateDependencies.IsEmpty).ToArray())
+            {
+                var definition = module.Definition;
+                var enabled = definition.OptionalPrivateDependencies.Where(selected.ContainsKey);
+                selected[module.Id] = module with
+                {
+                    Definition = definition with
+                    {
+                        PrivateDependencies = definition.PrivateDependencies.Union(enabled, StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
+                        OptionalPrivateDependencies = [],
+                    },
+                };
+            }
+
             if (target.OutputKind != TargetOutputKind.StaticLibrary && all[target.EntryModule].Sources.IsEmpty)
             {
                 throw new InvalidOperationException("An executable entry module must contain C++ sources.");
@@ -473,11 +493,9 @@ internal sealed record EvaluatedProject(
             throw new InvalidOperationException($"{platform} supports native targets without managed startup.");
         }
 
-        if (project.IsMobile && project.Configurations.SelectMany(value => value.Modules.Values)
-            .SelectMany(module => module.Definition.Shaders)
-            .Any(shader => shader.Profile is not ("vs_6_0" or "ps_6_0" or "metal-library")))
+        if (project.IsMobile && first.ContainsKey("libe.ManagedHost"))
         {
-            throw new InvalidOperationException($"{platform} supports only raster shaders.");
+            throw new InvalidOperationException($"{platform} does not support libe.ManagedHost.");
         }
 
         if (target.StartupModule is { } startupModule &&
@@ -507,11 +525,6 @@ internal sealed record EvaluatedProject(
         }
 
         var managedIds = ManagedProjectModel.Create(project, project.Configurations[0]).Select(pair => pair.Module.Id).ToArray();
-        if (project.IsMobile && managedIds.Length != 0)
-        {
-            throw new InvalidOperationException($"{platform} does not support managed module pairs yet.");
-        }
-
         if (project.Configurations.Skip(1).Any(configuration =>
             !managedIds.SequenceEqual(ManagedProjectModel.Create(project, configuration).Select(pair => pair.Module.Id))))
         {

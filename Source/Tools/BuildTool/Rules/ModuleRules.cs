@@ -81,9 +81,9 @@ public abstract class ModuleRules
 }
 
 // HLSL: vs_6_0, ps_6_0, ps_6_5 or cs_6_0 with an entry point.
-// Windows and Linux accept HLSL ray pipeline libraries (lib_6_3, empty entry point).
-// macOS accepts HLSL ray-query compute kernels (cs_6_5 with an entry point).
-// macOS also accepts native MSL with the metal-library profile and an empty entry point.
+// D3D12 and Vulkan accept HLSL ray pipeline libraries (lib_6_3, empty entry point).
+// Metal accepts HLSL ray-query compute kernels (cs_6_5 with an entry point)
+// and native MSL with the metal-library profile and an empty entry point.
 public sealed record ShaderDefinition(string Source, string EntryPoint, string Profile, string Name)
 {
     public bool OptimizeInDebug { get; init; }
@@ -196,6 +196,13 @@ public sealed record ModuleDefinition : NativeDefinition
         get;
         init;
     }
+
+    // Private edges to modules already selected by the target's required graph.
+    public ImmutableArray<string> OptionalPrivateDependencies
+    {
+        get;
+        init;
+    } = [];
 
     public ImmutableArray<string> TestPaths
     {

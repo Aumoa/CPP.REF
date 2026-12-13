@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
@@ -114,8 +113,7 @@ namespace libe
         {
             const auto text = Scalar(node);
             float value;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-            if (error != std::errc() || end != text.data() + text.size() || !std::isfinite(value))
+            if (!detail::TryParseYamlNumber(text, value) || !std::isfinite(value))
             {
                 throw std::runtime_error("expected a finite Material property value.");
             }

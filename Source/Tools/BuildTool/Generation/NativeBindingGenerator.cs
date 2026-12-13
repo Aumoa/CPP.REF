@@ -84,7 +84,8 @@ internal static class NativeBindingGenerator
             project.Target.ScriptEntryPoint is not null || usesManagedLaunch;
         if (needsTargetCatalog && selectedIds.Contains(project.Target.EntryModule))
         {
-            Write(targetPath, HeaderTool.ObjectBindingGenerator.GenerateTarget(functions, reflectedModules));
+            Write(targetPath, HeaderTool.ObjectBindingGenerator.GenerateTarget(functions, reflectedModules,
+                includeBindings: !project.IsMobile));
             result[project.Target.EntryModule] = result.GetValueOrDefault(project.Target.EntryModule, []).Add(targetPath);
         }
         else if (!needsTargetCatalog && selectedIds.Contains(project.Target.EntryModule))

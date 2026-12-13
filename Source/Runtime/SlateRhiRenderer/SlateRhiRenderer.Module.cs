@@ -22,7 +22,7 @@ public sealed class SlateRhiRenderer : ModuleRules
             // entry optimized in Debug as well as the normal optimized configurations.
             new("../../../Assets/Shaders/SlateGlyph.hlsl", "CoverageMain", "ps_6_0", "SlateGlyphCoverage")
             {
-                OptimizeInDebug = context.Platform == "MacOS",
+                OptimizeInDebug = context.Platform is "MacOS" or "iOS" or "iOSSimulator",
             },
             new("../../../Assets/Shaders/SlateImage.hlsl", "CoverageMain", "ps_6_0", "SlateCoveragePixel"),
             new("../../../Assets/Shaders/SlateColor.hlsl", "VertexMain", "vs_6_0", "SlateColorVertex"),
