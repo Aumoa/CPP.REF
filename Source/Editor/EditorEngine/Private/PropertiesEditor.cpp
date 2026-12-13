@@ -118,7 +118,42 @@ namespace libe
     std::vector<PropertiesEditor::Choice> PropertiesEditor::GetChoices(std::size_t row) const
     {
         const auto found = m_choices.find(row);
-        return found == m_choices.end() ? std::vector<Choice>() : found->second();
+        if (found == m_choices.end())
+        {
+            return {};
+        }
+        auto choices = found->second();
+        if (const auto& capture = m_rows[row].Capture)
+        {
+            for (auto& choice : choices)
+            {
+                choice.Select = [capture, select = std::move(choice.Select)]
+                {
+                    const auto edit = capture();
+                    if (!edit.CanEdit)
+                    {
+                        return;
+                    }
+                    try
+                    {
+                        select();
+                        if (edit.Commit)
+                        {
+                            edit.Commit();
+                        }
+                    }
+                    catch (...)
+                    {
+                        if (edit.Cancel)
+                        {
+                            edit.Cancel();
+                        }
+                        throw;
+                    }
+                };
+            }
+        }
+        return choices;
     }
 
     void PropertiesEditor::AddRow(String label, std::vector<NumberField> fields)

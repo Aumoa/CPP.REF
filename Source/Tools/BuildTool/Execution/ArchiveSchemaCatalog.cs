@@ -100,6 +100,11 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
             return primitive;
         }
         ArchiveSlot Slot(string key, string type) => new(key, Resolve(type));
+        if (shortName is "AssetRef<Material>" or "AssetRef<libe::Material>")
+        {
+            return ArchiveLayout.Record(AssetReferenceDocument.SchemaName, new ArchiveSlot(AssetReferenceDocument.Key,
+                ArchiveLayout.Record("Material", Slot("type", "String"), Slot("guid", "String"))));
+        }
         if (shortName == "Object")
         {
             return ArchiveLayout.Record("libe::Object");

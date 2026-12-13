@@ -140,18 +140,48 @@ internal sealed class GameContent(string directory, bool server = false)
             Path.Combine(directory, "Scenes.txt"),
         };
 
+        void IncludeProperties(YamlNode? node, string origin, int depth = 0)
+        {
+            if (node is not YamlMappingNode mapping)
+            {
+                return;
+            }
+            if (depth >= 32 || !mapping.Anchor.IsEmpty || !mapping.Tag.IsEmpty)
+            {
+                throw new InvalidDataException($"Unsupported asset property nesting, anchor or tag at {origin}.");
+            }
+            if (ReadField(mapping, AssetReferenceDocument.Key) is not null)
+            {
+                var (type, guid) = AssetReferenceDocument.Read(mapping, origin);
+                if (guid.Length != 0 && !(server && type is ("Shader" or "Material" or "ColorTexture")))
+                {
+                    Include(guid, type, origin);
+                }
+                return;
+            }
+            foreach (var (key, value) in mapping.Children)
+            {
+                IncludeProperties(value, $"{origin}.{(key as YamlScalarNode)?.Value}", depth + 1);
+            }
+        }
+
         void Include(string guid, string type, string referencedBy)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!m_assets.TryGetValue(guid, out var asset) || asset.Type != type)
+            if (!m_assets.TryGetValue(guid, out var asset))
             {
-                throw new InvalidDataException($"'{referencedBy}' references missing {type} asset '{guid}'.");
+                throw new InvalidDataException($"{referencedBy} references missing {type} asset '{guid}'.");
+            }
+            if (asset.Type != type)
+            {
+                throw new InvalidDataException($"{referencedBy} references '{guid}' as {type}, but '{asset.Source}' is {asset.Type}.");
             }
             if (!included.Add(guid))
             {
                 return;
             }
 
+            var origin = $"{referencedBy} -> '{asset.Source}'";
             files.Add(asset.Output);
             files.Add(asset.Output + ".meta");
             if (type == "Shader")
@@ -161,28 +191,34 @@ internal sealed class GameContent(string directory, bool server = false)
             else if (type == "Material")
             {
                 var material = ReadMapping(asset.Source, 64 * 1024);
-                Include(ReadScalar(material, "shader") ?? "", "Shader", asset.Source);
+                Include(ReadScalar(material, "shader") ?? "", "Shader", origin);
                 if (ReadField(material, "baseColorTexture") is not null)
                 {
-                    Include(ReadScalar(material, "baseColorTexture") ?? "", "ColorTexture", asset.Source);
+                    Include(ReadScalar(material, "baseColorTexture") ?? "", "ColorTexture", origin);
                 }
             }
             else if (type is "SkeletalMesh" or "AnimationClip")
             {
-                Include(ReadSkeletonReference(asset), "Skeleton", asset.Source);
+                Include(ReadSkeletonReference(asset), "Skeleton", origin);
             }
             else if (type == "Scene")
             {
                 var scene = ReadMapping(asset.Source, 32 * 1024 * 1024);
+                var actorIndex = 0;
                 foreach (var actor in ReadSequence(scene, "actors", asset.Source))
                 {
+                    var actorOrigin = $"{origin}:actors[{actorIndex++}]";
+                    IncludeProperties(ReadField(actor, "properties"), actorOrigin + ".properties");
                     if (m_isMobile && ReadField(actor, "script") is not null)
                     {
                         throw new InvalidDataException($"Mobile players cannot load Script Actors in '{asset.Source}'.");
                     }
+                    var componentIndex = 0;
                     foreach (var component in ReadSequence(actor, "components", asset.Source))
                     {
                         var componentType = ReadScalar(component, "type");
+                        var componentOrigin = $"{actorOrigin}.components[{componentIndex++}] ({componentType})";
+                        IncludeProperties(ReadField(component, "properties"), componentOrigin + ".properties");
                         if (componentType is not ("StaticMesh" or "SkeletalMesh"))
                         {
                             continue;
@@ -193,16 +229,16 @@ internal sealed class GameContent(string directory, bool server = false)
                         }
                         if (ReadScalar(settings, "mesh") is not "null")
                         {
-                            Include(ReadScalar(settings, "mesh") ?? "", componentType, asset.Source);
+                            Include(ReadScalar(settings, "mesh") ?? "", componentType, componentOrigin);
                         }
                         if (!server && ReadField(settings, "material") is not null && ReadScalar(settings, "material") is not "null")
                         {
-                            Include(ReadScalar(settings, "material") ?? "", "Material", asset.Source);
+                            Include(ReadScalar(settings, "material") ?? "", "Material", componentOrigin);
                         }
                         if (componentType == "SkeletalMesh" && ReadField(settings, "clip") is not null &&
                             ReadScalar(settings, "clip") is not "null")
                         {
-                            Include(ReadScalar(settings, "clip") ?? "", "AnimationClip", asset.Source);
+                            Include(ReadScalar(settings, "clip") ?? "", "AnimationClip", componentOrigin);
                         }
                     }
                 }
@@ -216,7 +252,7 @@ internal sealed class GameContent(string directory, bool server = false)
         foreach (var guid in m_runtimeAssetGuids.Order(StringComparer.Ordinal))
         {
             var asset = m_assets[guid];
-            Include(guid, asset.Type, asset.Source);
+            Include(guid, asset.Type, "RuntimeAssets");
         }
         return files;
     }

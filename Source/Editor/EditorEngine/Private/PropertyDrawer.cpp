@@ -1,10 +1,85 @@
 #include "PropertyDrawer.h"
+#include "AssetRef.h"
+#include "AssetRegistry.h"
+#include "PlatformProcess.h"
 #include "PropertiesEditor.h"
 #include "Type.h"
 #include <stdexcept>
 
 namespace libe
 {
+    void PropertyDrawerRegistry::SetAssetRegistry(const std::shared_ptr<AssetRegistry>& assets)
+    {
+        m_assets = assets;
+    }
+
+    void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
+        const TypedPropertyHandle<AssetRef<Material>>& property) const
+    {
+        const auto read = [property, assets = m_assets]
+        {
+            const auto value = property.Read();
+            if (!value || !*value)
+            {
+                return String(u"None");
+            }
+            if (const auto registry = assets.lock())
+            {
+                if (const auto path = registry->FindPath(value->GetGuid()))
+                {
+                    return String(path->stem().u16string());
+                }
+            }
+            const auto& guid = value->GetGuid();
+            return String(u"Missing: ") + String(std::u16string(guid.begin(), guid.end()));
+        };
+        view.AddText(property.Label,
+        {
+            .Read = read,
+            .Write = {},
+        });
+        view.Observe([read, previous = read()]() mutable
+        {
+            const auto current = read();
+            return std::exchange(previous, current) != current;
+        });
+        view.AddMenu(String(u"Choose ") + property.Label, [property, assets = m_assets]
+        {
+            std::vector<PropertiesEditor::Choice> choices;
+            choices.push_back(PropertiesEditor::Choice
+            {
+                .Label = String(u"None"),
+                .Select = [property]
+                {
+                    property.Write(AssetRef<Material>());
+                },
+            });
+            if (const auto registry = assets.lock())
+            {
+                try
+                {
+                    for (const auto& guid : registry->FindAssets(kMaterialAssetType))
+                    {
+                        const auto path = registry->FindPath(guid);
+                        choices.push_back(PropertiesEditor::Choice
+                        {
+                            .Label = String(path->stem().u16string()),
+                            .Select = [property, value = AssetRef<Material>(guid)]
+                            {
+                                property.Write(value);
+                            },
+                        });
+                    }
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+            return choices;
+        });
+    }
+
     void PropertyDrawerRegistry::RegisterAssembly(const Assembly& assembly)
     {
         const auto* base = PropertyDrawer::StaticType();

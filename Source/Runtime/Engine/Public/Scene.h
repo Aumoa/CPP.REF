@@ -2,6 +2,7 @@
 
 #include "NativeGameApi.h"
 #include "AnimationClip.h"
+#include "AssetRef.h"
 #include "GameViewport.h"
 
 #include "Actor.h"
@@ -105,6 +106,7 @@ namespace libe
         SharedRef<AnimationClip> LoadAnimationClip(const ScriptText& guid) const;
         LIBEFUNCTION()
         SharedRef<Material> LoadMaterial(const ScriptText& guid) const;
+        SharedRef<Material> LoadAsset(const AssetRef<Material>& reference) const;
         std::shared_ptr<const ColorTexture> LoadColorTexture(const ScriptText& guid) const;
 
         template<class Visitor>

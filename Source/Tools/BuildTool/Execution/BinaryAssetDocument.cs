@@ -107,6 +107,17 @@ internal static class BinaryAssetDocument
 
     private static void WriteValues(BinaryWriter writer, ArchiveLayout schema, YamlNode value)
     {
+        if (schema.Name == AssetReferenceDocument.SchemaName)
+        {
+            var (type, guid) = AssetReferenceDocument.Read(value, "a cooked property");
+            if (type != schema.Fields[0].Value.Name)
+            {
+                throw new InvalidDataException($"Asset reference type '{type}' does not match '{schema.Fields[0].Value.Name}'.");
+            }
+            WriteString(writer, type);
+            WriteString(writer, guid);
+            return;
+        }
         if (schema.Kind == 5)
         {
             if (value is not YamlMappingNode)

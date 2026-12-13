@@ -3,6 +3,7 @@
 #include "SharedRef.h"
 #include "PropertiesEditor.h"
 #include <functional>
+#include <memory>
 #include <optional>
 #include <typeindex>
 #include <unordered_map>
@@ -11,6 +12,10 @@
 
 namespace libe
 {
+    class AssetRegistry;
+    template<class T> class AssetRef;
+    class Material;
+
     class PropertyHandle
     {
     public:
@@ -67,6 +72,8 @@ namespace libe
         using DrawField = void (*)(PropertiesEditor&, const PropertyHandle&);
 
         void RegisterAssembly(const Assembly& assembly);
+        void SetAssetRegistry(const std::shared_ptr<AssetRegistry>& assets);
+        void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<AssetRef<Material>>& property) const;
         bool TryBuild(PropertiesEditor& view, const PropertyHandle& property) const;
         void Build(PropertiesEditor& view, const PropertyHandle& property, DrawField custom = nullptr) const;
 
@@ -123,6 +130,7 @@ namespace libe
         }
 
     private:
+        std::weak_ptr<AssetRegistry> m_assets;
         std::unordered_map<std::type_index, SharedRef<PropertyDrawer>> m_drawers;
     };
 

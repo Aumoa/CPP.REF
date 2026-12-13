@@ -294,6 +294,32 @@ native archive's positional LRA2 rules. Save after schema changes to
 materialize new defaults before cooking, then recook old packages. Use the
 same property layout in editor and player targets when sharing a scene.
 
+### Deferred native Material fields
+
+A reflected native Actor or Component can declare a Material reference:
+
+```cpp
+#include "AssetRef.h"
+
+// In the Actor or Component declaration:
+LIBEPROPERTY()
+libe::AssetRef<libe::Material> m_material;
+```
+
+Select the value using **Choose Material** in Properties and save the scene.
+Choose **None** to clear it. The value stores a GUID and does not load a resource
+when a scene opens or when it is copied for Play. At the point that needs the
+Material, check the assignment and call `scene.LoadAsset(m_material)`. Retain the
+returned handle wherever the Material is used. The registry applies its normal
+missing-asset, type and ownership rules.
+
+The native archive writes a reserved `$asset` record with `type` and `guid`.
+An unset reference saves an empty GUID string. Packaging follows these records
+under saved native actor and component properties and follows each selected
+Material's Shader and optional ColorTexture. Cooked references participate in
+the scene schema fingerprint. Save existing scenes after adding the field
+to a reflected type before cooking them with the updated game binary.
+
 ## Lifetime and errors
 
 Object's base payload is empty: referencers, native/CLR type identity and owner

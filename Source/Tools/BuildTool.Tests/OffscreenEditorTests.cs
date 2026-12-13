@@ -105,10 +105,12 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             PublicDependencies = ["libe.Engine"],
             GenerateReflection = true,
             """);
-        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(componentRule)!, "Private", "ZoneComponent.h"), """
+        await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(componentRule)!, "Public", "ZoneComponent.h"), """
             #pragma once
 
+            #include "AssetRef.h"
             #include "Component.h"
+            #include "Scene.h"
             #include "ZoneComponent.generated.h"
 
             namespace scene_probe
@@ -121,6 +123,27 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 private:
                     LIBEPROPERTY()
                     float m_radius = 2.0f;
+                };
+
+                LIBECLASS()
+                class ZoneMaterialLoader final : public libe::Component
+                {
+                    GENERATED_BODY()
+
+                public:
+                    virtual void Tick(float) override
+                    {
+                        if (m_material && !Loaded)
+                        {
+                            Loaded = GetOwner()->GetScene()->LoadAsset(m_material);
+                        }
+                    }
+
+                    libe::SharedPtr<libe::Material> Loaded = nullptr;
+
+                private:
+                    LIBEPROPERTY()
+                    libe::AssetRef<libe::Material> m_material;
                 };
             }
             """);
@@ -522,6 +545,162 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             restoredHandles.Left < Width * 0.32f, "The saved splitter ratio was replaced by the default layout.");
         var contentPixel = (40 * Width + 12) * 3;
         Assert.Equal(new byte[] { 255, 0, 255 }, layoutFrame.Pixels[contentPixel..(contentPixel + 3)]);
+
+        await VerifyDeferredAssetPackageAsync(fixture, game, engineManifest, manifest, platform, architecture, Run);
+    }
+
+    private async Task VerifyDeferredAssetPackageAsync(GenerationFixture engine, GenerationFixture game,
+        string engineManifest, string gameManifest, string platform, string architecture, Func<string, string[], Task<string>> runEditor)
+    {
+        const string sceneId = "ab7b2fd2-b709-4017-a774-dd2251e3bac5";
+        const string materialId = "1e48834d-1e64-400e-b42e-cdfbafe9bf48";
+        const string shaderId = "0d559df5-ff39-40e0-b746-c610b4c0a5e9";
+        var assets = Path.Combine(game.Root, "Assets");
+        Directory.CreateDirectory(assets);
+        await WriteAssetAsync(Path.Combine(assets, "Deferred.libeasset"), materialId, "Material", $$"""
+            version: 1
+            shader: {{shaderId}}
+            roughness: 0.625
+            """);
+        await WriteAssetAsync(Path.Combine(assets, "Unused.libeasset"), "1d1af06f-cc45-41d2-83f8-d13826f451d5", "Material", $$"""
+            version: 1
+            shader: {{shaderId}}
+            """);
+        var scene = Path.Combine(assets, "DeferredScene.libeasset");
+        await WriteAssetAsync(scene, sceneId, "Scene", """
+            version: 5
+            actors:
+              - name: Deferred Loader
+                active: true
+                tick: false
+                position: [0, 0, 0]
+                rotation: [0, 0, 0, 1]
+                scale: [1, 1, 1]
+                components:
+                  - type: "scene_probe::ZoneMaterialLoader"
+                    module: "test.SceneComponents"
+                    properties: {"libe::Component": {m_isTickEnabled: false}}
+            """);
+        var settings = Path.Combine(game.Root, "ProjectSettings");
+        Directory.CreateDirectory(settings);
+        await File.WriteAllTextAsync(Path.Combine(settings, "BuildSettings.yaml"), $"version: 1\nscenes:\n  - {sceneId}\n");
+        var editorSettings = Path.Combine(game.Root, "Artifacts", "Editor");
+        Directory.CreateDirectory(editorSettings);
+        await File.WriteAllTextAsync(Path.Combine(editorSettings, $"TestEngine.{platform}.last-scene"), sceneId);
+        Assert.Contains("Editor saved a deferred Material reference.",
+            await runEditor(game.Root, [gameManifest, "asset-ref"]));
+        Assert.Contains(materialId, await File.ReadAllTextAsync(scene));
+
+        // The fixture uses the real player session and a console main without initializing a window.
+        var launch = Path.Combine(engine.Root, "Source", "Runtime", "Launch");
+        var launchRule = Path.Combine(launch, "Launch.Module.cs");
+        await File.WriteAllTextAsync(launchRule, (await File.ReadAllTextAsync(launchRule)).Replace(
+            "LinkWholeArchive = true,", "LinkWholeArchive = context.Target != \"Pkg\",", StringComparison.Ordinal));
+        var module = game.Module("DeferredAssetPlayer", """
+            PrivateDependencies = ["libe.Launch", "libe.Engine", "test.SceneComponents"],
+            """);
+        var sourceDirectory = Path.Combine(Path.GetDirectoryName(module)!, "Private");
+        File.Copy(Path.Combine(launch, "Private", "PlayerSession.h"), Path.Combine(sourceDirectory, "PlayerSession.h"));
+        await File.WriteAllTextAsync(Path.Combine(sourceDirectory, "DeferredAssetPlayer.cpp"), $$"""
+            #include "PlayerSession.h"
+            #include "PlatformProcess.h"
+            #include "ZoneComponent.h"
+            #include <iostream>
+
+            int main()
+            {
+                try
+                {
+                    const auto root = libe::PlatformProcess::GetExecutablePath().parent_path();
+                    libe::Engine engine;
+                    libe::PlayerSession player;
+                    player.Start(engine, {}, root);
+                    const auto scene = engine.GetScene();
+                    if (!scene)
+                    {
+                        throw std::runtime_error("The package did not load the scene.");
+                    }
+                    const auto actor = scene->FindActorByName(libe::ScriptText{libe::String(u"Deferred Loader")});
+                    const auto component = actor ? actor->GetComponent<scene_probe::ZoneMaterialLoader>() : nullptr;
+                    if (!component || component->Loaded)
+                    {
+                        throw std::runtime_error("The scene did not restore the component without loading its Material.");
+                    }
+
+                    // Startup saw an invalid asset payload. Restore valid cooked bytes only after startup.
+                    std::filesystem::copy_file(root / "Deferred.payload",
+                        root / "GameContent/Assets/Game/Deferred.libeasset", std::filesystem::copy_options::overwrite_existing);
+                    actor->SetTickEnabled(true);
+                    component->SetTickEnabled(true);
+                    scene->Tick(0.125f);
+                    if (!component->Loaded || component->Loaded->GetGuid() != "{{materialId}}" ||
+                        component->Loaded->GetShader()->GetGuid() != "{{shaderId}}" ||
+                        component->Loaded->GetReflectance().Roughness != 0.625f)
+                    {
+                        throw std::runtime_error("The first demand tick did not load the selected cooked Material.");
+                    }
+                    std::cout << "Isolated player loaded the deferred cooked Material and Shader.\n";
+                    return 0;
+                }
+                catch (const std::exception& error)
+                {
+                    std::cerr << error.what() << '\n';
+                    return 1;
+                }
+            }
+            """);
+        game.Targets["Targets/Pkg.Target.json"] = GenerationFixture.Target("Pkg", "test.DeferredAssetPlayer");
+        game.Targets["Targets/Pkg.Target.json"]["outputKind"] = "Executable";
+        game.WriteDefinitions();
+
+        using var deployment = new GenerationFixture(shortPath: true);
+        var package = Path.Combine(deployment.Root, "package");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        using var log = new StringWriter();
+        var exitCode = await Program.RunAsync(
+            ["package", "--project", gameManifest, "--engine", engineManifest, "--target", "Pkg",
+             "--platform", platform, "--architecture", architecture, "--configuration", "Development", "--jobs", "6",
+             "--output", package], log, log, timeout.Token);
+        Assert.True(exitCode == 0, log.ToString());
+        output.WriteLine(log.ToString());
+
+        var relocated = Path.Combine(deployment.Root, "relocated");
+        Directory.Move(package, relocated);
+        var executableRoot = Path.Combine(relocated, "test.DeferredAssetPlayer");
+        var content = Path.Combine(executableRoot, "GameContent", "Assets");
+        var cooked = Assert.Single(Directory.GetFiles(content, "Deferred.libeasset", SearchOption.AllDirectories));
+        Assert.True(File.Exists(cooked + ".meta"));
+        Assert.Empty(Directory.GetFiles(content, "Unused.libeasset*", SearchOption.AllDirectories));
+        Assert.True(File.Exists(Path.Combine(executableRoot, "Shaders", shaderId + ".bin")));
+        Assert.Equal("LMT4"u8.ToArray(), (await File.ReadAllBytesAsync(cooked, timeout.Token))[..4]);
+        Assert.Equal("LSC6"u8.ToArray(), (await File.ReadAllBytesAsync(Path.Combine(content, "Game", "DeferredScene.libeasset"),
+            timeout.Token))[..4]);
+        File.Copy(cooked, Path.Combine(executableRoot, "Deferred.payload"));
+        await File.WriteAllTextAsync(cooked, "Invalid before the demand tick", timeout.Token);
+
+        var hiddenGame = game.Root + ".offline";
+        var hiddenEngine = engine.Root + ".offline";
+        Directory.Move(game.Root, hiddenGame);
+        try
+        {
+            Directory.Move(engine.Root, hiddenEngine);
+            try
+            {
+                var binaryName = OperatingSystem.IsWindows() ? "test.DeferredAssetPlayer.exe" : "test.DeferredAssetPlayer";
+                var result = await new NativeCommand(Path.Combine(executableRoot, binaryName), [], deployment.Root,
+                    new Dictionary<string, string>()).RunAsync(timeout.Token);
+                output.WriteLine(result);
+                Assert.Contains("Isolated player loaded the deferred cooked Material and Shader.", result);
+            }
+            finally
+            {
+                Directory.Move(hiddenEngine, engine.Root);
+            }
+        }
+        finally
+        {
+            Directory.Move(hiddenGame, game.Root);
+        }
     }
 
     private static async Task<string> WriteSurfaceFixture(string engineDirectory, string projectDirectory)

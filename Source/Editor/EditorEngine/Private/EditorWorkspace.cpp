@@ -5187,6 +5187,7 @@ namespace libe
                     return;
                 }
 
+                m_drawers.SetAssetRegistry(m_assets);
                 m_componentRevision = actor->GetComponentRevision();
                 const bool isCamera = static_cast<bool>(actor->GetComponent<CameraComponent>());
                 m_inspector.Build(m_properties->GetEditor(), m_drawers, actor, isCamera, m_sceneEdits);

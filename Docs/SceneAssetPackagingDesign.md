@@ -1,10 +1,12 @@
 # Scene asset dependencies and deferred loading
 
-Design proposal for ENG-0007. The interface names and file formats below are
-proposed. The initial case is a native gameplay Component that loads a Material
-on demand. Gameplay decides when to load it and how long to retain the result.
+Design for ENG-0007. The first milestone provides the
+[deferred native Material field](Serialization.md#deferred-native-material-fields)
+through editor selection, scene serialization and player packaging. Data-asset
+support, Additional Assets and the loose-file path change are planned. Gameplay
+decides when to load a reference and how long to retain the result.
 
-## Current packaging
+## Packaging baseline
 
 - `GameContent.PrepareAsync` indexes game and engine assets using `.libeasset.meta`.
   For a standalone Engine game it stages the selected game scenes and eligible
@@ -26,7 +28,7 @@ on demand. Gameplay decides when to load it and how long to retain the result.
 
 ## Deferred asset values
 
-A proposed game Component field and call site:
+A native game Component field and call site:
 
 ```cpp
 LIBEPROPERTY()
@@ -40,7 +42,7 @@ if (m_sandMaterial)
 ```
 
 `AssetRef<T>` stores an optional GUID by value. Copying it, opening a scene and
-starting Play do not resolve it. The proposed typed Scene loader delegates to the
+starting Play do not resolve it. The typed Scene loader delegates to the
 scene's existing AssetRegistry and returns the same owning handle as the
 corresponding registry loader. Loading a nonempty reference retains the existing
 type and missing-asset error behavior. An empty field represents no assignment.
@@ -55,7 +57,7 @@ indexed roots with their metadata GUID intact. Game settings saved as a data
 asset use the same field type. For the first use case, a Component in the scene
 can own the selection directly, which also gives designers a place to inspect it.
 
-A proposed representation inside a serialized property record:
+Representation inside a serialized property record:
 
 ```yaml
 m_sandMaterial:
@@ -64,8 +66,8 @@ m_sandMaterial:
     guid: 57dc1eb1-e398-416d-9df0-57e84a2df103
 ```
 
-The archive emits the reserved record from the typed value. An empty GUID entry
-uses YAML null. Ordinary strings, including GUID-looking strings, retain their
+The archive emits the reserved record from the typed value. An unset reference stores an empty GUID string. Ordinary strings, including
+GUID-looking strings, retain their
 existing meaning. Native reflection and the archive schema identify an asset
 reference and its expected type, and the cooker validates the record against
 that schema. The authored form gives the pre-build dependency planner enough
