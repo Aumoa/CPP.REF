@@ -100,6 +100,7 @@
     "source/geomutils/src/cooking/GuCookingSDF.cpp",
     "source/geomutils/src/cooking/GuCookingTetrahedronMesh.cpp",
     "source/geomutils/src/cooking/GuCookingTriangleMesh.cpp",
+    "source/physxcooking/src/Cooking.cpp",
     "source/geomutils/src/cooking/GuCookingVolumeIntegration.cpp",
     "source/geomutils/src/cooking/GuRTreeCooking.cpp",
     "source/geomutils/src/distance/GuDistancePointBox.cpp",

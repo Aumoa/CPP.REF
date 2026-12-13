@@ -358,6 +358,8 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var editorDefinition = await File.ReadAllTextAsync(editorRule);
         if (verifyPhysics)
         {
+            File.Copy(Path.Combine(fixture.Root, "Source", "Runtime", "Physics", "Tests", "PhysicsQueriesTests.cpp"),
+                Path.Combine(editor, "Private", "PhysicsQueriesTests.cpp"));
             editorDefinition = editorDefinition.Replace("PrivateDependencies = [", "PrivateDependencies = [\"libe.Physics\", ",
                 StringComparison.Ordinal);
         }

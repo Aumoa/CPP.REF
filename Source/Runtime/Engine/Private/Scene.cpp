@@ -139,6 +139,11 @@ namespace libe
             throw std::logic_error("The target registers multiple scene simulation backends.");
         }
 
+        if (!m_state->IsClosing && s_simulationFactory)
+        {
+            m_state->Simulation = s_simulationFactory();
+        }
+
         ForEachActor([&](Actor& actor)
         {
             if (actor.IsActiveInHierarchy())
@@ -147,11 +152,11 @@ namespace libe
                 begun->BeginPlay();
             }
         });
+    }
 
-        if (!m_state->IsClosing && s_simulationFactory)
-        {
-            m_state->Simulation = s_simulationFactory();
-        }
+    SceneSimulation* Scene::GetSimulation() noexcept
+    {
+        return m_state->Simulation.get();
     }
 
     void Scene::EndPlay() noexcept

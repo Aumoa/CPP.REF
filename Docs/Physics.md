@@ -42,3 +42,95 @@ direct world displacement.
 Run the existing `OffscreenEditorTests.EditorWorkspaceHandlesInputAndRendersViews`
 test with `LIBE_TEST_PIE_PHYSICS=1` to exercise the native SDK, the reflected
 components, and the actual Play and Stop controls without a desktop window.
+
+## Downward ground queries
+
+Include `PhysicsQueries.h` and call `FindGround` on the scene owner thread. The
+start position is in world coordinates. The ray follows −Y up to the requested
+distance and returns the closest hit, its surface normal, the distance from
+the start and a weak Actor reference. A solid box containing the start point
+does not hide a lower surface. The caller decides which slope is walkable.
+
+```cpp
+constexpr uint32_t kGroundLayer = 1u << 2;
+deck.GetComponent<libe::BoxColliderComponent>()->SetCollisionLayers(kGroundLayer);
+const auto hit = libe::FindGround(scene, libe::GroundQuery
+{
+    .Origin = ankleWorld,
+    .MaxDistance = 0.25f,
+    .CollisionLayers = kGroundLayer,
+    .IgnoredActor = &character,
+});
+```
+
+A collider belongs to the bit mask set on it, and the query includes it when
+the masks share a bit. Boxes and height fields default to bit 0. Queries
+include all layers by default. A zero collider mask excludes it from
+queries and has no effect on rigid-body contacts.
+
+The Play scene owns the query world. It is available from actor `BeginPlay`
+callbacks until scene shutdown, which removes the backend before calling
+actor `EndPlay`. The first query synchronizes box colliders, and a fixed-step
+simulation update publishes later box edits. Call `RefreshPhysicsColliders`
+if a query in the same tick must observe an added, removed, moved or resized
+box or a changed layer mask. No query can hit an inactive or destroyed Actor.
+The edit scene has no query world.
+
+## Editable terrain collision
+
+`SetHeightFieldCollision(actor, field, layers)` installs a static collider
+from an existing CPU [HeightField](HeightField.md) while playing. Terrain
+uses the actor's world transform, including scale when the transform has
+orthogonal axes. The same actor can have a box collider. The running scene
+retains the cooked collision data independently of the CPU field and
+releases it on Stop or actor removal. `ClearHeightFieldCollision(actor)`
+removes it immediately.
+
+After `Refine` and `ApplyHeights`, pass the union of their changed chunk IDs to
+`UpdateHeightFieldCollision(actor, field, dirtyChunks)`. This replaces only
+those cooked triangle mesh shapes. It publishes a successful batch before
+returning and retains the previous collision data if any chunk fails.
+Duplicate chunk IDs are accepted. Call the full installation function again
+after rebuilding the CPU field. Runtime terrain registrations are scoped to
+the Play scene and do not serialize into authored scene assets.
+
+## Kinematic capsule movement
+
+Call `MoveCapsule` from the game tick on the Play scene that contains the
+colliders. Pass world-space starting feet and displacement, the capsule
+radius and its full height including both rounded ends. The game owns the
+pose and applies the result. This query does not add a rigid body or apply
+impulses to other bodies.
+
+```cpp
+auto transform = character.GetTransform();
+const auto move = libe::MoveCapsule(scene, libe::CapsuleMove
+{
+    .Feet = transform.Position,
+    .Displacement = desiredDisplacement,
+    .Radius = 0.18f,
+    .Height = 1.25f,
+    .MaxStepHeight = 0.34f,
+    .GroundSnapDistance = 0.34f,
+    .CollisionLayers = kGroundLayer | kObstacleLayer,
+    .IgnoredActor = &character,
+});
+transform.Position = move.Feet;
+character.SetTransform(transform);
+```
+
+Capsule dimensions and distances use scene units. The walkable angle is in
+radians, measured from +Y, and defaults to 45 degrees. Continuous PhysX
+sweeps stop at blocking contacts and project the remaining displacement along
+their faces. A horizontal move from floor contact can lift by up to
+`MaxStepHeight`, continue horizontally if the capsule fits, and land on a
+walkable surface. With `GroundSnapDistance` set, a level or descending move
+can also follow a lower floor within that range. Set either distance to zero
+to disable that behavior. The game supplies gravity, jumps and any additional
+movement rules.
+
+The capsule sweeps with a small separation tolerance. If a move starts
+inside a collider, it returns the starting pose with `StartedOverlapping`
+set. The caller resolves teleports or spawn overlap. Outside Play it returns
+the starting pose with `WasBlocked` set. Use the same layer mask and
+`FindGround` for short ankle probes when driving foot IK.
