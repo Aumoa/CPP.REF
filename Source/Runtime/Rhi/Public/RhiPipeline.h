@@ -88,6 +88,7 @@ namespace libe
         std::span<const std::byte> RayTracingLibrary = {};
         std::string_view RayEntryPoint = {}; // Required for a ray dispatch pipeline.
         RhiSkinningDesc Skinning = {};
+        bool UsesSurfaceMaterials = false;
     };
 
     // Native resources retain the device; recorded draw commands retain this object.
@@ -123,6 +124,7 @@ namespace libe
         bool m_writesGBuffer = false;
         bool m_samplesGBuffer = false;
         bool m_samplesRayScene = false;
+        bool m_usesSurfaceMaterials = false;
         RhiLightingEffect m_lightingEffect = RhiLightingEffect::None;
         bool m_samplesVisibility = false;
         bool m_samplesReflections = false;

@@ -656,10 +656,11 @@ namespace libe
             };
             vkUpdateDescriptorSets(native, 1, &write, 0, nullptr);
         }
-        if (desc.SamplesGBuffer)
+        const bool usesGBufferSet = desc.SamplesGBuffer || desc.UsesSurfaceMaterials || desc.SamplesRayScene;
+        if (usesGBufferSet)
         {
-            setInfo.bindingCount = 1;
-            setInfo.pBindings = &kGBufferBinding;
+            setInfo.bindingCount = static_cast<uint32_t>(std::size(kSurfaceGBufferBindings));
+            setInfo.pBindings = kSurfaceGBufferBindings;
             Check(vkCreateDescriptorSetLayout(native, &setInfo, nullptr, &pipeline.GBufferLayout),
                 "Create G-buffer layout");
         }
@@ -688,7 +689,7 @@ namespace libe
             .flags = 0,
             .setLayoutCount = desc.SamplesVisibility || (desc.SamplesRayScene &&
                 (desc.WritesHdrSceneColor || desc.LightingEffect == RhiLightingEffect::Transparency))
-                ? 4u : (desc.SamplesRayScene ? 3u : (desc.SamplesGBuffer ? 2u : 1u)),
+                ? 4u : (desc.SamplesRayScene ? 3u : (usesGBufferSet ? 2u : 1u)),
             .pSetLayouts = layouts,
             .pushConstantRangeCount = 1,
             .pPushConstantRanges = &constants,
@@ -740,6 +741,9 @@ namespace libe
             {
                 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
             },
+            {
+                4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr,
+            },
         };
         const VkDescriptorSetLayoutCreateInfo setLayout
         {
@@ -780,7 +784,8 @@ namespace libe
                 SkinOutput->Buffer, 0, outputBytes,
             },
         };
-        for (std::size_t index = 0; index < std::size(bindings); ++index)
+        // The frame encoder binds the shared surface material buffer for deformation jobs.
+        for (std::size_t index = 0; index < std::size(buffers); ++index)
         {
             const VkWriteDescriptorSet write
             {

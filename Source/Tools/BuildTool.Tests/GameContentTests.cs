@@ -157,7 +157,7 @@ public sealed class GameContentTests
         await File.WriteAllTextAsync(executable + ".pdb", "debug");
         using (var shaderFile = new BinaryWriter(File.Create(Path.Combine(shaders, shader + ".bin"))))
         {
-            shaderFile.Write(0x3353464c);
+            shaderFile.Write(SurfaceShaderAsset.CompiledFormat);
             shaderFile.Write(0);
             shaderFile.Write(0);
             shaderFile.Write(0); // Empty name.
@@ -219,13 +219,13 @@ public sealed class GameContentTests
         Assert.Equal("native", await File.ReadAllTextAsync(Path.Combine(player, "game")));
         Assert.False(File.Exists(Path.Combine(player, "game.pdb")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Material.libeasset")));
-        Assert.Equal("LMT2", System.Text.Encoding.ASCII.GetString(
+        Assert.Equal("LMT4", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
         Assert.False(File.Exists(Path.Combine(packagedAssets, "Color.libeasset")));
 
         await WriteAssetAsync("Material", material, "Material", $"version: 1\nshader: {shader}\nbaseColorTexture: {texture}\n");
         await StageAsync();
-        Assert.Equal("LMT3", System.Text.Encoding.ASCII.GetString(
+        Assert.Equal("LMT4", System.Text.Encoding.ASCII.GetString(
             (await File.ReadAllBytesAsync(Path.Combine(packagedAssets, "Material.libeasset"))).AsSpan(0, 4)));
         Assert.Equal("encoded pixels", await File.ReadAllTextAsync(Path.Combine(packagedAssets, "Color.libeasset")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Color.libeasset.meta")));

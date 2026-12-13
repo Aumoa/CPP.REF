@@ -116,6 +116,8 @@ namespace libe
             }
         };
         std::unique_ptr<SampledColorState> GBuffer;
+        std::unique_ptr<VulkanRayBuffer> SurfaceMaterials;
+        VkDeviceSize SurfaceMaterialCapacity = 0;
         std::array<std::unique_ptr<SampledColorState>, kLightingEffectCount> EffectOutputs;
 
         struct RayDispatchDescriptors
@@ -1009,7 +1011,23 @@ namespace libe
             const RhiSkinningConstants constants
             {
                 .VertexCount = job.Geometry->m_vertexCount,
+                .MaterialRow = job.MaterialRow,
+                .HasPose = static_cast<uint32_t>(job.HasPose),
             };
+            if (job.Geometry->m_usesSurfaceMaterials)
+            {
+                const VkDescriptorBufferInfo materials{SurfaceMaterials->Buffer, 0, VK_WHOLE_SIZE};
+                const VkWriteDescriptorSet write
+                {
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = skin.SkinningSet,
+                    .dstBinding = 4,
+                    .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    .pBufferInfo = &materials,
+                };
+                vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            }
             vkCmdBindPipeline(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningPipeline);
             vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_COMPUTE, skin.SkinningLayout,
                 0, 1, &skin.SkinningSet, 0, nullptr);
@@ -1101,13 +1119,14 @@ namespace libe
             .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
             .pNext = nullptr,
             .flags = 0,
-            .bindingCount = 1,
-            .pBindings = &kGBufferBinding,
+            .bindingCount = hasDepth ? static_cast<uint32_t>(std::size(kSurfaceGBufferBindings)) : 1u,
+            .pBindings = hasDepth ? kSurfaceGBufferBindings : &kGBufferBinding,
         };
         Check(vkCreateDescriptorSetLayout(device, &layout, nullptr, &result->Layout), "Create sampled color set layout");
-        const VkDescriptorPoolSize capacity
+        const VkDescriptorPoolSize capacity[]
         {
-            VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1,
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1},
         };
         const VkDescriptorPoolCreateInfo pool
         {
@@ -1115,8 +1134,8 @@ namespace libe
             .pNext = nullptr,
             .flags = 0,
             .maxSets = 1,
-            .poolSizeCount = 1,
-            .pPoolSizes = &capacity,
+            .poolSizeCount = hasDepth ? static_cast<uint32_t>(std::size(capacity)) : 1u,
+            .pPoolSizes = capacity,
         };
         Check(vkCreateDescriptorPool(device, &pool, nullptr, &result->Pool), "Create sampled color descriptor pool");
         const VkDescriptorSetAllocateInfo allocation
@@ -1164,7 +1183,7 @@ namespace libe
                 VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1,
             },
             {
-                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2,
             },
             {
                 VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
@@ -1231,6 +1250,7 @@ namespace libe
             .offset = 0,
             .range = VK_WHOLE_SIZE,
         };
+        const VkDescriptorBufferInfo materials{SurfaceMaterials->Buffer, 0, VK_WHOLE_SIZE};
         std::array<VkWriteDescriptorSet, std::size(kRayDispatchBindings)> writes;
         for (std::size_t index = 0; index < writes.size(); ++index)
         {
@@ -1254,6 +1274,7 @@ namespace libe
         writes[3].pImageInfo = &visibility;
         writes[4].pImageInfo = &baseColor;
         writes[5].pImageInfo = &sceneColor;
+        writes[6].pBufferInfo = &materials;
         vkUpdateDescriptorSets(Device->Device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
     }
 
@@ -1658,11 +1679,47 @@ namespace libe
             constexpr auto size = RhiDepthMapPass::kResolution;
             PrepareDraws(scene.DepthMap.Commands, DepthMap->Format, DepthMap->Pass, VkExtent2D(size, size));
         }
+        if (!scene.SurfaceMaterials.empty())
+        {
+            const auto bytes = scene.SurfaceMaterials.size() * sizeof(RhiRaySurfaceRow);
+            const auto device = Device->Device;
+            if (bytes > SurfaceMaterialCapacity)
+            {
+                VkPhysicalDeviceProperties properties;
+                vkGetPhysicalDeviceProperties(Device->PhysicalDevice, &properties);
+                if (bytes > properties.limits.maxStorageBufferRange)
+                {
+                    throw std::length_error("Surface material buffer exceeds Vulkan storage buffer limits.");
+                }
+                SurfaceMaterials = CreateVulkanRayBuffer(device, Device->PhysicalDevice, bytes,
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, false);
+                SurfaceMaterialCapacity = bytes;
+            }
+            void* mapped = nullptr;
+            Check(vkMapMemory(device, SurfaceMaterials->Memory, 0, bytes, 0, &mapped), "Map surface materials");
+            std::memcpy(mapped, scene.SurfaceMaterials.data(), bytes);
+            vkUnmapMemory(device, SurfaceMaterials->Memory);
+        }
         if (scene.UsesGBuffer)
         {
             if (!GBuffer)
             {
                 GBuffer = CreateSampledColor(kGBufferFormat, true, Extent);
+            }
+            if (SurfaceMaterials)
+            {
+                const VkDescriptorBufferInfo materials{SurfaceMaterials->Buffer, 0, VK_WHOLE_SIZE};
+                const VkWriteDescriptorSet write
+                {
+                    .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                    .dstSet = GBuffer->Set,
+                    .dstBinding = kSurfaceGBufferBindings[1].binding,
+                    .descriptorCount = 1,
+                    .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                    .pBufferInfo = &materials,
+                };
+                vkUpdateDescriptorSets(Device->Device, 1, &write, 0, nullptr);
             }
             PrepareDraws(scene.GBuffer, kGBufferFormat, GBuffer->Pass, Extent);
         }
@@ -1895,7 +1952,7 @@ namespace libe
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     0, 1, &DepthMap->Set, 0, nullptr);
             }
-            if (draw.Pipeline->m_samplesGBuffer)
+            if (draw.Pipeline->m_samplesGBuffer || draw.Pipeline->m_usesSurfaceMaterials)
             {
                 vkCmdBindDescriptorSets(Commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.Layout,
                     1, 1, &GBuffer->Set, 0, nullptr);

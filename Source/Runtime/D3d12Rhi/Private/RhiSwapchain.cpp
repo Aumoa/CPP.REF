@@ -103,6 +103,7 @@ namespace libe
         ComPtr<ID3D12DescriptorHeap> DsvHeap;
         ComPtr<ID3D12Resource> Depth;
         ComPtr<ID3D12Resource> DepthMap;
+        ComPtr<ID3D12Resource> SurfaceMaterials;
         ComPtr<ID3D12DescriptorHeap> DepthMapDsv;
         ComPtr<ID3D12Resource> GBuffer;
         ComPtr<ID3D12DescriptorHeap> GBufferRtv;
@@ -668,6 +669,7 @@ namespace libe
             list->SetComputeRootShaderResourceView(2, rayScene.Acceleration->GetGPUVirtualAddress());
             list->SetComputeRootShaderResourceView(3, rayScene.Surfaces->GetGPUVirtualAddress());
             list->SetComputeRootDescriptorTable(4, GetFrameGpuDescriptor(d3d12::kRayBaseColorSrv));
+            list->SetComputeRootShaderResourceView(5, SurfaceMaterials->GetGPUVirtualAddress());
 
             const auto table = pipeline.ShaderTable->GetGPUVirtualAddress();
             const D3D12_DISPATCH_RAYS_DESC dispatch
@@ -979,13 +981,19 @@ namespace libe
             const RhiSkinningConstants constants
             {
                 .VertexCount = job.Geometry->m_vertexCount,
+                .MaterialRow = job.MaterialRow,
+                .HasPose = static_cast<uint32_t>(job.HasPose),
             };
             Commands->SetPipelineState(skin.SkinningPipeline.Get());
             Commands->SetComputeRootSignature(skin.SkinningRoot.Get());
-            Commands->SetComputeRoot32BitConstant(0, constants.VertexCount, 0);
+            Commands->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants, 0);
             Commands->SetComputeRootShaderResourceView(1, skin.SkinVertices->GetGPUVirtualAddress());
             Commands->SetComputeRootShaderResourceView(2, skin.SkinPalette->GetGPUVirtualAddress());
             Commands->SetComputeRootUnorderedAccessView(3, skin.VertexBuffer->GetGPUVirtualAddress());
+            if (job.Geometry->m_usesSurfaceMaterials)
+            {
+                Commands->SetComputeRootShaderResourceView(4, SurfaceMaterials->GetGPUVirtualAddress());
+            }
             const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
             Commands->Dispatch(std::min(groups, kSkinningMaxGroupsX),
                 (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1);
@@ -1013,6 +1021,10 @@ namespace libe
         };
         Commands->SetPipelineState(pipeline.Pipeline.Get());
         Commands->SetGraphicsRootSignature(pipeline.RootSignature.Get());
+        if (pipeline.MaterialRootIndex != UINT_MAX)
+        {
+            Commands->SetGraphicsRootShaderResourceView(pipeline.MaterialRootIndex, SurfaceMaterials->GetGPUVirtualAddress());
+        }
         if (draw.ConstantCount != 0)
         {
             Commands->SetGraphicsRoot32BitConstants(0, draw.ConstantCount, draw.Constants.data(), 0);
@@ -1107,6 +1119,20 @@ namespace libe
         if (scene.UsesGBuffer && !GBuffer)
         {
             CreateGBuffer();
+        }
+        if (!scene.SurfaceMaterials.empty())
+        {
+            const auto bytes = scene.SurfaceMaterials.size() * sizeof(RhiRaySurfaceRow);
+            if (!SurfaceMaterials || SurfaceMaterials->GetDesc().Width < bytes)
+            {
+                SurfaceMaterials = CreateRayBuffer(Device->Device.Get(), bytes, D3D12_HEAP_TYPE_UPLOAD,
+                    D3D12_RESOURCE_STATE_GENERIC_READ);
+            }
+            const D3D12_RANGE noReads{};
+            void* mapped = nullptr;
+            Check(SurfaceMaterials->Map(0, &noReads, &mapped), "Map surface materials");
+            std::memcpy(mapped, scene.SurfaceMaterials.data(), bytes);
+            SurfaceMaterials->Unmap(0, nullptr);
         }
         const auto textured = [](const RhiDrawCommand& draw)
         {

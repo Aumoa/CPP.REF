@@ -12,15 +12,17 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
     bool SamplesOpaqueScene, bool IsOpaqueSceneOverlay, string? VertexWrapperPath, string? DeformationWrapperPath,
-    int AnimationPreviewTimeSlot)
+    int AnimationPreviewTimeSlot, bool HasExplicitVertexOffsetProperties)
 {
-    internal sealed record Property(string Name, bool IsColor, float[] Values);
+    internal const int MaxProperties = 1024;
+    internal const uint CompiledFormat = 0x3453464c; // LFS4, little endian.
+    internal sealed record Property(string Name, bool IsColor, float[] Values, bool AffectsVertexOffset = false);
 
     private sealed record Asset(int Version, string Name, string Domain, string Source, string Entry,
         Dictionary<string, Declaration> Properties, string ShadingModel = "Lit", string? ReflectionEntry = null,
         bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
         float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false, string? VertexOffsetEntry = null,
-        string? AnimationPreviewTimeProperty = null);
+        string? AnimationPreviewTimeProperty = null, string[]? VertexOffsetProperties = null);
 
     private sealed record Declaration(string Type, JsonElement Default);
 
@@ -97,7 +99,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         descriptor.Version != 1 ||
                         descriptor.Domain is not ("OpaqueSurface" or "TranslucentSurface" or "SurfaceOverlay" or "OpaqueSceneOverlay") ||
                         string.IsNullOrWhiteSpace(descriptor.Name) || Encoding.UTF8.GetByteCount(descriptor.Name) > 256 ||
-                        !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > 2)
+                        !IsIdentifier(descriptor.Entry) || descriptor.Properties.Count > MaxProperties)
                     {
                         throw new InvalidDataException("Expected a version 1 surface shader with up to two properties and a valid GUID.");
                     }
@@ -167,10 +169,21 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         File.Exists(source))
                     {
                         var properties = descriptor.Properties.Select(pair => ParseProperty(pair.Key, pair.Value)).ToArray();
+                        var explicitOffsets = descriptor.VertexOffsetProperties is not null;
+                        if (descriptor.VertexOffsetProperties is { } offsetNames)
+                        {
+                            var names = offsetNames.ToHashSet(StringComparer.Ordinal);
+                            if (descriptor.VertexOffsetEntry is null || names.Count != offsetNames.Length ||
+                                names.Any(name => name is null || !descriptor.Properties.ContainsKey(name)))
+                            {
+                                throw new InvalidDataException("vertexOffsetProperties requires a vertex offset entry and unique declared properties.");
+                            }
+                            properties = properties.Select(property => property with { AffectsVertexOffset = names.Contains(property.Name) }).ToArray();
+                        }
                         var previewTimeSlot = -1;
                         if (descriptor.AnimationPreviewTimeProperty is { } previewTimeProperty)
                         {
-                            previewTimeSlot = Array.FindIndex(properties, property => property.Name == previewTimeProperty && !property.IsColor);
+                            previewTimeSlot = Array.FindIndex(properties, property => property.Name == previewTimeProperty && property.Values.Length == 1);
                             if (previewTimeSlot < 0)
                             {
                                 throw new InvalidDataException("animationPreviewTimeProperty requires a declared Float property.");
@@ -178,7 +191,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         }
                         if (descriptor.ToonShadowStrengthProperty is { } shadowProperty &&
                             (descriptor.ShadingModel != "Toon" ||
-                                !properties.Any(property => property.Name == shadowProperty && !property.IsColor)))
+                                !properties.Any(property => property.Name == shadowProperty && property.Values.Length == 1)))
                         {
                             throw new InvalidDataException("toonShadowStrengthProperty requires a declared Float property on a Toon shader.");
                         }
@@ -186,7 +199,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         var directory = Path.Combine(objectRoot, "SurfaceShaders", guid.ToString("D"));
                         Directory.CreateDirectory(directory);
                         var wrapper = Path.Combine(directory, "Surface.hlsl");
-                        var common = MakeSurfaceSource(directory, source, engineShaders, properties, descriptor.SamplesOpaqueScene);
+                        var common = MakeSurfaceSource(directory, source, engineShaders, properties, explicitOffsets, descriptor.SamplesOpaqueScene);
                         var text = MakeWrapper(directory, engineShaders, common, descriptor.Entry,
                             descriptor.ShadingModel, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
@@ -197,7 +210,9 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         if (descriptor.VertexOffsetEntry is { } vertexEntry)
                         {
                             vertexWrapper = Path.Combine(directory, "SurfaceVertex.hlsl");
-                            var offsetSource = common + $"#define LIBE_SURFACE_VERTEX_OFFSET {vertexEntry}\n";
+                            var offsetLoader = explicitOffsets ? "ReadVertexOffsetParameters" : "ReadMaterialParameters";
+                            var offsetSource = common + $"#define LIBE_SURFACE_VERTEX_OFFSET {vertexEntry}\n" +
+                                $"#define LIBE_READ_VERTEX_OFFSET_PARAMETERS {offsetLoader}\n";
                             var vertexText = offsetSource +
                                 MakeInclude(directory, Path.Combine(engineShaders, "StaticMeshVertex.hlsli")) + "\n";
                             await WriteWrapperAsync(vertexWrapper, vertexText, cancellationToken);
@@ -206,7 +221,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                                 deformationWrapper = Path.Combine(directory, "SurfaceDeformation.hlsl");
                                 // Some raster offsets expand a macro that reads the raster Pass.
                                 // The shared ray scene has no per-view constants.
-                                await WriteWrapperAsync(deformationWrapper, offsetSource +
+                                await WriteWrapperAsync(deformationWrapper, "#define LIBE_SURFACE_DEFORMATION 1\n" + offsetSource +
                                     "#define Pass LIBE_DEFORMATION_REQUIRES_RASTER_VIEW\n" +
                                     MakeInclude(directory, Path.Combine(engineShaders, "Skinning.hlsl")) + "\n", cancellationToken);
                             }
@@ -217,7 +232,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
                             descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, opaqueSceneOverlay, vertexWrapper, deformationWrapper,
-                            previewTimeSlot));
+                            previewTimeSlot, explicitOffsets));
                         continue;
                     }
 
@@ -241,6 +256,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         string Include(string path) => MakeInclude(directory, path);
         var text = new StringBuilder();
         text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceTypes.hlsli")));
+        text.AppendLine(Include(Path.Combine(engine, "Assets/Shaders/SurfaceMaterial.hlsli")));
         assets = assets.Where(asset => !asset.IsOpaqueSceneOverlay).ToArray();
         if (assets.Any(asset => asset.SamplesOpaqueScene))
         {
@@ -249,11 +265,11 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         foreach (var asset in assets)
         {
             text.AppendLine($"namespace Surface{asset.RayId}").AppendLine("{");
-            text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties));
+            text.Append(MakeMaterialSource(directory, asset.SourcePath, asset.Properties, asset.HasExplicitVertexOffsetProperties));
             text.AppendLine("}");
         }
         const string evaluateRaySurface =
-            "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, float4 values[2], inout float2 reflectance, " +
+            "SurfaceOutput EvaluateRaySurface(uint id, SurfaceInput input, uint materialRow, inout float2 reflectance, " +
             "out uint shadingModel, out float2 toonLighting)";
         text.AppendLine(evaluateRaySurface)
             .AppendLine("{").AppendLine("    shadingModel = kSurfaceLit;").AppendLine("    toonLighting = float2(-1.0, 0.0);")
@@ -261,7 +277,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         foreach (var asset in assets.Where(asset => !asset.IsTranslucent))
         {
             text.AppendLine($"    case {asset.RayId}:").AppendLine("    {");
-            text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(values);");
+            text.AppendLine($"        Surface{asset.RayId}::MaterialParameters material = Surface{asset.RayId}::ReadMaterialParameters(materialRow);");
             text.AppendLine($"        shadingModel = kSurface{asset.ShadingModel};");
             if (asset.ReflectionEntry is not null)
             {
@@ -277,19 +293,19 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             }
             text.AppendLine($"        return Surface{asset.RayId}::{asset.Entry}(input, material);").AppendLine("    }");
         }
-        text.AppendLine("    }").AppendLine("    SurfaceOutput surface = { values[0].rgb, input.WorldNormal };")
+        text.AppendLine("    }").AppendLine("    SurfaceOutput surface = { SurfaceMaterialRows[materialRow + 1u].rgb, input.WorldNormal };")
             .AppendLine("    return surface;").AppendLine("}");
         // An overlay can be reached while shading an opaque reflection, before the scene snapshot exists.
         // Keep scene-sampling functions out of that call graph even for compilers that retain every switch arm.
-        const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, float4 values[2])";
-        const string evaluateOverlay = "float4 EvaluateRayOverlay(uint id, SurfaceInput input, float4 values[2])";
+        const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, uint materialRow)";
+        const string evaluateOverlay = "float4 EvaluateRayOverlay(uint id, SurfaceInput input, uint materialRow)";
         foreach (var overlay in new[] { false, true })
         {
             text.AppendLine(overlay ? evaluateOverlay : evaluateTransparency)
                 .AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
             foreach (var asset in assets.Where(asset => asset.IsTranslucent && asset.SamplesBaseColorTexture == overlay))
             {
-                var call = $"Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(values))";
+                var call = $"Surface{asset.RayId}::{asset.Entry}(input, Surface{asset.RayId}::ReadMaterialParameters(materialRow))";
                 var color = asset.SamplesOpaqueScene ? call : $"saturate({call})";
                 text.AppendLine($"    case {asset.RayId}:")
                     .AppendLine($"        return {color};");
@@ -331,12 +347,13 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             await using (var file = File.Create(temporary))
             {
                 using var writer = new BinaryWriter(file, Encoding.UTF8, leaveOpen: true);
-                writer.Write(0x3353464c); // LFS3, little endian.
+                writer.Write(CompiledFormat);
                 writer.Write(RayId);
                 writer.Write((ShadingModel == "Unlit" ? 1 : 0) | (SamplesBaseColorTexture ? 2 : 0) |
                     (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
                     (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128) |
-                    (IsOpaqueSceneOverlay ? 256 : 0) | ((AnimationPreviewTimeSlot + 1) << 9));
+                    (IsOpaqueSceneOverlay ? 256 : 0) | ((AnimationPreviewTimeSlot + 1) << 9) |
+                    (HasExplicitVertexOffsetProperties ? int.MinValue : 0));
                 void WriteText(string text)
                 {
                     var utf8 = Encoding.UTF8.GetBytes(text);
@@ -349,7 +366,8 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 foreach (var property in Properties)
                 {
                     WriteText(property.Name);
-                    writer.Write(property.IsColor ? 4 : 1);
+                    writer.Write(property.Values.Length | (property.IsColor ? 0x100 : 0) |
+                        (property.AffectsVertexOffset ? 0x200 : 0));
                     foreach (var value in property.Values)
                     {
                         writer.Write(value);
@@ -392,24 +410,26 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
 
     private static Property ParseProperty(string name, Declaration declaration)
     {
-        if (!IsIdentifier(name) || declaration is null)
+        if (!IsIdentifier(name) || name == "Reflectance" || declaration is null)
         {
             throw new InvalidDataException($"Invalid shader property '{name}'.");
         }
 
-        var color = declaration.Type == "Color";
-        float[] values = declaration.Type switch
+        var count = declaration.Type switch
         {
-            "Color" when declaration.Default.ValueKind == JsonValueKind.Array =>
-                declaration.Default.EnumerateArray().Select(value => value.GetSingle()).ToArray(),
-            "Float" => [declaration.Default.GetSingle()],
-            _ => throw new InvalidDataException($"Unsupported type or default for property '{name}'."),
+            "Float" => 1,
+            "Float2" => 2,
+            "Float3" => 3,
+            "Float4" or "Color" => 4,
+            _ => throw new InvalidDataException($"Unsupported type for property '{name}'."),
         };
-        if (values.Length != (color ? 4 : 1) || values.Any(value => !float.IsFinite(value)))
+        float[] values = count == 1 ? [declaration.Default.GetSingle()] :
+            declaration.Default.EnumerateArray().Select(value => value.GetSingle()).ToArray();
+        if (values.Length != count || values.Any(value => !float.IsFinite(value)))
         {
             throw new InvalidDataException($"Invalid default for shader property '{name}'.");
         }
-        return new(name, color, values);
+        return new(name, declaration.Type == "Color", values);
     }
 
     private static string MakeInclude(string directory, string path)
@@ -424,26 +444,45 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         return $"#include \"{include}\"";
     }
 
-    private static string MakeMaterialSource(string directory, string source, Property[] properties)
+    private static string MakeMaterialSource(string directory, string source, Property[] properties, bool explicitOffsets)
     {
         var text = new StringBuilder();
-        text.AppendLine("struct MaterialParameters").AppendLine("{");
-        foreach (var property in properties)
+        var slots = properties.Select((property, index) => (Property: property, Row: index + 1)).ToArray();
+        void WriteParameters(string typeName, (Property Property, int Row)[] selected, bool reflectance)
         {
-            text.AppendLine($"    {(property.IsColor ? "float4" : "float")} {property.Name};");
+            text.AppendLine($"struct {typeName}").AppendLine("{");
+            if (reflectance)
+            {
+                text.AppendLine("    float2 Reflectance;");
+            }
+            else if (selected.Length == 0)
+            {
+                text.AppendLine("    float Unused;");
+            }
+            foreach (var (property, _) in selected)
+            {
+                var type = property.Values.Length == 1 ? "float" : $"float{property.Values.Length}";
+                text.AppendLine($"    {type} {property.Name};");
+            }
+            text.AppendLine("};");
+            text.AppendLine($"{typeName} Read{typeName}(uint materialRow)").AppendLine("{");
+            text.AppendLine($"    {typeName} material = ({typeName})0;");
+            if (reflectance)
+            {
+                text.AppendLine("    material.Reflectance = SurfaceMaterialRows[materialRow].xy;");
+            }
+            foreach (var (property, row) in selected)
+            {
+                var channels = "xyzw"[..property.Values.Length];
+                text.AppendLine($"    material.{property.Name} = SurfaceMaterialRows[materialRow + {row}u].{channels};");
+            }
+            text.AppendLine("    return material;").AppendLine("}");
         }
-        if (properties.Length == 0)
+        WriteParameters("MaterialParameters", slots, true);
+        if (explicitOffsets)
         {
-            text.AppendLine("    float Unused;");
+            WriteParameters("VertexOffsetParameters", slots.Where(slot => slot.Property.AffectsVertexOffset).ToArray(), false);
         }
-        text.AppendLine("};");
-        text.AppendLine("MaterialParameters ReadMaterialParameters(float4 values[2])").AppendLine("{");
-        text.AppendLine("    MaterialParameters material = (MaterialParameters)0;");
-        for (var index = 0; index < properties.Length; ++index)
-        {
-            text.AppendLine($"    material.{properties[index].Name} = values[{index}]{(properties[index].IsColor ? "" : ".x")};");
-        }
-        text.AppendLine("    return material;").AppendLine("}");
         text.AppendLine(MakeInclude(directory, source));
         return text.ToString();
     }
@@ -457,16 +496,17 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     }
 
     private static string MakeSurfaceSource(string directory, string source, string engineShaders,
-        Property[] properties, bool samplesOpaqueScene)
+        Property[] properties, bool explicitOffsets, bool samplesOpaqueScene)
     {
         var text = new StringBuilder();
         text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceTypes.hlsli")));
+        text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "SurfaceMaterial.hlsli")));
         if (samplesOpaqueScene)
         {
             text.AppendLine("#define LIBE_SAMPLE_OPAQUE_SCENE 1");
             text.AppendLine(MakeInclude(directory, Path.Combine(engineShaders, "OpaqueScene.hlsli")));
         }
-        text.Append(MakeMaterialSource(directory, source, properties));
+        text.Append(MakeMaterialSource(directory, source, properties, explicitOffsets));
         return text.ToString();
     }
 

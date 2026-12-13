@@ -225,6 +225,18 @@ namespace libe
                                 }
                             }
                         }
+                        if (shader->HasExplicitVertexOffsetProperties())
+                        {
+                            auto& offsets = surface->VertexOffsetValues.emplace();
+                            const auto properties = shader->GetProperties();
+                            for (std::size_t slot = 0; slot < properties.size(); ++slot)
+                            {
+                                if (properties[slot].AffectsVertexOffset)
+                                {
+                                    offsets.push_back(surface->Values[slot]);
+                                }
+                            }
+                        }
                     }
                 }
                 if (LIBE_WITH_TOON_RENDERING && !isCameraOnly && surface && (surface->CastsFaceShadow || surface->ReceivesFaceShadow) &&

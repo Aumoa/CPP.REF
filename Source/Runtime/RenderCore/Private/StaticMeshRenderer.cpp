@@ -87,6 +87,7 @@ namespace libe
             const std::shared_ptr<RhiPipeline>& Pipeline;
             uint32_t VertexCount;
             const StaticMeshSurface* Surface;
+            uint32_t MaterialRow;
             bool IsSelected;
             std::size_t OutlineGroup = 0;
             uint32_t FaceShadowGroup = 0;
@@ -314,7 +315,6 @@ namespace libe
                 constants[19] = rotation.W;
             }
             constexpr uint32_t kGeometryConstants = 24;
-            static_assert(kGeometryConstants + kSurfacePropertySlots * 4 == RhiDrawConstants().size());
             const auto reflectance = draw.Surface ? draw.Surface->Reflectance : SurfaceReflectance();
             const auto roughness = static_cast<uint32_t>(std::round(reflectance.Roughness * 255.0f));
             const auto metallic = static_cast<uint32_t>(std::round(reflectance.Metallic * 255.0f));
@@ -327,11 +327,7 @@ namespace libe
                 (draw.Instance.IsCameraOnly && !IsTranslucent(draw.Instance) ? -packed : packed);
             if (draw.Surface)
             {
-                const auto& properties = draw.Surface->Values;
-                for (std::size_t index = 0; index < properties.size(); ++index)
-                {
-                    std::ranges::copy(properties[index], constants.begin() + kGeometryConstants + index * 4);
-                }
+                constants[kGeometryConstants] = std::bit_cast<float>(draw.MaterialRow);
             }
 
             std::shared_ptr<RhiRayTransparencyInputs> receiver;
@@ -348,7 +344,8 @@ namespace libe
             {
                 .Pipeline = draw.Pipeline,
                 .Constants = constants,
-                .ConstantCount = draw.Surface ? static_cast<uint32_t>(constants.size()) : kGeometryConstants,
+                .ConstantCount = draw.RayColors ? static_cast<uint32_t>(constants.size()) :
+                    kGeometryConstants + static_cast<uint32_t>(draw.Surface != nullptr),
                 .VertexCount = draw.VertexCount,
                 .Viewport = view.Viewport,
                 .Texture = draw.RayColors ? draw.RayColors : draw.SceneTexture,
@@ -566,7 +563,7 @@ namespace libe
         const auto& surface = *instance.Surface;
         const auto& pose = instance.Deformation;
         const auto source = pose ? std::shared_ptr<const void>(instance.DeformationSource) : instance.Mesh;
-        const auto poseRows = pose ? pose->Palette.size() : 0;
+        const auto poseRows = pose ? pose->Palette.size() : 1;
         if (offset.Source.lock() != source || offset.Shader.lock() != surface.DeformationShader)
         {
             offset = OffsetMesh
@@ -574,7 +571,6 @@ namespace libe
                 .Source = source,
                 .Shader = surface.DeformationShader,
                 .Pipeline = nullptr,
-                .Input = nullptr,
             };
             try
             {
@@ -616,8 +612,9 @@ namespace libe
                     {
                         .Vertices = vertices,
                         .Shader = *surface.DeformationShader,
-                        .PaletteBytes = static_cast<uint32_t>((poseRows + 1) * sizeof(Matrix4x4f)),
+                        .PaletteBytes = static_cast<uint32_t>(poseRows * sizeof(Matrix4x4f)),
                     },
+                    .UsesSurfaceMaterials = true,
                 });
                 offset.Pipeline = std::move(pipeline);
             }
@@ -632,20 +629,14 @@ namespace libe
         }
 
         const auto poseRevision = pose ? pose->Revision : 0;
-        if (!offset.Input || offset.Values != surface.Values || offset.PoseRevision != poseRevision)
+        const auto& values = surface.VertexOffsetValues ? *surface.VertexOffsetValues : surface.Values;
+        const auto reflectance = surface.VertexOffsetValues ? std::array<float, 2>{} :
+            std::array{surface.Reflectance.Roughness, surface.Reflectance.Metallic};
+        if (offset.Revision == 0 || offset.Values != values || offset.Reflectance != reflectance ||
+            offset.PoseRevision != poseRevision)
         {
-            auto input = std::make_shared<std::vector<Matrix4x4f>>(poseRows + 1);
-            // Skinning.hlsl reserves the first four rows for the material and pose flag in this variant.
-            auto& material = input->front();
-            material[0].Values = surface.Values[0];
-            material[1].Values = surface.Values[1];
-            material[2][0] = pose ? 1.0f : 0.0f;
-            if (pose)
-            {
-                std::ranges::copy(pose->Palette, input->begin() + 1);
-            }
-            offset.Input = std::move(input);
-            offset.Values = surface.Values;
+            offset.Values = values;
+            offset.Reflectance = reflectance;
             offset.PoseRevision = poseRevision;
             ++offset.Revision;
         }
@@ -794,6 +785,7 @@ namespace libe
             .WritesHdrSceneColor = surface.IsTranslucent,
             .PixelEntryPoint = raySurface ? "RaySurfacePixel" : surface.IsTranslucent ? "TranslucentPixel" : "GBufferPixel",
             .GeometrySource = mesh.Pipeline,
+            .UsesSurfaceMaterials = true,
         });
         return mesh.Surfaces.insert_or_assign(identity, SurfacePipeline
         {
@@ -1113,12 +1105,21 @@ namespace libe
             outline.WidthMode == ToonOutlineWidthMode::ScreenSize;
         std::vector<ToonOutlineBounds> outlineBounds(scaleOutline ? instances.size() : 0);
 #endif
+        const std::array<RhiRaySurfaceRow, 1> defaultColor
+        {
+            RhiRaySurfaceRow{kDefaultMeshColor[0], kDefaultMeshColor[1], kDefaultMeshColor[2], 1.0f},
+        };
+        const uint32_t defaultMaterial = target.AddSurfaceMaterial({0.5f}, defaultColor);
+        static const auto noPosePalette = std::make_shared<const Matrix4x4f>(Matrix4x4f::Identity());
         std::size_t offsetIndex = 0;
         for (std::size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
         {
             const auto& instance = instances[instanceIndex];
             auto& mesh = GetMesh(device, instance);
             const auto& pose = instance.Deformation;
+            const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
+            const uint32_t materialRow = surface ? target.AddSurfaceMaterial(
+                {surface->Reflectance.Roughness, surface->Reflectance.Metallic}, surface->Values) : defaultMaterial;
             const auto* offset = rayTransparency && isWorldTranslucent(instance) && instance.Surface->VertexShader ?
                 &m_offsetMeshes[offsetIndex++] : nullptr;
             if (offset)
@@ -1126,9 +1127,12 @@ namespace libe
                 target.AddSkinning(RhiSkinningJob
                 {
                     .Geometry = offset->Pipeline,
-                    .PaletteOwner = offset->Input,
-                    .Palette = std::as_bytes(std::span(*offset->Input)),
+                    .PaletteOwner = pose ? std::shared_ptr<const void>(pose) : noPosePalette,
+                    .Palette = pose ? std::as_bytes(std::span(pose->Palette)) :
+                        std::as_bytes(std::span(noPosePalette.get(), 1)),
                     .Revision = offset->Revision,
+                    .MaterialRow = materialRow,
+                    .HasPose = static_cast<bool>(pose),
                 });
             }
             else if (pose)
@@ -1143,7 +1147,6 @@ namespace libe
             }
             const auto localToWorld = instance.WorldMatrix ? *instance.WorldMatrix : instance.Transform.GetMatrix();
             const auto normalToWorld = instance.WorldMatrix ? std::optional(GetNormalToWorld(localToWorld)) : std::nullopt;
-            const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const bool translucent = IsTranslucent(instance);
             const bool overlay = IsSurfaceOverlay(instance);
             const bool opaqueSceneOverlay = surface && surface->IsOpaqueSceneOverlay;
@@ -1155,7 +1158,6 @@ namespace libe
                 (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && useRayTracing)));
             if (tracesInstance && HasInvertibleScale(instance))
             {
-                const auto& color = kDefaultMeshColor;
                 const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
                     instance.FaceShadowGroup != 0;
                 const uint8_t mask = translucent ? kRhiTranslucentRayMask :
@@ -1166,11 +1168,7 @@ namespace libe
                     .Transform = {},
                     .VertexNormals = offset ? nullptr : mesh.VertexNormals,
                     .NormalToWorld = {},
-                    .SurfaceValues = surface ? surface->Values : SurfacePropertyValues
-                    {
-                        RhiRaySurfaceRow{color[0], color[1], color[2], 1.0f},
-                        RhiRaySurfaceRow{},
-                    },
+                    .MaterialRow = materialRow,
                     .SurfaceInfo =
                     {
                         surface ? static_cast<float>(surface->RayId) : 0.0f,
@@ -1239,7 +1237,7 @@ namespace libe
                     group->Ray.OverlayLayers.push_back(RhiRayOverlayLayer
                     {
                         .ShaderId = surface->RayId,
-                        .Values = surface->Values,
+                        .MaterialRow = materialRow,
                         .BaseColorTexture = textureRegion,
                     });
                 }
@@ -1270,6 +1268,7 @@ namespace libe
                             .Pipeline = GetSurfacePipeline(device, mesh, *surface, raySurface),
                             .VertexCount = mesh.VertexCount,
                             .Surface = surface,
+                            .MaterialRow = materialRow,
                             .IsSelected = false,
                             .NormalToWorld = normalToWorld,
                             .SceneTexture = opaqueSceneOverlay ? overlayInput :
@@ -1314,6 +1313,7 @@ namespace libe
                 .Pipeline = surface ? GetSurfacePipeline(device, mesh, *surface) : mesh.Pipeline,
                 .VertexCount = mesh.VertexCount,
                 .Surface = surface,
+                .MaterialRow = materialRow,
                 .IsSelected = instance.IsSelected,
 #if LIBE_WITH_TOON_RENDERING
                 .OutlineGroup = outlineGroup,

@@ -13,6 +13,8 @@ struct SkinVertex
 struct SkinningConstants
 {
     uint VertexCount;
+    uint MaterialRow;
+    uint HasPose;
 };
 
 LIBE_PUSH_CONSTANT(SkinningConstants, Skinning, 0);
@@ -61,13 +63,11 @@ void SkinVertices(uint3 thread : SV_DispatchThreadID)
     float3 position = input.Position;
     float3 normal = input.Normal;
 #if defined(LIBE_SURFACE_VERTEX_OFFSET)
-    // Material data and the pose flag occupy the first four rows of this variant's upload.
-    if (PaletteRows[2].x != 0.0)
+    if (Skinning.HasPose != 0u)
     {
-        PoseVertex(input, 4u, position, normal);
+        PoseVertex(input, 0u, position, normal);
     }
-    const float4 properties[2] = {PaletteRows[0], PaletteRows[1]};
-    position += LIBE_SURFACE_VERTEX_OFFSET(float2(input.U, input.V), ReadMaterialParameters(properties));
+    position += LIBE_SURFACE_VERTEX_OFFSET(float2(input.U, input.V), LIBE_READ_VERTEX_OFFSET_PARAMETERS(Skinning.MaterialRow));
 #else
     PoseVertex(input, 0u, position, normal);
 #endif

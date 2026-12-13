@@ -40,8 +40,8 @@ float4 TraceTransparency(uint2 pixel)
         input.SceneUp = Pass.Rows[1].xyz;
         input.ReflectionsEnabled = uint(Pass.RotationOrLight.w > 0.0);
         input.SurfaceDepth = nearDepth + hit.Distance * forwardRate;
-        const float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
-        const float4 tint = EvaluateRayTransparency(id, input, values);
+        const uint materialRow = asuint(RaySurfaces[header + 4u].x);
+        const float4 tint = EvaluateRayTransparency(id, input, materialRow);
         const float coverage = (1.0 - accumulated.a) * saturate(tint.a);
         accumulated += float4(tint.rgb * coverage, coverage);
 

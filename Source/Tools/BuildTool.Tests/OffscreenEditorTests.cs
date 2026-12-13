@@ -652,6 +652,21 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 return abs(input.SurfaceDepth - 2.0) < 0.01 ? float4(0, 1, 0, 1) : float4(1, 0, 0, 1);
             }
             """);
+        await File.WriteAllTextAsync(Path.Combine(builtInShaders, "ExtendedOffsetProbe.hlsl"), """
+            #include "OffsetProbe.hlsl"
+
+            float3 OffsetExtended(float2 uv, VertexOffsetParameters material)
+            {
+                const float slope = (2 * uv.x - 1) * material.Slope;
+                return material.Shift.xyz + (material.Shift.w == 0 ? float3(0, slope, 0) : float3(0, 0, slope));
+            }
+
+            float4 EvaluateExtendedTransparency(SurfaceInput input, MaterialParameters material)
+            {
+                const float4 color = EvaluateTransparency(input, material);
+                return color.g > 0.5 ? material.ProbeColor : color;
+            }
+            """);
         await WriteAssetAsync(Path.Combine(builtInShaders, "OffsetProbe.shader.libeasset"),
             "42995028-3013-4981-9fab-b1dc61cc41ce", "Shader", """
             {
@@ -660,13 +675,17 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "domain": "TranslucentSurface",
                 "shadingModel": "Unlit",
                 "samplesOpaqueScene": true,
-                "source": "OffsetProbe.hlsl",
-                "vertexOffsetEntry": "Offset",
+                "source": "ExtendedOffsetProbe.hlsl",
+                "vertexOffsetEntry": "OffsetExtended",
+                "vertexOffsetProperties": ["Shift", "Slope"],
                 "animationPreviewTimeProperty": "Slope",
-                "entry": "EvaluateTransparency",
+                "entry": "EvaluateExtendedTransparency",
                 "properties": {
-                    "Shift": { "type": "Color", "default": [0, 0, 0, 0] },
-                    "Slope": { "type": "Float", "default": 0 }
+                    "ProbeScalar": { "type": "Float", "default": 2 },
+                    "ProbeVector": { "type": "Float2", "default": [0.2, 0.3] },
+                    "Shift": { "type": "Float4", "default": [0, 0, 0, 0] },
+                    "Slope": { "type": "Float", "default": 0 },
+                    "ProbeColor": { "type": "Color", "default": [0, 1, 0, 1] }
                 }
             }
             """, jsonMetadata: true);

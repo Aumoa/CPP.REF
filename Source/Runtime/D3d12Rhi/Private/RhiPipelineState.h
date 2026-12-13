@@ -74,6 +74,7 @@ namespace libe
         void InitializeSkinning(const RhiSkinningDesc& desc);
 
         ComPtr<ID3D12RootSignature> RootSignature;
+        UINT MaterialRootIndex = UINT_MAX;
         ComPtr<ID3D12StateObject> RayPipeline;
         ComPtr<ID3D12Resource> ShaderTable;
         ComPtr<ID3D12PipelineState> Pipeline;

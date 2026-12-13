@@ -12,6 +12,11 @@ namespace libe
     {
         0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr,
     };
+    inline constexpr VkDescriptorSetLayoutBinding kSurfaceGBufferBindings[]
+    {
+        kGBufferBinding,
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    };
     inline constexpr VkDescriptorSetLayoutBinding kRaySceneBindings[]
     {
         {
@@ -29,6 +34,7 @@ namespace libe
         {3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
         {4, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
         {5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
+        {6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_RAYGEN_BIT_KHR, nullptr},
     };
     inline constexpr VkFormat kRayDispatchFormat = VK_FORMAT_R32G32B32A32_SFLOAT;
     inline constexpr VkFormat kGBufferFormat = VK_FORMAT_R32G32B32A32_SFLOAT;

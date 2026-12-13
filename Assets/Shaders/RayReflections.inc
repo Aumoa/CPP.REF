@@ -45,14 +45,14 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction,
 
     const uint header = intersection.Instance * kRaySurfaceHeaderRows;
     const float4 info = RaySurfaces[header];
-    float4 values[2] = {RaySurfaces[header + 4u], RaySurfaces[header + 5u]};
+    const uint materialRow = asuint(RaySurfaces[header + 4u].x);
     float2 reflectance = info.yz;
     uint shadingModel;
     float2 toonLighting;
     const SurfaceInput surfaceInput = ReadRaySurfaceInput(intersection, header);
-    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, values, reflectance, shadingModel,
+    const SurfaceOutput surface = EvaluateRaySurface(uint(info.x), surfaceInput, materialRow, reflectance, shadingModel,
         toonLighting);
-    const float4 texture = RaySurfaces[header + 6u];
+    const float4 texture = RaySurfaces[header + 5u];
     const float3 albedo = saturate(surface.BaseColor * SampleRayBaseColor(surfaceInput.Uv, texture).rgb);
     const float3 normal = NormalizeSurfaceNormal(surface.WorldNormal);
     const float metallic = saturate(reflectance.y);
@@ -93,7 +93,7 @@ float3 ShadeRayReflection(RayHit intersection, float3 origin, float3 direction)
 float4 CompositeRayOverlayLayers(RayHit hit)
 {
     const uint header = hit.Instance * kRaySurfaceHeaderRows;
-    const float4 geometry = RaySurfaces[header + 6u];
+    const float4 geometry = RaySurfaces[header + 5u];
     const uint first = uint(geometry.x);
     const uint count = uint(-RaySurfaces[header].w);
     const SurfaceInput input = ReadRaySurfaceInput(hit, header);
@@ -101,10 +101,10 @@ float4 CompositeRayOverlayLayers(RayHit hit)
     float4 result = 0.0;
     for (uint layer = 0u; layer < count; ++layer)
     {
-        const uint row = first + layer * 3u;
+        const uint row = first + layer * 2u;
         const float4 texture = RaySurfaces[row];
-        const float4 values[2] = {RaySurfaces[row + 1u], RaySurfaces[row + 2u]};
-        const float4 color = saturate(EvaluateRayOverlay(uint(texture.w), input, values) *
+        const uint materialRow = asuint(RaySurfaces[row + 1u].x);
+        const float4 color = saturate(EvaluateRayOverlay(uint(texture.w), input, materialRow) *
             SampleRayBaseColor(input.Uv, texture));
         result = float4(color.rgb * color.a, color.a) + (1.0 - color.a) * result;
     }

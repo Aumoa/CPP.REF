@@ -42,7 +42,12 @@ namespace libe
             }
             else
             {
-                result += fmt::format("[{:.9g}, {:.9g}, {:.9g}, {:.9g}]\n", value[0], value[1], value[2], value[3]);
+                result += '[';
+                for (uint32_t channel = 0; channel < properties[index].ComponentCount; ++channel)
+                {
+                    result += fmt::format("{}{:.9g}", channel == 0 ? "" : ", ", value[channel]);
+                }
+                result += "]\n";
             }
         }
         return result;

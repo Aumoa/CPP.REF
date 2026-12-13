@@ -322,8 +322,8 @@ float3 Offset(float2 uv, MaterialParameters material)
 }
 ```
 
-- The function receives vertex UV0 (zero when absent) and the same two
-  property slots as the pixel function. Return a finite displacement in mesh
+- The function receives vertex UV0 (zero when absent) and the captured material
+  parameters for the pixel function. Return a finite displacement in mesh
   units. It is added after any skinning and before the local-to-world transform,
   so instance scale and rotation also apply to the displacement. Omitting
   `vertexOffsetEntry` keeps the shared vertex shader.
@@ -871,11 +871,27 @@ build to compile shader sources. Each compiled artifact is replaced only
 after compilation succeeds.
 
 Edit Tint and other overrides in Properties or the Material file; see [asset editing](AssetEditing.md).
-The surface contract supports two `Float` or `Color` properties in the
-existing 128-byte draw constants. Additional vertex inputs and custom passes
-require separate renderer contracts. Draws using the same mesh
-and Shader reuse the pipeline and GPU vertex buffer across Materials. The depth
-pass and ray geometry use the mesh before any local vertex offset.
+Surface Shaders declare named `Float`, `Float2`, `Float3`, `Float4`, and linear
+`Color` properties. The descriptor provides defaults, and a Material YAML file
+overrides values by name. BuildTool emits one `float4` row per declared property
+and generates the same typed accessors for raster, deformation compute and ray hit
+shaders. `MaterialParameters.Reflectance` exposes the Material's roughness and
+metallic in that order. The frame captures values after preview time evaluation
+and binds one read-only buffer. Draw constants, deformation jobs and ray surface
+headers identify each material block by its first row. Draws using the same mesh
+and Shader reuse the pipeline and GPU vertex buffer across Materials. Camera RT
+transparency refits geometry with its local vertex offsets before tracing hits.
+
+Declare `vertexOffsetProperties` in the Shader descriptor to list the parameters
+used by its offset entry. Its signature then takes `VertexOffsetParameters` in
+place of `MaterialParameters`. The entry reads the listed fields from the same
+frame buffer. The RT deformation cache compares those inputs, the mesh and the
+pose, so editing a shading-only field can reuse the displaced vertices and BLAS.
+Existing offset entries keep their original signature and compare the full block.
+
+Rebuild the full target to regenerate the Shader bytecode and ray catalog for this
+binding. Packaging writes variable-length `LMT4` Material payloads. The runtime
+also reads `LMT2` and `LMT3` Material values when their Shader schema matches.
 
 ### Scene View animation preview
 

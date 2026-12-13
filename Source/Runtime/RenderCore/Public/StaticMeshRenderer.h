@@ -56,6 +56,7 @@ namespace libe
         bool IsOpaqueSceneOverlay = false;
         bool CastsFaceShadow = false;
         bool ReceivesFaceShadow = false;
+        std::optional<SurfacePropertyValues> VertexOffsetValues = std::nullopt;
     };
 
     struct StaticMeshInstance
@@ -121,8 +122,8 @@ namespace libe
             std::weak_ptr<const void> Source;
             std::weak_ptr<const std::vector<std::byte>> Shader;
             std::shared_ptr<RhiPipeline> Pipeline;
-            std::shared_ptr<const std::vector<Matrix4x4f>> Input;
             SurfacePropertyValues Values = {};
+            std::array<float, 2> Reflectance = {};
             uint64_t PoseRevision = 0;
             uint64_t Revision = 0;
         };

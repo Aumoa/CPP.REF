@@ -26,7 +26,7 @@ namespace libe
                 else
                 {
                     ArchiveSchemaBuilder color;
-                    for (uint32_t channel = 0; channel < 4; ++channel)
+                    for (uint32_t channel = 0; channel < property.ComponentCount; ++channel)
                     {
                         color.Field<float>(std::to_string(channel));
                     }
@@ -126,7 +126,7 @@ namespace libe
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture, bool isTranslucent,
         bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene, std::vector<std::byte> vertexShader,
-        std::vector<std::byte> deformationShader, bool isOpaqueSceneOverlay)
+        std::vector<std::byte> deformationShader, bool isOpaqueSceneOverlay, bool hasExplicitVertexOffsetProperties)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
         m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))),
         m_vertexShader(vertexShader.empty() ? nullptr : std::make_shared<const std::vector<std::byte>>(std::move(vertexShader))),
@@ -135,7 +135,7 @@ namespace libe
         m_isUnlit(isUnlit),
         m_samplesBaseColorTexture(samplesBaseColorTexture), m_isTranslucent(isTranslucent), m_samplesOpaqueScene(samplesOpaqueScene),
         m_isOpaqueSceneOverlay(isOpaqueSceneOverlay), m_castsFaceShadow(castsFaceShadow),
-        m_receivesFaceShadow(receivesFaceShadow), m_rayId(rayId),
+        m_receivesFaceShadow(receivesFaceShadow), m_hasExplicitVertexOffsetProperties(hasExplicitVertexOffsetProperties), m_rayId(rayId),
         m_parameterSchemaIdentity(ParameterSchema(m_properties))
     {
     }
@@ -215,20 +215,26 @@ namespace libe
         return m_pixelShader;
     }
 
+    bool Shader::HasExplicitVertexOffsetProperties() const noexcept
+    {
+        return m_hasExplicitVertexOffsetProperties;
+    }
+
     Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values,
         SurfaceReflectance reflectance, std::optional<std::array<float, 3>> reflectionTint,
         std::shared_ptr<const ColorTexture> baseColorTexture)
         : Asset(std::move(guid)), m_name(std::move(name)), m_shader(std::move(shader)),
-        m_values(values), m_reflectance(reflectance), m_baseColorTexture(std::move(baseColorTexture)),
+        m_values(std::move(values)), m_reflectance(reflectance), m_baseColorTexture(std::move(baseColorTexture)),
         m_reflectionTint(reflectionTint.value_or(std::array{1.0f, 1.0f, 1.0f}))
     {
+        m_values.resize(m_shader->GetProperties().size());
         if (!reflectionTint)
         {
             const auto properties = m_shader->GetProperties();
             const auto tint = std::ranges::find(properties, "Tint", &SurfaceProperty::Name);
             if (tint != properties.end() && tint->ComponentCount == 4)
             {
-                const auto& color = values[static_cast<std::size_t>(tint - properties.begin())];
+                const auto& color = m_values[static_cast<std::size_t>(tint - properties.begin())];
                 for (std::size_t channel = 0; channel < m_reflectionTint.size(); ++channel)
                 {
                     m_reflectionTint[channel] = std::clamp(color[channel], 0.0f, 1.0f);
@@ -285,6 +291,7 @@ namespace libe
             throw std::invalid_argument("Material reflectance must be in [0, 1].");
         }
         const auto properties = shader->GetProperties();
+        values.resize(properties.size());
         for (std::size_t index = 0; index < properties.size(); ++index)
         {
             for (uint32_t channel = 0; channel < properties[index].ComponentCount; ++channel)
@@ -297,14 +304,14 @@ namespace libe
         }
 
         m_shader = std::move(shader);
-        m_values = values;
+        m_values = std::move(values);
         m_reflectance = reflectance;
     }
 
     SharedRef<Shader> LoadCompiledSurfaceShader(const std::filesystem::path& path, std::string guid)
     {
         ShaderReader reader(path);
-        constexpr uint32_t kFormat = 0x3353464c;
+        constexpr uint32_t kFormat = 0x3453464c;
         if (reader.Word() != kFormat)
         {
             throw AssetError(path, "unknown compiled Shader format.");
@@ -315,18 +322,19 @@ namespace libe
         constexpr uint32_t kVertexOffset = 64u;
         constexpr uint32_t kDeformation = 128u;
         constexpr uint32_t kOpaqueSceneOverlay = 256u;
-        // Bits 9 and up encode the one-based preview time property index. Zero is unbound.
-        const auto previewTimeProperty = flags >> 9;
+        constexpr uint32_t kExplicitVertexProperties = 1u << 31;
+        const auto previewTimeProperty = (flags & ~kExplicitVertexProperties) >> 9;
+        const bool hasExplicitVertexOffsetProperties = (flags & kExplicitVertexProperties) != 0;
         const bool isOpaqueSceneOverlay = (flags & kOpaqueSceneOverlay) != 0;
         if (((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u) ||
-            ((flags & kDeformation) != 0 && (flags & kVertexOffset) == 0) ||
+            (((flags & kDeformation) != 0 || hasExplicitVertexOffsetProperties) && (flags & kVertexOffset) == 0) ||
             (isOpaqueSceneOverlay && (flags & (kSamplesOpaqueScene | kDeformation)) != kSamplesOpaqueScene))
         {
             throw AssetError(path, "invalid compiled Shader flags.");
         }
         auto name = reader.Text();
         const auto count = reader.Word();
-        if (count > kSurfacePropertySlots || previewTimeProperty > count)
+        if (count > kMaxSurfaceProperties || previewTimeProperty > count)
         {
             throw AssetError(path, "invalid compiled Shader property count or preview time property index.");
         }
@@ -335,14 +343,20 @@ namespace libe
         properties.reserve(count);
         for (uint32_t index = 0; index < count; ++index)
         {
+            auto propertyName = reader.Text();
+            const auto type = reader.Word();
             SurfaceProperty property
             {
-                .Name = reader.Text(),
-                .ComponentCount = reader.Word(),
+                .Name = std::move(propertyName),
+                .ComponentCount = type & 0xffu,
                 .Default = {},
                 .UsesAnimationPreviewTime = previewTimeProperty == index + 1,
+                .IsColor = (type & 0x100u) != 0,
+                .AffectsVertexOffset = (type & 0x200u) != 0,
             };
-            if ((property.ComponentCount != 1 && property.ComponentCount != 4) ||
+            if ((type & ~0x3ffu) != 0 || property.ComponentCount < 1 || property.ComponentCount > 4 ||
+                (property.IsColor && property.ComponentCount != 4) ||
+                (property.AffectsVertexOffset && !hasExplicitVertexOffsetProperties) ||
                 (property.UsesAnimationPreviewTime && property.ComponentCount != 1) ||
                 std::ranges::find(properties, property.Name, &SurfaceProperty::Name) != properties.end())
             {
@@ -380,7 +394,8 @@ namespace libe
         }
         return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(pixel), (flags & 1u) != 0,
             rayId, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0, (flags & 16u) != 0,
-            (flags & kSamplesOpaqueScene) != 0, std::move(vertex), std::move(deformation), isOpaqueSceneOverlay);
+            (flags & kSamplesOpaqueScene) != 0, std::move(vertex), std::move(deformation), isOpaqueSceneOverlay,
+            hasExplicitVertexOffsetProperties);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,
@@ -401,11 +416,12 @@ namespace libe
                 throw std::runtime_error("could not read Material.");
             }
 
+            const bool variable = contents.starts_with("LMT4");
             const bool hasTexture = contents.starts_with("LMT3");
-            if (hasTexture || contents.starts_with("LMT2"))
+            if (variable || hasTexture || contents.starts_with("LMT2"))
             {
-                CookedAssetReader input(contents, hasTexture ? "LMT3" : "LMT2",
-                    CookedWireIdentity(hasTexture ? kTexturedMaterialWire : kMaterialWire));
+                CookedAssetReader input(contents, variable ? "LMT4" : hasTexture ? "LMT3" : "LMT2",
+                    CookedWireIdentity(variable ? kVariableMaterialWire : hasTexture ? kTexturedMaterialWire : kMaterialWire));
                 const auto shaderGuid = input.Reference();
                 const auto shader = registry.LoadShader(shaderGuid);
                 const auto layout = input.Value<uint64_t>();
@@ -413,7 +429,12 @@ namespace libe
                 {
                     throw std::runtime_error("Cooked Material Shader parameter schema mismatch.");
                 }
-                SurfacePropertyValues values;
+                const auto count = variable ? input.Value<uint32_t>() : 2u;
+                if (variable ? count != shader->GetProperties().size() : shader->GetProperties().size() > count)
+                {
+                    throw std::runtime_error("Cooked Material property count mismatch.");
+                }
+                SurfacePropertyValues values(count);
                 for (auto& slot : values)
                 {
                     for (auto& channel : slot)
@@ -431,7 +452,7 @@ namespace libe
                 {
                     input.Value<float>(), input.Value<float>(), input.Value<float>(),
                 };
-                const auto textureGuid = hasTexture ? input.Reference() : std::string();
+                const auto textureGuid = hasTexture || variable ? input.Reference() : std::string();
                 input.Finish();
                 auto texture = hasTexture ? registry.LoadColorTexture(textureGuid) : nullptr;
                 return MakeShared<Material>(std::move(guid), String(path.stem().u16string()), shader, values,
@@ -457,14 +478,14 @@ namespace libe
 
             auto shader = registry.LoadShader(Scalar(*fields.at("shader")));
             const auto properties = shader->GetProperties();
-            SurfacePropertyValues values{};
+            SurfacePropertyValues values(properties.size());
             for (std::size_t index = 0; index < properties.size(); ++index)
             {
                 values[index] = properties[index].Default;
             }
             if (const auto overrides = fields.find("properties"); overrides != fields.end())
             {
-                std::array<bool, kSurfacePropertySlots> seen{};
+                std::vector<bool> seen(properties.size());
                 const auto parameters = Mapping(*overrides->second);
                 for (std::size_t entry = 0; entry < parameters.size(); entry += 2)
                 {
@@ -486,11 +507,11 @@ namespace libe
                         values[index][0] = ReadNumber(node);
                         continue;
                     }
-                    if (node.Type != YamlKind::Sequence || node.Children.size() != 4)
+                    if (node.Type != YamlKind::Sequence || node.Children.size() != property->ComponentCount)
                     {
-                        throw std::runtime_error("expected four components for Material color '" + std::string(key) + "'.");
+                        throw std::runtime_error("invalid component count for Material property '" + std::string(key) + "'.");
                     }
-                    for (std::size_t channel = 0; channel < 4; ++channel)
+                    for (std::size_t channel = 0; channel < property->ComponentCount; ++channel)
                     {
                         values[index][channel] = ReadNumber(node.Children[channel]);
                     }

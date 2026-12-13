@@ -3977,34 +3977,45 @@ namespace
         const auto material = MakeShared<Material>(std::string(), String(u"Offset Probe"), offsetShader, SurfacePropertyValues{});
         sheet->SetMaterial(material);
         const auto unshifted = render();
-        const auto shift = [&](float slope, float z)
+        const auto offsetValues = [](float slope, float z, float side, const std::array<float, 4>& color) -> SurfacePropertyValues
         {
-            material->SetSurface(offsetShader, SurfacePropertyValues
+            return
             {
-                std::array{-7.0f, 0.0f, z, 0.0f}, std::array{slope, 0.0f, 0.0f, 0.0f},
-            }, {});
+                {}, {}, {-7.0f, 0.0f, z, side}, {slope, 0.0f, 0.0f, 0.0f}, color,
+            };
+        };
+        const std::array greenColor{0.0f, 1.0f, 0.0f, 1.0f};
+        const std::array blueColor{0.0f, 0.0f, 1.0f, 1.0f};
+        const auto shift = [&](float slope, float z, const std::array<float, 4>& color)
+        {
+            material->SetSurface(offsetShader, offsetValues(slope, z, 0.0f, color), {});
             return render();
         };
         Require(offsetShader->GetDeformationShaderData() != nullptr, "The offset shader is missing its compute stage.");
         for (const auto method : {TransparencyMethod::Rasterized, TransparencyMethod::RayTraced})
         {
             settings.Transparency = method;
-            const auto raised = shift(1.0f, 1.0f);
-            const auto reversed = shift(-1.0f, 1.0f);
+            const auto raised = shift(1.0f, 1.0f, greenColor);
+            const auto recolored = shift(1.0f, 1.0f, blueColor);
+            const auto reversed = shift(-1.0f, 1.0f, greenColor);
             auto previewViews = views;
             previewViews[0].AnimationPreviewSeconds = 2.0f;
             const auto preview = CaptureRenderFrame(kSize * 2, kSize, *scene, previewViews, {}, nullptr, settings);
-            Require(renderer.RenderOffscreen(preview) == raised && render() == reversed && material->GetValues()[1][0] == -1.0f,
+            Require(renderer.RenderOffscreen(preview) == raised && render() == reversed && material->GetValues()[3][0] == -1.0f,
                 "Animation preview must move the deformed surface without changing its Material.");
-            const auto behind = shift(0.0f, 0.0f);
+            const auto behind = shift(0.0f, 0.0f, greenColor);
             for (const auto& view : views)
             {
                 const auto x = view.View.GetViewport().X + 48;
                 const std::array<uint8_t, 3> greenPixel{0, 255, 0};
+                const std::array<uint8_t, 3> bluePixel{0, 0, 255};
                 Require(sample(raised, x + 11, 26) == greenPixel && sample(raised, x - 11, 26) == sample(unshifted, x - 11, 26) &&
                     sample(reversed, x - 11, 26) == greenPixel && sample(reversed, x + 11, 26) == sample(unshifted, x + 11, 26) &&
                     sample(raised, x, 48) == greenPixel && sample(behind, x, 48) == sample(unshifted, x, 48),
                     "Local vertex offsets lost UV0, live property changes, projected depth or opaque occlusion.");
+                Require(sample(recolored, x + 11, 26) == bluePixel && sample(recolored, x, 48) == bluePixel &&
+                    sample(recolored, x - 11, 26) == sample(raised, x - 11, 26),
+                    "The fifth Material property must change shading on the same deformed triangles.");
             }
         }
 
@@ -4020,14 +4031,8 @@ namespace
             secondSheet->SetMaterial(second);
             const auto cross = [&](float direction)
             {
-                material->SetSurface(offsetShader, SurfacePropertyValues
-                {
-                    std::array{-7.0f, 0.0f, 1.0f, 1.0f}, std::array{direction, 0.0f, 0.0f, 0.0f},
-                }, {});
-                second->SetSurface(offsetShader, SurfacePropertyValues
-                {
-                    std::array{-7.0f, 0.0f, 1.0f, -1.0f}, std::array{-direction, 0.0f, 0.0f, 0.0f},
-                }, {});
+                material->SetSurface(offsetShader, offsetValues(direction, 1.0f, 1.0f, greenColor), {});
+                second->SetSurface(offsetShader, offsetValues(-direction, 1.0f, -1.0f, greenColor), {});
                 return render();
             };
             const auto crossed = cross(1.0f);
@@ -4046,7 +4051,8 @@ namespace
             const auto viewOffset = assets.LoadShader("f4731b42-466d-44e8-a768-2ef3a05f71ed");
             Require(viewOffset->GetVertexShaderData() && !viewOffset->GetDeformationShaderData(),
                 "A camera-dependent offset must retain its raster vertex stage.");
-            second->SetSurface(viewOffset, second->GetValues(), {});
+            const auto& extendedValues = second->GetValues();
+            second->SetSurface(viewOffset, {extendedValues[2], extendedValues[3]}, {});
             const auto fallback = render();
             settings.Transparency = TransparencyMethod::Rasterized;
             Require(fallback == render(), "A camera-dependent offset did not keep the frame's layers in the raster pass.");

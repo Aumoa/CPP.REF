@@ -16,6 +16,7 @@ internal static class BinaryAssetDocument
     private const byte ReflectedComponentTag = 255;
     internal const string MaterialWire = "material/2;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32";
     internal const string TexturedMaterialWire = "material/3;shader:string;layout:u64;values:2x4xf32;roughness:f32;metallic:f32;tint:bool+3xf32;baseColorTexture:string";
+    internal const string VariableMaterialWire = "material/4;shader:string;layout:u64;count:u32;values:countx4xf32;roughness:f32;metallic:f32;tint:bool+3xf32;baseColorTexture:string";
 
     public static ulong Hash(string text)
     {
@@ -373,13 +374,13 @@ internal static class BinaryAssetDocument
                 throw new InvalidDataException("Unsupported Material version.");
             }
             var texture = Find(root, "baseColorTexture");
-            writer.Write(texture is null ? "LMT2"u8 : "LMT3"u8);
-            writer.Write(Hash(texture is null ? MaterialWire : TexturedMaterialWire));
+            writer.Write("LMT4"u8);
+            writer.Write(Hash(VariableMaterialWire));
             var shader = Text(Required(root, "shader"));
             WriteString(writer, shader);
             var data = shaderData?.Invoke(shader) ?? throw new InvalidDataException("Material cooking needs its compiled Shader layout.");
             using var input = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
-            if (input.ReadUInt32() != 0x3353464c)
+            if (input.ReadUInt32() != SurfaceShaderAsset.CompiledFormat)
             {
                 throw new InvalidDataException("Invalid compiled Shader format.");
             }
@@ -401,29 +402,29 @@ internal static class BinaryAssetDocument
             }
             ReadText();
             var count = input.ReadUInt32();
-            if (count > 2)
+            if (count > SurfaceShaderAsset.MaxProperties)
             {
                 throw new InvalidDataException("Unsupported Shader property count.");
             }
             var fields = new List<ArchiveSlot>();
-            var values = new float[2, 4];
+            var values = new float[count, 4];
             var overrides = Find(root, "properties") as YamlMappingNode;
             for (var index = 0; index < count; ++index)
             {
                 var name = ReadText();
-                var channels = input.ReadUInt32();
-                if (channels is not (1 or 4))
+                var channels = (int)(input.ReadUInt32() & 0xffu);
+                if (channels is < 1 or > 4)
                 {
                     throw new InvalidDataException("Invalid Shader component count.");
                 }
                 var scalar = ArchiveLayout.Scalar(2, 4);
-                fields.Add(new(name, channels == 1 ? scalar : ArchiveLayout.Record("", Enumerable.Range(0, 4)
+                fields.Add(new(name, channels == 1 ? scalar : ArchiveLayout.Record("", Enumerable.Range(0, channels)
                     .Select(channel => new ArchiveSlot(channel.ToString(CultureInfo.InvariantCulture), scalar)).ToArray())));
                 var replacement = overrides is null ? null : Find(overrides, name);
-                if (replacement is not null && channels == 4 &&
-                    (replacement is not YamlSequenceNode color || color.Children.Count != 4))
+                if (replacement is not null && channels > 1 &&
+                    (replacement is not YamlSequenceNode vector || vector.Children.Count != channels))
                 {
-                    throw new InvalidDataException("Expected exactly four Material color channels.");
+                    throw new InvalidDataException($"Expected {channels} components for Material property '{name}'.");
                 }
                 for (var channel = 0; channel < channels; ++channel)
                 {
@@ -439,6 +440,7 @@ internal static class BinaryAssetDocument
                 throw new InvalidDataException("Unknown Material property.");
             }
             writer.Write(ArchiveLayout.Record("libe::SurfaceParameters", fields.ToArray()).Identity);
+            writer.Write(count);
             foreach (var value in values)
             {
                 writer.Write(value);
@@ -451,10 +453,7 @@ internal static class BinaryAssetDocument
             {
                 writer.Write(tint is null ? 1.0f : float.Parse(Text(tint.Children[index]), CultureInfo.InvariantCulture));
             }
-            if (texture is not null)
-            {
-                WriteString(writer, Text(texture));
-            }
+            WriteString(writer, texture is null ? "" : Text(texture));
         }
         else
         {

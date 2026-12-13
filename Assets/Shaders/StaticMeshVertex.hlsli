@@ -10,7 +10,7 @@ struct PassConstants
     float4 Viewport;
     float4 CameraPosition;
 #if LIBE_SHADER_RAY_SURFACE
-    // Raster receiver only. The two preceding rows still contain material properties.
+    // Raster receiver only. Viewport.x carries the material row for surface draws.
     float4 RayLight;
     float4 RayRadiance;
     float4 RayCameraAndShader;
@@ -78,8 +78,7 @@ float3 TransformGeometryNormal(float3 normal)
 VertexOutput VertexMain(float3 position : POSITION, float3 uv : COLOR, float3 normal : NORMAL)
 {
 #if defined(LIBE_SURFACE_VERTEX_OFFSET)
-    const float4 properties[2] = {Pass.Viewport, Pass.CameraPosition};
-    position += LIBE_SURFACE_VERTEX_OFFSET(uv.xy, ReadMaterialParameters(properties));
+    position += LIBE_SURFACE_VERTEX_OFFSET(uv.xy, LIBE_READ_VERTEX_OFFSET_PARAMETERS(asuint(Pass.Viewport.x)));
 #endif
     if (abs(Pass.RotationOrLight.w) >= 3.0)
     {

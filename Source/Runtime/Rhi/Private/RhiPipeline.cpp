@@ -120,6 +120,7 @@ namespace libe
         m_writesGBuffer = desc.WritesGBuffer;
         m_samplesGBuffer = desc.SamplesGBuffer;
         m_samplesRayScene = desc.SamplesRayScene;
+        m_usesSurfaceMaterials = desc.UsesSurfaceMaterials || desc.SamplesRayScene || !desc.RayTracingLibrary.empty();
         m_lightingEffect = desc.LightingEffect;
         m_samplesVisibility = desc.SamplesVisibility;
         m_samplesReflections = desc.SamplesReflections;

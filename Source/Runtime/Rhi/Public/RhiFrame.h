@@ -57,7 +57,7 @@ namespace libe
     struct RhiRayOverlayLayer
     {
         uint32_t ShaderId;
-        std::array<RhiRaySurfaceRow, 2> Values;
+        uint32_t MaterialRow;
         std::array<uint32_t, 3> BaseColorTexture; // First texel plus one, width, height.
 
         bool operator==(const RhiRayOverlayLayer&) const = default;
@@ -71,7 +71,7 @@ namespace libe
         std::shared_ptr<const std::vector<RhiRaySurfaceRow>> VertexNormals;
         std::array<RhiRaySurfaceRow, 3> NormalToWorld;
 
-        std::array<RhiRaySurfaceRow, 2> SurfaceValues = {};
+        uint32_t MaterialRow = 0;
         RhiRaySurfaceRow SurfaceInfo = {}; // Shader ID, roughness, metallic, face shadow group.
         uint64_t SkinRevision = 0;
         uint32_t SkinVertexCount = 0;
@@ -108,6 +108,8 @@ namespace libe
         std::shared_ptr<const void> PaletteOwner;
         std::span<const std::byte> Palette;
         uint64_t Revision;
+        uint32_t MaterialRow = 0;
+        bool HasPose = true;
     };
 
     inline constexpr uint32_t kSkinningGroupSize = 64;
@@ -116,6 +118,8 @@ namespace libe
     struct RhiSkinningConstants
     {
         uint32_t VertexCount;
+        uint32_t MaterialRow;
+        uint32_t HasPose;
     };
 
     constexpr std::size_t LightingEffectIndex(RhiLightingEffect effect) noexcept
@@ -168,6 +172,7 @@ namespace libe
         std::vector<RhiTexturePass> TexturePasses;
         std::vector<RhiRayInstance> RayInstances;
         std::vector<RhiSkinningJob> Skinning;
+        std::vector<RhiRaySurfaceRow> SurfaceMaterials;
         std::shared_ptr<RhiGpuProfiler> Profiler;
 
         std::span<const RhiTexturePass> GetOpaqueScenePasses() const noexcept
@@ -208,6 +213,7 @@ namespace libe
             std::span<const RhiTexturePass> passes);
         void AddRayInstance(const RhiRayInstance& instance);
         void AddSkinning(const RhiSkinningJob& job);
+        uint32_t AddSurfaceMaterial(RhiRaySurfaceRow header, std::span<const RhiRaySurfaceRow> values);
         void SetGpuProfiler(const std::shared_ptr<RhiGpuProfiler>& profiler);
 
         // Requires an active frame; diagnosed when DO_CHECK is enabled.

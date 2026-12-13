@@ -212,7 +212,7 @@ namespace libe
             return result;
         }
 
-        static void EncodeSkinning(id<MTLCommandBuffer> buffer, std::span<const RhiSkinningJob> jobs)
+        static void EncodeSkinning(id<MTLCommandBuffer> buffer, std::span<const RhiSkinningJob> jobs, id<MTLBuffer> materials)
         {
             id<MTLComputeCommandEncoder> encoder = nil;
             for (const auto& job : jobs)
@@ -235,12 +235,18 @@ namespace libe
                 const RhiSkinningConstants constants
                 {
                     .VertexCount = job.Geometry->m_vertexCount,
+                    .MaterialRow = job.MaterialRow,
+                    .HasPose = static_cast<uint32_t>(job.HasPose),
                 };
                 [encoder setComputePipelineState:skin.SkinningPipeline];
                 [encoder setBuffer:skin.SkinVertices offset:0 atIndex:0];
                 [encoder setBytes:&constants length:sizeof(constants) atIndex:1];
                 [encoder setBuffer:skin.SkinPalette offset:0 atIndex:2];
                 [encoder setBuffer:skin.VertexBuffer offset:0 atIndex:3];
+                if (job.Geometry->m_usesSurfaceMaterials)
+                {
+                    [encoder setBuffer:materials offset:0 atIndex:9];
+                }
                 const auto groups = (constants.VertexCount + kSkinningGroupSize - 1) / kSkinningGroupSize;
                 [encoder dispatchThreadgroups:MTLSizeMake(std::min(groups, kSkinningMaxGroupsX),
                     (groups + kSkinningMaxGroupsX - 1) / kSkinningMaxGroupsX, 1)
@@ -273,7 +279,8 @@ namespace libe
         }
 
         static void EncodeRayDispatch(id<MTLCommandBuffer> buffer, std::span<const RhiDrawCommand> draws,
-            id<MTLTexture> gBuffer, id<MTLTexture> output, const MetalRayScene& rays, MetalGpuTimer& timer)
+            id<MTLTexture> gBuffer, id<MTLTexture> output, const MetalRayScene& rays, MetalGpuTimer& timer,
+            id<MTLBuffer> materials)
         {
             MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
             timer.Attach(pass, kLightingGpuPasses[LightingEffectIndex(draws.front().Pipeline->m_lightingEffect)]);
@@ -287,6 +294,7 @@ namespace libe
             [encoder setTexture:output atIndex:4];
             [encoder setAccelerationStructure:rays.Acceleration atBufferIndex:2];
             [encoder setBuffer:rays.Surfaces offset:0 atIndex:3];
+            [encoder setBuffer:materials offset:0 atIndex:9];
             for (id<MTLAccelerationStructure> mesh in rays.Meshes)
             {
                 [encoder useResource:mesh usage:MTLResourceUsageRead];
@@ -326,7 +334,18 @@ namespace libe
             }
 
             timer.Begin(queue.device, scene.Profiler);
-            EncodeSkinning(buffer, scene.Skinning);
+            id<MTLBuffer> materials = nil;
+            if (!scene.SurfaceMaterials.empty())
+            {
+                materials = [[queue.device newBufferWithBytes:scene.SurfaceMaterials.data()
+                    length:scene.SurfaceMaterials.size() * sizeof(RhiRaySurfaceRow)
+                    options:MTLResourceStorageModeShared] autorelease];
+                if (materials == nil)
+                {
+                    throw std::runtime_error("Cannot allocate Metal surface materials.");
+                }
+            }
+            EncodeSkinning(buffer, scene.Skinning, materials);
             rayCache = EncodeRayScene(buffer, scene.RayInstances, rayCache, pending);
 
             if (scene.UsesGBuffer)
@@ -343,7 +362,7 @@ namespace libe
                 geometry.depthAttachment.storeAction = MTLStoreActionDontCare;
                 geometry.depthAttachment.clearDepth = 1.0;
                 timer.Attach(geometry, RhiGpuPass::GBuffer);
-                EncodeDraws(buffer, geometry, scene.GBuffer, nil);
+                EncodeDraws(buffer, geometry, scene.GBuffer, nil, materials);
             }
 
             if (!scene.DepthMap.Commands.empty())
@@ -374,7 +393,7 @@ namespace libe
                         opaque.depthAttachment.loadAction = MTLLoadActionClear;
                         opaque.depthAttachment.storeAction = MTLStoreActionDontCare;
                         timer.Attach(opaque, RhiGpuPass::SceneColor, &pass == &opaqueScenePasses.front(), false);
-                        EncodeDraws(buffer, opaque, pass.Commands, gBuffer, rayCache.get(),
+                        EncodeDraws(buffer, opaque, pass.Commands, gBuffer, materials, rayCache.get(),
                             rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
                     }
                 }
@@ -395,7 +414,7 @@ namespace libe
                 {
                     EnsureSampledColor(queue.device, rayOutputs[effect], MTLPixelFormatRGBA16Float,
                         target.width, target.height, MTLTextureUsageRenderTarget | MTLTextureUsageShaderWrite);
-                    EncodeRayDispatch(buffer, draws, gBuffer, rayOutputs[effect], *rayCache, timer);
+                    EncodeRayDispatch(buffer, draws, gBuffer, rayOutputs[effect], *rayCache, timer, materials);
                 }
                 else
                 {
@@ -408,7 +427,7 @@ namespace libe
                     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
                     timer.Attach(pass, kLightingGpuPasses[effect],
                         effect != LightingEffectIndex(RhiLightingEffect::Shadow) || scene.DepthMap.Commands.empty());
-                    EncodeDraws(buffer, pass, draws, gBuffer, rayCache.get(), nil, nil, nil, depthMap);
+                    EncodeDraws(buffer, pass, draws, gBuffer, materials, rayCache.get(), nil, nil, nil, depthMap);
                 }
             }
 
@@ -422,7 +441,7 @@ namespace libe
             pass.depthAttachment.storeAction = MTLStoreActionDontCare;
             pass.depthAttachment.clearDepth = 1.0;
             timer.Attach(pass, RhiGpuPass::SceneColor, opaqueScenePasses.empty());
-            EncodeDraws(buffer, pass, commands, gBuffer, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
+            EncodeDraws(buffer, pass, commands, gBuffer, materials, rayCache.get(), rayOutputs[0], rayOutputs[2], rayOutputs[1], nil, &rayOutputs);
             if (scene.SceneColorTarget)
             {
                 for (std::size_t index = 0; index < scene.PostProcess.size(); ++index)
@@ -474,7 +493,7 @@ namespace libe
         }
 
         static void EncodeDraws(id<MTLCommandBuffer> buffer, MTLRenderPassDescriptor* pass,
-            std::span<const RhiDrawCommand> commands, id<MTLTexture> gBuffer,
+            std::span<const RhiDrawCommand> commands, id<MTLTexture> gBuffer, id<MTLBuffer> materials = nil,
             const MetalRayScene* rays = nullptr, id<MTLTexture> rayVisibility = nil, id<MTLTexture> rayReflections = nil,
             id<MTLTexture> ambientOcclusion = nil, id<MTLTexture> depthMap = nil,
             const std::array<id<MTLTexture>, kLightingEffectCount>* colorSources = nullptr)
@@ -518,6 +537,11 @@ namespace libe
                 [encoder setScissorRect:scissor];
                 [encoder setVertexBuffer:pipeline.VertexBuffer offset:0 atIndex:0];
                 [encoder setVertexBytes:draw.Constants.data() length:sizeof(draw.Constants) atIndex:1];
+                if (draw.Pipeline->m_usesSurfaceMaterials)
+                {
+                    [encoder setVertexBuffer:materials offset:0 atIndex:9];
+                    [encoder setFragmentBuffer:materials offset:0 atIndex:9];
+                }
                 if (draw.RayTransparency)
                 {
                     [encoder setFragmentTexture:draw.RayTransparency->SceneColor->m_state->Texture atIndex:8];

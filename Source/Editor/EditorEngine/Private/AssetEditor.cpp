@@ -173,8 +173,8 @@ namespace libe
                         {
                             const auto shader = m_assets.LoadShader(guid);
                             const auto previous = m_material->GetShader()->GetProperties();
-                            SurfacePropertyValues values{};
                             const auto properties = shader->GetProperties();
+                            SurfacePropertyValues values(properties.size());
                             for (std::size_t index = 0; index < properties.size(); ++index)
                             {
                                 const auto& property = properties[index];
@@ -249,13 +249,18 @@ namespace libe
 
         const auto firstNumberRow = view.GetRowCount();
         const auto properties = m_material->GetShader()->GetProperties();
-        constexpr const char16_t* kChannels[]
+        constexpr const char16_t* kColorChannels[]
         {
             u"R", u"G", u"B", u"A",
+        };
+        constexpr const char16_t* kVectorChannels[]
+        {
+            u"X", u"Y", u"Z", u"W",
         };
         for (std::size_t index = 0; index < properties.size(); ++index)
         {
             const auto& property = properties[index];
+            const auto channels = property.IsColor ? kColorChannels : kVectorChannels;
             const String label(std::u16string(property.Name.begin(), property.Name.end()));
             std::vector<PropertiesEditor::NumberField> fields;
             for (uint32_t channel = 0; channel < property.ComponentCount; ++channel)
@@ -266,7 +271,7 @@ namespace libe
                 };
                 if (!writable)
                 {
-                    view.AddText(label + String(u" ") + String(kChannels[channel]),
+                    view.AddText(property.ComponentCount == 1 ? label : label + String(u" ") + String(channels[channel]),
                     {
                         .Read = [read]
                         {
@@ -278,7 +283,7 @@ namespace libe
                 }
                 fields.push_back(PropertiesEditor::NumberField
                 {
-                    .Label = property.ComponentCount == 1 ? String() : String(kChannels[channel]),
+                    .Label = property.ComponentCount == 1 ? String() : String(channels[channel]),
                     .Binding = PropertiesEditor::NumberBinding<float>
                     {
                         .Read = read,

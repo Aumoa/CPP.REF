@@ -228,11 +228,12 @@ metadata representation. Failure preserves the previous installed package.
   qualified type name after the Script Actor identity. Both strings are empty
   for built-in Actors and Script Actors. The native type supplies the LRA2
   schema for the Actor values.
-- `LMT2` checks the fixed Material envelope and the compiled Shader's ordered
-  parameter-layout fingerprint. The cooker reads the actual compiled Shader
-  metadata and applies defaults/overrides to fixed numeric slots. Loading reads
-  those slots directly; it does not look up property-name strings or parse float
-  text. Shader metadata computes/caches its layout fingerprint once on creation.
+- `LMT4` checks the Material envelope and the compiled Shader's ordered
+  parameter-layout fingerprint. The cooker reads the compiled Shader metadata,
+  resolves defaults and overrides, and writes the declared number of numeric
+  rows. Runtime loading checks the row count and reads the values directly.
+  `LMT2` and `LMT3` contain two rows and remain readable with a matching Shader
+  schema.
 
 Neither format reconstructs a named document tree. Lengths, truncated blobs,
 unknown component tags, invalid values, fingerprints and trailing bytes are

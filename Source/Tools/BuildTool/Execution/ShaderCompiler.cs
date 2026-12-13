@@ -249,6 +249,7 @@ internal static class ShaderCompiler
                     "-fvk-bind-register", "t5", "0", "5", "1",
                     "-fvk-bind-register", "t6", "0", "6", "1",
                     "-fvk-bind-register", "t8", "0", "8", "1",
+                    "-fvk-bind-register", "t9", "0", "9", "3",
                     "-fvk-bind-register", "s0", "0", "0", "2"]);
                 if (isRayCompute)
                 {

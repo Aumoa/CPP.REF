@@ -4,7 +4,7 @@
 struct SurfaceDrawConstants
 {
     float4 Geometry[6];
-    float4 Properties[2];
+    uint MaterialRow;
 };
 
 LIBE_PUSH_CONSTANT(SurfaceDrawConstants, SurfaceDraw, 0);
@@ -32,7 +32,7 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
         float3(SurfaceDraw.Geometry[0].w, SurfaceDraw.Geometry[1].w, SurfaceDraw.Geometry[2].w),
         SurfaceDraw.Geometry[4], SurfaceDraw.Geometry[5]);
 #endif
-    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
+    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.MaterialRow);
     float4 color = LIBE_SURFACE_ENTRY(surfaceInput, material);
 #if LIBE_SURFACE_BASE_COLOR_TEXTURE
     const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);
@@ -48,7 +48,7 @@ float4 TranslucentPixel(VertexOutput input) : SV_Target0
 float4 GBufferPixel(VertexOutput input) : SV_Target0
 {
     const SurfaceInput surfaceInput = MakeSurfaceInput(NormalizeSurfaceNormal(input.Normal), input.Uv);
-    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.Properties);
+    const MaterialParameters material = ReadMaterialParameters(SurfaceDraw.MaterialRow);
     SurfaceOutput surface = LIBE_SURFACE_ENTRY(surfaceInput, material);
 #if LIBE_SURFACE_BASE_COLOR_TEXTURE
     const float2 imageUv = float2(input.Uv.x, 1.0 - input.Uv.y);

@@ -14,8 +14,8 @@ namespace libe
     {
         // HLSL uses exactly representable numeric offsets in the fourth matrix component.
         constexpr uint32_t kMaxRows = 1u << 24;
-        constexpr std::size_t kRowsPerInstance = 7;
-        constexpr std::size_t kRowsPerOverlayLayer = 3;
+        constexpr std::size_t kRowsPerInstance = 6;
+        constexpr std::size_t kRowsPerOverlayLayer = 2;
         if (instances.size() > kMaxRows / kRowsPerInstance)
         {
             throw std::length_error("Too many ray instances.");
@@ -65,7 +65,7 @@ namespace libe
             table.Rows[first] = instance.SurfaceInfo;
             if (layers.empty())
             {
-                table.Rows[first + 6] = textureRow(instance.BaseColorTexture, uvOffset);
+                table.Rows[first + 5] = textureRow(instance.BaseColorTexture, uvOffset);
                 continue;
             }
 
@@ -75,15 +75,14 @@ namespace libe
             }
             // A positive tag is the opaque hair caster's group; a negative tag encodes overlay layers.
             table.Rows[first][3] = -static_cast<float>(layers.size());
-            table.Rows[first + 6] = RhiRaySurfaceRow
+            table.Rows[first + 5] = RhiRaySurfaceRow
             {
                 static_cast<float>(table.Rows.size()), 0.0f, 0.0f, uvOffset,
             };
             for (const auto& layer : layers)
             {
                 table.Rows.push_back(textureRow(layer.BaseColorTexture, static_cast<float>(layer.ShaderId)));
-                table.Rows.push_back(layer.Values[0]);
-                table.Rows.push_back(layer.Values[1]);
+                table.Rows.push_back({std::bit_cast<float>(layer.MaterialRow)});
             }
         }
 
@@ -124,8 +123,7 @@ namespace libe
                 table.Rows[first + 1 + axis] = instance.NormalToWorld[axis];
             }
             table.Rows[first + 1][3] = static_cast<float>(normalOffset);
-            table.Rows[first + 4] = instance.SurfaceValues[0];
-            table.Rows[first + 5] = instance.SurfaceValues[1];
+            table.Rows[first + 4][0] = std::bit_cast<float>(instance.MaterialRow);
         }
         return table;
     }
@@ -343,6 +341,20 @@ namespace libe
         m_framePasses.Skinning.push_back(job);
     }
 
+    uint32_t RhiFrame::AddSurfaceMaterial(RhiRaySurfaceRow header, std::span<const RhiRaySurfaceRow> values)
+    {
+        check(m_recording);
+        auto& rows = m_framePasses.SurfaceMaterials;
+        if (values.size() >= std::numeric_limits<uint32_t>::max() - rows.size())
+        {
+            throw std::length_error("Surface material buffer exceeds its addressable size.");
+        }
+        const auto first = static_cast<uint32_t>(rows.size());
+        rows.push_back(header);
+        rows.insert(rows.end(), values.begin(), values.end());
+        return first;
+    }
+
     void RhiFrame::CancelFrame() noexcept
     {
         m_framePasses.DepthMap.Commands.clear();
@@ -366,6 +378,7 @@ namespace libe
         }
         m_framePasses.RayInstances.clear();
         m_framePasses.Skinning.clear();
+        m_framePasses.SurfaceMaterials.clear();
         m_recording = false;
     }
 }

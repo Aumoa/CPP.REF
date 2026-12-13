@@ -99,6 +99,10 @@ namespace libe
                     .pDescriptorRanges = &ranges[2],
                 },
             },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor = {.ShaderRegister = 9},
+            },
         };
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
@@ -355,10 +359,22 @@ namespace libe
             .MaxLOD = D3D12_FLOAT32_MAX,
             .ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL,
         };
+        const UINT baseParameterCount = samplesRayColor ? 5u : (desc.SamplesRayScene ? 4u : 2u);
+        const bool usesMaterials = desc.UsesSurfaceMaterials || desc.SamplesRayScene;
+        std::vector<D3D12_ROOT_PARAMETER> rootParameters(parameters, parameters + baseParameterCount);
+        if (usesMaterials)
+        {
+            rootParameters.push_back(D3D12_ROOT_PARAMETER
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor = {.ShaderRegister = 9},
+                .ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL,
+            });
+        }
         const D3D12_ROOT_SIGNATURE_DESC rootDesc
         {
-            .NumParameters = samplesRayColor ? 5u : (desc.SamplesRayScene ? 4u : 2u),
-            .pParameters = parameters,
+            .NumParameters = static_cast<UINT>(rootParameters.size()),
+            .pParameters = rootParameters.data(),
             .NumStaticSamplers = 1,
             .pStaticSamplers = &sampler,
             .Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
@@ -462,6 +478,7 @@ namespace libe
         result->Device = device.m_state;
         result->InitializeFence();
         result->RootSignature = std::move(root);
+        result->MaterialRootIndex = usesMaterials ? baseParameterCount : UINT_MAX;
         result->Pipeline = std::move(pipeline);
         result->DepthTest = desc.DepthTest;
         if (desc.Textures[0] && !desc.SamplesGBuffer)
@@ -619,6 +636,10 @@ namespace libe
                 {
                     .ShaderRegister = 0,
                 },
+            },
+            {
+                .ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV,
+                .Descriptor = {.ShaderRegister = 9},
             },
         };
         const D3D12_ROOT_SIGNATURE_DESC root

@@ -12,8 +12,8 @@
 
 namespace libe
 {
-    inline constexpr std::size_t kSurfacePropertySlots = 2;
-    using SurfacePropertyValues = std::array<std::array<float, 4>, kSurfacePropertySlots>;
+    inline constexpr std::size_t kMaxSurfaceProperties = 1024;
+    using SurfacePropertyValues = std::vector<std::array<float, 4>>;
 
     struct SurfaceProperty
     {
@@ -21,6 +21,8 @@ namespace libe
         uint32_t ComponentCount;
         std::array<float, 4> Default;
         bool UsesAnimationPreviewTime = false;
+        bool IsColor = false;
+        bool AffectsVertexOffset = false;
     };
 
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
@@ -36,7 +38,8 @@ namespace libe
         Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties, std::vector<std::byte> pixelShader, bool isUnlit = false,
             uint32_t rayId = 0, bool samplesBaseColorTexture = false, bool isTranslucent = false,
             bool castsFaceShadow = false, bool receivesFaceShadow = false, bool samplesOpaqueScene = false,
-            std::vector<std::byte> vertexShader = {}, std::vector<std::byte> deformationShader = {}, bool isOpaqueSceneOverlay = false);
+            std::vector<std::byte> vertexShader = {}, std::vector<std::byte> deformationShader = {}, bool isOpaqueSceneOverlay = false,
+            bool hasExplicitVertexOffsetProperties = false);
 
         uint32_t GetRayId() const noexcept;
         uint64_t GetParameterSchemaIdentity() const noexcept;
@@ -49,6 +52,7 @@ namespace libe
         bool ReceivesFaceShadow() const noexcept;
         std::string_view GetName() const noexcept;
         std::span<const SurfaceProperty> GetProperties() const noexcept;
+        bool HasExplicitVertexOffsetProperties() const noexcept;
         std::span<const std::byte> GetPixelShader() const noexcept;
         const std::shared_ptr<const std::vector<std::byte>>& GetVertexShaderData() const noexcept;
         const std::shared_ptr<const std::vector<std::byte>>& GetDeformationShaderData() const noexcept;
@@ -67,6 +71,7 @@ namespace libe
         bool m_isOpaqueSceneOverlay;
         bool m_castsFaceShadow;
         bool m_receivesFaceShadow;
+        bool m_hasExplicitVertexOffsetProperties;
         uint32_t m_rayId;
         uint64_t m_parameterSchemaIdentity;
     };
