@@ -104,6 +104,17 @@ internal abstract class UnixInstallation : Installation
         return installation;
     }
 
+    public static async Task SplitDebugInfoAsync(string executable, string debugFile, CancellationToken cancellationToken)
+    {
+        var objcopy = Find("objcopy");
+        var directory = Path.GetDirectoryName(executable)!;
+        var environment = new Dictionary<string, string>();
+        await new NativeCommand(objcopy, ["--only-keep-debug", executable, debugFile], directory, environment)
+            .RunAsync(cancellationToken);
+        await new NativeCommand(objcopy, ["--strip-debug", "--add-gnu-debuglink=" + debugFile, executable], directory, environment)
+            .RunAsync(cancellationToken);
+    }
+
     private static string Find(string name) => (System.Environment.GetEnvironmentVariable("PATH") ?? "")
         .Split(Path.PathSeparator).Where(path => path.Length != 0).Select(path => Path.GetFullPath(Path.Combine(path, name)))
         .FirstOrDefault(File.Exists) ?? throw new InvalidOperationException($"Required tool not found on PATH: {name}");

@@ -58,8 +58,37 @@ materials unset. Server scripts must avoid loading graphics assets.
 
 Run the [relocated server package test](Networking.md#relocated-server-package)
 to verify the managed host, cooked content and network lifecycle together.
-Linux Release executables retain embedded debug information when packaged.
-Use the same executable and matching debug information for crash analysis.
+
+### Release server symbols
+
+On Windows and Linux, `package` automatically archives symbols for a Release
+Server under the game project's
+`Artifacts/Symbols/<Target>/<Platform>/<Architecture>/Release/<id>/`.
+The command prints the archive path on success. Record it with the deployed
+version and keep the archive private alongside a copy of the matching package.
+`--output` changes only the package location. Use a directory outside the
+symbol archive. Ordinary builds, Development packages and player packages keep
+their existing layout and debug information.
+
+* Windows stores the linker PDB under the entry module directory in the archive.
+* Linux requires GNU `objcopy` on the build host. It extracts the executable's
+  debug information to `<EntryModule>/<EntryModule>.debug` and adds a
+  `.gnu_debuglink` to the packaged executable. The executable in `Artifacts/Bin`
+  retains full debug information. For local analysis, place the matching
+  `.debug` file beside a copy of the packaged executable before starting GDB.
+* Both platforms archive portable PDBs under `Managed/` for the assemblies
+  included by a script entry point.
+
+The ID is the SHA-256 of `manifest.json` in the archive. Its `Package` and
+`Symbols` maps give SHA-256 hashes by relative path within each tree,
+excluding the manifest itself. They cover the final cooked files and
+executable. An identical package and symbol set reuse the verified archive.
+If extraction or verification fails, the previous package stays in place.
+Restore or move aside a damaged archive before retrying. BuildTool retains
+older archives across builds and cleans. Manage their retention with the
+corresponding deployments.
+
+### Build configurations
 
 | Configuration | Engine and ThirdParty | Game | Engine checks |
 | --- | --- | --- | --- |

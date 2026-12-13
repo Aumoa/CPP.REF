@@ -398,7 +398,10 @@ library and `GameContent/` beside the executable. This managed target
 requires the x64 .NET 11 runtime on the host. The SDK is only needed for
 building. Windows also needs the MSVC runtime. Linux needs compatible
 system libraries and executable permissions. The test server waits for
-both probe clients to complete its shutdown sequence.
+both probe clients to complete its shutdown sequence. Release server
+[debug symbols](NativeBuild.md#release-server-symbols) stay in the project's
+`Artifacts/Symbols/` tree. Linux packaging requires GNU `objcopy` on the
+build host.
 
 ## Dedicated server load benchmark
 

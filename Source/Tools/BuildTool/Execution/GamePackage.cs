@@ -4,9 +4,9 @@ namespace BuildTool.Execution;
 
 internal static class GamePackage
 {
-    public static async Task<int> WriteAsync(string binaryRoot, string destination, IEnumerable<string> files,
+    public static async Task<(int Count, string? Symbols)> WriteAsync(string binaryRoot, string destination, IEnumerable<string> files,
         CancellationToken cancellationToken, bool replaceExisting = true, ArchiveSchemaCatalog? schemas = null,
-        IEnumerable<string>? managedAssemblies = null)
+        IEnumerable<string>? managedAssemblies = null, PackageSymbols? symbols = null)
     {
         var relativeFiles = files.Select(source => Path.GetRelativePath(binaryRoot, source))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -60,6 +60,9 @@ internal static class GamePackage
                 }
             }
 
+            // Archive symbols first so a failed extraction never replaces the last deployable package.
+            var archive = symbols is null ? null : await symbols.PublishAsync(binaryRoot, temporary,
+                relativeFiles, managedAssemblies ?? [], cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             // Once publication starts, finish the rename or restore the previous package.
             if (!replaceExisting)
@@ -69,7 +72,7 @@ internal static class GamePackage
                     Directory.Delete(destination, recursive: false);
                 }
                 await MoveAsync(temporary, destination);
-                return relativeFiles.Length;
+                return (relativeFiles.Length, archive);
             }
             var replacesPackage = Directory.Exists(destination);
             if (replacesPackage)
@@ -92,7 +95,7 @@ internal static class GamePackage
             {
                 Directory.Delete(previous, recursive: true);
             }
-            return relativeFiles.Length;
+            return (relativeFiles.Length, archive);
         }
         finally
         {

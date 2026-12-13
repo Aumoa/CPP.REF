@@ -11,6 +11,67 @@ namespace BuildTool.Tests;
 public sealed class NativeBuildTests
 {
     [Fact]
+    public async Task ReleaseServerArchivesMatchingSymbolsBeforeReplacingPackage()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        using var fixture = new GenerationFixture(shortPath: true);
+        fixture.Manifest["owner"] = "Game";
+        var target = fixture.Targets["Targets/Test.Target.json"];
+        target["outputKind"] = "Executable";
+        target["type"] = "Server";
+        var entry = fixture.Module("Entry");
+        var source = Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp");
+        File.WriteAllText(source, """
+            int main()
+            {
+                return 0;
+            }
+            """);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", platform, "x64");
+        Task<BuildResult> Package(string? output = null) => NativeBuilder.ExecuteAsync(project,
+            BuildConfiguration.Release, "package", "default", null, 2, default, TextWriter.Null, output);
+        var artifacts = Path.Combine(fixture.Root, "Artifacts");
+        var partition = Path.Combine("Test", platform, "x64", "Release");
+        var package = Path.Combine(artifacts, "Packages", partition);
+        var symbols = Path.Combine(artifacts, "Symbols", partition);
+        var binary = "test.Entry/test.Entry" + (OperatingSystem.IsWindows() ? ".exe" : "");
+        var debug = "test.Entry/test.Entry" + (OperatingSystem.IsWindows() ? ".pdb" : ".debug");
+        await Package();
+        var archive = Assert.Single(Directory.GetDirectories(symbols));
+        var manifest = File.ReadAllText(Path.Combine(archive, "manifest.json"));
+        Assert.Equal(ActionCache.Hash(manifest), Path.GetFileName(archive));
+        using var json = System.Text.Json.JsonDocument.Parse(manifest);
+        string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        var deployed = Path.Combine(package, binary);
+        var original = Path.Combine(artifacts, "Bin", partition, binary);
+        Assert.Equal(Hash(deployed), json.RootElement.GetProperty("Package").GetProperty(binary).GetString());
+        Assert.Equal(Hash(Path.Combine(archive, debug)), json.RootElement.GetProperty("Symbols").GetProperty(debug).GetString());
+        Assert.False(File.Exists(Path.Combine(package, debug)));
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.True(new FileInfo(deployed).Length < new FileInfo(original).Length);
+        }
+
+        var custom = Path.Combine(artifacts, "Custom output");
+        Assert.Equal(0, (await Package(custom)).Linked);
+        Assert.Equal(Hash(deployed), Hash(Path.Combine(custom, binary)));
+        Assert.Equal(archive, Assert.Single(Directory.GetDirectories(symbols)));
+
+        // A damaged archive must not silently accompany a newly published package.
+        var marker = Path.Combine(package, "previous.txt");
+        File.WriteAllText(marker, "previous");
+        File.AppendAllText(Path.Combine(archive, debug), "broken");
+        await Assert.ThrowsAsync<InvalidDataException>(() => Package());
+        Assert.True(File.Exists(marker));
+        Assert.Equal(archive, Assert.Single(Directory.GetDirectories(symbols)));
+    }
+
+    [Fact]
     public async Task WindowsGameModulePublishesIndependentBuildsAndKeepsLastGoodVersion()
     {
         if (!OperatingSystem.IsWindows())

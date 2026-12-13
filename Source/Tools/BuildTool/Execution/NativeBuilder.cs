@@ -52,9 +52,22 @@ internal static class NativeBuilder
         var binaryRoot = Path.Combine(project.Root, "Artifacts", "Bin", partition);
         var packageDestination = packageOutput is null ? Path.Combine(project.Root, "Artifacts", "Packages", partition)
             : Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageOutput));
+        var symbolRoot = package && project.Target.Type == TargetType.Server &&
+            configurationName == BuildConfiguration.Release && project.Platform is "Windows" or "Linux"
+            ? Path.Combine(project.Root, "Artifacts", "Symbols", partition) : null;
         if (package && packageOutput is not null)
         {
             ValidateExplicitPackagePath(packageDestination);
+            if (symbolRoot is not null)
+            {
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var symbols = Path.Combine(project.Root, "Artifacts", "Symbols") + Path.DirectorySeparatorChar;
+                var destination = packageDestination + Path.DirectorySeparatorChar;
+                if (destination.StartsWith(symbols, comparison) || symbols.StartsWith(destination, comparison))
+                {
+                    throw new InvalidOperationException("Choose a package output outside the project's symbol archive.");
+                }
+            }
         }
         var lockPath = Path.Combine(project.Root, "Artifacts", "Obj", ".Locks", partition.Replace(Path.DirectorySeparatorChar, '_') + ".lock");
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
@@ -524,12 +537,22 @@ internal static class NativeBuilder
             {
                 ValidateExplicitPackagePath(packageDestination);
             }
-            var count = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
+            if (symbolRoot is not null)
+            {
+                ValidateOutputTree(project.Root, symbolRoot);
+            }
+            var executable = Path.GetRelativePath(binaryRoot, Binary(entry!));
+            var (count, symbols) = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
                 replaceExisting: packageOutput is null,
                 schemas: ArchiveSchemaCatalog.ForTarget(configuration.Modules.Values),
-                managedAssemblies: packageAssemblies);
+                managedAssemblies: packageAssemblies,
+                symbols: symbolRoot is null ? null : new PackageSymbols(symbolRoot, executable));
             output.WriteLine($"Packaged {count} files in {packageDestination}.");
-            output.WriteLine("Package executable: " + Path.Combine(packageDestination, Path.GetRelativePath(binaryRoot, Binary(entry!))));
+            output.WriteLine("Package executable: " + Path.Combine(packageDestination, executable));
+            if (symbols is not null)
+            {
+                output.WriteLine("Package symbols: " + symbols);
+            }
         }
         return new(compiled, archived, linked, managedCompiled);
     }
