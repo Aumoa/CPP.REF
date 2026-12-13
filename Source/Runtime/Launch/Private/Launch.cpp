@@ -1,4 +1,6 @@
 #include "Launch.h"
+#include "Log.h"
+#include "Internal/LogHistory.h"
 
 #include "AssetMetadata.h"
 #include "AssetRegistry.h"
@@ -162,6 +164,8 @@ namespace libe
     {
         try
         {
+            detail::StartLogFile(PlatformProcess::GetExecutablePath());
+            Log::Info(u"Application starting", u"Launch");
             Application application;
             const auto managed = GetManagedApplicationDesc();
             int result = 0;
@@ -190,15 +194,18 @@ namespace libe
                 throw std::runtime_error("The managed application failed without a diagnostic.");
             }
 
+            Log::Info(u"Application stopping", u"Launch");
             return result;
         }
         catch (const std::exception& exception)
         {
+            detail::LogException(u"Application failed", exception.what(), u"Launch");
             PlatformProcess::WriteError(exception.what());
             return 1;
         }
         catch (...)
         {
+            Log::Error(u"Unknown application initialization or event-loop failure.", u"Launch");
             PlatformProcess::WriteError("Unknown application initialization or event-loop failure.");
             return 1;
         }

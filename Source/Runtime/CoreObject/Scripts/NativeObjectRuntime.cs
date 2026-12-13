@@ -43,6 +43,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
         public delegate* unmanaged[Cdecl]<nint*, nint*, int> CreateCancellation;
         public delegate* unmanaged[Cdecl]<nint, void> Cancel;
         public delegate* unmanaged[Cdecl]<nint, void> ReleaseCancellation;
+        public delegate* unmanaged[Cdecl]<uint, char*, uint, char*, uint, void> WriteLog;
     }
 
     private static readonly object s_gate = new();
@@ -96,7 +97,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             }
             // Read the fixed header before dereferencing the version-dependent remainder.
             var header = (uint*)apiAddress;
-            if (header[0] != sizeof(Api) || header[1] != 11)
+            if (header[0] != sizeof(Api) || header[1] != 12)
             {
                 throw new NotSupportedException("Unsupported native object binding API layout or version.");
             }
@@ -104,7 +105,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             if (api.Start == null || api.Create == null || api.IsAlive == null || api.Destroy == null ||
                 api.Release == null || api.Collect == null || api.Stop == null || api.ErrorMessage == null || api.ResolveMethod == null || api.InvokeMethod == null || api.GetInfo == null || api.ResolveType == null || api.CreateManaged == null || api.ManagedError == null ||
                 api.ReadTask == null || api.TakeTaskSignals == null || api.CreateCancellation == null || api.Cancel == null ||
-                api.ReleaseCancellation == null)
+                api.ReleaseCancellation == null || api.WriteLog == null)
             {
                 throw new ArgumentException("Incomplete native object binding API.", nameof(apiAddress));
             }
@@ -113,6 +114,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             {
                 throw new InvalidOperationException("The native object binding session could not start.");
             }
+            Log.SetWriter(api.WriteLog);
             s_current = runtime;
             return runtime;
         }
@@ -149,6 +151,7 @@ public sealed unsafe partial class NativeObjectRuntime : IDisposable
             {
                 throw new InvalidOperationException("The native object binding session could not stop.");
             }
+            Log.SetWriter(null);
             m_wrappers.Clear();
             m_types.Clear();
             m_isActive = false;

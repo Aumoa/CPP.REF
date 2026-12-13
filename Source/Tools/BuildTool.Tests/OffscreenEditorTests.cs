@@ -63,6 +63,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 """);
             await File.WriteAllTextAsync(Path.ChangeExtension(refreshHeader, ".cpp"), """
                 #include "LiveComponent.h"
+                #include "Log.h"
                 #include "Actor.h"
                 #include "HeightField.h"
                 #include "StaticMeshComponent.h"
@@ -71,6 +72,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
 
                 extern "C" __declspec(dllexport) void LibeBeforeNativeGameUnload() noexcept
                 {
+                    libe::Log::Info(u"Game module retired", u"Live");
                     std::ofstream("Artifacts/UnloadCount", std::ios::binary | std::ios::app).put('x');
                 }
 

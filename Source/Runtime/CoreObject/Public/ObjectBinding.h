@@ -147,6 +147,7 @@ namespace libe
         int32_t (*CreateCancellation)(void**, void**) noexcept;
         void (*Cancel)(void*) noexcept;
         void (*ReleaseCancellation)(void*) noexcept;
+        void (*WriteLog)(uint32_t, const char16_t*, uint32_t, const char16_t*, uint32_t) noexcept;
     };
 
     template<class T>

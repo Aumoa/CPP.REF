@@ -1863,6 +1863,16 @@ public sealed class ObjectBindingTests
                 Require(!abandoned.IsCompleted, "The shutdown test requires a pending task.");
                 runtime.Dispose();
                 Require(abandoned.IsCanceled, "Closing a session must settle pending managed tasks.");
+                var logRejected = false;
+                try
+                {
+                    libe.Log.Info("Outside session");
+                }
+                catch (InvalidOperationException)
+                {
+                    logRejected = true;
+                }
+                Require(logRejected, "Shutdown must detach the native log writer before the host unloads.");
                 Require(!held.IsAlive && stats(1) == 6, "Shutdown must release outstanding wrapper references.");
                 try
                 {
@@ -1874,6 +1884,7 @@ public sealed class ObjectBindingTests
                 }
                 using (var restarted = NativeObjectRuntime.Initialize(api))
                 {
+                    libe.Log.Info("Restarted session");
                     using var next = new Derived();
                     Require(TypeBinding.ToBoundary(type) != 0, "The same System.Type must reconnect in a new session.");
                     var restartedResolutions = stats(4);

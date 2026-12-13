@@ -443,6 +443,21 @@ The editor's authored `Scripts/EditorStartup.cs` creates and disposes a generate
 
 Both foreign entry stubs catch language exceptions. Native engine failures are retained as std::exception_ptr in the Launch call scope and rethrown after the managed session has closed. Managed startup failures return a bounded, null-terminated UTF-8 diagnostic and failure status; failure reporting is guarded too. This initial host does not preserve managed exception identity through nested round trips, expose arbitrary callbacks, or implement the full owned managed-error-token protocol described below. Those contracts remain future work; no exception is permitted to unwind through the foreign ABI.
 
+## Managed logging
+
+NativeObjectApi ABI 12 appends WriteLog to the ABI 11 table. Rebuild both
+sides together. The caller passes a 32-bit level (0 for Info, 1 for Warning,
+2 for Error), then message and category as pairs of UTF-16 pointers and
+32-bit code unit counts. The native call copies both views synchronously.
+No Object handle, virtual callback or managed reference crosses this boundary.
+
+The managed runtime publishes the writer after Start succeeds. Disposal
+detaches it and drains in-flight writers before the host can unload the
+native API. Worker threads use a separate lock so logging can complete
+while a managed callback holds the object session gate. Calls outside
+an active session throw InvalidOperationException. See [logging and the
+editor Console](PlatformBootstrap.md#logging-and-the-editor-console).
+
 ## Object lifetime
 
 Use a separate reference control block, provisionally named ObjectReferencer, and engine SharedPtr<T>/WeakPtr<T> handles. Object refers to its control block, but the control block must outlive the Object whenever native handles or managed wrappers remain. It records strong references, control-block retention, object state and destruction information.

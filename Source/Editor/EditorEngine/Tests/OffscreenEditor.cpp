@@ -10,6 +10,8 @@
 #include "Spacer.h"
 #include "BuildSettingsWindow.h"
 #include "GpuProfilerWindow.h"
+#include "Log.h"
+#include "Internal/LogHistory.h"
 #include "GlyphOutline.h"
 #include "AssetRegistry.h"
 #include "AssetEditor.h"
@@ -2579,6 +2581,16 @@ namespace
         Require(draws(scene) && draws(), "Returning to Scene View did not resume preview.");
         Require(draws(preview) && !draws(), "Pausing preview did not leave a final static frame.");
         Require(draws(game) && !draws(), "Game View rendered continuously outside Play.");
+        Require(draws(MainMenuAction(3, 7)) && !draws(), "Console did not open and settle.");
+        std::thread writer([]
+        {
+            Log::Warning(u"Offscreen worker", u"Test");
+        });
+        writer.join();
+        Require(draws() && !draws(), "A worker log must refresh the visible Console once.");
+        Require(draws(MainMenuAction(3, 2)) && !draws(), "Could not return to Project.");
+        Log::Info(u"Hidden Console", u"Test");
+        Require(!draws(), "A hidden Console woke the editor.");
         std::cout << "Editor redraw: idle, resize, preview, hidden tab and pause passed.\n";
     }
 
@@ -5291,6 +5303,7 @@ namespace
             return fs::exists("Artifacts/UnloadCount") ? fs::file_size("Artifacts/UnloadCount") : 0;
         };
         const auto initial = count();
+        const auto initialSequence = detail::LatestLogSequence();
         auto invalid = before;
         invalid.replace(invalid.find("7.25"), 4, "invalid");
         {
@@ -5334,6 +5347,11 @@ namespace
         select(source);
         Require(!mapped(copies[0]) && !mapped(copies[1]) && count() == initial + 111,
             "Expected one cleanup hook for each retired game DLL.");
+        const auto entries = detail::ReadLogAfter(initialSequence);
+        Require(std::ranges::count_if(entries, [](const detail::LogEntry& entry)
+        {
+            return entry.Category.View() == u"Live" && entry.Message.View() == u"Game module retired";
+        }) == 111, "Game DLL logs must remain readable in the editor after unload.");
     }
 }
 #endif
