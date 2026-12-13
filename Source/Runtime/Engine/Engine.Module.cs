@@ -4,13 +4,6 @@ namespace LibeModules;
 
 public sealed class Engine : ModuleRules
 {
-    public override IReadOnlyDictionary<string, string> UnsupportedPlatforms { get; } = new Dictionary<string, string>
-    {
-        ["Android"] = "libe.Engine",
-        ["iOS"] = "libe.Engine",
-        ["iOSSimulator"] = "libe.Engine",
-    };
-
     public override ModuleDefinition Evaluate(BuildContext context) => new()
     {
         Id = "libe.Engine",
@@ -18,6 +11,7 @@ public sealed class Engine : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PublicDefinitions = ["LIBE_WITH_ENGINE=1"],
         GenerateReflection = true,
         BindingMappings =
         [
@@ -48,6 +42,8 @@ public sealed class Engine : ModuleRules
             "Windows" => ["libe.WindowsPlatform", "ThirdParty.LibYaml"],
             "Linux" => ["libe.LinuxPlatform", "ThirdParty.LibYaml"],
             "MacOS" => ["libe.MacOSPlatform", "ThirdParty.LibYaml"],
+            "Android" => ["libe.AndroidPlatform", "ThirdParty.LibYaml"],
+            "iOS" or "iOSSimulator" => ["libe.IOSPlatform", "ThirdParty.LibYaml"],
             _ => throw new NotSupportedException($"Unsupported engine platform: {context.Platform}"),
         },
     };

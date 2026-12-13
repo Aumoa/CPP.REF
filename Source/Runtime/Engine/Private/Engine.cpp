@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "BuildConfig.h"
+#include "PlatformDefines.h"
 #if !LIBE_SERVER
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
@@ -285,6 +286,7 @@ namespace libe
         return frame;
     }
 
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
     void Engine::Initialize(const WindowDesc& desc)
     {
         m_application.OpenWindow(desc);
@@ -308,6 +310,7 @@ namespace libe
             throw;
         }
     }
+#endif
 
     void Engine::InitializeOffscreen()
     {
@@ -343,6 +346,11 @@ namespace libe
             throw std::logic_error("The scene was destroyed during the offscreen frame.");
         }
 
+        return m_renderer.RenderOffscreen(CaptureFrame(width, height, dpiScale, deltaTime));
+    }
+
+    RenderFrameData Engine::CaptureFrame(uint32_t width, uint32_t height, float dpiScale, float deltaTime)
+    {
         const auto scene = GetScene();
         std::optional<OverlayView> gameView;
         const auto views = GetFrameViews(*scene, width, height, deltaTime, gameView);
@@ -365,10 +373,11 @@ namespace libe
         }
         const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
         const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
-        return m_renderer.RenderOffscreen(CaptureRenderFrame(width, height, *scene, views, draws,
-            outlinedActor.Get(), m_renderSettings, deltaTime));
+        return CaptureRenderFrame(width, height, *scene, views, draws,
+            outlinedActor.Get(), m_renderSettings, deltaTime);
     }
 
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
     bool Engine::Tick()
     {
         if (m_renderThread)
@@ -402,7 +411,12 @@ namespace libe
             m_frameTimer.Reset();
         }
 
-        const float deltaTime = m_frameTimer.Advance();
+        return TickWindow(surface, m_frameTimer.Advance());
+    }
+#endif
+
+    bool Engine::TickWindow(const WindowSurface& surface, float deltaTime)
+    {
         TickSimulation(deltaTime);
         if (!m_scene)
         {
@@ -410,7 +424,7 @@ namespace libe
         }
 
         const bool isSuspended = surface.Width == 0 || surface.Height == 0;
-        if (isSuspended && !m_waitForEvents)
+        if (isSuspended && !m_waitForEvents && m_renderThread)
         {
             m_renderThread->Detach(m_renderer);
         }
@@ -427,30 +441,7 @@ namespace libe
             return true;
         }
 
-        const auto scene = GetScene();
-        std::optional<OverlayView> gameView;
-        const auto views = GetFrameViews(*scene, surface.Width, surface.Height, deltaTime, gameView);
-        m_frameDraws.clear();
-        if (!m_overlay && m_gameViewport)
-        {
-            m_gameViewport->ArrangeViewport(SlateGeometry
-            {
-                .LocalSize =
-                {
-                    static_cast<float>(surface.Width) / surface.DpiScale, static_cast<float>(surface.Height) / surface.DpiScale,
-                },
-                .Scale = surface.DpiScale,
-                .ClipRect =
-                {
-                    0, 0, static_cast<float>(surface.Width), static_cast<float>(surface.Height),
-                },
-            });
-            m_gameViewport->AppendViewportDraws(m_frameDraws);
-        }
-        const auto draws = m_overlay ? m_overlay->Paint() : std::span<const SlateColorRect>(m_frameDraws);
-        const auto outlinedActor = m_overlay ? m_overlay->GetOutlinedActor() : nullptr;
-        m_renderThread->Submit(m_renderer, CaptureRenderFrame(surface.Width, surface.Height, *scene, views, draws,
-            outlinedActor.Get(), m_renderSettings, deltaTime));
+        SubmitWindowFrame(m_renderer, CaptureFrame(surface.Width, surface.Height, surface.DpiScale, deltaTime));
         return true;
     }
 
@@ -589,6 +580,7 @@ namespace libe
         m_inputState.BeginFrame();
         m_inputState.Apply(events);
         InputCapture capture = m_overlay ? m_overlay->HandleInput(events) : InputCapture();
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
         if (windowed && m_overlay)
         {
             m_application.SetMouseCursor(m_overlay->GetMouseCursor());
@@ -597,6 +589,9 @@ namespace libe
         {
             m_application.SetTextInputArea(m_overlay ? m_overlay->GetTextInputArea() : std::nullopt);
         }
+#else
+        (void)windowed;
+#endif
         if (m_inputHandler)
         {
             const auto applicationCapture = m_inputHandler(events, m_inputState);
@@ -679,6 +674,7 @@ namespace libe
                 }
             }
         }
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
         if (windowed)
         {
             const bool wantsMouseLook = m_overlay ? m_overlay->WantsMouseLook() :
@@ -687,6 +683,7 @@ namespace libe
                 (m_gameViewport ? m_gameViewport->GetMouseLookCapturePoint() : std::nullopt);
             m_application.SetMouseLook(width != 0 && height != 0 && wantsMouseLook, capturePoint);
         }
+#endif
         return static_cast<bool>(m_scene);
     }
 
@@ -832,8 +829,10 @@ namespace libe
 
     void Engine::SetOverlay(std::unique_ptr<EngineOverlay> overlay) noexcept
     {
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
         m_application.SetMouseLook(false);
         m_application.SetMouseCursor(MouseCursor::Arrow);
+#endif
         m_overlay = std::move(overlay);
     }
 

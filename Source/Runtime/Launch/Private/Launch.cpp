@@ -9,6 +9,7 @@
 #endif
 #include "ManagedHost.h"
 #include "PlatformProcess.h"
+#include "PlayerSession.h"
 #include "SceneFile.h"
 #include "ScriptActorFactory.h"
 #include <exception>
@@ -82,19 +83,6 @@ namespace libe
             }
         };
 
-        struct PlayerScene
-        {
-            SharedPtr<Scene> SceneToEnd;
-
-            ~PlayerScene()
-            {
-                if (SceneToEnd)
-                {
-                    SceneToEnd->EndPlay();
-                }
-            }
-        };
-
         int32_t RunNative(void* context, const char* windowTitle) noexcept
         {
             auto& application = *static_cast<Application*>(context);
@@ -116,19 +104,11 @@ namespace libe
                 {
                     LoadStartupScene(application.Instance, factory);
                 }
-                if (desc.Configure != nullptr)
-                {
-                    desc.Configure(application.Instance);
-                }
 
-                PlayerScene player;
+                PlayerSession player;
+                player.Start(application.Instance, desc);
                 if constexpr (!LIBE_EDITOR)
                 {
-                    player.SceneToEnd = application.Instance.GetScene();
-                    if (player.SceneToEnd)
-                    {
-                        player.SceneToEnd->BeginPlay();
-                    }
 #if LIBE_SERVER
                     loop.Start();
 #else

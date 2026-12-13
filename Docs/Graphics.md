@@ -1,6 +1,6 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. On Android, [Launch](PlatformBootstrap.md#android-native-activity) owns the Vulkan device and swapchain directly.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux and Android, or MetalRhi on macOS and iOS. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. [SharedScene](NativeBuild.md#shared-native-game) uses this path on desktop and mobile. For standalone mobile RHI probes, Launch owns the device and swapchain directly.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
@@ -1226,10 +1226,10 @@ still describe data only; they do not execute DXC. Generation shows the authored
 shader once under the owning module's Shaders filter and includes the same
 configuration-specific generated-header directory used for native compilation.
 
-Windows and Linux accept DXC `lib_6_3` libraries with an empty entry point.
+Windows, Linux and Android accept DXC `lib_6_3` libraries with an empty entry point.
 BuildTool embeds DXIL on Windows and SPIR-V on Vulkan and sets
 `LIBE_SHADER_RAY_DISPATCH` for the library. Ray generation, closest-hit and miss
-exports are declared in HLSL. The macOS `cs_6_5` profile compiles an inline
+exports are declared in HLSL. The Metal `cs_6_5` profile compiles an inline
 ray-query compute kernel through SPIRV-Cross and Xcode. The Metal dispatch
 resolve opts into shader optimization in Debug through `OptimizeInDebug` for
 consistent pixel output.
@@ -1249,7 +1249,7 @@ D3D12 rendering now requires Shader Model 6.0 support in addition to the existin
 device feature-level minimum.
 
 The `ps_6_5` profile enables `LIBE_SHADER_RAY_QUERY` and targets Vulkan 1.2
-SPIR-V with `SPV_KHR_ray_query` on Linux and on the Metal translation path.
+SPIR-V with `SPV_KHR_ray_query` on Linux, Android and the Metal translation path.
 BuildTool embeds both lighting variants.
 The renderer creates the ray variant only on devices that report support.
 
@@ -1282,11 +1282,11 @@ cache state. The existing output-partition lock serializes build/clean operation
 Debug uses `-Od`, Release `-O3`. Windows Debug embeds DXIL debug information;
 SPIR-V Debug omits DXIL container/debug flags for compatibility with the installed
 Linux DXC. The shader API has no permutations, reflection, include-directory
-configuration, compute stages or separate runtime asset packaging yet.
+configuration or separate runtime asset packaging yet.
 
 ### Metal libraries
 
-iOS and iOSSimulator support embedded `vs_6_0` and `ps_6_0` HLSL and native
+iOS and iOSSimulator use the macOS HLSL profiles for raster and compute passes, plus native
 `metal-library` inputs. SPIRV-Cross uses `--msl-ios` for both iOS targets.
 BuildTool uses the same SDK and deployment version for native code and Metal,
 with an explicit `air64-apple-ios17.0` target for devices and the `-simulator`
@@ -1434,6 +1434,6 @@ Validated on 2026-11-15:
   spaces/non-ASCII characters and an include filename containing a space.
 - Unchanged Windows and Linux Release builds reported zero pending tasks.
 
-The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR display output, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
+The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR display output, frames in flight, and device-loss recovery remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
 
 References: [Direct3D 12 swapchains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [Khronos present semaphore lifetime](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).

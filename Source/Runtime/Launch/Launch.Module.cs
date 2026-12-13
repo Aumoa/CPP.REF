@@ -21,6 +21,7 @@ public sealed class Launch : ModuleRules
             PublicDependencies = mobile ? ["libe.Platform", "libe.Rhi"] : ["libe.Platform", "libe.ManagedHost"],
             PrivateDependencies = android ? ["libe.AndroidPlatform", "libe.VulkanRhi"]
                 : ios ? ["libe.IOSPlatform", "libe.MetalRhi"] : ["libe.Engine"],
+            OptionalPrivateDependencies = mobile ? ["libe.Engine"] : [],
             SourceDirectories = mobile ? [android ? "Entry/Android" : "Entry/iOS"]
                 : ["Private", windowsGui ? "Entry/Windows" : "Entry/Console"],
             Frameworks = ios ? ["UIKit", "Foundation", "QuartzCore"] : [],

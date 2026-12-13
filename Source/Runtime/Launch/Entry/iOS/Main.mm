@@ -8,7 +8,6 @@
 @interface LibeViewController : UIViewController
 {
     libe::ApplicationDesc m_application;
-    libe::PlatformApplication m_platform;
     libe::MobileGraphics m_graphics;
     libe::MobileFrameState m_frames;
     CADisplayLink* m_displayLink;
@@ -96,12 +95,13 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
 
     Dispatch(self, [&]
     {
-        if (!m_platform.HasWindow())
+        auto& platform = m_graphics.GetPlatform();
+        if (!platform.HasWindow())
         {
             m_application = libe::GetApplicationDesc();
-            m_platform.AttachWindow(reinterpret_cast<uintptr_t>(self.view));
+            platform.AttachWindow(reinterpret_cast<uintptr_t>(self.view));
         }
-        const auto surface = m_platform.GetWindowSurface();
+        const auto surface = platform.GetWindowSurface();
         if (!surface.Width || !surface.Height)
         {
             [self stopDisplayLink];
@@ -160,7 +160,7 @@ static void Dispatch(LibeViewController* controller, Callback callback) noexcept
 - (void)disconnect
 {
     [self releaseGraphics];
-    m_platform.CloseWindow();
+    m_graphics.GetPlatform().CloseWindow();
 }
 
 - (void)dealloc

@@ -6,6 +6,9 @@ use -include. Visual Studio IntelliSense and the compilation database use the sa
 header. It provides platform and build configuration definitions and, in C++,
 the engine diagnostic macros.
 
+Engine exports `LIBE_WITH_ENGINE=1` to modules that consume it. The default is 0.
+Mobile Launch uses this definition to select the player session or the low-level RHI probe.
+
 It also provides `TEXT("literal")` through the lightweight `"TextMacros.h"`.
 Include `"String_.h"` before using the macro; the forced include does not pull
 String or fmt into every translation unit. TEXT produces an owning UTF-16

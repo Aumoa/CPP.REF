@@ -29,8 +29,8 @@ namespace
         }
 
         libe::ApplicationDesc Application = libe::GetApplicationDesc();
-        libe::PlatformApplication Platform;
         libe::MobileGraphics Graphics;
+        libe::PlatformApplication& Platform = Graphics.GetPlatform();
         libe::MobileFrameState Frames;
         AChoreographer* Choreographer = AChoreographer_getInstance();
         std::unique_ptr<FrameRequest> ReadyFrame;

@@ -55,6 +55,21 @@ public sealed class LaunchGenerationTests
                 Assert.DoesNotContain("Cocoa", plan);
                 Assert.DoesNotContain("libe.ManagedHost", plan);
                 Assert.DoesNotContain("libe.Engine", plan);
+
+                // The same OS entry point must support a reflected, native-only game.
+                fixture.Module("Entry", """
+                    PrivateDependencies = ["libe.Launch", "libe.Engine"],
+                    GenerateReflection = true,
+                    """);
+                (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+                var game = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(fixture.Root,
+                    "Artifacts", "Projects", "Test", platform, architecture, "Debug", "build-plan.json")))!;
+                var gameModules = game["Modules"]!.AsArray();
+                var launch = gameModules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!;
+                Assert.Contains("libe.Engine", launch["PrivateDependencies"]!.AsArray().Select(id => id!.GetValue<string>()));
+                Assert.Contains(gameModules, module => module!["Id"]!.GetValue<string>() == "libe.RenderCore");
+                Assert.DoesNotContain(gameModules, module => module!["Id"]!.GetValue<string>() == "libe.ManagedHost");
+                Assert.Empty(game["ManagedProjects"]!.AsArray());
             }
             else
             {

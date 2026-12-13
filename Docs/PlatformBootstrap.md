@@ -37,7 +37,7 @@ On desktop, a PlatformApplication owns one resizable top-level window and is con
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick clears the frame and paints the editor workspace continuously while visible, without an engine frame-rate cap. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. Tick clears the frame and paints the editor workspace continuously while visible, without an engine frame-rate cap. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. Mobile display callbacks drive the same simulation and frame capture. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -53,15 +53,42 @@ failure is logged and the editor continues to open.
 
 The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency. Its `LinkWholeArchive` rule retains the archive's native entry functions with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland remains future work.
 
+## Shared player session
+
+A native game selects `libe.Launch` and `libe.Engine` in its module rules. Its
+[configuration callback](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp)
+adds Actors and components to `engine.GetScene()` on every platform.
+
+```cpp
+libe::ApplicationDesc libe::GetApplicationDesc()
+{
+    return ApplicationDesc
+    {
+        .Configure = sample::Configure,
+    };
+}
+```
+
+Launch calls `Configure(Engine&)` once after graphics initialization and starts
+play on the configured scene. The player session ends play at teardown. On mobile,
+the first drawable starts the session. Display callbacks apply input, advance
+simulation, capture the same RenderViews and draw lists as desktop, and submit
+synchronously through WindowRenderer. The first active touch drives the existing
+left pointer path. Suspension cancels capture and resets elapsed time.
+
+The Engine and scene live across surface loss and backgrounding within a session.
+The next drawable rebuilds GPU resources. Activity or controller destruction ends
+the session. Process restart creates new game state.
+
 ## Android native activity
 
 An Android `WindowedExecutable` can depend on `libe.Launch` and implement
 `GetApplicationDesc()` as in [MobileSmoke](../Samples/MobileSmoke/Source/Runtime/Game/Private/Main.cpp).
 Launch exports `ANativeActivity_onCreate` in `libmain.so`. The native-only graph
-uses AndroidPlatform and VulkanRhi directly. It omits desktop Engine startup,
+of this low-level probe uses AndroidPlatform and VulkanRhi directly. It omits Engine,
 managed bindings, scene staging and simulation.
 
-Both mobile platforms call `ApplicationDesc.CreateRenderer(RhiDevice&)` once
+For probes that omit Engine, both mobile platforms call `ApplicationDesc.CreateRenderer(RhiDevice&)` once
 per device initialization. The returned `RenderFrame` can capture a pipeline
 for that device. Each synchronous call to `render(swapchain, surface, frame)`
 borrows all three arguments, begins a frame, draws and presents. Launch releases the callback before
@@ -95,7 +122,7 @@ See the [APK smoke check](NativeBuild.md#android-development-apk).
 
 ## iOS window scenes
 
-The native iOS app uses the same synchronous `GetApplicationDesc().CreateRenderer`
+The native iOS app uses the same player session or low-level probe
 contract as Android. Launch supplies `UIApplicationMain`, a single-window
 [UIKit scene delegate](https://developer.apple.com/documentation/uikit/uiscenedelegate)
 and a root view controller. The controller owns the platform and graphics state.
