@@ -9,24 +9,51 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
     public const int SplitterWidth = 4;
     public const int ToolbarHeight = 36;
 
+    // Native menu bars use physical pixels. Measure the first selected tab below
+    // the toolbar so the probe follows the editor's scale, including fractional X11 DPI.
+    public int ToolbarPixels { get; init; } = ToolbarHeight;
+    public int Scale(int units) => (int)Math.Round(units * (double)ToolbarPixels / ToolbarHeight);
+
+    public int MeasureToolbarHeight()
+    {
+        for (var y = MenuBarHeight + ToolbarHeight / 2; y < Math.Min(Height, MenuBarHeight + ToolbarHeight * 8); ++y)
+        {
+            if (IsSelectedTab(3, y))
+            {
+                return y - MenuBarHeight;
+            }
+        }
+        return ToolbarHeight;
+    }
+
+    private bool IsSelectedTab(int x, int y)
+    {
+        var offset = (y * Width + x) * 3;
+        return Pixels[offset] is >= 70 and <= 76 && Pixels[offset + 1] is >= 75 and <= 81 &&
+            Pixels[offset + 2] is >= 84 and <= 90;
+    }
+
     public WindowCapture CropToolbar()
     {
-        var rows = Math.Min(Height, MenuBarHeight + ToolbarHeight);
-        return new WindowCapture(Width, Height - rows, Pixels.AsSpan(rows * Width * 3).ToArray());
+        var rows = Math.Min(Height, MenuBarHeight + ToolbarPixels);
+        return new WindowCapture(Width, Height - rows, Pixels.AsSpan(rows * Width * 3).ToArray())
+        {
+            ToolbarPixels = ToolbarPixels,
+        };
     }
 
     public bool HasPlayToolbar(bool? isPlaying = null)
     {
-        if (Height < MenuBarHeight + ToolbarHeight || Width < 36)
+        if (Height < MenuBarHeight + ToolbarPixels || Width < ToolbarPixels)
         {
             return false;
         }
 
         var center = Width / 2;
-        var y = MenuBarHeight + ToolbarHeight / 2;
-        var button = GetBrightnessAt(center - 12, y);
+        var y = MenuBarHeight + ToolbarPixels / 2;
+        var button = GetBrightnessAt(center - Scale(12), y);
         var icon = GetBrightnessAt(center, y);
-        var corner = GetBrightnessAt(center + 3, y - 4);
+        var corner = GetBrightnessAt(center + Scale(3), y - Scale(4));
         if (icon <= button + 90)
         {
             return false;
@@ -45,10 +72,13 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
             return false;
         }
 
-        for (var x = 0; x + SplitterWidth <= Width; ++x)
+        var handleWidth = Scale(SplitterWidth);
+        // Inward rounding can trim a pixel from a scaled handle.
+        var minimum = ToolbarPixels == ToolbarHeight ? handleWidth : Math.Max(1, handleWidth - 1);
+        for (var x = 0; x + minimum <= Width; ++x)
         {
             var pixel = (y * Width + x) * 3;
-            if (Pixels.AsSpan(pixel, SplitterWidth * 3).IndexOfAnyExceptInRange((byte)108, (byte)128) >= 0)
+            if (Pixels.AsSpan(pixel, minimum * 3).IndexOfAnyExceptInRange((byte)108, (byte)128) >= 0)
             {
                 continue;
             }
@@ -56,7 +86,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
             if (left < 0)
             {
                 left = x;
-                x += SplitterWidth - 1;
+                x += handleWidth - 1;
             }
             else
             {
@@ -75,7 +105,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
             return false;
         }
 
-        const int handleWidth = SplitterWidth;
+        var handleWidth = Scale(SplitterWidth);
         var outlinerWidth = (Width - handleWidth) * 0.26;
         var propertiesWidth = (Width - 2 * handleWidth - outlinerWidth) * 0.35;
         return Math.Abs(handles.Left - outlinerWidth) <= 1 &&
@@ -84,16 +114,15 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
 
     public bool HasCameraWorkspace(bool hasCameraActor, bool sceneView = false, bool hasActiveCamera = true)
     {
-        const int viewportTop = 30;
+        var viewportTop = Scale(30);
         if (Width < 320 || Height < 200 || !TryGetSplitters(out var splitters))
         {
             return false;
         }
 
-        var left = splitters.Left + SplitterWidth;
+        var left = splitters.Left + Scale(SplitterWidth);
         var right = splitters.Right;
         var viewportWidth = right - left;
-        var viewportHeight = Height - viewportTop;
         if (viewportWidth < 120 || splitters.Left < 60 || Width - right < 60)
         {
             return false;
@@ -102,13 +131,12 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
         // Each dock pane has a caption in its selected tab with a darker strip beside it.
         foreach (var pane in new[]
         {
-            (0, splitters.Left), (left, right), (right + 8, Width),
+            (0, splitters.Left), (left, right), (right + Scale(8), Width),
         })
         {
             var strip = (5 * Width + pane.Item2 - 4) * 3;
-            var selectedX = pane.Item1 + (pane.Item1 == left && sceneView ? 115 : 4);
+            var selectedX = pane.Item1 + (pane.Item1 == left && sceneView ? Scale(115) : 4);
             var selectedTab = (5 * Width + selectedX) * 3;
-            var accent = ((viewportTop - 1) * Width + selectedX) * 3;
             var ink = false;
             for (var y = 5; y < viewportTop - 1 && !ink; ++y)
             {
@@ -118,7 +146,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
                 }
             }
 
-            if (!ink || Pixels[selectedTab] < Pixels[strip] + 24 || Pixels[accent + 2] < 170)
+            if (!ink || Pixels[selectedTab] < Pixels[strip] + 24 || !HasActiveTabAt(selectedX))
             {
                 return false;
             }
@@ -152,7 +180,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
                 {
                     continue;
                 }
-                if (y > viewportTop + 40 || x > left + 110)
+                if (y > viewportTop + Scale(40) || x > left + Scale(110))
                 {
                     return false;
                 }
@@ -164,13 +192,13 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
 
     public int GetActorNameWidth()
     {
-        if (Height < 82 || !TryGetSplitters(out var handles))
+        if (Height < Scale(82) || !TryGetSplitters(out var handles))
         {
             return 0;
         }
 
         var width = 0;
-        for (var y = 60; y < 82; ++y)
+        for (var y = Scale(60); y < Scale(82); ++y)
         {
             for (var x = 12; x < handles.Left - 8; ++x)
             {
@@ -229,7 +257,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
         var blueAxis = false;
         for (var y = Height / 2; y < Height; ++y)
         {
-            for (var x = handles.Left + SplitterWidth; x < handles.Right; ++x)
+            for (var x = handles.Left + Scale(SplitterWidth); x < handles.Right; ++x)
             {
                 var offset = (y * Width + x) * 3;
                 var red = Pixels[offset];
@@ -237,7 +265,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
                 var blue = Pixels[offset + 2];
                 redAxis |= red > 200 && green < 135 && blue < 130;
                 blueAxis |= blue > 200 && blue - green > 45 && red < 125;
-                if (red > 225 && green > 180 && blue < 128)
+                // Automatic exposure can darken the yellow origin when both views share the window.
+                if (red > 205 && green > 160 && red > green && green - blue > 70)
                 {
                     originX += x;
                     ++markerPixels;
@@ -260,13 +289,19 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
         return Pixels[offset] is >= 80 and <= 95 && Pixels[offset + 1] is >= 85 and <= 100;
     }
 
-    public bool HasActiveTabAt(int x, int tabBottom = 29) => Pixels[(tabBottom * Width + x) * 3 + 2] > 170;
+    public bool HasActiveTabAt(int x, int? tabBottom = null)
+    {
+        var bottom = tabBottom ?? Scale(29);
+        // At fractional scale Slate can clip the one-unit underline to zero pixels.
+        return ToolbarPixels == ToolbarHeight ? Pixels[(bottom * Width + x) * 3 + 2] > 170 :
+            IsSelectedTab(x, bottom - Scale(24));
+    }
 
     public bool HasTabDropMarker(int left, int right)
     {
         for (var x = left; x < right; ++x)
         {
-            var offset = (15 * Width + x) * 3;
+            var offset = (Scale(15) * Width + x) * 3;
             if (Pixels[offset] < 32 && Pixels[offset + 1] > 210 && Pixels[offset + 2] > 220)
             {
                 return true;
@@ -282,12 +317,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
         return Pixels[offset] + Pixels[offset + 1] + Pixels[offset + 2];
     }
 
-    public bool HasTabLabel(int left, int right) => HasBrightText(left, 5, right, 24);
-
-    public bool HasScriptTabTitle() => HasTabLabel(96, 129);
-
-    public bool HasScriptWindowContent() =>
-        Pixels[(60 * Width + 4) * 3] < 16 && HasBrightText(3, 32, 118, 52);
+    public bool HasTabLabel(int left, int right) => HasBrightText(left, Scale(5), right, Scale(24));
 
     private bool HasBrightText(int left, int top, int right, int bottom)
     {
@@ -311,7 +341,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
 
     private bool HasOutlinerText(int top)
     {
-        for (var y = top; y < top + 22; ++y)
+        for (var y = Scale(top); y < Scale(top + 22); ++y)
         {
             for (var x = 10; x < 85; ++x)
             {
@@ -429,7 +459,7 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
 
         for (var y = 38; y + 8 < Height; y += 8)
         {
-            for (var x = handles.Left + SplitterWidth; x + 8 < handles.Right; x += 8)
+            for (var x = handles.Left + Scale(SplitterWidth); x + 8 < handles.Right; x += 8)
             {
                 var offset = (y * Width + x) * 3;
                 var red = Pixels[offset];
@@ -453,8 +483,8 @@ internal sealed record WindowCapture(int Width, int Height, byte[] Pixels, int M
     public int GetViewportBrightness(double x, double y)
     {
         TryGetSplitters(out var handles);
-        var left = handles.Left + SplitterWidth;
-        const int viewportTop = 30;
+        var left = handles.Left + Scale(SplitterWidth);
+        var viewportTop = Scale(30);
         var offset = ((viewportTop + (int)(y * (Height - viewportTop))) * Width + left +
             (int)(x * (handles.Right - left))) * 3;
         return Pixels[offset] + Pixels[offset + 1] + Pixels[offset + 2];
