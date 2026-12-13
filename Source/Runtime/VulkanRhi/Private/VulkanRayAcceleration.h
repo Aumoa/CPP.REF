@@ -7,6 +7,7 @@ namespace libe
 {
     struct VulkanRayFunctions
     {
+        PFN_vkGetPhysicalDeviceProperties2 GetProperties = nullptr;
         PFN_vkGetAccelerationStructureBuildSizesKHR GetSizes = nullptr;
         PFN_vkCreateAccelerationStructureKHR Create = nullptr;
         PFN_vkDestroyAccelerationStructureKHR Destroy = nullptr;
@@ -14,7 +15,7 @@ namespace libe
         PFN_vkGetAccelerationStructureDeviceAddressKHR GetAddress = nullptr;
         VkDeviceSize ScratchAlignment = 1;
 
-        void Initialize(VkPhysicalDevice physicalDevice, VkDevice device);
+        void Initialize(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice device);
     };
 
     struct VulkanRayBuffer

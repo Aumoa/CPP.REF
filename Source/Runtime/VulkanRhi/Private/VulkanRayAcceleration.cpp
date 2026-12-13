@@ -1,4 +1,5 @@
 #include "VulkanRayAcceleration.h"
+#include "PlatformDefines.h"
 #include <stdexcept>
 #include <string>
 
@@ -26,8 +27,10 @@ namespace libe
         }
     }
 
-    void VulkanRayFunctions::Initialize(VkPhysicalDevice physicalDevice, VkDevice device)
+    void VulkanRayFunctions::Initialize(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice device)
     {
+        GetProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
         GetSizes = Load<PFN_vkGetAccelerationStructureBuildSizesKHR>(device, "vkGetAccelerationStructureBuildSizesKHR");
         Create = Load<PFN_vkCreateAccelerationStructureKHR>(device, "vkCreateAccelerationStructureKHR");
         Destroy = Load<PFN_vkDestroyAccelerationStructureKHR>(device, "vkDestroyAccelerationStructureKHR");
@@ -45,7 +48,7 @@ namespace libe
             {
             },
         };
-        vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
+        GetProperties(physicalDevice, &properties);
         ScratchAlignment = acceleration.minAccelerationStructureScratchOffsetAlignment;
     }
 
@@ -71,7 +74,11 @@ namespace libe
             .pNext = nullptr,
             .buffer = buffer,
         };
+#if PLATFORM_ANDROID
+        return Load<PFN_vkGetBufferDeviceAddress>(device, "vkGetBufferDeviceAddress")(device, &address);
+#else
         return vkGetBufferDeviceAddress(device, &address);
+#endif
     }
 
     std::unique_ptr<VulkanRayBuffer> CreateVulkanRayBuffer(VkDevice device, VkPhysicalDevice physicalDevice,

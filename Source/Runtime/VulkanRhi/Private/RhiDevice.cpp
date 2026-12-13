@@ -91,10 +91,22 @@ namespace libe
                 throw std::invalid_argument("Vulkan requires an Xlib window surface on this platform.");
             }
 
+            constexpr auto kWindowExtension = VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
+            if (surface.System != WindowSystem::Android || surface.WindowHandle == 0)
+            {
+                throw std::invalid_argument("Vulkan requires an Android native window on this platform.");
+            }
+
+            constexpr auto kWindowExtension = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+#else
+            throw std::runtime_error("No Vulkan window-surface backend is implemented for this platform.");
+#endif
+#if defined(VK_USE_PLATFORM_XLIB_KHR) || defined(VK_USE_PLATFORM_ANDROID_KHR)
             constexpr const char* kSurfaceExtensions[]
             {
                 VK_KHR_SURFACE_EXTENSION_NAME,
-                VK_KHR_XLIB_SURFACE_EXTENSION_NAME,
+                kWindowExtension,
             };
             for (const auto* extension : kSurfaceExtensions)
             {
@@ -105,8 +117,6 @@ namespace libe
 
                 instanceExtensions.push_back(extension);
             }
-#else
-            throw std::runtime_error("No Vulkan window-surface backend is implemented for this platform.");
 #endif
         }
 
@@ -145,6 +155,18 @@ namespace libe
                 .window = static_cast<Window>(surface.WindowHandle),
             };
             Check(vkCreateXlibSurfaceKHR(state->Instance, &desc, nullptr, &state->Surface), "vkCreateXlibSurfaceKHR");
+        }
+#elif defined(VK_USE_PLATFORM_ANDROID_KHR)
+        if (surface.System == WindowSystem::Android)
+        {
+            const VkAndroidSurfaceCreateInfoKHR desc
+            {
+                .sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .flags = 0,
+                .window = reinterpret_cast<ANativeWindow*>(surface.WindowHandle),
+            };
+            Check(vkCreateAndroidSurfaceKHR(state->Instance, &desc, nullptr, &state->Surface), "vkCreateAndroidSurfaceKHR");
         }
 #endif
 
@@ -295,7 +317,10 @@ namespace libe
                 {
                 },
             };
-            vkGetPhysicalDeviceFeatures2(state->PhysicalDevice, &features);
+            // API 26's Android loader exports Vulkan 1.0. Resolve newer commands only on capable devices.
+            const auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                vkGetInstanceProcAddr(state->Instance, "vkGetPhysicalDeviceFeatures2"));
+            getFeatures(state->PhysicalDevice, &features);
             VkFormatProperties format;
             vkGetPhysicalDeviceFormatProperties(state->PhysicalDevice, VK_FORMAT_R32G32B32_SFLOAT, &format);
             const bool supportsAcceleration = acceleration.accelerationStructure && address.bufferDeviceAddress &&
@@ -359,7 +384,7 @@ namespace libe
         vkGetDeviceQueue(state->Device, state->GraphicsFamily, 0, &state->GraphicsQueue);
         if (supportsRays)
         {
-            state->Ray.Initialize(state->PhysicalDevice, state->Device);
+            state->Ray.Initialize(state->Instance, state->PhysicalDevice, state->Device);
         }
         if (state->SupportsRayDispatch)
         {

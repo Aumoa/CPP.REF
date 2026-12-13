@@ -12,7 +12,12 @@ public sealed class VulkanRhi : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Rhi"],
-        PrivateDefinitions = context.Platform == "Linux" ? ["VK_USE_PLATFORM_XLIB_KHR"] : [],
+        PrivateDefinitions = context.Platform switch
+        {
+            "Linux" => ["VK_USE_PLATFORM_XLIB_KHR"],
+            "Android" => ["VK_USE_PLATFORM_ANDROID_KHR"],
+            _ => [],
+        },
         SystemLibraries = ["vulkan"],
     };
 }

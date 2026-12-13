@@ -1063,6 +1063,15 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 ## Backends and requirements
 
+Android uses VulkanRhi with `VK_KHR_surface`, [`VK_KHR_android_surface`](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_android_surface.html)
+and `VK_KHR_swapchain`. It borrows the activity's native window through
+`WindowSystem::Android` and shares device selection, sRGB attachment selection,
+frame synchronization and presentation with Linux. The loader and device must
+support Vulkan 1.1. Commands newer than the Android API 26 Vulkan exports are
+resolved at run time. [MobileSmokeApp](NativeBuild.md#android-development-apk)
+exercises clear-only presentation on the activity thread. Android shader builds,
+scene rendering and recovery from device loss remain outside this path.
+
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
 Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path.
