@@ -655,8 +655,8 @@ before the start timestamp are excluded. This is not time until the frame appear
 on the display, and it is never computed by adding pass durations. Empty entries appear as `--`, distinct from
 a measured zero. The UI explicitly reports unsupported timestamp hardware and
 refreshes four times per second. Closing the tab disables query recording;
-allocated query resources are retained for the next capture. This is GPU timing,
-not CPU submission time, presentation latency or a pass-specific FPS estimate.
+allocated query resources are retained for the next capture. CPU intervals appear
+separately and do not contribute to Total GPU.
 Pass intervals may overlap on pipelined GPUs; Total GPU reports elapsed GPU
 submission time even in that case. The target currently submits to one graphics
 queue. Future independent queues must join before the total end marker rather
@@ -673,6 +673,19 @@ reference without publishing unsubmitted work.
   into a reusable readback buffer, and converts ticks with the graphics queue's
   timestamp frequency after the target's existing submission fence. A separate
   pair brackets acceleration-structure work, rendering and final output copies.
+  Additional D3D12 intervals cover vertex deformation (skinning and material
+  offsets together), BLAS builds or updates, TLAS builds and ray surface copies.
+  A reused scene skips these ray intervals. Deformation can also run for raster.
+  The matching render-thread values in `RhiGpuTimings::CpuMilliseconds` use
+  `CpuPassIndex(RhiCpuPass::Encode)` and the other CPU pass indices. Encode
+  starts at target preparation and ends at command-list close. It includes
+  ray table construction and upload (allocation, mapped writes and GPU copy
+  recording). `RaySurfaceUploadBytes` counts CPU-written table bytes, excluding
+  GPU-generated normals and the separate material property buffer. Submit
+  measures ExecuteCommandLists. Present covers the window call only. Fence
+  wait includes signal and device status checks, plus diagnostics in Debug.
+  CPU image unpacking after the fence is outside these intervals. Other
+  backends leave these additional timing slots empty.
 - Vulkan checks the selected queue family's timestamp valid bits and the physical
   device's timestamp period, handles counter wrap, and reads results without
   `VK_QUERY_RESULT_WAIT_BIT`. Window results are published at the next existing

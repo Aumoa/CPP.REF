@@ -850,6 +850,10 @@ namespace libe
                 auto& pending = pendingMeshes[&mesh];
                 if (!pending)
                 {
+                    if (meshBarriers.empty())
+                    {
+                        GpuTimer.Start(Commands.Get(), RhiGpuPass::BottomLevel);
+                    }
                     const D3D12_RAYTRACING_GEOMETRY_DESC geometry
                     {
                         .Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
@@ -891,6 +895,7 @@ namespace libe
         if (!meshBarriers.empty())
         {
             list->ResourceBarrier(static_cast<UINT>(meshBarriers.size()), meshBarriers.data());
+            GpuTimer.End(Commands.Get(), RhiGpuPass::BottomLevel);
         }
 
         const auto size = nativeInstances.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC);
@@ -913,13 +918,17 @@ namespace libe
         };
         temporary.push_back(std::move(upload));
         auto result = std::make_shared<RayScene>();
+        const auto buildStart = GpuTimer.CpuNow();
         const auto surfaces = BuildRaySurfaceTable(instances);
+        GpuTimer.EndCpu(RhiCpuPass::RaySurfaceBuild, buildStart);
+        const auto uploadStart = GpuTimer.CpuNow();
         const auto uploadBytes = surfaces.Rows.size() * sizeof(RhiRaySurfaceRow);
         auto surfaceUpload = CreateRayBuffer(Device->RayDevice.Get(), uploadBytes, D3D12_HEAP_TYPE_UPLOAD,
             D3D12_RESOURCE_STATE_GENERIC_READ);
         Check(surfaceUpload->Map(0, &noReads, &mapped), "Map ray surface table");
         std::memcpy(mapped, surfaces.Rows.data(), uploadBytes);
         surfaceUpload->Unmap(0, nullptr);
+        GpuTimer.SetRaySurfaceUploadBytes(uploadBytes);
         if (surfaces.SkinNormals.empty())
         {
             result->Surfaces = std::move(surfaceUpload);
@@ -928,6 +937,7 @@ namespace libe
         {
             result->Surfaces = CreateRayBuffer(Device->RayDevice.Get(), surfaces.RowCount * sizeof(RhiRaySurfaceRow),
                 D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COPY_DEST);
+            GpuTimer.Start(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
             list->CopyBufferRegion(result->Surfaces.Get(), 0, surfaceUpload.Get(), 0, uploadBytes);
             for (const auto& copy : surfaces.SkinNormals)
             {
@@ -938,18 +948,23 @@ namespace libe
             const auto barrier = Transition(result->Surfaces.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
             list->ResourceBarrier(1, &barrier);
+            GpuTimer.End(Commands.Get(), RhiGpuPass::RaySurfaceCopy);
             temporary.push_back(std::move(surfaceUpload));
         }
 
+        GpuTimer.EndCpu(RhiCpuPass::RaySurfaceUpload, uploadStart);
+        GpuTimer.Start(Commands.Get(), RhiGpuPass::TopLevel);
         result->Acceleration = BuildAcceleration(list.Get(), input, temporary);
         const auto barrier = AccelerationBuildBarrier(result->Acceleration.Get());
         list->ResourceBarrier(1, &barrier);
+        GpuTimer.End(Commands.Get(), RhiGpuPass::TopLevel);
         result->Instances.assign(instances.begin(), instances.end());
         return result;
     }
 
     void D3d12FrameTarget::RecordSkinning(std::span<const RhiSkinningJob> jobs)
     {
+        bool deforming = false;
         for (const auto& job : jobs)
         {
             auto& skin = *job.Geometry->m_state;
@@ -958,6 +973,11 @@ namespace libe
                 continue;
             }
 
+            if (!deforming)
+            {
+                GpuTimer.Start(Commands.Get(), RhiGpuPass::Deformation);
+                deforming = true;
+            }
             if (skin.SkinSourceUpload)
             {
                 Commands->CopyBufferRegion(skin.SkinVertices.Get(), 0, skin.SkinSourceUpload.Get(), 0,
@@ -1001,6 +1021,10 @@ namespace libe
                 d3d12::kSkinnedVertexReadState);
             Commands->ResourceBarrier(1, &after);
             skin.RayGeometryDirty = true;
+        }
+        if (deforming)
+        {
+            GpuTimer.End(Commands.Get(), RhiGpuPass::Deformation);
         }
     }
 
@@ -1111,6 +1135,8 @@ namespace libe
     void D3d12FrameTarget::Submit(uint32_t width, uint32_t height,
         const std::array<float, 4>& color, std::span<const RhiDrawCommand> commands, const RhiFramePasses& scene)
     {
+        GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
+        const auto encodeStart = GpuTimer.CpuNow();
         if (width != Width || height != Height)
         {
             Resize(width, height, color);
@@ -1199,7 +1225,6 @@ namespace libe
         Check(Commands->Reset(Allocator.Get(), nullptr), "Reset command list");
         std::vector<ComPtr<ID3D12Resource>> rayTemporary;
         std::unordered_map<RhiPipeline::State*, ComPtr<ID3D12Resource>> pendingMeshes;
-        GpuTimer.Begin(Device->Device.Get(), Device->GraphicsQueue.Get(), scene.Profiler);
         GpuTimer.Start(Commands.Get(), RhiGpuPass::Total);
         RecordSkinning(scene.Skinning);
         auto rayScene = RecordRayScene(scene.RayInstances, pendingMeshes, rayTemporary);
@@ -1406,17 +1431,24 @@ namespace libe
         {
             Commands.Get(),
         };
+        GpuTimer.EndCpu(RhiCpuPass::Encode, encodeStart);
+        const auto submitStart = GpuTimer.CpuNow();
         Device->GraphicsQueue->ExecuteCommandLists(1, commandLists);
+        GpuTimer.EndCpu(RhiCpuPass::Submit, submitStart);
         HRESULT result = S_OK;
         if (!offscreen)
         {
             // Windowed VSync-off requires matching creation, resize and present flags when supported.
             const UINT presentFlags = AllowsTearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+            const auto presentStart = GpuTimer.CpuNow();
             result = Swapchain->Present(0, presentFlags);
+            GpuTimer.EndCpu(RhiCpuPass::Present, presentStart);
         }
 
         // Serialize this bootstrap's single allocator/list before reuse or resize.
+        const auto waitStart = GpuTimer.CpuNow();
         WaitIdle();
+        GpuTimer.EndCpu(RhiCpuPass::FenceWait, waitStart);
         GpuTimer.Publish();
         for (const auto& job : scene.Skinning)
         {

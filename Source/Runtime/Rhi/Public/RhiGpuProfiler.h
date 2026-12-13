@@ -21,6 +21,10 @@ namespace libe
         AntiAliasing,
         Overlay,
         ShadowRefinement,
+        Deformation,
+        BottomLevel,
+        TopLevel,
+        RaySurfaceCopy,
         Total, // Whole submission interval, independent of the per-pass samples.
         Count,
     };
@@ -33,12 +37,33 @@ namespace libe
         return static_cast<std::size_t>(pass);
     }
 
+    enum class RhiCpuPass
+    {
+        Encode,
+        RaySurfaceBuild,
+        RaySurfaceUpload,
+        Submit,
+        Present,
+        FenceWait,
+        Count,
+    };
+
+    inline constexpr std::size_t kCpuPassCount = static_cast<std::size_t>(RhiCpuPass::Count);
+
+    constexpr std::size_t CpuPassIndex(RhiCpuPass pass) noexcept
+    {
+        return static_cast<std::size_t>(pass);
+    }
+
     struct RhiGpuTimings
     {
         bool IsSupported = true; // Per-pass counters; a backend may still provide Total without them.
         uint64_t SampleNumber = 0;
         // Empty means the pass did not execute (or a counter result was unavailable).
         std::array<std::optional<double>, kGpuPassCount> Milliseconds;
+        // Render-thread intervals. Ray surface preparation and uploads are included in Encode.
+        std::array<std::optional<double>, kCpuPassCount> CpuMilliseconds;
+        uint64_t RaySurfaceUploadBytes = 0;
     };
 
     // Native telemetry shared by the render worker and the editor owner thread.

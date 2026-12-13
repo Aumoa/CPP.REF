@@ -6,6 +6,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 #pragma pop_macro("TEXT")
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 
@@ -18,6 +19,10 @@ namespace libe
         {
             m_profiler = profiler && profiler->IsEnabled() ? profiler : nullptr;
             m_active.fill(false);
+            if (m_profiler)
+            {
+                m_timings = {};
+            }
             if (!m_profiler || m_readback)
             {
                 return;
@@ -49,6 +54,27 @@ namespace libe
             };
             Check(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&m_readback)));
+        }
+
+        using Clock = std::chrono::steady_clock;
+
+        Clock::time_point CpuNow() const
+        {
+            return m_profiler ? Clock::now() : Clock::time_point{};
+        }
+
+        void EndCpu(RhiCpuPass pass, Clock::time_point start)
+        {
+            if (m_profiler)
+            {
+                m_timings.CpuMilliseconds[CpuPassIndex(pass)] =
+                    std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            }
+        }
+
+        void SetRaySurfaceUploadBytes(uint64_t bytes)
+        {
+            m_timings.RaySurfaceUploadBytes = bytes;
         }
 
         void Start(ID3D12GraphicsCommandList* commands, RhiGpuPass pass)
@@ -98,19 +124,18 @@ namespace libe
             void* mapped = nullptr;
             Check(m_readback->Map(0, &read, &mapped));
             const auto* ticks = static_cast<const uint64_t*>(mapped);
-            RhiGpuTimings timings;
             for (std::size_t index = 0; index < kGpuPassCount; ++index)
             {
                 if (m_active[index] && ticks[index * 2 + 1] >= ticks[index * 2])
                 {
-                    timings.Milliseconds[index] = double(ticks[index * 2 + 1] - ticks[index * 2]) * 1000.0 / double(m_frequency);
+                    m_timings.Milliseconds[index] = double(ticks[index * 2 + 1] - ticks[index * 2]) * 1000.0 / double(m_frequency);
                 }
             }
             const D3D12_RANGE noWrites
             {
             };
             m_readback->Unmap(0, &noWrites);
-            m_profiler->Publish(timings);
+            m_profiler->Publish(m_timings);
             m_profiler.reset();
         }
 
@@ -127,6 +152,7 @@ namespace libe
         Microsoft::WRL::ComPtr<ID3D12Resource> m_readback;
         UINT64 m_frequency = 0;
         std::shared_ptr<RhiGpuProfiler> m_profiler;
+        RhiGpuTimings m_timings;
         std::array<bool, kGpuPassCount> m_active{};
     };
 }
