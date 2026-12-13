@@ -44,9 +44,16 @@ internal abstract class Installation
         TargetOutputKind kind, BuildConfiguration configuration);
     public abstract Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken);
     public abstract Task<string[]> ReadDependenciesAsync(string path, CancellationToken cancellationToken);
+    public virtual string[] ResponseFileArguments(string path) => ["@" + path];
 
-    public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken)
+    public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken,
+        TargetOutputKind outputKind = TargetOutputKind.Executable)
     {
+        if (platform == "Android")
+        {
+            return AndroidNdkInstallation.DiscoverAsync(compiler, outputKind, cancellationToken);
+        }
+
         if (platform == "Windows" && OperatingSystem.IsWindows() && compiler == "default")
         {
             return VisualStudioInstallation.DiscoverAsync(cancellationToken);
@@ -57,11 +64,11 @@ internal abstract class Installation
             return UnixInstallation.DiscoverAsync(compiler, cancellationToken);
         }
 
-        if (platform == "MacOS" && OperatingSystem.IsMacOS())
+        if (platform is "MacOS" or "iOS" or "iOSSimulator" && OperatingSystem.IsMacOS())
         {
-            return AppleClangInstallation.DiscoverAsync(compiler, cancellationToken);
+            return AppleClangInstallation.DiscoverAsync(platform, compiler, cancellationToken);
         }
 
-        throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
+        throw new InvalidOperationException($"No matching toolchain for {platform} on this host. Use a matching Windows/Linux x64 host or an arm64 Mac for Apple targets.");
     }
 }

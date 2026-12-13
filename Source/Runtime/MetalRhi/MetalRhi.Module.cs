@@ -12,6 +12,8 @@ public sealed class MetalRhi : ModuleRules
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
         PublicDependencies = ["libe.Rhi"],
-        Frameworks = ["Metal", "Cocoa", "QuartzCore"],
+        Frameworks = context.Platform is "iOS" or "iOSSimulator"
+            ? ["Metal", "UIKit", "Foundation", "QuartzCore", "CoreGraphics"]
+            : ["Metal", "Cocoa", "QuartzCore"],
     };
 }

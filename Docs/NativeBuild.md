@@ -27,9 +27,233 @@ Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hos
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. Clean and rebuild normally clear the target/platform/architecture/configuration output partition. For an independently linked Windows game DLL, `--module` limits the operation to game module inputs and intermediate outputs. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
 
+## Shared native game
+
+[SharedScene](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp) uses
+one C++ game module and one player target on desktop, Android and iOS. Build from the
+engine root on the corresponding host. For Linux or macOS use `Linux` or `MacOS`
+in the first command. The mobile builds require the shader tools described below.
+
+```sh
+dotnet run --project Source/Tools/BuildTool -- build --project Samples/SharedScene --engine . --target SharedScene --platform Windows --configuration Development
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/SharedScene --engine . --target SharedScene --platform Android
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/SharedScene --engine . --target SharedScene --platform iOSSimulator
+```
+
+With one Android test device or a booted iOS simulator, use the corresponding pair of commands.
+
+```sh
+adb install -r Samples/SharedScene/Artifacts/Packages/SharedScene/Android/arm64/Development/SharedScene-development.apk
+adb shell am start -n dev.libe.sharedscene/android.app.NativeActivity
+
+xcrun simctl install booted Samples/SharedScene/Artifacts/Packages/SharedScene/iOSSimulator/arm64/Development/SharedScene.app
+xcrun simctl launch booted dev.libe.sharedscene
+```
+
+Look for a rotating crystal and two smaller satellites against the sky. Tap or
+left-click the center crystal to shrink and pause it. On mobile, go Home and
+return to the same session. The crystal should still be paused in the same pose.
+Tap again to restore animation and check both orientations. A new session starts
+with a moving crystal. See [the player lifecycle](PlatformBootstrap.md#shared-player-session).
+
+The [scene list](../Samples/SharedScene/ProjectSettings/BuildSettings.yaml) selects
+[Orbit](../Samples/SharedScene/Assets/Orbit.libeasset) by GUID. Open it with the
+game editor target so that the reflected `sample::Crystal` type is available.
+On Windows, run these commands and open `Orbit.libeasset` from the Project tab.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool -- build --project Samples/SharedScene --engine . --target SharedSceneEditor --platform Windows --configuration Development
+& ./Samples/SharedScene/Artifacts/Bin/SharedSceneEditor/Windows/x64/Development/libe.EditorEngine/libe.EditorEngine.exe --project Samples/SharedScene/SharedScene.libeproj
+```
+
+Save the scene and rerun the player package command for each platform. The
+same [cooker](Serialization.md#scene-assets-and-packages) follows asset references
+and compiles scene and material data for all players. The sample uses one shared
+mesh, an Amber material and the built-in Lit shader compiled for each backend.
+An empty scene list still allows `Configure` to populate a fresh scene.
+
+Mobile Engine games can declare additional registered assets under `RuntimeAssets`.
+Loose runtime files, managed startup and Script Actors are unsupported. MobileSmokeApp
+omits Engine and has no game content. iOS device signing remains a separate step.
+
+## iOS arm64
+
+Use `--platform iOSSimulator` for the simulator and `--platform iOS` for the device SDK.
+Both default to arm64. Each platform has separate plans, compile commands,
+intermediates and binaries. Plan generation works without Xcode. Builds and VS Code
+generation require an Apple silicon Mac with Xcode and the .NET 11 SDK.
+
+To run [MobileSmoke](../Samples/MobileSmoke/MobileSmoke.libeproj), install an iOS Simulator
+runtime in Xcode and use either command from the engine root.
+
+```bash
+# Build Development, run on a temporary iPhone 17 and remove the simulator.
+bash Scripts/RunMobileSmokeIOS.sh
+
+# Reuse an already running simulator without changing its boot state.
+bash Scripts/RunMobileSmokeIOS.sh Debug booted
+```
+
+The second argument also accepts a booted simulator UDID from
+`xcrun simctl list devices booted`. The script copies the binary to a private temporary
+directory before `xcrun simctl spawn` because the loader can block on paths under
+Documents over SSH. The console sample checks platform flags at compile time, then
+runs Core string formatting and trimming. Expect `MobileSmoke passed` and exit code zero.
+
+For direct builds, use these commands with .NET 11 on PATH.
+
+```bash
+game=(--project Samples/MobileSmoke --engine . --target MobileSmoke)
+dotnet run --project Source/Tools/BuildTool -- generate "${game[@]}" --platform iOSSimulator --ide vscode
+for platform in iOSSimulator iOS; do
+    dotnet run --project Source/Tools/BuildTool -- build "${game[@]}" --platform "$platform"
+    xcrun vtool -show-build "Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/$platform/arm64/Development/MobileSmoke.Game/MobileSmoke.Game"
+done
+```
+
+Apple Clang uses the SDK from `xcrun` and a minimum deployment target of iOS 17.0.
+The Mach-O platform must be `IOSSIMULATOR` for `iphonesimulator` and `IOS` for
+`iphoneos`. VS Code emits build tasks and compile commands without a host launch.
+BuildTool supports native static libraries, console executables and UIKit apps
+with Objective-C++, system frameworks and embedded graphics and compute shaders. Managed startup remains unsupported.
+
+### iOS development app
+
+`MobileSmokeApp` shares the Android sample's renderer and HLSL. Install the
+[Metal shader tools](Graphics.md#metal-libraries) including DXC and SPIRV-Cross.
+Package a Development `WindowedExecutable` game from the engine root.
+
+```bash
+# Build, install, launch, capture and remove a temporary iPhone 17 simulator.
+bash Scripts/RunMobileSmokeIOS.sh --app
+
+# Keep the app running on an existing booted simulator for interactive testing.
+bash Scripts/RunMobileSmokeIOS.sh --app booted
+
+# Package without launching. Use iOS for the unsigned device build.
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileSmoke --engine . \
+    --target MobileSmokeApp --platform iOSSimulator
+```
+
+The script also accepts the UDID of a booted simulator in place of `booted`. It
+reinstalls and relaunches `dev.libe.mobilesmoke` on that simulator. Check
+`Samples/MobileSmoke/Artifacts/Tests/MobileSmokeApp/iOSSimulator/{render.log,frame.png}`.
+Expect a rotating cube with an RGB triangle on each face, on blue in portrait and orange in landscape.
+Tap and drag in each orientation as in the [Android checks](#android-development-apk).
+Switch apps and return, then terminate and reopen. Each return should resume
+rotation at the current pixel dimensions.
+See the [UIKit lifecycle](PlatformBootstrap.md#ios-window-scenes).
+
+The package layout is
+`Samples/MobileSmoke/Artifacts/Packages/MobileSmokeApp/<platform>/arm64/Development/MobileSmokeApp.app`.
+BuildTool generates Info.plist and signs and verifies simulator bundles with an
+ad hoc signature. Device bundles require separate Apple signing and provisioning
+before installation. BuildTool does not produce an IPA.
+
+## Android arm64
+
+[MobileSmoke](../Samples/MobileSmoke/MobileSmoke.libeproj) is a small Game project
+that links `libe.Core` and its fmt dependency. Its console entry checks platform
+macros at compile time and exercises UTF-16 formatting and trimming at runtime.
+Run these commands from the engine root with the .NET 11 SDK.
+
+```powershell
+$tool = "Source/Tools/BuildTool/BuildTool.csproj"
+$game = @("--project", "Samples/MobileSmoke", "--engine", ".", "--target", "MobileSmoke")
+dotnet run --project $tool -- generate @game --platform Android
+
+# Example for a side-by-side installation of NDK r29
+if (-not $env:NDK_HOME)
+{
+    $env:NDK_HOME = Join-Path $env:ANDROID_HOME "ndk/29.0.14206865"
+}
+dotnet run --project $tool -- build @game --platform Android --configuration Debug
+```
+
+Plan generation needs no NDK and writes all four configurations under
+`Samples/MobileSmoke/Artifacts/Projects/MobileSmoke/Android/arm64/`.
+Builds and `generate --ide vscode` use the NDK selected by `NDK_HOME`.
+The VS Code workspace includes build tasks and a compilation database.
+It omits local debug launches for Android binaries.
+
+The first target uses API 26 and the arm64-v8a ABI. BuildTool invokes
+[NDK Clang](https://developer.android.com/ndk/guides/other_build_systems)
+with `--target=aarch64-linux-android26` for compilation and linking, uses
+`llvm-ar` for static libraries and links libc++ statically into the executable.
+Host tool discovery covers Windows/Linux x64 and macOS arm64. The reference
+build uses Windows x64 and NDK r29. Use `--compiler default` or `--compiler clang`.
+
+With adb on PATH, run the following on a connected arm64 Android device with API 26 or newer.
+
+```powershell
+$binary = "Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/Android/arm64/Debug/MobileSmoke.Game/MobileSmoke.Game"
+adb push $binary /data/local/tmp/MobileSmoke
+adb shell chmod 755 /data/local/tmp/MobileSmoke
+adb shell /data/local/tmp/MobileSmoke
+```
+
+Success prints `MobileSmoke passed` and exits with code 0. For a desktop check
+use the same build command with `--platform Windows` and run
+`Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/Windows/x64/Debug/MobileSmoke.Game/MobileSmoke.Game.exe`.
+
+### Android development APK
+
+The same game has a second target, `MobileSmokeApp`. Select it explicitly since
+the sample's default player is the console test. In addition to `NDK_HOME`,
+set `ANDROID_HOME` to an SDK with Platform 36 and Build Tools 36.0.0 and
+`JAVA_HOME` to a JDK containing `java` and `keytool`. Install Platform Tools
+for device checks and a SPIR-V capable [DXC](Graphics.md#shader-build) for the
+embedded vertex and pixel shaders. Run from the engine root.
+
+```powershell
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileSmoke --engine . --target MobileSmokeApp --platform Android
+$apk = "Samples/MobileSmoke/Artifacts/Packages/MobileSmokeApp/Android/arm64/Development/MobileSmokeApp-development.apk"
+$adb = Join-Path $env:ANDROID_HOME "platform-tools/adb"
+& $adb install -r $apk
+& $adb shell am start -W -n dev.libe.mobilesmoke/android.app.NativeActivity
+& $adb logcat -d -s MobileSmoke:I libe:I AndroidRuntime:E
+```
+
+Use a device or emulator listing `arm64-v8a` in `adb shell getprop ro.product.cpu.abilist`
+with Vulkan 1.1 or newer and an sRGB window format. `MobileSmoke passed` reports
+the Core check only. Look for `Vulkan adapter` and `Redraw` under the `libe` tag,
+then verify the displayed pixels. The [native activity](PlatformBootstrap.md#android-native-activity)
+draws a rotating cube every display tick. The clear color is blue in portrait (approximately
+`#2199D3`) and orange in landscape (`#CB6135`). Rotation may recreate the activity.
+
+1. Tap to reposition the cube. Hold to pause rotation and drag to move it.
+   A second finger should not take over the drag. Release to resume rotation
+   at the final position. Near the edges the cube shrinks to half size.
+2. Rotate the device and verify the color and logged drawable dimensions change.
+   Repeat the drag. The cube should keep its proportions. Each visible face
+   should show one RGB triangle, with no rear faces showing through.
+3. Press Home. Check for `Pause` and no more redraws. Bring the app back from
+   Recents and check for `Resume`, a fresh redraw and continued rotation.
+4. Press Back. Verify the launcher or previous app is visible and the window
+   is released. Launch again to check that a new surface can present.
+
+Capture a frame with `adb exec-out screencap -p > frame.png` in a shell with
+binary-safe redirection. Sample inside the content area, away from system bars.
+Emulator SwiftShader results cover software Vulkan only.
+
+On Android, `build` for a `WindowedExecutable` produces `libmain.so` in the entry
+module's binary directory. The native entry must export `ANativeActivity_onCreate`.
+`package` selects Development by default and accepts only this configuration for
+Android. It generates a [NativeActivity](https://developer.android.com/ndk/samples/sample_na)
+manifest with the app ID `dev.libe.<lowercase project name>`, min SDK 26 and target
+SDK 36. It checks the entry symbol, embeds the uncompressed library, runs
+[zipalign](https://developer.android.com/tools/zipalign) with 16 KiB page alignment,
+then signs and verifies the APK with [apksigner](https://developer.android.com/tools/apksigner).
+Each package request assembles a fresh APK and reuses current native outputs.
+
+The game keeps a local test key in `Artifacts/Android/debug.keystore` across
+clean builds. Removing it changes the signing identity on the next package.
+These debuggable APKs are for local testing only. Release signing, AABs and
+managed startup remain unsupported. See [SharedScene](#shared-native-game) for game assets.
+
 ## Standalone game packages
 
-`package` incrementally builds the whole standalone game target and collects
+On desktop, `package` incrementally builds the whole standalone game target and collects
 its runtime files in `Artifacts/Packages/<Target>/<Platform>/<Architecture>/<Configuration>/`
 under the game project. Release is the default for this command. Development is
 also supported. Copy that folder as a unit and run the executable under the
@@ -128,7 +352,7 @@ Build complete: 7 compiled, 4 archived, 1 linked in 2.41s.
 
 Shaders, native compilation, direct Roslyn managed compilation, archive creation and product linking share one dependency scheduler and parallelism limit (`--jobs`, default host processor count). Native compilation waits for pending shader headers, while independent managed projects can start immediately and consumers start as soon as their managed references finish. Each archive becomes ready when its own pending object producers finish; it does not wait for unrelated compilation or dependency archives. Cached inputs need no scheduled producer. Newly unblocked outputs take priority over compilations that have not started yet. The product link waits for its own objects and all required pending archive producers. After an action fails, independent actions continue and actions that depend on the failed output are skipped. BuildTool reports every action failure and includes failed and skipped counts in the summary. The progress counter advances for executed actions only, so it can end below the planned total. Packaging requires a successful build. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
 
-Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each full-target build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. VS Code generation can emit the same database before compilation. A module-only build leaves it intact instead of replacing it with a partial graph. Database arguments also make SDK/include environment overrides explicit for editor processes. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
+Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/<Architecture>/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each full-target build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/<Architecture>/<Configuration>/ using the actual compile arguments and host paths. VS Code generation can emit the same database before compilation. A module-only build leaves it intact instead of replacing it with a partial graph. Database arguments also make SDK/include environment overrides explicit for editor processes. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
 
 Visual Studio owns logs and tracking files beneath Artifacts/Obj/VisualStudio/<Target>/<Platform>/x64/<Configuration>/<Module>/. Its generated IntDir must remain outside the native clean partition because Visual Studio may keep its project log open while invoking BuildTool clean/rebuild. Target cleanup removes the corresponding Obj/Bin partition, including managed products, and preserves this IDE state.
 
@@ -354,7 +578,7 @@ Include-search file membership is fingerprinted conservatively across selected i
 
 Action state is deleted before execution and published atomically only after successful output/dependency hashing. Failed or cancelled actions cannot make partial output current. A successful independent action may still be reused after another action fails. Archives are recreated from the current object list, so removed source members cannot survive an ar update. Missing/corrupt cache state triggers work instead of being authoritative.
 
-Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ on macOS and links declared SDK frameworks; macOS outputs are bare Mach-O executables, not .app bundles. iOS execution support is not implemented.
+Source/rule/toolchain changes during a running build are currently unsupported; finish editing before starting the build. There is no PCH, unity build, C++ language module/header-unit scheduler, general HeaderTool/generated-header task graph, shared-library pipeline, remote cache/execution or installer creation. MSVC dependency reports containing module/header-unit imports are explicitly rejected. Apple Clang compiles Objective-C++ and links declared SDK frameworks. Apple builds emit Mach-O binaries. The iOS package step also creates an app bundle. See [iOS arm64](#ios-arm64) for simulator execution.
 
 ## Validation
 

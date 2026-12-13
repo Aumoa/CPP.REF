@@ -1,0 +1,31 @@
+version: 6
+actors:
+  - properties: {"libe::Actor": {"m_name": "Main Camera", "m_isActive": "true", "m_isTickEnabled": "false", "m_transform": {"Position": {"0": "0", "1": "0", "2": "6"}, "Rotation": {"Imaginary": {"0": "0", "1": "0", "2": "0"}, "W": "1"}, "Scale": {"0": "1", "1": "1", "2": "1"}}}}
+    components:
+      - type: Camera
+        settings: {}
+        properties: {"libe::Component": {"m_isTickEnabled": "false"}, "libe::CameraComponent": {"m_camera": {"Projection": "0", "VerticalFovRadians": "1.0471976", "OrthographicHeight": "10", "NearPlane": "0.1", "FarPlane": "1000"}}}
+  - properties: {"libe::Actor": {"m_name": "Sun", "m_isActive": "true", "m_isTickEnabled": "false", "m_transform": {"Position": {"0": "0", "1": "0", "2": "0"}, "Rotation": {"Imaginary": {"0": "-0.30756706", "1": "-0.30756706", "2": "0"}, "W": "0.90044713"}, "Scale": {"0": "1", "1": "1", "2": "1"}}}}
+    components:
+      - type: DirectionalLight
+        settings: {}
+        properties: {"libe::Component": {"m_isTickEnabled": "false"}, "libe::DirectionalLightComponent": {"m_color": {"0": "0.12", "1": "0.8", "2": "1"}, "m_intensity": "3"}}
+  - properties: {"libe::Actor": {"m_name": "Crystal", "m_isActive": "true", "m_isTickEnabled": "false", "m_transform": {"Position": {"0": "0", "1": "0", "2": "0"}, "Rotation": {"Imaginary": {"0": "0", "1": "0", "2": "0"}, "W": "1"}, "Scale": {"0": "1", "1": "1", "2": "1"}}}}
+    type: "sample::Crystal"
+    module: "SharedScene.Game"
+    components:
+      - type: StaticMesh
+        settings: {mesh: "8a7d67d9-d511-4a80-a590-775d25957424", material: "019a7854-a10f-4886-939c-a5d9befb2687"}
+        properties: {"libe::Component": {"m_isTickEnabled": "false"}}
+  - properties: {"libe::Actor": {"m_name": "Satellite", "m_isActive": "true", "m_isTickEnabled": "false", "m_transform": {"Position": {"0": "-1.27", "1": "0.36", "2": "0"}, "Rotation": {"Imaginary": {"0": "0", "1": "0", "2": "0"}, "W": "1"}, "Scale": {"0": "0.24", "1": "0.24", "2": "0.24"}}}}
+    parent: 2
+    components:
+      - type: StaticMesh
+        settings: {mesh: "8a7d67d9-d511-4a80-a590-775d25957424", material: "019a7854-a10f-4886-939c-a5d9befb2687"}
+        properties: {"libe::Component": {"m_isTickEnabled": "false"}}
+  - properties: {"libe::Actor": {"m_name": "Satellite", "m_isActive": "true", "m_isTickEnabled": "false", "m_transform": {"Position": {"0": "1.27", "1": "-0.36", "2": "0"}, "Rotation": {"Imaginary": {"0": "0", "1": "0", "2": "0"}, "W": "1"}, "Scale": {"0": "0.24", "1": "0.24", "2": "0.24"}}}}
+    parent: 2
+    components:
+      - type: StaticMesh
+        settings: {mesh: "8a7d67d9-d511-4a80-a590-775d25957424", material: "019a7854-a10f-4886-939c-a5d9befb2687"}
+        properties: {"libe::Component": {"m_isTickEnabled": "false"}}

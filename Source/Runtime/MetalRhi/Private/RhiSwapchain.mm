@@ -5,7 +5,12 @@
 #include "RhiTextureState.h"
 #include "MetalGpuTimer.h"
 
+#include "PlatformDefines.h"
+#if PLATFORM_IOS
+#import <UIKit/UIKit.h>
+#else
 #import <Cocoa/Cocoa.h>
+#endif
 #import <QuartzCore/CAMetalLayer.h>
 #include <algorithm>
 #include <cstring>
@@ -633,7 +638,13 @@ namespace libe
     struct RhiSwapchain::State
     {
         std::shared_ptr<RhiDevice::State> Device;
-        NSView* View = nil; // Borrowed; the window must outlive the swapchain.
+#if PLATFORM_IOS
+        UIView* View = nil;
+#else
+        NSView* View = nil;
+        CALayer* PreviousLayer = nil;
+        bool PreviouslyWantedLayer = false;
+#endif
         CAMetalLayer* Layer = nil;
         id<MTLTexture> Depth = nil;
         id<MTLTexture> GBuffer = nil;
@@ -641,11 +652,12 @@ namespace libe
         std::array<id<MTLTexture>, kLightingEffectCount> EffectOutputs{};
         MetalGpuTimer GpuTimer;
         std::shared_ptr<MetalRayScene> RayCache;
-        CALayer* PreviousLayer = nil;
-        bool PreviouslyWantedLayer = false;
 
         ~State() noexcept
         {
+#if PLATFORM_IOS
+            [Layer removeFromSuperlayer];
+#else
             if (View != nil && [View layer] == Layer)
             {
                 [View setLayer:PreviousLayer];
@@ -653,6 +665,7 @@ namespace libe
             }
 
             [PreviousLayer release];
+#endif
             [GBuffer release];
             [DepthMap release];
             for (auto output : EffectOutputs)
@@ -674,14 +687,14 @@ namespace libe
             throw std::logic_error("Metal window presentation requires the main thread.");
         }
 
-        if (m_state || !device.IsInitialized() || device.m_state->Surface.System != WindowSystem::Cocoa)
+        if (m_state || !device.IsInitialized() || device.m_state->Surface.System == WindowSystem::Unknown)
         {
             throw std::logic_error("A fresh swapchain and a window-backed device are required.");
         }
 
         @autoreleasepool
         {
-            auto* view = reinterpret_cast<NSView*>(device.m_state->Surface.WindowHandle);
+            auto* view = reinterpret_cast<decltype(State::View)>(device.m_state->Surface.WindowHandle);
             if ([view window] == nil || [[view layer] isKindOfClass:[CAMetalLayer class]])
             {
                 throw std::logic_error("Metal requires an attached view without an existing Metal layer.");
@@ -689,8 +702,10 @@ namespace libe
 
             auto state = std::make_unique<State>();
             state->Device = device.m_state;
+#if PLATFORM_MACOS
             state->PreviousLayer = [[view layer] retain];
             state->PreviouslyWantedLayer = [view wantsLayer];
+#endif
             state->Layer = [[CAMetalLayer alloc] init];
             if (state->Layer == nil)
             {
@@ -710,8 +725,13 @@ namespace libe
             layer.framebufferOnly = YES;
             layer.maximumDrawableCount = 2;
             layer.allowsNextDrawableTimeout = YES;
-            layer.displaySyncEnabled = NO;
             layer.opaque = YES;
+            state->View = view;
+#if PLATFORM_IOS
+            // UIKit owns the view's backing layer. Attach only our presentation layer.
+            [view.layer addSublayer:layer];
+#else
+            layer.displaySyncEnabled = NO;
             layer.frame = [view bounds];
             layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
             layer.contentsScale = [[view window] backingScaleFactor];
@@ -721,9 +741,9 @@ namespace libe
                 layer.drawableSize = extent;
             }
 
-            state->View = view;
             [view setLayer:layer];
             [view setWantsLayer:YES];
+#endif
             m_deviceIdentity = device.m_state.get();
             m_state = std::move(state);
         }
@@ -738,6 +758,18 @@ namespace libe
         const bool isMainThread = [NSThread isMainThread];
         if (isMainThread)
         {
+#if PLATFORM_IOS
+            UIView* view = state.View;
+            if (!view.window || view.window.hidden || view.hidden)
+            {
+                return;
+            }
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            state.Layer.frame = view.bounds;
+            state.Layer.contentsScale = view.traitCollection.displayScale;
+            [CATransaction commit];
+#else
             // Synchronous callers may present without a recent PlatformApplication surface query.
             if ([state.View layer] != state.Layer)
             {
@@ -754,6 +786,7 @@ namespace libe
             {
                 return;
             }
+#endif
         }
 
         @autoreleasepool

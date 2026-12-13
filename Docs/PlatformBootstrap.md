@@ -1,6 +1,6 @@
 # Platform and editor bootstrap
 
-## Module boundaries
+## Desktop module boundaries
 
 ```text
 EditorEngine (or a runtime product)
@@ -33,11 +33,11 @@ Platform resources use ordinary C++ RAII. They do not inherit Object or pretend 
 
 ## Application lifecycle
 
-The current application owns one resizable top-level window and is confined to the main thread. `OpenWindow()` creates it, `PollEvents()` drains pending OS events, `WaitForEvents()` waits without spinning, and `CloseWindow()` releases it. Calling Poll/Wait without an open window returns false. Opening a second window on the same application is rejected. Destruction and explicit close both release the native window and display connection. Initialization failures unwind through RAII.
+On desktop, a PlatformApplication owns one resizable top-level window and is confined to the main thread. `OpenWindow()` creates it, `PollEvents()` drains pending OS events, `WaitForEvents()` waits without spinning, and `CloseWindow()` releases it. Calling Poll/Wait without an open window returns false. Opening a second window on the same application is rejected. Destruction and explicit close both release the native window and display connection. Initialization failures unwind through RAII.
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
-Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. The [editor redraw policy](Graphics.md#editor-redraws) keeps static windows idle and renders PIE continuously without an engine frame-rate cap. The owner thread uses a bounded native event wait when all visible windows are idle. OS repaint notifications are coalesced separately from input. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. OS-driven/mobile lifecycles can later call separate engine stages without inheriting a Windows-owned main loop. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
+Engine opens the window, then initializes the selected RHI device, graphics queue and swapchain using a borrowed WindowSurface. It closes the window if graphics initialization fails, and destroys the swapchain before the device and window. See [RHI initialization](Graphics.md). Engine keeps Initialize, Tick, and Shutdown separate. The [editor redraw policy](Graphics.md#editor-redraws) keeps static windows idle and renders PIE continuously without an engine frame-rate cap. The owner thread uses a bounded native event wait when all visible windows are idle. OS repaint notifications are coalesced separately from input. Windows uses DXGI sync interval zero; Vulkan prefers supported IMMEDIATE, then MAILBOX, then FIFO; macOS disables Metal layer display synchronization. At zero drawable extent it waits for window events and resets the simulation timer on resume; this is not a general frame scheduler. Mobile display callbacks drive the same simulation and frame capture on every drawable frame. A native Wayland implementation is not present; WSLg displays the X11 backend through its X server integration.
 
 Launch owns the native entry points, common startup/engine loop, and exception-to-exit-code boundary. Windows GUI targets select `Launch/Entry/Windows/Main.cpp` (wWinMain); Windows console targets, Linux and macOS select `Launch/Entry/Console/Main.cpp` (main). Its rules use both `BuildContext.Platform` and `BuildContext.OutputKind`, rather than checking a product name.
 
@@ -51,7 +51,104 @@ failure is logged and the editor continues to open.
 
 `Launch.h` declares `GetApplicationDesc()`. Exactly one product module implements it. The descriptor provides the window definition and an optional Configure callback that runs after Engine initializes. EditorEngine uses that callback to mount the workspace submitted by its C# startup. Launch invokes the product through the shared contract and has no dependency on the editor module.
 
-The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency, not a separate editor target. Its `LinkWholeArchive` rule prevents the archive's native entry functions from being omitted; full inclusion is scoped to Launch, with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor now supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland and mobile lifecycle integration remain future work.
+The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency. Its `LinkWholeArchive` rule retains the archive's native entry functions with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland remains future work.
+
+## Shared player session
+
+A native game selects `libe.Launch` and `libe.Engine` in its module rules. Its
+[configuration callback](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp)
+can customize `engine.GetScene()` and configure rendering on every platform.
+
+```cpp
+libe::ApplicationDesc libe::GetApplicationDesc()
+{
+    return ApplicationDesc
+    {
+        .Configure = sample::Configure,
+    };
+}
+```
+
+After graphics initialization the player loads the first GUID in
+`GameContent/Scenes.txt`, calls `Configure(Engine&)` once and starts play on the
+resulting scene. An absent or empty list leaves the fresh scene in place.
+The player session ends play at teardown. On mobile,
+the first drawable starts the session. Display callbacks apply input, advance
+simulation, capture the same RenderViews and draw lists as desktop, and submit
+synchronously through WindowRenderer. The first active touch drives the existing
+left pointer path. Suspension cancels capture and resets elapsed time.
+
+The Engine and scene live across surface loss and backgrounding within a session.
+The next drawable rebuilds GPU resources. Activity or controller destruction ends
+the session. Process restart creates new game state.
+
+The player resolves `GameContent` and `Shaders` under a single root. Desktop uses
+the executable directory and iOS reads the signed bundle's `Content` directory.
+Android stores both trees under APK `assets/` and uses `Content.txt` to extract
+them into the app's private `files/libe-player` directory on activity creation.
+This requires an extra copy on disk and synchronous startup I/O. It replaces
+the extracted files to avoid indexing stale assets after an update. Returning
+to the same activity reuses the scene without repeating extraction.
+
+## Android native activity
+
+An Android `WindowedExecutable` can depend on `libe.Launch` and implement
+`GetApplicationDesc()` as in [MobileSmoke](../Samples/MobileSmoke/Source/Runtime/Game/Private/Main.cpp).
+Launch exports `ANativeActivity_onCreate` in `libmain.so`. The native-only graph
+of this low-level probe uses AndroidPlatform and VulkanRhi directly. It omits Engine,
+managed bindings, scene staging and simulation.
+
+For probes that omit Engine, both mobile platforms call `ApplicationDesc.CreateRenderer(RhiDevice&)` once
+per device initialization. The returned `RenderFrame` can capture a pipeline
+for that device. Each synchronous call to `render(swapchain, surface, frame)`
+borrows all three arguments, begins a frame, draws and presents. Launch releases the callback before
+shutting down the swapchain and device. Resizing alone keeps the pipeline.
+
+`MobileFrame.DeltaSeconds` measures elapsed time between draws with a steady clock.
+The first draw after startup, suspension or loss of drawable extent reports zero.
+`MobileFrame.Touches` borrows the ordered changes since the preceding draw,
+including both ends of a tap between frames. Each contact gets an opaque ID
+from `Began` through `Moved` to `Ended` or `Canceled`. Positions are drawable
+pixels measured right and down from the top left. Suspension cancels active
+contacts for the next draw. Renderer teardown discards pending events and
+resets timing. The new renderer starts with no active contacts.
+
+Each activity holds its own state on the Android main thread. AndroidPlatform
+borrows the window and asset manager and reads the current drawable pixel size
+and density. Resume and window creation can arrive in either order. Launch draws
+only while resumed with a nonzero surface. It handles explicit redraws and keeps
+at most one [Choreographer](https://developer.android.com/ndk/reference/group/choreographer)
+callback pending for the next frame. A pending callback after destruction releases
+its request without accessing the activity. Pause suppresses draws and reposts.
+Stop releases the renderer, swapchain and device,
+which the next draw recreates. Window destruction releases graphics before
+detaching the handle, synchronously within the
+[NDK callback](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks).
+Activity destruction also detaches any remaining input queue. Back can finish
+the activity. Launch translates touchscreen motion using pointer IDs and
+finishes input queue events on the activity thread. Callback failures
+are logged and finish the activity. No game state is persisted across recreation.
+See the [APK smoke check](NativeBuild.md#android-development-apk).
+
+## iOS window scenes
+
+The native iOS app uses the same player session or low-level probe
+contract as Android. Launch supplies `UIApplicationMain`, a single-window
+[UIKit scene delegate](https://developer.apple.com/documentation/uikit/uiscenedelegate)
+and a root view controller. The controller owns the platform and graphics state.
+`IOSPlatform` borrows the UIView and reports its current bounds in pixels using
+the display scale. MetalRhi attaches its own CAMetalLayer below the view's
+backing layer and removes it during swapchain shutdown.
+
+Activation and layout changes redraw on the main thread when the view has a
+nonzero drawable extent. A single [CADisplayLink](https://developer.apple.com/documentation/quartzcore/cadisplaylink)
+drives subsequent frames. Resigning active or losing drawable extent invalidates
+the link. Backgrounding releases the renderer, swapchain and device.
+Reactivation rebuilds them on demand. Scene disconnection also detaches the view. C++ render failures are
+logged and disconnect graphics without unwinding through UIKit.
+The controller scales view-local UIKit touch points by the view's display
+scale. The [development app](NativeBuild.md#ios-development-app) shares
+Android's frame and touch contract. It has no persistent game state.
 
 ## Logging and the editor Console
 
@@ -84,9 +181,15 @@ libe.Log.Error("Save could not be opened", "Storage");
 Rebuild the native host and managed assemblies together for [binding ABI 12](Bindings.md#managed-logging).
 
 Calls from worker threads and Windows reloadable game DLLs use the same
-process history. Launch starts a UTF-8 file before managed startup, including
-any retained early messages. Each run gets a new file under `Logs/` next to
-the executable. When that directory cannot be opened, Launch tries
+process history. Launch starts a UTF-8 file for each process and includes
+any retained early messages. Desktop applications open it under `Logs/` next
+to the executable before managed startup. Android uses `files/Logs/` in the
+app's private storage with the `libmain.so` prefix. iOS uses `Library/Logs/`
+in the app data container with the bundle executable name. Mobile lifecycle
+events and callback failures also reach this file. Activity or scene recreation
+within the same process keeps the file open.
+
+When the log directory cannot be opened, Launch tries
 `libe/Logs/` in the system temporary directory. File names include the
 executable name (without the Windows .exe extension), UTC date and time,
 and a random suffix. Each line includes

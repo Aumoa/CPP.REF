@@ -1,6 +1,6 @@
 # RHI rendering and swapchain bootstrap
 
-RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux, or MetalRhi on macOS arm64. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. Android/iOS integration remains future work.
+RenderCore's RenderContext owns a window-backed RhiDevice and RhiSwapchain and selects D3d12Rhi on Windows, VulkanRhi on Linux and Android, or MetalRhi on macOS and iOS. Each WindowRenderer records scene draws for its visible RenderViews, then composes Slate and presents once. SlateCore defines the SlateRenderer contract and SlateRhiRenderer owns the UI shaders. The desktop editor opens Game View by default. [SharedScene](NativeBuild.md#shared-native-game) uses this path on desktop and mobile. For standalone mobile RHI probes, Launch owns the device and swapchain directly.
 
 RHI exposes a narrow generic pipeline and frame command contract. Each pipeline supplies its compiled shaders, optional immutable float3 position/color vertices with opt-in float3 normals, and a straight-alpha blending choice. RhiFrame records CPU draw commands for both window and offscreen targets. BeginFrame starts recording, Draw appends validated commands in order, and CancelFrame discards unsubmitted commands. The window target submits and displays with Present; the desktop offscreen target submits and reads back with ReadPixels. Call Draw only while a frame is active. This precondition is diagnosed with check when DO_CHECK is enabled. A device-backed RhiPipeline is owned by its renderer; recorded commands retain a shared reference through submission or cancellation. Targets reject pipelines belonging to another device. Releasing a pipeline waits for GPU use to finish.
 
@@ -1187,9 +1187,28 @@ Headless RhiDevice.Initialize remains available for lifecycle tests and tools. A
 
 ## Backends and requirements
 
+Android uses VulkanRhi with `VK_KHR_surface`, [`VK_KHR_android_surface`](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_android_surface.html)
+and `VK_KHR_swapchain`. It borrows the activity's native window through
+`WindowSystem::Android` and shares device selection, sRGB attachment selection,
+frame synchronization and presentation with Linux. The loader and device must
+support Vulkan 1.1. Commands newer than the Android API 26 Vulkan exports are
+resolved at run time. [MobileSmokeApp](NativeBuild.md#android-development-apk)
+draws a rotating cube on the activity thread. The renderer uploads 36 vertices
+with face colors and normals once per device. The [shared shader](../Samples/MobileSmoke/Assets/Shaders/Cube.hlsl)
+applies perspective projection, shades each face and draws an RGB triangle in
+face-local coordinates. Depth testing and writes hide the rear faces without
+sorting. The iOS app uses the same shader and draw call with Metal. Scene
+rendering and recovery from device loss remain outside this path.
+
+The Android viewport and shader use the current window orientation. When
+supported, the swapchain requests the identity transform so the compositor
+handles panel rotation. Claiming pre-rotated content would stretch the triangle
+in landscape. A deliberate transform mismatch can keep the surface suboptimal.
+In this case VulkanRhi still recreates on resize or out-of-date results.
+
 MetalRhi links the macOS Metal, Cocoa and QuartzCore frameworks. It creates the system-default hardware MTLDevice and one MTLCommandQueue, reporting GraphicsApi::Metal, the UTF-8 device name and IsSoftwareAdapter=false. Missing devices or queue creation failures throw; partial state releases its owned references. Objective-C types remain private, with explicit retain/release ownership. The lifecycle contract supports duplicate-initialization rejection, idempotent shutdown and reinitialization.
 
-Headless initialization and a borrowed Cocoa WindowSurface are accepted. Device initialization stores the surface; RhiSwapchain.Initialize separately attaches a CAMetalLayer to its NSView. Other window systems and null Cocoa handles are rejected. Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path.
+Metal accepts headless initialization or a borrowed native view for the selected platform. RhiSwapchain.Initialize installs a CAMetalLayer on the macOS NSView or adds it as a sublayer of the iOS UIView. See [iOS window scenes](PlatformBootstrap.md#ios-window-scenes). Offline Metal libraries, pipelines and sampled textures with synchronous region updates support the RenderCore/Engine and SlateRhiRenderer editor path.
 
 Run the shared Debug lifecycle test on a desktop host with a compatible graphics driver:
 
@@ -1232,7 +1251,7 @@ and the no-camera screen. A single Debug fixture build covers the whole sequence
 
 ### Metal presentation
 
-Metal RhiSwapchain owns a two-drawable, framebuffer-only BGRA8Unorm_sRGB CAMetalLayer, tagged with the sRGB color space. It retains the native device state and borrows the view, which must remain alive through swapchain teardown. Initialization rejects headless/uninitialized devices, duplicate initialization, detached views and a view already using a Metal layer. Shutdown restores the previous view layer and layer-backing setting when the swapchain still owns the attached layer. Cocoa layer access and presentation require the main thread.
+Metal RhiSwapchain owns a two-drawable, framebuffer-only BGRA8Unorm_sRGB CAMetalLayer, tagged with the sRGB color space. It retains the native device state and borrows the view, which must remain alive through swapchain teardown. Initialization rejects headless/uninitialized devices, duplicate initialization, detached views and a view already using a Metal layer. On iOS, shutdown removes the presentation sublayer. On macOS, shutdown restores the previous view layer and layer-backing setting when the swapchain still owns the attached layer. Cocoa layer access and presentation require the main thread.
 
 Present acquires a drawable, encodes a clear/store render pass, schedules presentDrawable and commits the command buffer. It waits for GPU completion and reports command-buffer errors before returning; no submitted GPU commands remain pending across resize or teardown. This serial bootstrap is not a frames-in-flight scheduler. Drawable size follows the requested backing-pixel extent, while layer frame and contentsScale follow the view/window. Hidden or minimized windows skip acquisition even if the caller supplies stale nonzero extents. As with other backends, callers skip BeginFrame for zero extents. A detached presentation view or failed visible-window drawable acquisition throws. Recorded draw commands bind renderer-owned pipelines and vertex buffers, upload constants, and issue triangle-list draws in order.
 
@@ -1331,10 +1350,10 @@ still describe data only; they do not execute DXC. Generation shows the authored
 shader once under the owning module's Shaders filter and includes the same
 configuration-specific generated-header directory used for native compilation.
 
-Windows and Linux accept DXC `lib_6_3` libraries with an empty entry point.
+Windows, Linux and Android accept DXC `lib_6_3` libraries with an empty entry point.
 BuildTool embeds DXIL on Windows and SPIR-V on Vulkan and sets
 `LIBE_SHADER_RAY_DISPATCH` for the library. Ray generation, closest-hit and miss
-exports are declared in HLSL. The macOS `cs_6_5` profile compiles an inline
+exports are declared in HLSL. The Metal `cs_6_5` profile compiles an inline
 ray-query compute kernel through SPIRV-Cross and Xcode. The Metal dispatch
 resolve opts into shader optimization in Debug through `OptimizeInDebug` for
 consistent pixel output.
@@ -1345,7 +1364,7 @@ needs a DXC distribution built with SPIR-V support. DXC is required only when th
 selected module closure declares shaders. Runtime execution needs no compiler or
 source asset path: generated byte arrays are compiled into the executable.
 
-Windows produces DXIL. Linux produces Vulkan 1.1 SPIR-V for `vs_6_0` and `ps_6_0`, with
+Windows produces DXIL. Linux and Android produce Vulkan 1.1 SPIR-V for `vs_6_0` and `ps_6_0`, with
 `-fvk-invert-y` on the vertex shader. This makes the same common NDC coordinates
 appear with the same screen orientation under positive-height viewports. Both
 use row-major matrix declarations and full-precision 32-bit shader values. The
@@ -1354,7 +1373,7 @@ D3D12 rendering now requires Shader Model 6.0 support in addition to the existin
 device feature-level minimum.
 
 The `ps_6_5` profile enables `LIBE_SHADER_RAY_QUERY` and targets Vulkan 1.2
-SPIR-V with `SPV_KHR_ray_query` on Linux and on the Metal translation path.
+SPIR-V with `SPV_KHR_ray_query` on Linux, Android and the Metal translation path.
 BuildTool embeds both lighting variants.
 The renderer creates the ray variant only on devices that report support.
 
@@ -1367,7 +1386,10 @@ validates the backend selection and maps `LIBE_PUSH_CONSTANT(Type, Name, Slot)`
 and `LIBE_BINDING(Binding, Set)` to HLSL registers or Vulkan attributes.
 Texture and sampler declarations retain their HLSL registers.
 
-Include-directory membership covers both the source directory and the common root, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
+For game shaders, the engine's `Assets/Shaders` is the final include directory after
+game and module paths. This makes `ShaderPlatform.hlsli` available without a fixed
+relative path to the engine. Include-directory membership covers the source
+directory and all search roots, so adding/removing an earlier header invalidates cached actions. DXC-reported include content hashes handle edits even when timestamps do not change. The complete command signature includes backend definitions and search paths.
 
 Embedded compiled shader headers use `<Name>.generated.h` on every backend.
 Outputs and generated headers stay under
@@ -1384,9 +1406,15 @@ cache state. The existing output-partition lock serializes build/clean operation
 Debug uses `-Od`, Release `-O3`. Windows Debug embeds DXIL debug information;
 SPIR-V Debug omits DXIL container/debug flags for compatibility with the installed
 Linux DXC. The shader API has no permutations, reflection, include-directory
-configuration, compute stages or separate runtime asset packaging yet.
+configuration or separate runtime asset packaging yet.
 
 ### Metal libraries
+
+iOS and iOSSimulator use the macOS HLSL profiles for raster and compute passes, plus native
+`metal-library` inputs. SPIRV-Cross uses `--msl-ios` for both iOS targets.
+BuildTool uses the same SDK and deployment version for native code and Metal,
+with an explicit `air64-apple-ios17.0` target for devices and the `-simulator`
+suffix for simulator libraries. Rebuild each library for its target.
 
 On macOS, `vs_6_0`, `ps_6_0` and `ps_6_5` HLSL declarations use the same source, entry point
 and output name as on Windows and Linux. BuildTool compiles each entry point
@@ -1562,6 +1590,6 @@ Validated on 2026-11-15:
   spaces/non-ASCII characters and an include filename containing a space.
 - Unchanged Windows and Linux Release builds reported zero pending tasks.
 
-The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR display output, frames in flight, device-loss recovery and mobile rendering remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
+The current desktop backends are D3D12 on Windows, Vulkan on Linux and Metal on macOS. Indexed draws, a general render graph, HDR display output, frames in flight, and device-loss recovery remain future work. The Vulkan window path requires color-attachment swapchain images and one queue family supporting both graphics and presentation. Vertex buffers use upload or host-visible memory.
 
 References: [Direct3D 12 swapchains](https://learn.microsoft.com/en-us/windows/win32/direct3d12/swap-chains), [Khronos present semaphore lifetime](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).

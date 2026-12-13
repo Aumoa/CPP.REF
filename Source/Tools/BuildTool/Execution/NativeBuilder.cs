@@ -17,15 +17,27 @@ internal static class NativeBuilder
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
-        if (!((project.Platform == "Windows" && OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
-            (project.Platform == "Linux" && OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
-            (project.Platform == "MacOS" && OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)))
+        var hostSupported = project.Platform switch
         {
-            throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
+            "Android" => true, // The NDK selects a cross-toolchain for the host.
+            "Windows" => OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64,
+            "Linux" => OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64,
+            "MacOS" or "iOS" or "iOSSimulator" => OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64,
+            _ => false,
+        };
+        if (!hostSupported)
+        {
+            throw new InvalidOperationException($"Cannot build {project.Platform} on this host. Use a matching Windows/Linux x64 host or an arm64 Mac for Apple targets.");
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var package = operation == "package";
+        var mobilePackage = package && project.IsMobile;
+        if (mobilePackage && (project.Target.OutputKind != TargetOutputKind.WindowedExecutable ||
+            project.Target.Type == TargetType.Server || configurationName != BuildConfiguration.Development))
+        {
+            throw new NotSupportedException($"{project.Platform} packaging requires a Development WindowedExecutable game target.");
+        }
         if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
             project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
             configuration.Modules.Values.Any(module => module.Definition.Role == ModuleRole.Editor) ||
@@ -33,11 +45,11 @@ internal static class NativeBuilder
         {
             throw new InvalidOperationException("package requires a whole standalone game executable in Development or Release.");
         }
-        if (project.Platform != "MacOS" && configuration.Modules.Values.Any(module =>
+        if (project.Platform is not ("MacOS" or "iOS" or "iOSSimulator") && configuration.Modules.Values.Any(module =>
             !module.Definition.Frameworks.IsEmpty || module.Sources.Any(source =>
                 Path.GetExtension(source).Equals(".mm", StringComparison.OrdinalIgnoreCase))))
         {
-            throw new NotSupportedException("Objective-C++ sources and Apple frameworks require a MacOS target.");
+            throw new NotSupportedException("Objective-C++ sources and Apple frameworks require an Apple target.");
         }
 
         if (moduleId is not null && !configuration.Modules.ContainsKey(moduleId))
@@ -97,7 +109,7 @@ internal static class NativeBuilder
 
         project = await project.RefreshReflectionAsync(configurationName, cancellationToken);
         configuration = project.Configurations.Single(value => value.Name == configurationName);
-        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
+        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken, project.Target.OutputKind);
         output.WriteLine($"Toolchain: {installation.Name}");
         var identity = ActionCache.Hash(JsonSerializer.Serialize(await ActionCache.SnapshotAsync(installation.Tools, cancellationToken)));
         var selected = new Dictionary<string, EvaluatedModule>(StringComparer.OrdinalIgnoreCase);
@@ -287,7 +299,10 @@ internal static class NativeBuilder
         GameContent? gameContent = null;
         if (entry is not null)
         {
-            packageFiles?.Add(Binary(entry));
+            if (!mobilePackage)
+            {
+                packageFiles?.Add(Binary(entry));
+            }
             if (await ManagedHostDeployment.PlanAsync(project, configurationName, cancellationToken) is { } host)
             {
                 deployments.Add(host);
@@ -301,7 +316,8 @@ internal static class NativeBuilder
             var isEditor = modules.Any(module => module.Definition.Role == ModuleRole.Editor);
             var inactiveDescriptors = inactiveSurfaceAssets.Select(shader => shader.DescriptorPath)
                 .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
+            if (project.Manifest.Owner == ProjectOwner.Game && !isEditor &&
+                selected.ContainsKey("libe.Launch") && selected.ContainsKey("libe.Engine"))
             {
                 gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
                 await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);
@@ -317,6 +333,10 @@ internal static class NativeBuilder
                 if (gameContent?.IncludeRuntimeAsset(source) == true)
                 {
                     return;
+                }
+                if (mobilePackage)
+                {
+                    throw new NotSupportedException($"{project.Platform} requires a registered runtime asset in an Engine game: {source}");
                 }
 
                 var destination = Path.Combine(executableDirectory, relative);
@@ -400,7 +420,7 @@ internal static class NativeBuilder
             await progress.RunAsync("Link", Path.GetFileName(action.Output),
                 async () =>
                 {
-                    var diagnostics = await RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token);
+                    var diagnostics = await RunWithResponseFileAsync(installation, action.Command, action.StatePath + ".rsp", token);
                     if (publication is { } game)
                     {
                         if (hostContract != await HostContractAsync(configuration, identity, objectRoot, token))
@@ -487,7 +507,7 @@ internal static class NativeBuilder
                     File.Delete(action.Output);
                     await progress.RunAsync("Compile", Path.GetFileName(action.Source), async () =>
                     {
-                        var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
+                        var diagnostics = await RunWithResponseFileAsync(installation, action.Command, action.Output + ".rsp", token);
                         // MSVC echoes the input basename even with /nologo. Keep actual diagnostics only.
                         return string.Join(Environment.NewLine, diagnostics.Split('\n')
                             .Where(line => line.TrimEnd('\r') != Path.GetFileName(action.Source)));
@@ -541,6 +561,39 @@ internal static class NativeBuilder
             {
                 ValidateOutputTree(project.Root, symbolRoot);
             }
+            string? content = null;
+            if (mobilePackage && packageFiles.Count != 0)
+            {
+                content = Path.Combine(objectRoot, "PlayerContent");
+                ValidateOutputTree(project.Root, content);
+                await GamePackage.WriteAsync(Path.GetDirectoryName(Binary(entry!))!, content, packageFiles, cancellationToken,
+                    schemas: ArchiveSchemaCatalog.ForTarget(configuration.Modules.Values));
+            }
+            if (mobilePackage && project.Platform != "Android")
+            {
+                var staging = Path.Combine(objectRoot, "App");
+                RemoveOutputTree(project.Root, staging);
+                var bundle = await IosPackage.CreateAsync(project, staging, Binary(entry!), content, cancellationToken);
+                await GamePackage.WriteAsync(staging, packageDestination, Directory.EnumerateFiles(bundle, "*", SearchOption.AllDirectories),
+                    cancellationToken, replaceExisting: packageOutput is null);
+                var kind = project.Platform == "iOSSimulator" ? "Simulator" : "Unsigned device";
+                output.WriteLine($"{kind} app: " + Path.Combine(packageDestination, Path.GetFileName(bundle)));
+                return new(compiled, archived, linked, managedCompiled);
+            }
+            if (mobilePackage)
+            {
+                var staging = Path.Combine(objectRoot, "Apk");
+                var keyDirectory = Path.Combine(project.Root, "Artifacts", "Android");
+                ValidateOutputTree(project.Root, staging);
+                ValidateOutputTree(project.Root, keyDirectory);
+                var signed = await AndroidPackage.CreateAsync(project, staging, keyDirectory,
+                    (AndroidNdkInstallation)installation, Binary(entry!), content, cancellationToken);
+                await GamePackage.WriteAsync(staging, packageDestination, [signed], cancellationToken,
+                    replaceExisting: packageOutput is null);
+                output.WriteLine("Development APK (test key): " + Path.Combine(packageDestination, Path.GetFileName(signed)));
+                return new(compiled, archived, linked, managedCompiled);
+            }
+
             var executable = Path.GetRelativePath(binaryRoot, Binary(entry!));
             var (count, symbols) = await GamePackage.WriteAsync(binaryRoot, packageDestination, packageFiles, cancellationToken,
                 replaceExisting: packageOutput is null,
@@ -660,7 +713,8 @@ internal static class NativeBuilder
 
     private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);
 
-    private static async Task<string> RunWithResponseFileAsync(NativeCommand command, string path, CancellationToken cancellationToken)
+    private static async Task<string> RunWithResponseFileAsync(Installation installation, NativeCommand command,
+        string path, CancellationToken cancellationToken)
     {
         // MSVC and GCC/Clang accept quoted response tokens with backslashes escaped before quotes/end quotes.
         static string Quote(string argument) => "\"" + System.Text.RegularExpressions.Regex.Replace(argument,
@@ -673,7 +727,7 @@ internal static class NativeBuilder
         await File.WriteAllTextAsync(path, string.Join(' ', command.Arguments.Select(Encode)), encoding, cancellationToken);
         return await (command with
         {
-            Arguments = ["@" + path]
+            Arguments = installation.ResponseFileArguments(path)
         }).RunAsync(cancellationToken);
     }
 

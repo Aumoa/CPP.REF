@@ -25,7 +25,8 @@ internal static class GamePackage
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
                 var metadataPath = source + ".meta";
                 string? documentType = null;
-                if (source.EndsWith(".libeasset", StringComparison.OrdinalIgnoreCase) && File.Exists(metadataPath))
+                // Without target schemas the inputs are finished artifacts, including signed app bundles.
+                if (schemas is not null && source.EndsWith(".libeasset", StringComparison.OrdinalIgnoreCase) && File.Exists(metadataPath))
                 {
                     var metadata = new YamlDotNet.RepresentationModel.YamlStream();
                     using var reader = File.OpenText(metadataPath);
@@ -42,7 +43,7 @@ internal static class GamePackage
                 if (documentType is not null)
                 {
                     await File.WriteAllBytesAsync(output, BinaryAssetDocument.Compile(source, documentType,
-                        schemas ?? new ArchiveSchemaCatalog([]), guid =>
+                        schemas!, guid =>
                         {
                             var shader = relativeFiles.Single(path => Path.GetFileName(path) == guid + ".bin");
                             return File.ReadAllBytes(Manifest.InputPath(binaryRoot, shader));

@@ -8,6 +8,7 @@ public sealed class Physics : ModuleRules
     {
         ["Android"] = "libe.Physics",
         ["iOS"] = "libe.Physics",
+        ["iOSSimulator"] = "libe.Physics",
     };
 
     public override ModuleDefinition Evaluate(BuildContext context) => new()

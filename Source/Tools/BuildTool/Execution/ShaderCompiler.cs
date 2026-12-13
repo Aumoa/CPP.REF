@@ -32,13 +32,13 @@ internal static class ShaderCompiler
         var raySource = modules.Any(module => module.Id == "libe.RenderCore")
             ? await SurfaceShaderAsset.PrepareRayShaderAsync(project.EngineRoot ?? project.Root, objectRoot, assets, cancellationToken)
             : null;
-        var sources = GetSources(project.Root, configuration, modules, objectRoot, assets, raySource).ToArray();
+        var sources = GetSources(project, configuration, modules, objectRoot, assets, raySource).ToArray();
         if (sources.Length == 0)
         {
             return [];
         }
 
-        if (project.Platform == "MacOS")
+        if (project.UsesMetal)
         {
             return await MetalShaderCompiler.PlanAsync(project, sources, configuration.ToonRenderingDefinition, cancellationToken);
         }
@@ -90,13 +90,14 @@ internal static class ShaderCompiler
         return pending.ToArray();
     }
 
-    private static IEnumerable<SourceDefinition> GetSources(string projectRoot, EvaluatedConfiguration configuration, EvaluatedModule[] modules,
+    private static IEnumerable<SourceDefinition> GetSources(EvaluatedProject project, EvaluatedConfiguration configuration, EvaluatedModule[] modules,
         string objectRoot, SurfaceShaderAsset[] assets, string? raySource)
     {
-        var artifacts = Path.Combine(projectRoot, "Artifacts") + Path.DirectorySeparatorChar;
+        var artifacts = Path.Combine(project.Root, "Artifacts") + Path.DirectorySeparatorChar;
         string[] Includes(EvaluatedModule module) => ModuleSettings.For(configuration, module).Includes
             .Where(path => !path.StartsWith(artifacts, StringComparison.OrdinalIgnoreCase))
             .Prepend(Path.Combine(module.ProjectRoot, "Assets", "Shaders"))
+            .Append(Path.Combine(project.EngineRoot ?? project.Root, "Assets", "Shaders"))
             .Distinct(StringComparer.Ordinal).ToArray();
 
         foreach (var module in modules.Where(module => !module.Definition.Shaders.IsEmpty))
@@ -169,8 +170,8 @@ internal static class ShaderCompiler
             "-T", shader.Profile, "-HV", "2021", "-Zpr", "-WX",
             "-Fo", Relative(output),
             "-D", project.Platform == "Windows" ? "LIBE_SHADER_D3D12=1" : "LIBE_SHADER_D3D12=0",
-            "-D", project.Platform == "Linux" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
-            "-D", project.Platform == "MacOS" ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
+            "-D", project.Platform is "Linux" or "Android" ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_VULKAN=0",
+            "-D", project.UsesMetal ? "LIBE_SHADER_METAL=1" : "LIBE_SHADER_METAL=0",
             "-D", toonRenderingDefinition,
         ]);
         // Older Linux DXC builds reject non-ASCII absolute include paths.
@@ -203,7 +204,7 @@ internal static class ShaderCompiler
 
         // The Metal ray path needs optimized SPIR-V even when the native target is Debug.
         var isDebug = configuration == BuildConfiguration.Debug;
-        var optimize = !isDebug || shader.OptimizeInDebug || (project.Platform == "MacOS" && isRayProfile);
+        var optimize = !isDebug || shader.OptimizeInDebug || (project.UsesMetal && isRayProfile);
         arguments.Add(optimize ? "-O3" : "-Od");
         if (isDebug && project.Platform == "Windows")
         {
@@ -214,6 +215,7 @@ internal static class ShaderCompiler
             case "Windows":
                 break;
             case "Linux":
+            case "Android":
                 arguments.Add("-spirv");
                 if (isRayLibrary)
                 {
@@ -231,6 +233,8 @@ internal static class ShaderCompiler
                 }
                 break;
             case "MacOS":
+            case "iOS":
+            case "iOSSimulator":
                 arguments.Add("-spirv");
                 arguments.AddRange(isRayProfile
                     ? ["-fspv-target-env=vulkan1.2", "-fspv-extension=SPV_KHR_ray_query"]

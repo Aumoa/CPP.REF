@@ -99,7 +99,8 @@ public sealed class MetalShaderBuildTests
         File.Delete(Path.Combine(generated, "TestLibrary.metallib"));
         await Build(true);
         File.WriteAllText(source, "invalid metal source");
-        await Assert.ThrowsAsync<InvalidOperationException>(() => Build(true));
+        var failure = await Assert.ThrowsAsync<NativeBuildFailedException>(() => Build(true));
+        Assert.IsType<InvalidOperationException>(Assert.Single(failure.InnerExceptions));
         Assert.Empty(Directory.GetFiles(generated, "*.state.json"));
         Assert.False(File.Exists(Path.Combine(generated, "TestLibrary.generated.h")));
         File.WriteAllText(source, validSource);

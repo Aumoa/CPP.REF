@@ -1,11 +1,24 @@
 #pragma once
 
+#include <concepts>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace libe
 {
+    namespace detail
+    {
+        // Parse an entire, locale-independent scalar. Shared by archives, scenes and materials.
+        template<class T>
+        concept YamlNumber = std::same_as<T, float> || std::same_as<T, double> ||
+            std::same_as<T, int64_t> || std::same_as<T, uint64_t>;
+
+        template<YamlNumber T>
+        bool TryParseYamlNumber(std::string_view text, T& value);
+    }
+
     enum class YamlKind
     {
         Scalar = 0,

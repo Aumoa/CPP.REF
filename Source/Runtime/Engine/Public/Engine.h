@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BuildConfig.h"
+#include "PlatformDefines.h"
 #include "Scene.h"
 #include "WeakPtr.h"
 
@@ -39,8 +40,10 @@ namespace libe
         void RequestExit() noexcept;
         bool IsExitRequested() const noexcept;
 #else
+#if !PLATFORM_ANDROID && !PLATFORM_IOS
         void Initialize(const WindowDesc& desc);
         bool Tick();
+#endif
         void InitializeOffscreen();
         // Advances the scene and overlay once and reads back a tightly packed sRGB RGBA8 frame.
         // OnDemand returns an empty vector when the previous image is still current.
@@ -83,6 +86,10 @@ namespace libe
 #if LIBE_SERVER
         bool m_exitRequested = false;
 #else
+        friend class MobileGraphics;
+        std::optional<RenderFrameData> CaptureFrame(uint32_t width, uint32_t height, float dpiScale,
+            float deltaTime, bool forceRedraw);
+        bool TickWindow(const WindowSurface& surface, float deltaTime, bool forceRedraw);
         std::span<const OverlayView> GetFrameViews(Scene& scene, uint32_t width, uint32_t height, float deltaTime,
             std::optional<OverlayView>& gameView);
         bool ApplyFrameInput(uint32_t width, uint32_t height, std::span<const PlatformEvent> events, bool windowed, float dpiScale = 1);

@@ -13,7 +13,7 @@ internal static class VisualStudioCodeGenerator
         string compiler, CancellationToken cancellationToken)
     {
         ManagedProjectGenerator.Generate(project);
-        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken);
+        var installation = await Installation.DiscoverAsync(project.Platform, compiler, cancellationToken, project.Target.OutputKind);
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var modules = configuration.Modules.Values.OrderBy(module => module.Id, StringComparer.Ordinal).ToArray();
         var generated = await NativeCompilation.GenerateReflectionAsync(project, configurationName, modules, cancellationToken);
@@ -76,7 +76,7 @@ internal static class VisualStudioCodeGenerator
         }
 
         var launches = new List<object>();
-        if (project.Target.OutputKind != TargetOutputKind.StaticLibrary)
+        if (!project.IsMobile && project.Target.OutputKind != TargetOutputKind.StaticLibrary)
         {
             var executable = Path.Combine(project.Root, "Artifacts", "Bin", partition,
                 project.Target.EntryModule, installation.BinaryName(project.Target.EntryModule, true));
@@ -97,7 +97,10 @@ internal static class VisualStudioCodeGenerator
             "llvm-vs-code-extensions.vscode-clangd",
             "ms-dotnettools.csharp",
         };
-        extensions.Add(project.Platform == "Windows" ? "ms-vscode.cpptools" : "vadimcn.vscode-lldb");
+        if (!project.IsMobile)
+        {
+            extensions.Add(project.Platform == "Windows" ? "ms-vscode.cpptools" : "vadimcn.vscode-lldb");
+        }
         var clangdArguments = new List<string>
         {
             "--compile-commands-dir=" + database,

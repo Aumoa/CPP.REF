@@ -1,4 +1,5 @@
 #include "LightingEffectPass.h"
+#include "PlatformDefines.h"
 #include "RhiDevice.h"
 #include "DeferredLightingVertex.generated.h"
 #include "DeferredRayShadowPixel.generated.h"
@@ -9,7 +10,7 @@
 #include "ShadowMapVisibility.generated.h"
 #include "ScreenAmbientOcclusion.generated.h"
 #include "ScreenReflection.generated.h"
-#if PLATFORM_MACOS
+#if PLATFORM_MACOS || PLATFORM_IOS
 #include "DeferredAmbientOcclusionCompute.generated.h"
 #include "DeferredReflectionCompute.generated.h"
 #endif
@@ -69,7 +70,7 @@ namespace libe
                 {
                     desc.VertexShader = {};
                     desc.PixelShader = {};
-#if PLATFORM_MACOS
+#if PLATFORM_MACOS || PLATFORM_IOS
                     const std::array<std::span<const unsigned char>, kOpaqueLightingEffectCount> kernels
                     {
                         shaders::kDeferredRayDispatch, shaders::kDeferredAmbientOcclusionCompute,

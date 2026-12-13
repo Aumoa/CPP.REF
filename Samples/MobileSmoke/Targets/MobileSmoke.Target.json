@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "name": "MobileSmoke",
+  "outputKind": "Executable",
+  "entryModule": "MobileSmoke.Game"
+}

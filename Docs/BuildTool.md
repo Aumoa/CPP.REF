@@ -24,7 +24,11 @@ Windows defaults to Visual Studio; Linux/macOS scripts default to VS Code. Examp
 dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --project . --target EditorEngine --ide vscode --configuration Debug
 ```
 
-`--project` accepts a directory or a `*.libeproj` manifest for an engine or game. Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required. `--platform Windows|Linux|MacOS` defaults to the host; `--architecture x64|arm64` defaults to arm64 on macOS and x64 otherwise. Supported combinations are Windows/Linux x64 and macOS arm64.
+`--project` accepts a directory or a `*.libeproj` manifest for an engine or game. Directory lookup checks only the specified root. Pass a file explicitly if the directory contains several manifests. Paths inside definitions remain relative to their definition files. `--target` is required for generation and builds. `--platform Windows|Linux|MacOS|Android|iOS|iOSSimulator` defaults to the host. The selected target platform determines the default and supported architecture, x64 for Windows/Linux and arm64 for Apple targets and Android. See the [iOS native smoke build](NativeBuild.md#ios-arm64) for the device and simulator SDKs. See the [Android native smoke build](NativeBuild.md#android-arm64) for NDK setup and limits.
+
+On Android, `Executable` builds a console program and `WindowedExecutable` builds a NativeActivity library. Use `package --platform Android` on the latter for a [Development APK](NativeBuild.md#android-development-apk) signed with a local test key.
+
+On iOS, `package` defaults to Development and produces a [UIKit app bundle](NativeBuild.md#ios-development-app) from a native `WindowedExecutable` game. The simulator bundle is ad hoc signed. The device bundle is unsigned.
 
 BuildTool and the generated standalone native and Script projects default to `Development`. Visual Studio uses the active solution configuration. MSBuild's solution entry point chooses `Debug` when it exists and no configuration is passed. Use `/p:Configuration=Development` to select it explicitly for a solution build. See [native build configurations](NativeBuild.md#commands-and-host-selection).
 
@@ -238,10 +242,11 @@ public sealed class Core : ModuleRules
 | `TestPaths` | `[]` | Test directories shown in IDE projects, not compiled by default |
 | `PublicDependencies` | `[]` | Dependencies whose public settings also reach consumers |
 | `PrivateDependencies` | `[]` | Dependencies whose public settings reach this module only |
+| `OptionalPrivateDependencies` | `[]` | Private dependencies enabled when already selected by the target |
 | `PublicDefinitions` | `[]` | Preprocessor definitions exported to consumers |
 | `PrivateDefinitions` | `[]` | Preprocessor definitions for this module only |
 | `SystemLibraries` | `[]` | Platform system library names (e.g. `user32.lib`, `X11`); no paths or build expressions |
-| `Frameworks` | `[]` | Apple SDK framework names (e.g. `Foundation`, `Cocoa`); supported only on macOS |
+| `Frameworks` | `[]` | Apple SDK framework names for macOS and iOS |
 | `LinkWholeArchive` | `false` | Opt a compiled dependency archive into full inclusion when linking an executable; used by Launch for native entry points |
 | `ManagedReferences` | `[]` | Explicit managed dependencies by native owner module ID; every non-Core pair also references CoreObject's C# Core |
 | `BindingMappings` | `[]` | Public manual type/converter declarations; see [bindings](Bindings.md) |
@@ -251,6 +256,14 @@ Directory paths are module-relative and must remain inside the owning project. M
 The evaluator validates all discovered modules for unique IDs, unknown dependencies, cycles, and direct or transitive Runtime-to-Editor dependencies before writing IDE files. Public include paths and definitions propagate through public dependency chains; private settings do not escape their module. Each selected module has a native editing project for browsing; no native ProjectReference items are emitted. BuildTool owns build ordering. Windows executables explicitly link each selected compiled dependency and its system libraries once; header-only modules do not invent library inputs. Public/private dependency visibility is shared by generation and execution. Linux system library names become -l options; modules select platform sources through BuildContext.Platform, independently of the generator host OS. The finalized model is shared by the native executor and IDE generator.
 
 Native entry functions can live in a separate module while the executable entry module remains the product's configuration owner. `LinkWholeArchive` opts that static archive into full inclusion: Windows emits a scoped `/WHOLEARCHIVE:<path>` option, and Linux passes scoped `--whole-archive`/`--no-whole-archive` options. Other archives retain normal linking. Header-only modules and executable entry modules cannot request this flag for themselves. CRT startup is retained; the generator does not bypass it with a custom `/ENTRY` address. See [MSVC whole-archive](https://learn.microsoft.com/en-us/cpp/build/reference/wholearchive-include-all-library-object-files) and [GNU ld options](https://sourceware.org/binutils/docs/ld/Options.html).
+
+For example, mobile Launch declares `OptionalPrivateDependencies = ["libe.Engine"]`.
+BuildTool follows required dependencies from the entry and all additional roots.
+It then adds each selected optional module to the declaring module's private dependencies.
+Launch receives the Engine headers and exported definitions in a game while standalone
+RHI probes stay small. RenderCore uses the same rule for ToonRendering. Optional names
+must resolve and obey the usual cycle, role and ownership checks. Reflection requires
+a mandatory dependency path to CoreObject.
 
 ## Generated files
 

@@ -11,6 +11,7 @@ public sealed class Engine : ModuleRules
         PrivateIncludePaths = ["Private"],
         TestPaths = ["Tests"],
         Role = ModuleRole.Runtime,
+        PublicDefinitions = ["LIBE_WITH_ENGINE=1"],
         GenerateReflection = true,
         BindingMappings =
         [
@@ -41,6 +42,8 @@ public sealed class Engine : ModuleRules
             "Windows" => ["libe.WindowsPlatform", "ThirdParty.LibYaml"],
             "Linux" => ["libe.LinuxPlatform", "ThirdParty.LibYaml"],
             "MacOS" => ["libe.MacOSPlatform", "ThirdParty.LibYaml"],
+            "Android" => ["libe.AndroidPlatform", "ThirdParty.LibYaml"],
+            "iOS" or "iOSSimulator" => ["libe.IOSPlatform", "ThirdParty.LibYaml"],
             _ => throw new NotSupportedException($"Unsupported engine platform: {context.Platform}"),
         },
     };

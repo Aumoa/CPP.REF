@@ -376,7 +376,7 @@ namespace libe
             .pNext = &rayProperties,
             .properties = {},
         };
-        vkGetPhysicalDeviceProperties2(Device->PhysicalDevice, &properties);
+        Device->Ray.GetProperties(Device->PhysicalDevice, &properties);
         MaxRayDispatchInvocations = rayProperties.maxRayDispatchInvocationCount;
         const auto handleSize = rayProperties.shaderGroupHandleSize;
         const auto baseAlignment = rayProperties.shaderGroupBaseAlignment;

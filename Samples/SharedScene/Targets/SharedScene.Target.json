@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "name": "SharedScene",
+  "outputKind": "WindowedExecutable",
+  "entryModule": "SharedScene.Game"
+}

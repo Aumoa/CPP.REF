@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "SharedSceneEditor",
+  "outputKind": "WindowedExecutable",
+  "entryModule": "libe.EditorEngine",
+  "scriptEntryPoint": "libe.EditorStartup",
+  "additionalModules": ["SharedScene.Game"],
+  "startupModule": "SharedScene.Game"
+}

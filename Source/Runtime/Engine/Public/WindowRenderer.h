@@ -44,8 +44,8 @@ namespace libe
         const std::shared_ptr<RhiGpuProfiler>& GetGpuProfiler() const noexcept;
         bool SupportsRayTracing() const noexcept;
 
-
     private:
+        friend class MobileGraphics;
         void InitializeRenderers();
         void RecordFrame(RhiFrame& target, const RenderFrameData& frame);
 

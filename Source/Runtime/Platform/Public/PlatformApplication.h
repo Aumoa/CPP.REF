@@ -50,14 +50,22 @@ namespace libe
         PlatformApplication(PlatformApplication&&) = delete;
         PlatformApplication& operator=(PlatformApplication&&) = delete;
 
-        void OpenWindow(const WindowDesc& desc);
         void CloseWindow() noexcept;
-        void ActivateWindow() const noexcept;
+        WindowSurface GetWindowSurface() const;
         bool HasWindow() const noexcept
         {
             return static_cast<bool>(m_state);
         }
 
+#if PLATFORM_ANDROID
+        // Android owns the window. Close it before returning from the destruction callback.
+        void AttachWindow(uintptr_t windowHandle, void* assetManager);
+#elif PLATFORM_IOS
+        // Borrow a UIKit view until its window scene disconnects.
+        void AttachWindow(uintptr_t viewHandle);
+#else
+        void OpenWindow(const WindowDesc& desc);
+        void ActivateWindow() const noexcept;
         void SetMouseCursor(MouseCursor cursor) noexcept;
         // Hide the cursor and report relative motion. A client capture point keeps
         // the lock after button release and is where the cursor is restored.
@@ -68,7 +76,6 @@ namespace libe
         void SetMenuItemEnabled(uint16_t command, bool enabled) const noexcept;
         // In-client space used by toolkits whose menu bar is inside the drawable.
         uint32_t GetMenuBarHeight() const noexcept;
-        WindowSurface GetWindowSurface() const;
         WindowGeometry GetWindowGeometry() const noexcept;
         std::optional<WindowPlacement> GetWindowPlacement() const noexcept;
         WindowPoint ToScreen(WindowPoint client) const noexcept;
@@ -85,6 +92,7 @@ namespace libe
         bool WaitForEvents(int timeoutMs = -1);
         // Coalesced OS damage, independent of input focus and pointer routing.
         bool ConsumeRedrawRequest() noexcept;
+#endif
 #if PLATFORM_WINDOWS
         // Dispatch synchronous cross-thread calls without consuming queued input.
         static void DispatchSentWindowMessages() noexcept;

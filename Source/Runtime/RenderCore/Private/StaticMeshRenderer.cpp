@@ -24,7 +24,7 @@
 #include "RayShadowRefinementPixel.generated.h"
 #include "AdaptiveCompositePixel.generated.h"
 #endif
-#if PLATFORM_MACOS
+#if PLATFORM_MACOS || PLATFORM_IOS
 #include "TransparencyCompute.generated.h"
 #else
 #include "DeferredRayDispatch.generated.h"
@@ -1771,7 +1771,7 @@ namespace libe
         {
             desc.VertexShader = {};
             desc.PixelShader = {};
-#if PLATFORM_MACOS
+#if PLATFORM_MACOS || PLATFORM_IOS
             desc.RayTracingLibrary = std::as_bytes(std::span(shaders::kTransparencyCompute));
             desc.RayEntryPoint = "TransparencyCompute";
 #else

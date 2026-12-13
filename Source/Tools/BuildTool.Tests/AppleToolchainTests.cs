@@ -85,11 +85,13 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
     }
 
     [MacOSTheory]
-    [InlineData(BuildConfiguration.Debug, TargetOutputKind.Executable)]
-    [InlineData(BuildConfiguration.Release, TargetOutputKind.Executable)]
-    [InlineData(BuildConfiguration.Debug, TargetOutputKind.WindowedExecutable)]
+    [InlineData(BuildConfiguration.Debug, TargetOutputKind.Executable, "MacOS")]
+    [InlineData(BuildConfiguration.Release, TargetOutputKind.Executable, "MacOS")]
+    [InlineData(BuildConfiguration.Debug, TargetOutputKind.WindowedExecutable, "MacOS")]
+    [InlineData(BuildConfiguration.Debug, TargetOutputKind.Executable, "iOS")]
+    [InlineData(BuildConfiguration.Debug, TargetOutputKind.Executable, "iOSSimulator")]
     public async Task ObjectiveCppCompilesLinksFoundationAndRebuildsIncrementally(
-        BuildConfiguration configuration, TargetOutputKind outputKind)
+        BuildConfiguration configuration, TargetOutputKind outputKind, string platform)
     {
         using var fixture = new GenerationFixture();
         fixture.Module("Entry", "Frameworks = [\"Foundation\"],");
@@ -109,16 +111,26 @@ public sealed class AppleToolchainTests(ITestOutputHelper output)
                 }
             }
             """);
-        (await fixture.GenerateAsync("Test", "--platform", "MacOS", "--architecture", "arm64")).AssertSuccess();
-        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", "MacOS", "arm64");
+        (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", "arm64")).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, "arm64");
         var first = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, CancellationToken.None);
         Assert.Equal(1, first.Compiled);
         Assert.Equal(1, first.Linked);
         var second = await NativeBuilder.ExecuteAsync(project, configuration, "build", "default", null, 2, CancellationToken.None);
         Assert.Equal(0, second.Compiled);
         Assert.Equal(0, second.Linked);
-        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "MacOS", "arm64", configuration.ToString(), "test.Entry", "test.Entry");
-        await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+        var binary = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", platform, "arm64", configuration.ToString(), "test.Entry", "test.Entry");
+        if (platform == "MacOS")
+        {
+            await new NativeCommand(binary, [], fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+        }
+        else
+        {
+            // Both binaries are arm64. Verify the destination recorded by the linker.
+            var metadata = await new NativeCommand("/usr/bin/xcrun", ["vtool", "-show-build", binary],
+                fixture.Root, new Dictionary<string, string>()).RunAsync(CancellationToken.None);
+            Assert.Matches($@"\bplatform\s+{platform.ToUpperInvariant()}\b", metadata);
+        }
     }
 
     [MacOSFact]

@@ -19,7 +19,7 @@ namespace libe
         return false;
     }
 
-    bool EditorBuildService::StartPackage(const EditorText&, bool)
+    bool EditorBuildService::StartPackage(const EditorText&, PackagePlatform, bool)
     {
         return false;
     }
@@ -158,10 +158,6 @@ namespace libe
             RefreshScenePaths();
             m_status->SetText(String(u"Scenes in Build"));
             m_canEdit = true;
-            if (m_buildService)
-            {
-                UpdateBuildState();
-            }
         }
         catch (const std::exception& error)
         {
@@ -191,6 +187,21 @@ namespace libe
         {
             x, y,
         });
+        for (std::size_t index = 0; index < m_platforms.size(); ++index)
+        {
+            if (m_platforms[index].Bounds.Contains(point.X, point.Y))
+            {
+                if (!IsBuilding() && index != m_selectedPlatform)
+                {
+                    m_selectedPlatform = index;
+                    if (m_canEdit)
+                    {
+                        m_status->SetText(String(u"Scenes in Build"));
+                    }
+                }
+                return;
+            }
+        }
         for (std::size_t index = 0; index < m_buttons.size(); ++index)
         {
             if (m_buttons[index].Contains(point.X, point.Y))
@@ -235,7 +246,12 @@ namespace libe
         }
         if (action == Action::Build || action == Action::BuildAndRun)
         {
-            return static_cast<bool>(m_buildService);
+            if (!m_buildService)
+            {
+                return false;
+            }
+            const auto& choice = m_platforms[m_selectedPlatform];
+            return choice.CanBuild && (action == Action::Build || choice.Platform == PackagePlatform::Desktop);
         }
         if (action == Action::AddOpenScene || action == Action::AddSelectedScene)
         {
@@ -250,12 +266,15 @@ namespace libe
     {
         try
         {
+            const auto& choice = m_platforms[m_selectedPlatform];
             const auto destination = owner.ShowBuildFolderDialog(m_projectRoot);
             if (destination && m_buildService->StartPackage(EditorText
             {
                 .Value = String(destination->u16string()),
-            }, run))
+            }, choice.Platform, run))
             {
+                m_buildTitle->SetText(String::Format(u"Packaging for {}", choice.Label->GetText()));
+                m_buildState = PackageBuildState::Idle;
                 UpdateBuildState();
             }
         }
@@ -342,7 +361,7 @@ namespace libe
             m_buildStageLabel->SetText(String(u"Cancelling and cleaning up..."));
             break;
         case PackageBuildState::Succeeded:
-            m_status->SetText(String(u"Build completed."));
+            m_status->SetText(String::Format(u"{} build completed.", m_platforms[m_selectedPlatform].Label->GetText()));
             break;
         case PackageBuildState::Launched:
             m_status->SetText(String(u"Build completed. Game launched."));

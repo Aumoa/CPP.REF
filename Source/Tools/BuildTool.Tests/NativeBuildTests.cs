@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Text.RegularExpressions;
 using BuildTool.Execution;
 using BuildTool.Installations;
@@ -10,6 +11,109 @@ namespace BuildTool.Tests;
 
 public sealed class NativeBuildTests
 {
+    private sealed class AndroidNdkFactAttribute : FactAttribute
+    {
+        public AndroidNdkFactAttribute(bool package = false)
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NDK_HOME")))
+            {
+                Skip = "Set NDK_HOME to run the Android cross-build test.";
+            }
+            else if (package && (Environment.GetEnvironmentVariable("ANDROID_HOME") is not { } sdk ||
+                !File.Exists(Path.Combine(sdk, "platforms", "android-36", "android.jar")) ||
+                !Directory.Exists(Path.Combine(sdk, "build-tools", "36.0.0")) ||
+                !Directory.Exists(Environment.GetEnvironmentVariable("JAVA_HOME"))))
+            {
+                Skip = "Android APK tests require SDK 36, Build Tools 36.0.0 and JAVA_HOME.";
+            }
+        }
+    }
+
+    [AndroidNdkFact]
+    public async Task AndroidNdkLinksAnArm64ExecutableFromAnArchive()
+    {
+        // Keep the fixture's spaces and non-ASCII characters through response files and depfiles.
+        using var fixture = new GenerationFixture();
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        var library = fixture.Module("Library");
+        var entry = fixture.Module("Entry", "PrivateDependencies = [\"test.Library\"],");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(library)!, "Private", "Library.cpp"), """
+            #include <android/api-level.h>
+
+            static_assert(__ANDROID_API__ == 26);
+
+            int Probe()
+            {
+                return 0;
+            }
+            """);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp"), """
+            int Probe();
+
+            int main()
+            {
+                return Probe();
+            }
+            """);
+
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Android", "arm64");
+        Task<BuildResult> Build() => NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build",
+            "default", null, 2, default, TextWriter.Null);
+        await Build();
+        var path = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "Android", "arm64", "Debug", "test.Entry", "test.Entry");
+        using (var reader = new BinaryReader(File.OpenRead(path)))
+        {
+            Assert.Equal(0x464c457fu, reader.ReadUInt32());
+            reader.BaseStream.Position = 18;
+            Assert.Equal(183, reader.ReadUInt16()); // ELF e_machine = EM_AARCH64
+        }
+
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+    }
+
+    [AndroidNdkFact(package: true)]
+    public async Task AndroidPackagePublishesOnlySignedActivityAndPreservesItOnMissingExport()
+    {
+        using var fixture = new GenerationFixture();
+        fixture.Manifest["owner"] = "Game";
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "WindowedExecutable";
+        var entry = fixture.Module("Entry", "SystemLibraries = [\"android\"],");
+        var source = Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp");
+        File.WriteAllText(source, """
+            #include <android/native_activity.h>
+
+            extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_t)
+            {
+                ANativeActivity_finish(activity);
+            }
+            """);
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Android", "arm64");
+        Task<BuildResult> Package() => NativeBuilder.ExecuteAsync(project, BuildConfiguration.Development,
+            "package", "default", null, 2, default, TextWriter.Null);
+
+        await Package();
+        var directory = Path.Combine(fixture.Root, "Artifacts", "Packages", "Test", "Android", "arm64", "Development");
+        var apk = Assert.Single(Directory.GetFiles(directory));
+        Assert.Equal("Test-development.apk", Path.GetFileName(apk));
+        using (var archive = ZipFile.OpenRead(apk))
+        {
+            Assert.NotNull(archive.GetEntry("AndroidManifest.xml"));
+            var library = Assert.Single(archive.Entries, item => item.FullName == "lib/arm64-v8a/libmain.so");
+            Assert.Equal(library.Length, library.CompressedLength);
+        }
+
+        var published = File.ReadAllBytes(apk);
+        File.WriteAllText(source, """
+            int main()
+            {
+                return 0;
+            }
+            """);
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Package());
+        Assert.Contains("ANativeActivity_onCreate", failure.Message);
+        Assert.Equal(published, File.ReadAllBytes(apk));
+    }
+
     [Fact]
     public async Task ReleaseServerArchivesMatchingSymbolsBeforeReplacingPackage()
     {

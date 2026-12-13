@@ -1,6 +1,7 @@
 using BuildTool.Execution;
 using BuildTool.ProjectModel;
 using libe;
+using System.IO.Compression;
 using Xunit;
 
 namespace BuildTool.Tests;
@@ -234,6 +235,27 @@ public sealed class GameContentTests
         Assert.StartsWith("version:", await File.ReadAllTextAsync(Path.Combine(staged, "First.libeasset")));
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Shader.libeasset.meta")));
         Assert.True(File.Exists(Path.Combine(player, "Shaders", shader + ".bin")));
+
+        // Mobile publication must copy the cooked bytes without trying to parse them as YAML again.
+        var content = Path.Combine(fixture.Root, "Artifacts", "PlayerContent");
+        var files = Directory.EnumerateFiles(player, "*", SearchOption.AllDirectories)
+            .Where(path => Path.GetFileName(path) != "game").ToArray();
+        await GamePackage.WriteAsync(player, content, files, CancellationToken.None);
+        using (var apk = new ZipArchive(new MemoryStream(), ZipArchiveMode.Update))
+        {
+            await AndroidPackage.AddContentAsync(apk, content, CancellationToken.None);
+            using var indexReader = new StreamReader(apk.GetEntry("assets/Content.txt")!.Open());
+            var paths = (await indexReader.ReadToEndAsync()).Split('\n');
+            Assert.Equal(files.Select(path => Path.GetRelativePath(player, path).Replace('\\', '/')).Order(StringComparer.Ordinal),
+                paths.Order(StringComparer.Ordinal));
+            foreach (var path in paths)
+            {
+                using var entry = apk.GetEntry("assets/" + path)!.Open();
+                using var bytes = new MemoryStream();
+                await entry.CopyToAsync(bytes);
+                Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(player, path)), bytes.ToArray());
+            }
+        }
 
         await StageAsync("Material.libeasset", server: true);
         Assert.True(File.Exists(Path.Combine(packagedAssets, "Second.libeasset")));

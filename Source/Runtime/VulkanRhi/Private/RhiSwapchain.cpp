@@ -4,6 +4,7 @@
 #include "RhiPipelineState.h"
 #include "RhiTextureState.h"
 #include "VulkanGpuTimer.h"
+#include "PlatformDefines.h"
 
 #include <algorithm>
 #include <cstring>
@@ -40,6 +41,7 @@ namespace libe
         uint32_t Width = 0;
         uint32_t Height = 0;
         bool NeedsRecreate = false;
+        bool UsesCompositorRotation = false;
         VkExtent2D Extent
         {
         };
@@ -571,6 +573,11 @@ namespace libe
 
             Check(vkDeviceWaitIdle(Device->Device), "Wait before swapchain recreation");
             DestroySwapchain();
+            // Android reports the window in display coordinates. Our draws have no
+            // pre-rotation, so let the compositor rotate the buffer for the panel.
+            const auto transform = PLATFORM_ANDROID &&
+                (capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
+                ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : capabilities.currentTransform;
             const VkSwapchainCreateInfoKHR desc
             {
                 .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
@@ -586,7 +593,7 @@ namespace libe
                 .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
                 .queueFamilyIndexCount = 0,
                 .pQueueFamilyIndices = nullptr,
-                .preTransform = capabilities.currentTransform,
+                .preTransform = transform,
                 .compositeAlpha = alpha,
                 .presentMode = presentMode,
                 .clipped = VK_TRUE,
@@ -619,6 +626,7 @@ namespace libe
             CreateAttachments(format.format);
             Width = width;
             Height = height;
+            UsesCompositorRotation = transform != capabilities.currentTransform;
             NeedsRecreate = false;
             return true;
         }
@@ -2149,7 +2157,10 @@ namespace libe
                 .pResults = nullptr,
             };
             const auto result = vkQueuePresentKHR(state.Device->GraphicsQueue, &present);
-            state.NeedsRecreate = acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR || result == VK_ERROR_OUT_OF_DATE_KHR;
+            // Android can report SUBOPTIMAL on every frame for a deliberate transform
+            // mismatch. Resize and OUT_OF_DATE still force swapchain recreation.
+            state.NeedsRecreate = result == VK_ERROR_OUT_OF_DATE_KHR ||
+                (!state.UsesCompositorRotation && (acquired == VK_SUBOPTIMAL_KHR || result == VK_SUBOPTIMAL_KHR));
             if (result == VK_ERROR_OUT_OF_DATE_KHR)
             {
                 continue;

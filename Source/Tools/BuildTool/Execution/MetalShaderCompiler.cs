@@ -14,9 +14,10 @@ internal static class MetalShaderCompiler
         async Task<string> Xcrun(params string[] arguments) =>
             (await new NativeCommand("/usr/bin/xcrun", arguments, project.Root, environment).RunAsync(cancellationToken)).Trim();
 
-        var compiler = await Xcrun("--sdk", "macosx", "--find", "metal");
-        var linker = await Xcrun("--sdk", "macosx", "--find", "metallib");
-        var sdk = await Xcrun("--sdk", "macosx", "--show-sdk-path");
+        var (sdkName, triple) = AppleClangInstallation.GetTarget(project.Platform, "air64");
+        var compiler = await Xcrun("--sdk", sdkName, "--find", "metal");
+        var linker = await Xcrun("--sdk", sdkName, "--find", "metallib");
+        var sdk = await Xcrun("--sdk", sdkName, "--show-sdk-path");
         environment["SDKROOT"] = sdk;
         // Execute the driver too: Xcode may expose a shim even when the optional toolchain is absent.
         var version = await new NativeCommand(compiler, ["--version"], project.Root, environment).RunAsync(cancellationToken);
@@ -51,6 +52,7 @@ internal static class MetalShaderCompiler
                 ? "-O0" : "-O3";
             var metalCommand = new NativeCommand(compiler,
             [
+                .. triple is null ? Array.Empty<string>() : ["-target", triple],
                 "-std=metal3.0", "-isysroot", sdk, "-Werror", "-c", Relative(metalSource), "-o", Relative(air),
                 // SPIRV-Cross can leave unused temporaries after lowering control flow.
                 .. usesDxc ? new[] { "-Wno-unused-variable" } : ["-MD", "-MF", Relative(dependencies), "-MT", "dependency_target"],
@@ -74,6 +76,7 @@ internal static class MetalShaderCompiler
                     new(spirvCross!,
                     [
                         Relative(spirv), "--msl", "--msl-version", "30000", "--msl-decoration-binding",
+                        .. project.IsMobile ? new[] { "--msl-ios" } : [],
                         "--output", Relative(metalSource),
                     ], project.Root, environment),
                     metalCommand,

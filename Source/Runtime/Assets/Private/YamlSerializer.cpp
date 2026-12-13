@@ -43,8 +43,7 @@ namespace libe
         T Parse(std::string_view text)
         {
             T value;
-            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-            if (error != std::errc() || end != text.data() + text.size())
+            if (!detail::TryParseYamlNumber(text, value))
             {
                 throw std::runtime_error("Invalid YAML archive scalar.");
             }
