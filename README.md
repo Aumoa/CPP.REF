@@ -27,6 +27,10 @@ Launch owns the platform entry points and common engine loop. EditorEngine suppl
 
 See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [RHI, shader build and pixel validation](Docs/Graphics.md) for the current contracts and limits.
 
+## Cross-platform native game
+
+[SharedScene](Docs/NativeBuild.md#shared-native-game) runs the same C++ scene, camera, lighting and animated meshes on desktop, Android and iOS. Tap or click the crystal to toggle animation.
+
 ## iOS native build
 
 On an Apple silicon Mac with Xcode, run `bash Scripts/RunMobileSmokeIOS.sh` to build [MobileSmoke](Docs/NativeBuild.md#ios-arm64) and execute it in a temporary iPhone simulator. Use `--platform iOS` to build against the device SDK.
@@ -94,7 +98,7 @@ Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<Modul
 
 ## Runtime Baseline
 
-Project-owned native code selects C++23 explicitly. Desktop builds target Windows/Linux x64 and macOS arm64. Android, iOS and iOS Simulator support the arm64 native smoke project. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations. Compiler mode alone does not guarantee standard-library feature availability across platforms.
+Project-owned native code selects C++23 explicitly. Desktop builds target Windows/Linux x64 and macOS arm64. Android, iOS and iOS Simulator support arm64 native games and the low-level smoke project. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations. Compiler mode alone does not guarantee standard-library feature availability across platforms.
 
 Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. HeaderTool currently generates offline type metadata from `LCLASS`/`LGBODY` markers; runtime type lookup, binding factories, native/C# reference tracking, and GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 

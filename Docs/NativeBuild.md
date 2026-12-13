@@ -27,6 +27,39 @@ Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hos
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. Clean and rebuild normally clear the target/platform/architecture/configuration output partition. For an independently linked Windows game DLL, `--module` limits the operation to game module inputs and intermediate outputs. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
 
+## Shared native game
+
+[SharedScene](../Samples/SharedScene/Source/Runtime/Game/Private/Main.cpp) uses
+one C++ game module and one target on desktop, Android and iOS. Build from the
+engine root on the corresponding host. For Linux or macOS use `Linux` or `MacOS`
+in the first command. The mobile builds require the shader tools described below.
+
+```sh
+dotnet run --project Source/Tools/BuildTool -- build --project Samples/SharedScene --engine . --target SharedScene --platform Windows --configuration Development
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/SharedScene --engine . --target SharedScene --platform Android
+dotnet run --project Source/Tools/BuildTool -- package --project Samples/SharedScene --engine . --target SharedScene --platform iOSSimulator
+```
+
+With one Android test device or a booted iOS simulator, use the corresponding pair of commands.
+
+```sh
+adb install -r Samples/SharedScene/Artifacts/Packages/SharedScene/Android/arm64/Development/SharedScene-development.apk
+adb shell am start -n dev.libe.sharedscene/android.app.NativeActivity
+
+xcrun simctl install booted Samples/SharedScene/Artifacts/Packages/SharedScene/iOSSimulator/arm64/Development/SharedScene.app
+xcrun simctl launch booted dev.libe.sharedscene
+```
+
+Look for a rotating crystal and two smaller satellites against the sky. Tap or
+left-click the center crystal to shrink and pause it. On mobile, go Home and
+return to the same session. The crystal should still be paused in the same pose.
+Tap again to restore animation and check both orientations. A new session starts
+with a moving crystal. See [the player lifecycle](PlatformBootstrap.md#shared-player-session).
+
+Mobile packages currently support native reflection, embedded shaders and scenes
+created in C++. The mobile build rejects managed startup and nonempty startup
+scene lists. Runtime asset packaging and signing for iOS devices remain separate work.
+
 ## iOS arm64
 
 Use `--platform iOSSimulator` for the simulator and `--platform iOS` for the device SDK.
@@ -66,7 +99,7 @@ Apple Clang uses the SDK from `xcrun` and a minimum deployment target of iOS 17.
 The Mach-O platform must be `IOSSIMULATOR` for `iphonesimulator` and `IOS` for
 `iphoneos`. VS Code emits build tasks and compile commands without a host launch.
 BuildTool supports native static libraries, console executables and UIKit apps
-with Objective-C++, system frameworks and embedded raster shaders. Managed startup remains unsupported.
+with Objective-C++, system frameworks and embedded graphics and compute shaders. Managed startup remains unsupported.
 
 ### iOS development app
 
@@ -200,7 +233,7 @@ Each package request assembles a fresh APK and reuses current native outputs.
 The game keeps a local test key in `Artifacts/Android/debug.keystore` across
 clean builds. Removing it changes the signing identity on the next package.
 These debuggable APKs are for local testing only. Release signing, AABs, runtime
-assets, managed modules, Engine and RenderCore integration remain unsupported.
+asset packaging and managed startup remain unsupported.
 
 ## Standalone game packages
 

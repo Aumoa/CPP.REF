@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 3,
+  "name": "SharedScene",
+  "owner": "Game",
+  "playerTarget": "SharedScene"
+}
