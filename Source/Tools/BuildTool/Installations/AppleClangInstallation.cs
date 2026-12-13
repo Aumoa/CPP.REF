@@ -5,6 +5,7 @@ namespace BuildTool.Installations;
 
 internal sealed class AppleClangInstallation : UnixInstallation
 {
+    internal const string IosMinimumVersion = "17.0";
     private readonly string libtool;
     private readonly string linker;
     private readonly string sdk;
@@ -32,8 +33,8 @@ internal sealed class AppleClangInstallation : UnixInstallation
         var (sdkName, triple) = platform switch
         {
             "MacOS" => ("macosx", null),
-            "iOS" => ("iphoneos", "arm64-apple-ios17.0"),
-            "iOSSimulator" => ("iphonesimulator", "arm64-apple-ios17.0-simulator"),
+            "iOS" => ("iphoneos", $"arm64-apple-ios{IosMinimumVersion}"),
+            "iOSSimulator" => ("iphonesimulator", $"arm64-apple-ios{IosMinimumVersion}-simulator"),
             _ => throw new ArgumentOutOfRangeException(nameof(platform)),
         };
         var environment = new Dictionary<string, string>

@@ -32,20 +32,15 @@ internal static class NativeBuilder
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var package = operation == "package";
-        if (package && project.Platform is "iOS" or "iOSSimulator")
-        {
-            throw new NotSupportedException("iOS app packaging is not supported. Use build for a native executable.");
-        }
-
-        var apk = package && project.Platform == "Android";
-        if (apk && (project.Target.OutputKind != TargetOutputKind.WindowedExecutable ||
+        var mobilePackage = package && project.IsMobile;
+        if (mobilePackage && (project.Target.OutputKind != TargetOutputKind.WindowedExecutable ||
             project.Target.Type == TargetType.Server || configurationName != BuildConfiguration.Development))
         {
-            throw new NotSupportedException("Android APK packaging requires a Development WindowedExecutable game target.");
+            throw new NotSupportedException($"{project.Platform} packaging requires a Development WindowedExecutable game target.");
         }
-        if (apk && configuration.Modules.Values.Any(module => !module.Definition.RuntimeAssets.IsEmpty))
+        if (mobilePackage && configuration.Modules.Values.Any(module => !module.Definition.RuntimeAssets.IsEmpty))
         {
-            throw new NotSupportedException("Android APK packaging does not support runtime assets yet.");
+            throw new NotSupportedException($"{project.Platform} packaging does not support runtime assets yet.");
         }
         if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
             project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
@@ -563,7 +558,18 @@ internal static class NativeBuilder
             {
                 ValidateOutputTree(project.Root, symbolRoot);
             }
-            if (apk)
+            if (mobilePackage && project.Platform != "Android")
+            {
+                var staging = Path.Combine(objectRoot, "App");
+                RemoveOutputTree(project.Root, staging);
+                var bundle = await IosPackage.CreateAsync(project, staging, Binary(entry!), cancellationToken);
+                await GamePackage.WriteAsync(staging, packageDestination, Directory.EnumerateFiles(bundle, "*", SearchOption.AllDirectories),
+                    cancellationToken, replaceExisting: packageOutput is null);
+                var kind = project.Platform == "iOSSimulator" ? "Simulator" : "Unsigned device";
+                output.WriteLine($"{kind} app: " + Path.Combine(packageDestination, Path.GetFileName(bundle)));
+                return new(compiled, archived, linked, managedCompiled);
+            }
+            if (mobilePackage)
             {
                 var staging = Path.Combine(objectRoot, "Apk");
                 var keyDirectory = Path.Combine(project.Root, "Artifacts", "Android");

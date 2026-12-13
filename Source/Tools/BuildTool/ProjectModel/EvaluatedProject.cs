@@ -73,11 +73,6 @@ internal sealed record EvaluatedProject(
         var engine = engineRoot is null ? null : ProjectDiscovery.Scan(engineRoot);
         var target = discovery.Targets.SingleOrDefault(t => t.Name == targetName)
             ?? throw new InvalidOperationException($"Unknown target '{targetName}'. Available: {string.Join(", ", discovery.Targets.Select(t => t.Name))}");
-        if (platform is "iOS" or "iOSSimulator" && target.OutputKind == TargetOutputKind.WindowedExecutable)
-        {
-            throw new InvalidOperationException($"{platform} supports only native console executables and static libraries.");
-        }
-
         var targets = discovery.Targets.AddRange(engine?.Targets ?? []);
         var tools = discovery.Tools.AddRange(engine?.Tools ?? []);
         using var rules = await RuleCompiler.LoadAsync(discovery.ModuleFiles, cancellationToken);

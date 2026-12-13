@@ -28,6 +28,8 @@ dotnet run --project Source/Tools/BuildTool/BuildTool.csproj -- generate --proje
 
 On Android, `Executable` builds a console program and `WindowedExecutable` builds a NativeActivity library. Use `package --platform Android` on the latter for a [Development APK](NativeBuild.md#android-development-apk) signed with a local test key.
 
+On iOS, `package` defaults to Development and produces a [UIKit app bundle](NativeBuild.md#ios-development-app) from a native `WindowedExecutable` game. The simulator bundle is ad hoc signed. The device bundle is unsigned.
+
 BuildTool and the generated standalone native and Script projects default to `Development`. Visual Studio uses the active solution configuration. MSBuild's solution entry point chooses `Debug` when it exists and no configuration is passed. Use `/p:Configuration=Development` to select it explicitly for a solution build. See [native build configurations](NativeBuild.md#commands-and-host-selection).
 
 `--ide visualstudio|vscode|plan` selects output. Direct CLI generation retains its earlier default: Visual Studio for Windows, diagnostic plans otherwise. Scripts select VS Code explicitly on Linux/macOS. All modes emit diagnostic build-plan.json files for all four configurations. Visual Studio emits the root `.slnx` without requiring a C++ compiler. Plan mode requires no native toolchain and preserves existing editing entry points. VS Code generation accepts `--configuration Debug|DebugGame|Development|Release` (default Development) and `--compiler default|clang|gcc` where supported; these options are rejected for the other generators. It requires the matching native host/toolchain; run Linux generation inside Linux/WSL and macOS generation on macOS.
