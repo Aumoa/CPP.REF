@@ -5990,10 +5990,7 @@ namespace libe
         })
         , m_list(MakeShared<ListView>(GetEditorFont(), GetEditorFallbackFonts()))
         , m_status(CreateLabel(EditorText()))
-        , m_buildTitle(CreateLabel(EditorText
-        {
-            .Value = String(u"Packaging Game"),
-        }))
+        , m_buildTitle(CreateLabel(EditorText()))
         , m_buildStageLabel(CreateLabel(EditorText()))
         , m_cancelLabel(CreateLabel(EditorText
         {
@@ -6012,6 +6009,36 @@ namespace libe
             {
                 .Value = String(names[index]),
             });
+        }
+
+        if (m_buildService)
+        {
+            const auto addPlatform = [&](PackagePlatform platform, const char16_t* name, const char16_t* details,
+                bool canBuild = true)
+            {
+                m_platforms.push_back(PlatformChoice
+                {
+                    .Platform = platform,
+                    .Label = CreateLabel(EditorText
+                    {
+                        .Value = String(name),
+                    }),
+                    .Details = CreateLabel(EditorText
+                    {
+                        .Value = String(details),
+                    }),
+                    .CanBuild = canBuild,
+                    .Bounds = {},
+                });
+            };
+            addPlatform(PackagePlatform::Desktop, PLATFORM_WINDOWS ? u"Windows" : PLATFORM_MACOS ? u"macOS" : u"Linux",
+                u"Release player for this computer");
+            addPlatform(PackagePlatform::Android, u"Android", u"Development APK (arm64), signed with a test key");
+            constexpr auto kRequiresMac = u"Build on an Apple silicon Mac with Xcode.";
+            addPlatform(PackagePlatform::Ios, u"iOS",
+                PLATFORM_MACOS ? u"Development .app for devices (unsigned)" : kRequiresMac, PLATFORM_MACOS);
+            addPlatform(PackagePlatform::IosSimulator, u"iOS Simulator",
+                PLATFORM_MACOS ? u"Development .app for the arm64 simulator" : kRequiresMac, PLATFORM_MACOS);
         }
     }
 
@@ -6050,28 +6077,37 @@ namespace libe
             x, top, width, std::min(kLineHeight, bottom - top),
         };
 
-        const auto arrangeButtons = [&](std::size_t first, std::size_t count, float y, float maxWidth)
+        const auto buttonBounds = [&](std::size_t offset, std::size_t count, float y, float maxWidth)
         {
             const auto height = std::clamp(bottom - y, 0.0f, kLineHeight);
             const auto lineCount = static_cast<float>(count);
             const auto buttonWidth = std::clamp((width - (lineCount - 1) * kGap) / lineCount, 0.0f, maxWidth);
+            return SlateRect
+            {
+                x + (buttonWidth + kGap) * static_cast<float>(offset), y, buttonWidth, height,
+            };
+        };
+        const auto arrangeButtons = [&](Action first, std::size_t count, float y, float maxWidth)
+        {
             for (std::size_t offset = 0; offset < count; ++offset)
             {
-                m_buttons[first + offset] = SlateRect
-                {
-                    x + (buttonWidth + kGap) * static_cast<float>(offset), y, buttonWidth, height,
-                };
+                m_buttons[static_cast<std::size_t>(first) + offset] = buttonBounds(offset, count, y, maxWidth);
             }
         };
-        const auto addY = top + kLineHeight + kGap;
-        arrangeButtons(0, 2, addY, 148.0f);
-        const auto listY = addY + kLineHeight + kGap;
-        const auto buildY = std::max(listY, bottom - kLineHeight);
-        const auto editY = m_buildService ? std::max(listY, buildY - kLineHeight - kGap) : buildY;
-        arrangeButtons(2, 3, editY, 80.0f);
+        constexpr auto kRowStep = kLineHeight + kGap;
+        const auto addY = top + kRowStep;
+        arrangeButtons(Action::AddOpenScene, 2, addY, 156.0f);
+        const auto listY = addY + kRowStep;
+        const auto editY = std::max(listY, bottom - kLineHeight - (m_buildService ? 3 * kRowStep : 0.0f));
+        arrangeButtons(Action::MoveUp, 3, editY, 80.0f);
         if (m_buildService)
         {
-            arrangeButtons(5, 2, std::max(buildY, editY + kLineHeight + kGap), 120.0f);
+            for (std::size_t index = 0; index < m_platforms.size(); ++index)
+            {
+                m_platforms[index].Bounds = buttonBounds(index, m_platforms.size(), editY + kRowStep, 148.0f);
+            }
+            m_detailsBounds = buttonBounds(0, 1, editY + 2 * kRowStep, width);
+            arrangeButtons(Action::Build, 2, editY + 3 * kRowStep, 120.0f);
         }
         const SlateRect listBounds
         {
@@ -6091,6 +6127,26 @@ namespace libe
         Fill(draws, ToPixels(GetBounds()), kTabBarColor);
         const auto status = ToPixels(m_statusBounds);
         PaintLabel(draws, *m_status, status, status.Y + 3, 0);
+        if (m_buildService)
+        {
+            for (std::size_t index = 0; index < m_platforms.size(); ++index)
+            {
+                const auto& choice = m_platforms[index];
+                const auto bounds = ToPixels(choice.Bounds);
+                const bool selected = index == m_selectedPlatform;
+                Fill(draws, bounds, selected ? kRowHighlight : kTabColor);
+                if (selected && bounds.Height >= 2)
+                {
+                    Fill(draws, RhiViewport
+                    {
+                        bounds.X, bounds.Y + bounds.Height - 2, bounds.Width, 2,
+                    }, kActiveHandleColor);
+                }
+                PaintLabel(draws, *choice.Label, bounds, bounds.Y + 3, 5);
+            }
+            const auto details = ToPixels(m_detailsBounds);
+            PaintLabel(draws, *m_platforms[m_selectedPlatform].Details, details, details.Y + 3, 0);
+        }
         for (std::size_t index = 0; index < m_buttons.size(); ++index)
         {
             const auto bounds = ToPixels(m_buttons[index]);

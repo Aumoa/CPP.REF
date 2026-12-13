@@ -230,9 +230,24 @@ unknown fields, unsupported types and YAML aliases, anchors and explicit tags.
 ## Scenes in Build
 
 Choose **File → Build Settings** in a game project to open a separate window.
-**Build** packages a Release player into an empty folder selected in the
-native directory picker. **Build and Run** starts the executable reported by
-BuildTool after packaging succeeds. A modal in Build Settings shows the current
+Select a platform and choose **Build**, then select an empty output folder.
+The window starts on the current desktop platform. Changing platforms leaves
+the project's scene list and player target unchanged.
+
+| Platform | Player package | Build host |
+| --- | --- | --- |
+| Windows, Linux or macOS | Release executable and game content | Current desktop |
+| [Android](NativeBuild.md#android-development-apk) | Development arm64 APK signed with a test key | Desktop with Android SDK, NDK and JDK |
+| [iOS](NativeBuild.md#ios-development-app) | Unsigned Development arm64 device app | Apple silicon Mac with Xcode |
+| iOS Simulator | Ad hoc signed Development arm64 simulator app | Apple silicon Mac with Xcode |
+
+Mobile builds require a native windowed game player such as [SharedScene](NativeBuild.md#shared-native-game).
+The editor stays on the desktop. Install the resulting package separately.
+The iOS device app needs signing and provisioning before installation.
+On Windows and Linux, selecting an iOS platform shows the Mac requirement and disables building.
+
+**Build and Run** is available for the current desktop platform and starts the
+executable reported by BuildTool after packaging succeeds. A modal in Build Settings shows the current
 stage and blocks editing and gameplay input across the editor, including detached
 panels. **Cancel** or **Escape** requests cancellation. Editing resumes after
 BuildTool exits and cleans up any unfinished package. If the package was already

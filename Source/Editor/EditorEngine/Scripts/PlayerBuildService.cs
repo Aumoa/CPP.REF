@@ -11,15 +11,20 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
     private CancellationTokenSource? m_cancellation;
     private volatile PackageBuildStage m_stage;
 
-    public override bool StartRefresh() => StartBuild(null, false);
+    public override bool StartRefresh() => StartBuild(null, PackagePlatform.Desktop, false);
 
-    public override bool StartPackage(EditorText output, bool run)
+    public override bool StartPackage(EditorText output, PackagePlatform platform, bool run)
     {
+        if (run && platform != PackagePlatform.Desktop)
+        {
+            return false;
+        }
+
         // Copy native storage before leaving the callback.
-        return StartBuild(output.CopyText(), run);
+        return StartBuild(output.CopyText(), platform, run);
     }
 
-    private bool StartBuild(string? destination, bool run)
+    private bool StartBuild(string? destination, PackagePlatform platform, bool run)
     {
         if (m_build is { IsCompleted: false })
         {
@@ -30,7 +35,7 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
         m_cancellation = new CancellationTokenSource();
         var token = m_cancellation.Token;
         m_stage = PackageBuildStage.StartBuildTool;
-        m_build = Task.Run(() => BuildAsync(destination, run, token));
+        m_build = Task.Run(() => BuildAsync(destination, platform, run, token));
         return true;
     }
 
@@ -53,7 +58,8 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
         }
     }
 
-    private async Task<PackageBuildState> BuildAsync(string? destination, bool run, CancellationToken cancellationToken)
+    private async Task<PackageBuildState> BuildAsync(string? destination, PackagePlatform platform, bool run,
+        CancellationToken cancellationToken)
     {
         var log = Path.Combine(project.Root, "Artifacts", "Editor", destination is null ? "Refresh.log" : "PlayerBuild.log");
         try
@@ -103,11 +109,20 @@ internal sealed class PlayerBuildService(EditorStartup.EditorProject project) : 
                 {
                     throw new FileNotFoundException("Could not locate the BuildTool project.", tool);
                 }
-                logWriter.WriteLine($"Packaging {project.Name} into {destination}.");
+                var target = platform switch
+                {
+                    PackagePlatform.Desktop => OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "MacOS" : "Linux",
+                    PackagePlatform.Android => "Android",
+                    PackagePlatform.Ios => "iOS",
+                    PackagePlatform.IosSimulator => "iOSSimulator",
+                    _ => throw new ArgumentOutOfRangeException(nameof(platform)),
+                };
+                logWriter.WriteLine($"Packaging {project.Name} for {target} into {destination}.");
                 arguments =
                 [
                     "run", "--project", tool, "--no-launch-profile", "--", "package",
-                    "--project", project.ManifestPath, "--engine", engine, "--output", destination, "--editor-progress", "true",
+                    "--project", project.ManifestPath, "--engine", engine, "--platform", target,
+                    "--output", destination, "--editor-progress", "true",
                 ];
             }
             foreach (var argument in arguments)

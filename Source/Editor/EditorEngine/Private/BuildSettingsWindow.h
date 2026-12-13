@@ -14,6 +14,15 @@ namespace libe
     class PlatformApplication;
 
     LIBEENUM()
+    enum class PackagePlatform : int32_t
+    {
+        Desktop,
+        Android,
+        Ios,
+        IosSimulator,
+    };
+
+    LIBEENUM()
     enum class PackageBuildState : int32_t
     {
         Idle,
@@ -47,7 +56,7 @@ namespace libe
         LIBEFUNCTION()
         virtual bool StartRefresh();
         LIBEFUNCTION()
-        virtual bool StartPackage(const EditorText& output, bool run);
+        virtual bool StartPackage(const EditorText& output, PackagePlatform platform, bool run);
         LIBEFUNCTION()
         virtual PackageBuildState GetBuildState();
         LIBEFUNCTION()
@@ -95,6 +104,15 @@ namespace libe
 
         static constexpr auto kActionCount = static_cast<std::size_t>(Action::Count);
 
+        struct PlatformChoice
+        {
+            PackagePlatform Platform;
+            SharedRef<TextBlock> Label;
+            SharedRef<TextBlock> Details;
+            bool CanBuild;
+            SlateRect Bounds;
+        };
+
         void RebuildRows();
         std::vector<std::string> LoadScenes() const;
         bool CanEdit(Action action) const noexcept;
@@ -115,6 +133,9 @@ namespace libe
         SharedRef<TextBlock> m_cancelLabel;
         std::array<SharedPtr<TextBlock>, kActionCount> m_labels;
         std::array<SlateRect, kActionCount> m_buttons;
+        std::vector<PlatformChoice> m_platforms;
+        std::size_t m_selectedPlatform = 0;
+        SlateRect m_detailsBounds;
         SlateRect m_statusBounds;
         SharedPtr<EditorBuildService> m_buildService;
         PackageBuildState m_buildState = PackageBuildState::Idle;
