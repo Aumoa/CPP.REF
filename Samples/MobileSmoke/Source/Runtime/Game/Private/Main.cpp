@@ -4,9 +4,10 @@
 #if LIBE_SMOKE_APP
 #include "Launch.h"
 #include "RhiSwapchain.h"
-#include "TriangleVertex.generated.h"
-#include "TrianglePixel.generated.h"
+#include "CubeVertex.generated.h"
+#include "CubePixel.generated.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <stdexcept>
@@ -44,9 +45,46 @@ namespace
 #if LIBE_SMOKE_APP
 namespace
 {
-    struct Triangle
+    constexpr auto MakeCubeVertices()
     {
-        double AngleRadians = 0;
+        // Each face has its own normal and tint, including at shared corners.
+        constexpr float kCorners[6][2] =
+        {
+            { -1, -1 }, { 1, -1 }, { 1, 1 },
+            { -1, -1 }, { 1, 1 }, { -1, 1 },
+        };
+        constexpr std::array<float, 3> kTints[] =
+        {
+            { 0.16f, 0.08f, 0.42f },
+            { 0.025f, 0.32f, 0.40f },
+            { 0.04f, 0.095f, 0.28f },
+        };
+
+        std::array<libe::RhiVertex, 36> vertices{};
+        size_t index = 0;
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            for (float sign : { -1.0f, 1.0f })
+            {
+                for (const auto& corner : kCorners)
+                {
+                    auto& vertex = vertices[index++];
+                    vertex.Position[axis] = sign;
+                    vertex.Position[(axis + 1) % 3] = sign * corner[0];
+                    vertex.Position[(axis + 2) % 3] = corner[1];
+                    vertex.Normal[axis] = sign;
+                    vertex.Color = kTints[axis];
+                }
+            }
+        }
+        return vertices;
+    }
+
+    constexpr auto kCubeVertices = MakeCubeVertices();
+
+    struct Cube
+    {
+        double AngleRadians = 0.6;
         float X = 0;
         float Y = 0;
         std::optional<uint32_t> Drag;
@@ -94,11 +132,14 @@ namespace
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
-            .VertexShader = std::as_bytes(std::span(shaders::kTriangleVertex)),
-            .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
+            .Vertices = kCubeVertices,
+            .VertexShader = std::as_bytes(std::span(shaders::kCubeVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kCubePixel)),
+            .DepthTest = true,
+            .UsesVertexNormal = true,
         });
 
-        return [pipeline, triangle = Triangle{}](RhiSwapchain& swapchain, const WindowSurface& surface,
+        return [pipeline, cube = Cube{}](RhiSwapchain& swapchain, const WindowSurface& surface,
             const MobileFrame& frame) mutable
         {
             constexpr std::array<float, 4> kPortrait
@@ -109,11 +150,11 @@ namespace
             {
                 0.60f, 0.12f, 0.035f, 1.0f,
             };
-            triangle.Update(frame, surface);
+            cube.Update(frame, surface);
             const float side = static_cast<float>(std::min(surface.Width, surface.Height));
-            // Fit the rotating triangle around the contact, down to half size near an edge.
-            const float available = std::min((1 - std::abs(triangle.X)) * surface.Width,
-                (1 - std::abs(triangle.Y)) * surface.Height);
+            // The projected bounding sphere fits within 0.84 of the short axis.
+            const float available = std::min((1 - std::abs(cube.X)) * surface.Width,
+                (1 - std::abs(cube.Y)) * surface.Height);
             const float size = std::clamp(available / 0.84f, side * 0.5f, side);
 
             swapchain.BeginFrame(surface.Width, surface.Height,
@@ -123,13 +164,13 @@ namespace
                 .Pipeline = pipeline,
                 .Constants =
                 {
-                    static_cast<float>(std::cos(triangle.AngleRadians)),
-                    static_cast<float>(std::sin(triangle.AngleRadians)),
+                    static_cast<float>(std::cos(cube.AngleRadians)),
+                    static_cast<float>(std::sin(cube.AngleRadians)),
                     size / surface.Width, size / surface.Height,
-                    triangle.X, triangle.Y,
+                    cube.X, cube.Y,
                 },
                 .ConstantCount = 8,
-                .VertexCount = 3,
+                .VertexCount = kCubeVertices.size(),
                 .Viewport =
                 {
                     .Width = surface.Width,

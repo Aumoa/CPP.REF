@@ -89,7 +89,7 @@ dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileS
 The script also accepts the UDID of a booted simulator in place of `booted`. It
 reinstalls and relaunches `dev.libe.mobilesmoke` on that simulator. Check
 `Samples/MobileSmoke/Artifacts/Tests/MobileSmokeApp/iOSSimulator/{render.log,frame.png}`.
-Expect a rotating, multicolored triangle on blue in portrait and orange in landscape.
+Expect a rotating cube with an RGB triangle on each face, on blue in portrait and orange in landscape.
 Tap and drag in each orientation as in the [Android checks](#android-development-apk).
 Switch apps and return, then terminate and reopen. Each return should resume
 rotation at the current pixel dimensions.
@@ -169,14 +169,15 @@ Use a device or emulator listing `arm64-v8a` in `adb shell getprop ro.product.cp
 with Vulkan 1.1 or newer and an sRGB window format. `MobileSmoke passed` reports
 the Core check only. Look for `Vulkan adapter` and `Redraw` under the `libe` tag,
 then verify the displayed pixels. The [native activity](PlatformBootstrap.md#android-native-activity)
-draws a rotating triangle every display tick. The clear color is blue in portrait (approximately
+draws a rotating cube every display tick. The clear color is blue in portrait (approximately
 `#2199D3`) and orange in landscape (`#CB6135`). Rotation may recreate the activity.
 
-1. Tap to reposition the triangle. Hold to pause rotation and drag to move it.
+1. Tap to reposition the cube. Hold to pause rotation and drag to move it.
    A second finger should not take over the drag. Release to resume rotation
-   at the final position. Near the edges the triangle shrinks to half size.
+   at the final position. Near the edges the cube shrinks to half size.
 2. Rotate the device and verify the color and logged drawable dimensions change.
-   Repeat the drag. The triangle should stay equilateral as it turns.
+   Repeat the drag. The cube should keep its proportions. Each visible face
+   should show one RGB triangle, with no rear faces showing through.
 3. Press Home. Check for `Pause` and no more redraws. Bring the app back from
    Recents and check for `Resume`, a fresh redraw and continued rotation.
 4. Press Back. Verify the launcher or previous app is visible and the window

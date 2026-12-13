@@ -31,8 +31,8 @@ public sealed class MobileSmoke : ModuleRules
             SystemLibraries = app && context.Platform == "Android" ? ["log"] : [],
             Shaders = app ?
             [
-                new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),
-                new("../../../Assets/Shaders/Triangle.hlsl", "PixelMain", "ps_6_0", "TrianglePixel"),
+                new("../../../Assets/Shaders/Cube.hlsl", "VertexMain", "vs_6_0", "CubeVertex"),
+                new("../../../Assets/Shaders/Cube.hlsl", "PixelMain", "ps_6_0", "CubePixel"),
             ] : [],
         };
     }

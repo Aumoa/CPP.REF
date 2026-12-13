@@ -1069,9 +1069,12 @@ and `VK_KHR_swapchain`. It borrows the activity's native window through
 frame synchronization and presentation with Linux. The loader and device must
 support Vulkan 1.1. Commands newer than the Android API 26 Vulkan exports are
 resolved at run time. [MobileSmokeApp](NativeBuild.md#android-development-apk)
-draws a rotating triangle on the activity thread. Its iOS counterpart uses the
-same shaders and draw call with Metal. Scene rendering and recovery from device
-loss remain outside this path.
+draws a rotating cube on the activity thread. The renderer uploads 36 vertices
+with face colors and normals once per device. The [shared shader](../Samples/MobileSmoke/Assets/Shaders/Cube.hlsl)
+applies perspective projection, shades each face and draws an RGB triangle in
+face-local coordinates. Depth testing and writes hide the rear faces without
+sorting. The iOS app uses the same shader and draw call with Metal. Scene
+rendering and recovery from device loss remain outside this path.
 
 The Android viewport and shader use the current window orientation. When
 supported, the swapchain requests the identity transform so the compositor
