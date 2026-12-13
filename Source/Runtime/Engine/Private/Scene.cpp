@@ -232,12 +232,17 @@ namespace libe
             {
                 std::shared_ptr<const MeshGeometry> mesh;
                 std::span<const Vector3f> positions;
+                std::shared_ptr<const DynamicMeshSnapshot> dynamic;
                 if (const auto* staticMesh = dynamic_cast<const StaticMeshComponent*>(&component))
                 {
                     if (const auto asset = staticMesh->GetMesh())
                     {
                         mesh = asset->GetData();
                         positions = mesh->Positions;
+                    }
+                    else if ((dynamic = staticMesh->GetDynamicMesh()))
+                    {
+                        mesh = std::shared_ptr<const MeshGeometry>(dynamic->Source, &dynamic->Source->Geometry);
                     }
                 }
                 else if (const auto* skeletalMesh = dynamic_cast<const SkeletalMeshComponent*>(&component))
@@ -254,12 +259,17 @@ namespace libe
                 }
 
                 const auto& indices = mesh->Indices;
+                const auto position = [&](std::size_t corner)
+                {
+                    return dynamic ? dynamic->Pages[corner / DynamicMeshPage::kSize]->Positions[corner % DynamicMeshPage::kSize] :
+                        positions[indices[corner]];
+                };
                 for (std::size_t index = 0; index < indices.size(); index += 3)
                 {
                     IntersectTriangle(origin, ray,
-                        model.TransformPoint(positions[indices[index]]),
-                        model.TransformPoint(positions[indices[index + 1]]),
-                        model.TransformPoint(positions[indices[index + 2]]), nearest);
+                        model.TransformPoint(position(index)),
+                        model.TransformPoint(position(index + 1)),
+                        model.TransformPoint(position(index + 2)), nearest);
                 }
             });
             if (nearest < previousNearest)

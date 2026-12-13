@@ -20,6 +20,7 @@
 #include "TransparencyCompositePixel.generated.h"
 #include "CopyOpaquePixel.generated.h"
 #if PLATFORM_WINDOWS
+#include "DynamicMesh.generated.h"
 #include "RayShadowRefinementPixel.generated.h"
 #include "AdaptiveCompositePixel.generated.h"
 #endif
@@ -115,6 +116,94 @@ namespace libe
             const StaticMeshInstance* Source;
             RhiRayInstance Ray;
         };
+
+        RhiVertex ExpandCorner(const DynamicMeshSnapshot& snapshot, uint32_t corner)
+        {
+            const auto& mesh = snapshot.Source->Geometry;
+            const auto& page = *snapshot.Pages[corner / DynamicMeshPage::kSize];
+            const auto offset = corner % DynamicMeshPage::kSize;
+            const auto uv = mesh.Uv0.empty() ? Vector2f() : mesh.Uv0[mesh.Indices[corner]];
+            return RhiVertex
+            {
+                .Position = page.Positions[offset].Values,
+                .Color = {uv[0], uv[1], 0.0f},
+                .Normal = page.Normals[offset].Values,
+            };
+        }
+
+        void RecordVertexUpdates(RhiFrame& target, const std::shared_ptr<RhiPipeline>& pipeline,
+            const DynamicMeshSnapshot& snapshot)
+        {
+            const auto uploaded = pipeline->GetUploadedRevision();
+            if (uploaded == snapshot.Revision)
+            {
+                return;
+            }
+            // A deliberately replayed older packet must restore even pages that
+            // were modified only after the captured revision.
+            const auto base = uploaded < snapshot.Revision ? uploaded : 0;
+            RhiVertexUpdate update
+            {
+                .Geometry = pipeline,
+                .Revision = snapshot.Revision,
+                .PositionsChanged = snapshot.PositionRevision > base,
+                .Ranges = {},
+                .Vertices = {},
+            };
+            const auto count = static_cast<uint32_t>(snapshot.Source->Geometry.Indices.size());
+            for (uint32_t i = 0; i < snapshot.Pages.size(); ++i)
+            {
+                if (snapshot.Pages[i]->Revision <= base)
+                {
+                    continue;
+                }
+                const auto first = i * DynamicMeshPage::kSize;
+                const auto size = std::min(DynamicMeshPage::kSize, count - first);
+                if (!update.Ranges.empty() && update.Ranges.back().First + update.Ranges.back().Count == first)
+                {
+                    update.Ranges.back().Count += size;
+                }
+                else
+                {
+                    update.Ranges.push_back({first, size});
+                }
+            }
+
+            if (base && snapshot.Source->PreferCompute)
+            {
+                for (const auto range : update.Ranges)
+                {
+                    for (uint32_t i = range.First; i < range.First + range.Count; ++i)
+                    {
+                        const auto& page = *snapshot.Pages[i / DynamicMeshPage::kSize];
+                        const auto slot = i % DynamicMeshPage::kSize;
+                        if (page.FanRevisions[slot] > base)
+                        {
+                            const bool shared = (page.SharedFans & (1u << slot)) != 0;
+                            update.Edits.push_back({i, page.Positions[slot].Values,
+                                shared ? std::optional(page.Normals[slot].Values) : std::nullopt});
+                        }
+                    }
+                }
+                target.AddVertexUpdate(std::move(update));
+                return;
+            }
+
+            std::size_t total = 0;
+            for (const auto range : update.Ranges)
+            {
+                total += range.Count;
+            }
+            update.Vertices.reserve(total);
+            for (const auto range : update.Ranges)
+            {
+                for (uint32_t i = 0; i < range.Count; ++i)
+                {
+                    update.Vertices.push_back(ExpandCorner(snapshot, range.First + i));
+                }
+            }
+            target.AddVertexUpdate(std::move(update));
+        }
 
         bool IsTranslucent(const StaticMeshInstance& mesh)
         {
@@ -415,11 +504,20 @@ namespace libe
     StaticMeshRenderer::MeshEntry& StaticMeshRenderer::GetMesh(RhiDevice& device, const StaticMeshInstance& instance)
     {
         const auto& pose = instance.Deformation;
-        const void* identity = pose ? static_cast<const void*>(instance.DeformationSource.get()) :
-            instance.Mesh.get();
+        const bool partial = instance.Dynamic && device.GetInfo().SupportsDynamicMeshUpdates;
+        // Unsupported devices cache a complete immutable expansion per section revision.
+        const auto source = pose ? std::shared_ptr<const void>(instance.DeformationSource) :
+            (instance.Dynamic && !partial ? std::shared_ptr<const void>(instance.Dynamic) :
+                std::shared_ptr<const void>(instance.Mesh));
+        const auto* identity = source.get();
         const auto found = m_meshes.find(identity);
         if (found != m_meshes.end())
         {
+            if (instance.Dynamic)
+            {
+                found->second.Minimum = instance.Dynamic->Minimum;
+                found->second.Maximum = instance.Dynamic->Maximum;
+            }
             return found->second;
         }
 
@@ -489,6 +587,47 @@ namespace libe
             }).first->second;
         }
 
+        if (partial)
+        {
+            auto pipeline = std::make_shared<RhiPipeline>();
+            const auto count = static_cast<uint32_t>(indices.size());
+            std::vector<uint32_t> cornerIds;
+            std::span<const std::byte> shader;
+#if PLATFORM_WINDOWS
+            if (instance.Dynamic->Source->PreferCompute)
+            {
+                shader = std::as_bytes(std::span(shaders::kDynamicMesh));
+                cornerIds.reserve(count);
+                for (const auto index : indices)
+                {
+                    cornerIds.push_back(instance.Dynamic->Source->SourceVertexIds[index]);
+                }
+            }
+#endif
+            pipeline->Initialize(device, RhiPipelineDesc
+            {
+                .VertexShader = std::as_bytes(std::span(shaders::kStaticMeshVertex)),
+                .PixelShader = std::as_bytes(std::span(shaders::kStaticMeshPixel)),
+                .DepthTest = true,
+                .UsesVertexNormal = true,
+                .WritesGBuffer = true,
+                .DynamicVertexCount = count,
+                .DynamicShader = shader,
+                .DynamicCornerIds = cornerIds,
+            });
+            return m_meshes.emplace(identity, MeshEntry
+            {
+                .Source = source,
+                .Pipeline = std::move(pipeline),
+                .Surfaces = {},
+                .VertexNormals = nullptr,
+                .VertexUvs = std::move(vertexUvs),
+                .VertexCount = count,
+                .Minimum = instance.Dynamic->Minimum,
+                .Maximum = instance.Dynamic->Maximum,
+            }).first->second;
+        }
+
         // The current RHI consumes triangle lists. Reuse the expansion scratch and GPU storage.
         m_vertices.clear();
         m_vertices.reserve(indices.size());
@@ -500,6 +639,19 @@ namespace libe
         }
         for (std::size_t triangle = 0; triangle < indices.size(); triangle += 3)
         {
+            if (instance.Dynamic)
+            {
+                for (uint32_t corner = 0; corner < 3; ++corner)
+                {
+                    const auto vertex = ExpandCorner(*instance.Dynamic, static_cast<uint32_t>(triangle) + corner);
+                    m_vertices.push_back(vertex);
+                    if (vertexNormals)
+                    {
+                        vertexNormals->push_back({vertex.Normal[0], vertex.Normal[1], vertex.Normal[2], 0.0f});
+                    }
+                }
+                continue;
+            }
             Vector3f faceNormal;
             if (normals.empty())
             {
@@ -552,14 +704,14 @@ namespace libe
         });
         return m_meshes.emplace(identity, MeshEntry
         {
-            .Source = instance.Mesh,
+            .Source = source,
             .Pipeline = std::move(pipeline),
             .Surfaces = {},
             .VertexNormals = std::move(vertexNormals),
             .VertexUvs = std::move(vertexUvs),
             .VertexCount = static_cast<uint32_t>(m_vertices.size()),
-            .Minimum = minimum,
-            .Maximum = maximum,
+            .Minimum = instance.Dynamic ? instance.Dynamic->Minimum : minimum,
+            .Maximum = instance.Dynamic ? instance.Dynamic->Maximum : maximum,
         }).first->second;
     }
 
@@ -1131,6 +1283,11 @@ namespace libe
         {
             const auto& instance = instances[instanceIndex];
             auto& mesh = GetMesh(device, instance);
+            const bool partial = instance.Dynamic && deviceInfo.SupportsDynamicMeshUpdates;
+            if (partial)
+            {
+                RecordVertexUpdates(target, mesh.Pipeline, *instance.Dynamic);
+            }
             const auto& pose = instance.Deformation;
             const auto* surface = instance.Surface ? &*instance.Surface : nullptr;
             const uint32_t materialRow = surface ? target.AddSurfaceMaterial(
@@ -1192,8 +1349,8 @@ namespace libe
                         surface ? surface->Reflectance.Metallic : 0.0f,
                         castsFaceShadow ? static_cast<float>(instance.FaceShadowGroup) : 0.0f,
                     },
-                    .SkinRevision = offset ? offset->Revision : (pose ? pose->Revision : 0),
-                    .SkinVertexCount = offset || pose ? mesh.VertexCount : 0,
+                    .SkinRevision = partial ? instance.Dynamic->Revision : offset ? offset->Revision : (pose ? pose->Revision : 0),
+                    .SkinVertexCount = partial || offset || pose ? mesh.VertexCount : 0,
                     .Mask = overlay ? kRhiSurfaceOverlayRayMask : mask,
                     .VertexUvs = surface && (translucent || usesRayColors) ? mesh.VertexUvs : nullptr,
                 };

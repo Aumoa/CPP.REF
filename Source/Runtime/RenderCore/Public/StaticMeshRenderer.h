@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DynamicMeshSurface.h"
 #include "Matrix.h"
 #include "Material.h"
 #include "ProjectedDecalMaterial.h"
@@ -75,6 +76,7 @@ namespace libe
         // Indexed by the frame's view list. An empty list means visible in every view.
         std::vector<uint8_t> VisibleInViews = {};
         bool IsCameraOnly = false;
+        std::shared_ptr<const DynamicMeshSnapshot> Dynamic = nullptr;
     };
 
     struct ProjectedDecal
