@@ -3,6 +3,7 @@
 #include "PlatformDefines.h"
 #if PLATFORM_ANDROID || PLATFORM_IOS
 #include "WindowSurface.h"
+#include <functional>
 #else
 #include "WindowDesc.h"
 #include <cstdint>
@@ -12,12 +13,16 @@
 namespace libe
 {
 #if PLATFORM_ANDROID || PLATFORM_IOS
+    class RhiDevice;
     class RhiSwapchain;
+
+    // Record and present synchronously. Both arguments are borrowed for one frame.
+    using RenderFrame = std::function<void(RhiSwapchain&, const WindowSurface&)>;
 
     struct ApplicationDesc
     {
-        // Record and present one frame synchronously. Both arguments are borrowed for this call.
-        void (*Render)(RhiSwapchain&, const WindowSurface&);
+        // Launch drops the returned callback and its captures before shutting down the device.
+        RenderFrame (*CreateRenderer)(RhiDevice&) = nullptr;
     };
 #else
     class Engine;

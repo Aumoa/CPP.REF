@@ -66,12 +66,13 @@ Apple Clang uses the SDK from `xcrun` and a minimum deployment target of iOS 17.
 The Mach-O platform must be `IOSSIMULATOR` for `iphonesimulator` and `IOS` for
 `iphoneos`. VS Code emits build tasks and compile commands without a host launch.
 BuildTool supports native static libraries, console executables and UIKit apps
-with Objective-C++ and system frameworks. Shaders and managed startup remain unsupported.
+with Objective-C++, system frameworks and embedded raster shaders. Managed startup remains unsupported.
 
 ### iOS development app
 
-`MobileSmokeApp` shares the Android sample's render callback. A Development
-`WindowedExecutable` game without runtime assets can be packaged from the engine root.
+`MobileSmokeApp` shares the Android sample's renderer and HLSL. Install the
+[Metal shader tools](Graphics.md#metal-libraries) including DXC and SPIRV-Cross.
+Package a Development `WindowedExecutable` game without runtime assets from the engine root.
 
 ```bash
 # Build, install, launch, capture and remove a temporary iPhone 17 simulator.
@@ -88,8 +89,9 @@ dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileS
 The script also accepts the UDID of a booted simulator in place of `booted`. It
 reinstalls and relaunches `dev.libe.mobilesmoke` on that simulator. Check
 `Samples/MobileSmoke/Artifacts/Tests/MobileSmokeApp/iOSSimulator/{render.log,frame.png}`.
-Expect blue in portrait and orange in landscape. Switch apps and return, then
-terminate and reopen. Each return should redraw at the current pixel dimensions.
+Expect a rotating, multicolored triangle on blue in portrait and orange in landscape.
+Switch apps and return, then terminate and reopen. Each return should resume
+rotation at the current pixel dimensions.
 See the [UIKit lifecycle](PlatformBootstrap.md#ios-window-scenes).
 
 The package layout is
@@ -150,7 +152,8 @@ The same game has a second target, `MobileSmokeApp`. Select it explicitly since
 the sample's default player is the console test. In addition to `NDK_HOME`,
 set `ANDROID_HOME` to an SDK with Platform 36 and Build Tools 36.0.0 and
 `JAVA_HOME` to a JDK containing `java` and `keytool`. Install Platform Tools
-for device checks. Run from the engine root.
+for device checks and a SPIR-V capable [DXC](Graphics.md#shader-build) for the
+embedded vertex and pixel shaders. Run from the engine root.
 
 ```powershell
 dotnet run --project Source/Tools/BuildTool -- package --project Samples/MobileSmoke --engine . --target MobileSmokeApp --platform Android
@@ -165,12 +168,13 @@ Use a device or emulator listing `arm64-v8a` in `adb shell getprop ro.product.cp
 with Vulkan 1.1 or newer and an sRGB window format. `MobileSmoke passed` reports
 the Core check only. Look for `Vulkan adapter` and `Redraw` under the `libe` tag,
 then verify the displayed pixels. The [native activity](PlatformBootstrap.md#android-native-activity)
-stays open and draws on demand. The clear color is blue in portrait (approximately
+draws a rotating triangle every display tick. The clear color is blue in portrait (approximately
 `#2199D3`) and orange in landscape (`#CB6135`). Rotation may recreate the activity.
 
 1. Rotate the device and verify the color and logged drawable dimensions change.
+   The triangle should stay equilateral as it turns.
 2. Press Home. Check for `Pause` and no more redraws. Bring the app back from
-   Recents and check for `Resume`, a fresh redraw and the same color.
+   Recents and check for `Resume`, a fresh redraw and continued rotation.
 3. Press Back. Verify the launcher or previous app is visible and the window
    is released. Launch again to check that a new surface can present.
 
@@ -191,7 +195,7 @@ Each package request assembles a fresh APK and reuses current native outputs.
 The game keeps a local test key in `Artifacts/Android/debug.keystore` across
 clean builds. Removing it changes the signing identity on the next package.
 These debuggable APKs are for local testing only. Release signing, AABs, runtime
-assets, managed modules, shaders, Engine and RenderCore integration remain unsupported.
+assets, managed modules, Engine and RenderCore integration remain unsupported.
 
 ## Standalone game packages
 

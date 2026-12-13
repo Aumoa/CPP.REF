@@ -4,6 +4,11 @@
 #if LIBE_SMOKE_APP
 #include "Launch.h"
 #include "RhiSwapchain.h"
+#include "TriangleVertex.generated.h"
+#include "TrianglePixel.generated.h"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <stdexcept>
 #endif
 #if LIBE_SMOKE_APP && PLATFORM_ANDROID
@@ -37,6 +42,56 @@ namespace
 }
 
 #if LIBE_SMOKE_APP
+namespace
+{
+    libe::RenderFrame CreateRenderer(libe::RhiDevice& device)
+    {
+        using namespace libe;
+        using Clock = std::chrono::steady_clock;
+        auto pipeline = std::make_shared<RhiPipeline>();
+        pipeline->Initialize(device, RhiPipelineDesc
+        {
+            .VertexShader = std::as_bytes(std::span(shaders::kTriangleVertex)),
+            .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
+        });
+
+        return [pipeline, start = Clock::now()](RhiSwapchain& swapchain, const WindowSurface& surface)
+        {
+            constexpr std::array<float, 4> kPortrait
+            {
+                0.015f, 0.32f, 0.65f, 1.0f,
+            };
+            constexpr std::array<float, 4> kLandscape
+            {
+                0.60f, 0.12f, 0.035f, 1.0f,
+            };
+            const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
+            const auto angleRadians = seconds * 0.8;
+            const auto side = static_cast<float>(std::min(surface.Width, surface.Height));
+
+            swapchain.BeginFrame(surface.Width, surface.Height,
+                surface.Width > surface.Height ? kLandscape : kPortrait);
+            swapchain.Draw(RhiDrawCommand
+            {
+                .Pipeline = pipeline,
+                .Constants =
+                {
+                    static_cast<float>(std::cos(angleRadians)), static_cast<float>(std::sin(angleRadians)),
+                    side / surface.Width, side / surface.Height,
+                },
+                .ConstantCount = 4,
+                .VertexCount = 3,
+                .Viewport =
+                {
+                    .Width = surface.Width,
+                    .Height = surface.Height,
+                },
+            });
+            swapchain.Present();
+        };
+    }
+}
+
 libe::ApplicationDesc libe::GetApplicationDesc()
 {
     if (!RunSmokeTest())
@@ -51,20 +106,7 @@ libe::ApplicationDesc libe::GetApplicationDesc()
 
     return ApplicationDesc
     {
-        .Render = [](RhiSwapchain& swapchain, const WindowSurface& surface)
-        {
-            constexpr std::array<float, 4> kPortrait
-            {
-                0.015f, 0.32f, 0.65f, 1.0f,
-            };
-            constexpr std::array<float, 4> kLandscape
-            {
-                0.60f, 0.12f, 0.035f, 1.0f,
-            };
-            swapchain.BeginFrame(surface.Width, surface.Height,
-                surface.Width > surface.Height ? kLandscape : kPortrait);
-            swapchain.Present();
-        },
+        .CreateRenderer = CreateRenderer,
     };
 }
 #else

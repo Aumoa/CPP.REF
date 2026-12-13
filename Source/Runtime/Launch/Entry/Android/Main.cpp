@@ -1,25 +1,39 @@
 #include "Launch.h"
 #include "PlatformApplication.h"
-#include "RhiDevice.h"
-#include "RhiSwapchain.h"
+#include "MobileGraphics.h"
+#include <android/choreographer.h>
 #include <android/input.h>
 #include <android/log.h>
 #include <android/native_activity.h>
 #include <exception>
 #include <functional>
 #include <memory>
-#include <stdexcept>
+#include <utility>
 
 namespace
 {
     constexpr auto kTag = "libe";
 
+    void OnFrame(long, void* data) noexcept;
+
+    struct FrameRequest
+    {
+        ANativeActivity* Owner;
+    };
+
     struct Activity
     {
+        explicit Activity(ANativeActivity* owner)
+            : ReadyFrame(std::make_unique<FrameRequest>(owner))
+        {
+        }
+
         libe::ApplicationDesc Application = libe::GetApplicationDesc();
         libe::PlatformApplication Platform;
-        libe::RhiDevice Device;
-        libe::RhiSwapchain Swapchain;
+        libe::MobileGraphics Graphics;
+        AChoreographer* Choreographer = AChoreographer_getInstance();
+        std::unique_ptr<FrameRequest> ReadyFrame;
+        FrameRequest* PendingFrame = nullptr;
         AInputQueue* Input = nullptr;
         bool IsResumed = false;
 
@@ -36,21 +50,23 @@ namespace
                 return;
             }
 
-            if (!Device.IsInitialized())
+            if (Graphics.Draw(Application, surface))
             {
-                Device.Initialize(surface);
-                Swapchain.Initialize(Device);
-                __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan adapter: %s", Device.GetInfo().AdapterName.c_str());
+                __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan adapter: %s, Redraw %ux%u",
+                    Graphics.GetInfo().AdapterName.c_str(), surface.Width, surface.Height);
             }
 
-            Application.Render(Swapchain, surface);
-            __android_log_print(ANDROID_LOG_INFO, kTag, "Redraw %ux%u", surface.Width, surface.Height);
+            if (ReadyFrame)
+            {
+                // API 26 supports the original callback. We do not use its long timestamp.
+                PendingFrame = ReadyFrame.release();
+                AChoreographer_postFrameCallback(Choreographer, OnFrame, PendingFrame);
+            }
         }
 
         void ReleaseGraphics() noexcept
         {
-            Swapchain.Shutdown();
-            Device.Shutdown();
+            Graphics.Shutdown();
         }
 
         void CloseWindow() noexcept
@@ -74,6 +90,11 @@ namespace
 
         ~Activity() noexcept
         {
+            // Choreographer cannot cancel a posted callback. It owns the request until delivery.
+            if (PendingFrame)
+            {
+                PendingFrame->Owner = nullptr;
+            }
             DetachInput();
             CloseWindow();
         }
@@ -143,6 +164,20 @@ namespace
             });
         }
     }
+
+    void OnFrame(long, void* data) noexcept
+    {
+        std::unique_ptr<FrameRequest> request(static_cast<FrameRequest*>(data));
+        if (request->Owner)
+        {
+            Dispatch(request->Owner, [&](Activity& state)
+            {
+                state.PendingFrame = nullptr;
+                state.ReadyFrame = std::move(request);
+                state.Draw();
+            });
+        }
+    }
 }
 
 extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_t)
@@ -203,11 +238,6 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
 
     Guard(activity, [&]
     {
-        auto state = std::make_unique<Activity>();
-        if (!state->Application.Render)
-        {
-            throw std::invalid_argument("Android requires a Render callback.");
-        }
-        activity->instance = state.release();
+        activity->instance = std::make_unique<Activity>(activity).release();
     });
 }

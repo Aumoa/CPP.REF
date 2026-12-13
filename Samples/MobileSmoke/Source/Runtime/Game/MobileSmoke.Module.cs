@@ -29,6 +29,11 @@ public sealed class MobileSmoke : ModuleRules
                 app ? "LIBE_SMOKE_APP=1" : "LIBE_SMOKE_APP=0",
             ],
             SystemLibraries = app && context.Platform == "Android" ? ["log"] : [],
+            Shaders = app ?
+            [
+                new("../../../Assets/Shaders/Triangle.hlsl", "VertexMain", "vs_6_0", "TriangleVertex"),
+                new("../../../Assets/Shaders/Triangle.hlsl", "PixelMain", "ps_6_0", "TrianglePixel"),
+            ] : [],
         };
     }
 }

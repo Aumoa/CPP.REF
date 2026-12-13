@@ -31,11 +31,11 @@ See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [
 
 On an Apple silicon Mac with Xcode, run `bash Scripts/RunMobileSmokeIOS.sh` to build [MobileSmoke](Docs/NativeBuild.md#ios-arm64) and execute it in a temporary iPhone simulator. Use `--platform iOS` to build against the device SDK.
 
-Run `bash Scripts/RunMobileSmokeIOS.sh --app` to package and launch [MobileSmokeApp](Docs/NativeBuild.md#ios-development-app) with UIKit and Metal and capture the first frame.
+With DXC, SPIRV-Cross and the Xcode Metal toolchain available, run `bash Scripts/RunMobileSmokeIOS.sh --app` to launch [MobileSmokeApp](Docs/NativeBuild.md#ios-development-app) and capture its rotating triangle in the simulator.
 
 ## Android native build
 
-Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. Run it from an Android shell or [package MobileSmokeApp as a development APK](Docs/NativeBuild.md#android-development-apk) to test Vulkan presentation, rotation and background transitions.
+Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. Run it from an Android shell or [package MobileSmokeApp as a development APK](Docs/NativeBuild.md#android-development-apk) with DXC to test the same rotating triangle on Vulkan, device rotation and background transitions.
 
 ## Project Generation
 

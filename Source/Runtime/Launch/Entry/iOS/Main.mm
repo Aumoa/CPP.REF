@@ -1,17 +1,16 @@
 #include "Launch.h"
 #include "PlatformApplication.h"
-#include "RhiDevice.h"
-#include "RhiSwapchain.h"
+#include "MobileGraphics.h"
+#import <QuartzCore/CADisplayLink.h>
 #import <UIKit/UIKit.h>
 #include <exception>
-#include <stdexcept>
 
 @interface LibeViewController : UIViewController
 {
     libe::ApplicationDesc m_application;
     libe::PlatformApplication m_platform;
-    libe::RhiDevice m_device;
-    libe::RhiSwapchain m_swapchain;
+    libe::MobileGraphics m_graphics;
+    CADisplayLink* m_displayLink;
     BOOL m_active;
 }
 - (void)activate;
@@ -21,6 +20,12 @@
 @end
 
 @implementation LibeViewController
+- (void)stopDisplayLink
+{
+    [m_displayLink invalidate];
+    m_displayLink = nil;
+}
+
 - (void)drawFrame
 {
     if (!m_active)
@@ -33,26 +38,26 @@
         if (!m_platform.HasWindow())
         {
             m_application = libe::GetApplicationDesc();
-            if (!m_application.Render)
-            {
-                throw std::logic_error("The iOS application must supply a render callback.");
-            }
             m_platform.AttachWindow(reinterpret_cast<uintptr_t>(self.view));
         }
         const auto surface = m_platform.GetWindowSurface();
         if (!surface.Width || !surface.Height)
         {
+            [self stopDisplayLink];
             return;
         }
 
-        if (!m_device.IsInitialized())
+        if (m_graphics.Draw(m_application, surface))
         {
-            m_device.Initialize(surface);
-            m_swapchain.Initialize(m_device);
-            NSLog(@"libe Metal adapter: %s", m_device.GetInfo().AdapterName.c_str());
+            NSLog(@"libe Redraw %ux%u, Metal adapter: %s", surface.Width, surface.Height,
+                m_graphics.GetInfo().AdapterName.c_str());
         }
-        m_application.Render(m_swapchain, surface);
-        NSLog(@"libe Redraw %ux%u", surface.Width, surface.Height);
+
+        if (!m_displayLink)
+        {
+            m_displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
+            [m_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
         return;
     }
     catch (const std::exception& error)
@@ -64,6 +69,11 @@
         NSLog(@"libe Unknown render failure");
     }
     [self disconnect];
+}
+
+- (void)displayFrame:(CADisplayLink*)link
+{
+    [self drawFrame];
 }
 
 - (void)viewDidLayoutSubviews
@@ -81,13 +91,13 @@
 - (void)pause
 {
     m_active = NO;
+    [self stopDisplayLink];
 }
 
 - (void)releaseGraphics
 {
     [self pause];
-    m_swapchain.Shutdown();
-    m_device.Shutdown();
+    m_graphics.Shutdown();
 }
 
 - (void)disconnect
@@ -147,6 +157,7 @@
 
 - (void)dealloc
 {
+    [self.controller disconnect];
     [m_window release];
     [super dealloc];
 }

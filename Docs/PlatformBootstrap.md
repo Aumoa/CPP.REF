@@ -57,17 +57,24 @@ The Target's `entryModule` remains the product module (`libe.EditorEngine`), pre
 
 An Android `WindowedExecutable` can depend on `libe.Launch` and implement
 `GetApplicationDesc()` as in [MobileSmoke](../Samples/MobileSmoke/Source/Runtime/Game/Private/Main.cpp).
-Launch exports `ANativeActivity_onCreate` in `libmain.so`. Its Android descriptor
-provides a synchronous `Render(RhiSwapchain&, const WindowSurface&)` callback.
-The product begins and presents one frame per call. The native-only graph uses
-AndroidPlatform and VulkanRhi directly. It omits desktop Engine startup, managed
-bindings, scene staging and the continuous simulation and rendering loop.
+Launch exports `ANativeActivity_onCreate` in `libmain.so`. The native-only graph
+uses AndroidPlatform and VulkanRhi directly. It omits desktop Engine startup,
+managed bindings, scene staging and simulation.
+
+Both mobile platforms call `ApplicationDesc.CreateRenderer(RhiDevice&)` once
+per device initialization. The returned `RenderFrame` can capture a pipeline
+for that device. It borrows the swapchain and window surface for each synchronous
+call, begins a frame, draws and presents. Launch releases the callback before
+shutting down the swapchain and device. Resizing alone keeps the pipeline.
 
 Each activity holds its own state on the Android main thread. AndroidPlatform
 borrows the window and asset manager and reads the current drawable pixel size
 and density. Resume and window creation can arrive in either order. Launch draws
-only while resumed with a nonzero surface, including on resize and explicit
-redraw requests. Pause suppresses draws. Stop releases the swapchain and device,
+only while resumed with a nonzero surface. It handles explicit redraws and keeps
+at most one [Choreographer](https://developer.android.com/ndk/reference/group/choreographer)
+callback pending for the next frame. A pending callback after destruction releases
+its request without accessing the activity. Pause suppresses draws and reposts.
+Stop releases the renderer, swapchain and device,
 which the next draw recreates. Window destruction releases graphics before
 detaching the handle, synchronously within the
 [NDK callback](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks).
@@ -78,7 +85,7 @@ See the [APK smoke check](NativeBuild.md#android-development-apk).
 
 ## iOS window scenes
 
-The native iOS app uses the same synchronous `GetApplicationDesc().Render`
+The native iOS app uses the same synchronous `GetApplicationDesc().CreateRenderer`
 contract as Android. Launch supplies `UIApplicationMain`, a single-window
 [UIKit scene delegate](https://developer.apple.com/documentation/uikit/uiscenedelegate)
 and a root view controller. The controller owns the platform and graphics state.
@@ -87,12 +94,13 @@ the display scale. MetalRhi attaches its own CAMetalLayer below the view's
 backing layer and removes it during swapchain shutdown.
 
 Activation and layout changes redraw on the main thread when the view has a
-nonzero drawable extent. Resigning active suppresses drawing. Backgrounding
-releases the swapchain before the device. Reactivation recreates both and
-redraws. Scene disconnection also detaches the view. C++ render failures are
+nonzero drawable extent. A single [CADisplayLink](https://developer.apple.com/documentation/quartzcore/cadisplaylink)
+drives subsequent frames. Resigning active or losing drawable extent invalidates
+the link. Backgrounding releases the renderer, swapchain and device.
+Reactivation rebuilds them on demand. Scene disconnection also detaches the view. C++ render failures are
 logged and disconnect graphics without unwinding through UIKit.
-The [development app](NativeBuild.md#ios-development-app) has no continuous
-game loop, gameplay input routing or state persistence.
+The [development app](NativeBuild.md#ios-development-app) has no simulation,
+gameplay input routing or state persistence.
 
 ## Dedicated server
 

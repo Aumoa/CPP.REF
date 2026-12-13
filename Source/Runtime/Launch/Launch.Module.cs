@@ -23,7 +23,7 @@ public sealed class Launch : ModuleRules
                 : ios ? ["libe.IOSPlatform", "libe.MetalRhi"] : ["libe.Engine"],
             SourceDirectories = mobile ? [android ? "Entry/Android" : "Entry/iOS"]
                 : ["Private", windowsGui ? "Entry/Windows" : "Entry/Console"],
-            Frameworks = ios ? ["UIKit", "Foundation"] : [],
+            Frameworks = ios ? ["UIKit", "Foundation", "QuartzCore"] : [],
             PrivateDefinitions = context.Platform == "Windows" ? ["WIN32_LEAN_AND_MEAN", "NOMINMAX"] : [],
             SystemLibraries = windowsGui ? ["shell32.lib"] : [],
             LinkWholeArchive = true,
