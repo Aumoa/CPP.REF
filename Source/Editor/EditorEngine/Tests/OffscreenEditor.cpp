@@ -2981,6 +2981,28 @@ namespace
             (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, events);
         };
 
+        const auto refreshProject = [&]
+        {
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+            const auto sequence = detail::LatestLogSequence();
+#endif
+            click(55, kSearchY);
+#if defined(LIBE_NATIVE_GAME_MODULE_ID)
+            // This scratch project is not the DLL's build target. Let the editor consume
+            // the asynchronous rejection before another Refresh or Play command.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!std::ranges::any_of(detail::ReadLogAfter(sequence), [](const detail::LogEntry& entry)
+            {
+                return entry.Level == detail::LogLevel::Error && entry.Category.View() == u"Editor" &&
+                    entry.Message.Contains(u"Refresh.log");
+            }))
+            {
+                Require(std::chrono::steady_clock::now() < deadline, "Missing editor diagnostic for rejected project refresh.");
+                (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime);
+            }
+#endif
+        };
+
         const auto scenes = projectAssets / "Scenes";
         fs::create_directory(scenes);
         const auto scenePath = scenes / "RoundTrip.libeasset";
@@ -2991,7 +3013,7 @@ namespace
         const auto relocated = projectAssets / "RelocatedMesh.libeasset";
         fs::rename(originalMesh, relocated);
         fs::rename(GetAssetMetadataPath(originalMesh), GetAssetMetadataPath(relocated));
-        click(55, kSearchY);
+        refreshProject();
         const auto afterMove = engine.GetScene();
         Require(SerializeScene(*afterMove) == expected, "Refresh lost edits after a mesh moved.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 0));
@@ -3039,7 +3061,7 @@ namespace
             std::ofstream metadata(GetAssetMetadataPath(badScenePath));
             metadata << "version: 1\nguid: faf91112-148d-463c-8783-69a954034516\ntype: Scene\n";
         }
-        click(55, kSearchY);
+        refreshProject();
         const auto afterRefresh = engine.GetScene();
         Require(SerializeScene(*afterRefresh) == edited, "Refresh lost the modified scene.");
         click(kContentsX, kFirstFileY);
