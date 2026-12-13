@@ -126,7 +126,8 @@ namespace libe
     Shader::Shader(std::string guid, std::string name, std::vector<SurfaceProperty> properties,
         std::vector<std::byte> pixelShader, bool isUnlit, uint32_t rayId, bool samplesBaseColorTexture, bool isTranslucent,
         bool castsFaceShadow, bool receivesFaceShadow, bool samplesOpaqueScene, std::vector<std::byte> vertexShader,
-        std::vector<std::byte> deformationShader, bool isOpaqueSceneOverlay, bool hasExplicitVertexOffsetProperties)
+        std::vector<std::byte> deformationShader, bool isOpaqueSceneOverlay, bool hasExplicitVertexOffsetProperties,
+        bool hasSecondaryRayEntry)
         : Asset(std::move(guid)), m_name(std::move(name)), m_properties(std::move(properties)),
         m_pixelShader(std::make_shared<const std::vector<std::byte>>(std::move(pixelShader))),
         m_vertexShader(vertexShader.empty() ? nullptr : std::make_shared<const std::vector<std::byte>>(std::move(vertexShader))),
@@ -134,6 +135,7 @@ namespace libe
             std::make_shared<const std::vector<std::byte>>(std::move(deformationShader))),
         m_isUnlit(isUnlit),
         m_samplesBaseColorTexture(samplesBaseColorTexture), m_isTranslucent(isTranslucent), m_samplesOpaqueScene(samplesOpaqueScene),
+        m_hasSecondaryRayEntry(hasSecondaryRayEntry),
         m_isOpaqueSceneOverlay(isOpaqueSceneOverlay), m_castsFaceShadow(castsFaceShadow),
         m_receivesFaceShadow(receivesFaceShadow), m_hasExplicitVertexOffsetProperties(hasExplicitVertexOffsetProperties), m_rayId(rayId),
         m_parameterSchemaIdentity(ParameterSchema(m_properties))
@@ -163,6 +165,11 @@ namespace libe
     bool Shader::SamplesOpaqueScene() const noexcept
     {
         return m_samplesOpaqueScene;
+    }
+
+    bool Shader::HasSecondaryRayEntry() const noexcept
+    {
+        return m_hasSecondaryRayEntry;
     }
 
     bool Shader::IsOpaqueSceneOverlay() const noexcept
@@ -322,12 +329,15 @@ namespace libe
         constexpr uint32_t kVertexOffset = 64u;
         constexpr uint32_t kDeformation = 128u;
         constexpr uint32_t kOpaqueSceneOverlay = 256u;
+        constexpr uint32_t kSecondaryRayEntry = 1u << 30;
         constexpr uint32_t kExplicitVertexProperties = 1u << 31;
-        const auto previewTimeProperty = (flags & ~kExplicitVertexProperties) >> 9;
+        const auto previewTimeProperty = (flags & ~(kExplicitVertexProperties | kSecondaryRayEntry)) >> 9;
         const bool hasExplicitVertexOffsetProperties = (flags & kExplicitVertexProperties) != 0;
+        const bool hasSecondaryRayEntry = (flags & kSecondaryRayEntry) != 0;
         const bool isOpaqueSceneOverlay = (flags & kOpaqueSceneOverlay) != 0;
         if (((flags & (kSamplesOpaqueScene | kVertexOffset)) != 0 && (flags & 7u) != 5u) ||
             (((flags & kDeformation) != 0 || hasExplicitVertexOffsetProperties) && (flags & kVertexOffset) == 0) ||
+            (hasSecondaryRayEntry && ((flags & 7u) != 5u || isOpaqueSceneOverlay)) ||
             (isOpaqueSceneOverlay && (flags & (kSamplesOpaqueScene | kDeformation)) != kSamplesOpaqueScene))
         {
             throw AssetError(path, "invalid compiled Shader flags.");
@@ -395,7 +405,7 @@ namespace libe
         return MakeShared<Shader>(std::move(guid), std::move(name), std::move(properties), std::move(pixel), (flags & 1u) != 0,
             rayId, (flags & 2u) != 0, (flags & 4u) != 0, (flags & 8u) != 0, (flags & 16u) != 0,
             (flags & kSamplesOpaqueScene) != 0, std::move(vertex), std::move(deformation), isOpaqueSceneOverlay,
-            hasExplicitVertexOffsetProperties);
+            hasExplicitVertexOffsetProperties, hasSecondaryRayEntry);
     }
 
     SharedRef<Material> LoadSurfaceMaterial(const std::filesystem::path& path, std::string guid,

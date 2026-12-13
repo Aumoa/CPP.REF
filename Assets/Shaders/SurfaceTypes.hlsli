@@ -23,6 +23,17 @@ struct SurfaceInput
     float3 SceneRight;
     float3 SceneUp;
     uint ReflectionsEnabled;
+    // Populated only for ray-traced camera hits. Zero encodes no source instance.
+    uint RaySource;
+    uint RayPrimitive;
+};
+
+struct SecondarySurfaceInput
+{
+    float3 WorldPosition;
+    float3 WorldNormal;
+    float3 RayDirection;
+    float2 Uv;
 };
 
 SurfaceInput MakeSurfaceInput(float3 normal, float2 uv)

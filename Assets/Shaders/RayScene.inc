@@ -12,6 +12,7 @@ LIBE_BINDING(1, 2) StructuredBuffer<float4> RaySurfaces : register(t3);
 static const uint kOpaqueRayMask = 0x01;
 static const uint kTranslucentRayMask = 0x02;
 static const uint kSurfaceOverlayRayMask = 0x08;
+static const uint kSecondaryTranslucentRayMask = 0x10;
 static const uint kRaySurfaceHeaderRows = 6u;
 
 struct RayHit

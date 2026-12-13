@@ -111,25 +111,58 @@ float4 CompositeRayOverlayLayers(RayHit hit)
     return result;
 }
 
-float3 SampleRayReflection(float3 origin, float3 direction)
+struct LayeredRayHit
 {
-    RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
-    RayHit hit = FindClosestRayHit(ray, kOpaqueRayMask | kSurfaceOverlayRayMask);
-    if (hit.Distance < 0.0 || RaySurfaces[hit.Instance * kRaySurfaceHeaderRows].w >= 0.0)
+    RayHit Opaque;
+    float4 Layers;
+};
+
+LayeredRayHit TraceRayLayers(RayDesc ray, uint layerMask, uint source, uint primitive)
+{
+    LayeredRayHit result = (LayeredRayHit)0;
+    RayHit hit = FindClosestRayHit(ray, kOpaqueRayMask | layerMask);
+    const uint instanceRow = hit.Instance * kRaySurfaceHeaderRows + 4u;
+    if (hit.Distance < 0.0 || (uint(RaySurfaces[instanceRow].y) & kOpaqueRayMask) != 0u)
     {
-        return ShadeRayReflection(hit, origin, direction);
+        result.Opaque = hit;
+        return result;
     }
 
-    // A separate opaque hit bounds the overlay stack, including cases where
-    // an overlay and the opaque surface share a depth.
-    const RayHit opaque = FindClosestRayHit(ray, kOpaqueRayMask);
-    ray.TMax = opaque.Distance < 0.0 ? ray.TMax : opaque.Distance;
-    float4 accumulated = 0.0;
+    // Let opaque geometry win depth ties and provide the destination behind the layers.
+    result.Opaque = FindClosestRayHit(ray, kOpaqueRayMask);
+    ray.TMax = result.Opaque.Distance < 0.0 ? ray.TMax : result.Opaque.Distance;
     const uint maxOverlayHits = 16u;
-    for (uint step = 0u; step < maxOverlayHits && hit.Distance >= 0.0 && hit.Distance < ray.TMax; ++step)
+    const uint maxTranslucentHits = 8u;
+    uint overlays = 0u;
+    uint translucent = 0u;
+    for (uint step = 0u; step < maxOverlayHits + maxTranslucentHits + 1u &&
+        hit.Distance >= 0.0 && hit.Distance < ray.TMax; ++step)
     {
-        accumulated += (1.0 - accumulated.a) * CompositeRayOverlayLayers(hit);
-        if (accumulated.a >= 1.0 || step + 1u == maxOverlayHits)
+        const uint header = hit.Instance * kRaySurfaceHeaderRows;
+        if (RaySurfaces[header].w < 0.0)
+        {
+            result.Layers += (1.0 - result.Layers.a) * CompositeRayOverlayLayers(hit);
+            if (++overlays == maxOverlayHits)
+            {
+                layerMask &= ~kSurfaceOverlayRayMask;
+            }
+        }
+        else if (hit.Instance + 1u != source || hit.Primitive != primitive)
+        {
+            // Evaluate only the local color, with no recursive ray or screen-space sampling.
+            const SurfaceInput surface = ReadRaySurfaceInput(hit, header);
+            const SecondarySurfaceInput input = {ray.Origin + ray.Direction * hit.Distance,
+                surface.WorldNormal, ray.Direction, surface.Uv};
+            const uint materialRow = asuint(RaySurfaces[header + 4u].x);
+            const float4 color = EvaluateSecondaryRaySurface(uint(RaySurfaces[header].x), input, materialRow);
+            const float coverage = (1.0 - result.Layers.a) * saturate(color.a);
+            result.Layers += float4(color.rgb * coverage, coverage);
+            if (++translucent == maxTranslucentHits)
+            {
+                layerMask &= ~kSecondaryTranslucentRayMask;
+            }
+        }
+        if (result.Layers.a >= 1.0 || layerMask == 0u)
         {
             break;
         }
@@ -139,9 +172,16 @@ float3 SampleRayReflection(float3 origin, float3 direction)
         {
             break;
         }
-        hit = FindClosestRayHit(ray, kSurfaceOverlayRayMask);
+        hit = FindClosestRayHit(ray, layerMask);
     }
-    return accumulated.rgb + (1.0 - accumulated.a) * ShadeRayReflection(opaque, origin, direction);
+    return result;
+}
+
+float3 SampleRayReflection(float3 origin, float3 direction)
+{
+    const RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
+    const LayeredRayHit hit = TraceRayLayers(ray, kSurfaceOverlayRayMask | kSecondaryTranslucentRayMask, 0u, 0u);
+    return hit.Layers.rgb + (1.0 - hit.Layers.a) * ShadeRayReflection(hit.Opaque, origin, direction);
 }
 
 float3 TraceReflection(uint2 pixel, float4 surface, float4 clip)

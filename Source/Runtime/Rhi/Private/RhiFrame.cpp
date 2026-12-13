@@ -124,6 +124,7 @@ namespace libe
             }
             table.Rows[first + 1][3] = static_cast<float>(normalOffset);
             table.Rows[first + 4][0] = std::bit_cast<float>(instance.MaterialRow);
+            table.Rows[first + 4][1] = static_cast<float>(instance.Mask);
         }
         return table;
     }

@@ -304,8 +304,9 @@ acceleration structure with a separate instance mask. Each camera ray traverses
 up to 16 surfaces in closest-hit order within the visible segment. Surfaces
 beyond that limit contribute no color, and coincident hits share an ambiguous
 depth. A noninvertible translucent instance selects raster for that frame.
-Translucent surfaces are excluded from the existing shadow, AO and reflection
-rays. Lit translucency remains outside this contract.
+Translucent surfaces are excluded from shadow and ambient occlusion rays.
+Secondary reflection and transmission use the same geometry as camera rays.
+Lit translucency remains outside this contract.
 
 #### Local vertex offsets
 
@@ -425,16 +426,14 @@ the desired Fresnel and opacity. A miss returns zero for both fields.
 
 Both orthographic and perspective views use the frame's Reflection setting.
 
-- **Ray Traced** uses the shared acceleration structure for one opaque bounce
-  up to 40 world units from the shaded point. Hidden and offscreen triangles
-  participate. The hit uses the opaque ray material catalog, interpolated UVs,
-  base color atlas and direct lighting, including a shadow test when enabled.
-  It skips surface overlays and other translucent layers. A miss leaves the
-  environment entirely to the caller, with no second attempt in screen space.
-- Scene refraction continues to sample the opaque snapshot. No secondary ray
-  path traces through translucent layers. With vertex displacement, the
-  reflection origin and the receiver depth for refraction follow the moved
-  surface.
+- **Ray Traced** uses the shared acceleration structure for a path up to 40
+  world units from the shaded point. Offscreen triangles participate. Opaque
+  hits use the ray material catalog, interpolated UVs, base color atlas and
+  direct lighting, including a shadow test when enabled. With ray-traced
+  transparency active, translucent hits contribute color and coverage before
+  the opaque hit. If the ray misses opaque geometry, the accumulated coverage
+  is its confidence before roughness weighting. The caller provides the
+  environment for the remaining weight.
 - Camera ray transparency can use inline queries or dispatch. Sorted raster
   transparency, including displaced meshes, uses inline queries in its pixel
   shader. It needs 176 bytes of draw constants (the usual 128 plus light,
@@ -449,6 +448,58 @@ Both orthographic and perspective views use the frame's Reflection setting.
 - Roughness through 0.15 uses one direction. Higher values use three cone
   samples. Confidence fades from 0.40 to zero at 0.70. Avoid the call for
   materials that only need background color or depth.
+
+#### Secondary translucent hits and transmission
+
+With ray-traced transparency active, opaque and translucent ray reflections
+can both hit translucent geometry. The renderer traces up to eight eligible
+translucent layers in nearest-first order and stops at the first opaque hit.
+Each layer returns straight scene-linear RGB and coverage in alpha. Opaque
+geometry wins depth ties. Coincident translucent hits have ambiguous order.
+After the limit, any remaining coverage comes from the opaque hit or the
+environment. Shadow and ambient occlusion masks keep their existing behavior.
+
+A shader that reads the opaque scene may specify
+`"secondaryRayEntry": "ShadeSecondary"` on its `TranslucentSurface` asset.
+The new entry evaluates local color only. It receives the hit's displaced
+world position, the interpolated world-space mesh normal, UV0, and the
+normalized world-space direction traveling into the surface. Compute any
+wave-normal adjustment in the shader from the same frame's material values.
+
+```hlsl
+float4 ShadeSecondary(SecondarySurfaceInput hit, MaterialParameters material)
+{
+    return material.Tint;
+}
+```
+
+A scene-sampling material without this entry is skipped by secondary rays.
+Other world translucent shaders reuse their existing color entry with the hit
+normal and UV0. Secondary evaluation cannot sample the camera snapshot or
+launch more rays. The BLAS and captured properties are shared with the camera
+ray pass. Both secondary ray origins follow the actual raster or RT receiver,
+and ray-traced receivers ignore their source triangle when gathering layers.
+
+For refraction, call `SampleSceneTransmission(input, normalWS, iorRatio)`
+from a scene-sampling shader. Pass a world-space normal facing the incoming
+ray and the ratio of the incident to transmitted indices of refraction.
+`SceneTransmission.Valid` indicates that the camera ray pass traced a
+transmission direction. `Radiance` includes the layers and their remaining
+weight after shading an opaque hit or sampling the sky. `Distance` measures
+world units from the receiver to the first opaque hit, with `-1` on a miss.
+The ray travels straight through intermediate translucent layers. Each adds
+color and coverage without bending or spawning more rays.
+
+```hlsl
+const SceneTransmission traced = SampleSceneTransmission(input, normalWS, 1.0 / 1.333);
+const float3 background = traced.Valid ? traced.Radiance : SampleOpaqueScene(input, refractedUv).Color;
+```
+
+The call reports invalid outside the RT camera transparency path or when the
+normal and index ratio yield no transmission direction. Keep the material's
+screen-space fallback for those cases. Transmission works independently of the
+Reflection setting. When the material includes transmitted background in its
+primary color, return alpha one to avoid blending that background twice.
 
 The atlas and snapshot use separate bindings (`t0` and `t8` on the ray
 paths). BuildTool separates overlay entries from world transparency so
