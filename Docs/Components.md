@@ -184,3 +184,50 @@ assemblies. These checks exercise CPU behavior, hosting and builds; they do not 
 window or GPU validation.
 The focused Linux Component probe also passed AddressSanitizer and UndefinedBehaviorSanitizer
 with leak detection, instrumenting Object, ObjectReferencer, Type, Actor, Scene and Component.
+
+## Skeletal pose post-processing
+
+`SkeletalMeshComponent::SetPosePostProcessor` registers one native C++ callback per mesh
+instance. Each tick with a mesh and a clip samples the current pose, applies any clip
+blend, and calls the processor on the scene's owning thread before building the skinning
+palette. Set the playback rate to zero to hold the clip cursor while continuing to
+evaluate the callback. Pass an empty callback to restore the sampled pose on the next
+tick. Edits apply to the current mesh's evaluated pose only.
+
+```cpp
+auto rightFootTarget = std::make_shared<libe::TwoBoneIkTarget>(initialTarget);
+mesh.SetPosePostProcessor([rightLeg, rightFootTarget](libe::SkeletalPose& pose)
+{
+    if (!pose.SolveTwoBoneIk(rightLeg, *rightFootTarget))
+    {
+        ReportInvalidLegChain(rightLeg);
+    }
+});
+
+mesh.SetPlaybackRate(0.0f);
+rightFootTarget->Position = newAnklePosition;
+// When the correction is no longer needed:
+mesh.SetPosePostProcessor({});
+```
+
+`GetNodes` exposes the rig's ordered nodes. Resolve `TwoBoneIkChain` indices against
+the current rig and use indices for a directly connected root, middle and end.
+`GetLocalTransform` and `GetModelTransform` return the current transforms by value.
+`SetLocalTransform` updates the model transforms before the next read or solve, so a
+processor can apply a pelvis adjustment followed by leg IK. Convert world positions
+to skeleton model space before supplying the target and pole point. The solver
+clamps unreachable targets, holds both segment lengths, and uses the current bend
+when the pole is collinear and the input pose has a bend to use. Weight is clamped
+to `[0, 1]` and blends rotations. The end keeps its input model rotation unless an
+explicit model-space rotation is supplied. The solver returns false and preserves
+the input pose for invalid chains, degenerate segments, or unsupported scale. Positive
+uniform scales are supported through the middle joint's ancestors and at that joint.
+The end joint also accepts positive nonuniform scale.
+
+Use the borrowed `SkeletalPose` only during its callback. Read or update persistent
+inputs on the scene owner thread. Animation controls and processor registration can
+be changed between evaluations. Clear game-DLL callbacks before unloading their
+code if their mesh components outlive the Play scene. For several mesh parts using
+the same rig, assign the same processor and input snapshot to each part and keep
+their clip, playback rate and blend start synchronized. Each component builds its own
+skinning palette from the resulting pose and the mesh's inverse bind matrices.

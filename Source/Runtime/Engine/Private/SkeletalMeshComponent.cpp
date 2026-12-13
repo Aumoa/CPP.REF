@@ -42,6 +42,7 @@ namespace libe
 
     void SkeletalMeshComponent::SetMesh(const SharedPtr<SkeletalMesh>& mesh)
     {
+        CheckPoseControls();
         CheckCompatibility(mesh, m_clip);
         auto source = mesh ? std::make_shared<const MeshDeformationSource>(mesh->GetBindPoseGeometry(), mesh->GetSkinData()) : nullptr;
         m_mesh = mesh;
@@ -56,6 +57,7 @@ namespace libe
 
     void SkeletalMeshComponent::SetClip(const SharedPtr<AnimationClip>& clip)
     {
+        CheckPoseControls();
         CheckCompatibility(m_mesh, clip);
         m_clip = clip;
         ResetPose();
@@ -68,6 +70,7 @@ namespace libe
 
     void SkeletalMeshComponent::SetPlaybackRate(float rate)
     {
+        CheckPoseControls();
         if (!std::isfinite(rate) || rate < 0.0f)
         {
             throw std::invalid_argument("Animation playback rate must be finite and nonnegative.");
@@ -78,6 +81,7 @@ namespace libe
 
     void SkeletalMeshComponent::BlendToClip(const SharedRef<AnimationClip>& clip, float durationSeconds)
     {
+        CheckPoseControls();
         if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f)
         {
             throw std::invalid_argument("Animation blend duration must be finite and nonnegative.");
@@ -114,6 +118,21 @@ namespace libe
         return m_clip && !m_clip->IsLooping() && m_time >= m_clip->GetDuration();
     }
 
+    void SkeletalMeshComponent::SetPosePostProcessor(PosePostProcessor processor)
+    {
+        CheckPoseControls();
+        m_needsPoseRefresh |= static_cast<bool>(m_posePostProcessor);
+        m_posePostProcessor = std::move(processor);
+    }
+
+    void SkeletalMeshComponent::CheckPoseControls() const
+    {
+        if (m_isPostProcessing)
+        {
+            throw std::logic_error("Cannot change animation controls or tick a mesh during its pose post-processing.");
+        }
+    }
+
     void SkeletalMeshComponent::ResetPose() noexcept
     {
         m_time = 0.0;
@@ -125,29 +144,52 @@ namespace libe
     std::span<const Matrix4x4f> SkeletalMeshComponent::SamplePose(const Skeleton& skeleton, const AnimationClip& clip,
         float time, float deltaTime)
     {
-        if (!IsBlending())
+        if (IsBlending())
+        {
+            m_blendElapsed += deltaTime;
+            if (m_blendElapsed >= m_blendDuration)
+            {
+                m_blendDuration = 0.0f;
+            }
+        }
+
+        if (!IsBlending() && !m_posePostProcessor)
         {
             return clip.SampleModelPose(skeleton, time);
         }
 
-        m_blendElapsed += deltaTime;
-        if (m_blendElapsed >= m_blendDuration)
+        auto localPose = clip.SampleLocalPose(skeleton, time);
+        if (IsBlending())
         {
-            m_blendDuration = 0.0f;
-            return clip.SampleModelPose(skeleton, time);
+            const float fraction = m_blendElapsed / m_blendDuration;
+            const float weight = fraction * fraction * (3.0f - 2.0f * fraction);
+            m_blendedLocalPose.resize(localPose.size());
+            for (std::size_t index = 0; index < localPose.size(); ++index)
+            {
+                m_blendedLocalPose[index] = BlendTransform(m_blendFrom[index], localPose[index], weight);
+            }
+            localPose = m_blendedLocalPose;
         }
 
-        const float fraction = m_blendElapsed / m_blendDuration;
-        const float weight = fraction * fraction * (3.0f - 2.0f * fraction);
-        const auto targetPose = clip.SampleLocalPose(skeleton, time);
-        m_blendedLocalPose.resize(targetPose.size());
-        m_blendedModelPose.resize(targetPose.size());
-        for (std::size_t index = 0; index < targetPose.size(); ++index)
+        m_modelPose.resize(localPose.size());
+        skeleton.BuildModelPose(localPose, m_modelPose);
+        if (m_posePostProcessor)
         {
-            m_blendedLocalPose[index] = BlendTransform(m_blendFrom[index], targetPose[index], weight);
+            m_postProcessLocalPose.assign(localPose.begin(), localPose.end());
+            SkeletalPose pose(skeleton, m_postProcessLocalPose, m_modelPose);
+            struct PostProcessScope
+            {
+                bool& IsActive;
+
+                ~PostProcessScope()
+                {
+                    IsActive = false;
+                }
+            } scope{m_isPostProcessing};
+            m_isPostProcessing = true;
+            m_posePostProcessor(pose);
         }
-        skeleton.BuildModelPose(m_blendedLocalPose, m_blendedModelPose);
-        return m_blendedModelPose;
+        return m_modelPose;
     }
 
     std::shared_ptr<const MeshDeformationSource> SkeletalMeshComponent::GetDeformationSource() const noexcept
@@ -162,6 +204,7 @@ namespace libe
 
     void SkeletalMeshComponent::Tick(float deltaTime)
     {
+        CheckPoseControls();
         if (!m_mesh || !m_clip)
         {
             return;
@@ -173,7 +216,7 @@ namespace libe
         const double duration = clip->GetDuration();
         const double elapsed = m_time + static_cast<double>(deltaTime) * m_playbackRate;
         const double time = clip->IsLooping() ? std::fmod(elapsed, duration) : std::min(elapsed, duration);
-        if (!IsBlending() && time == m_time && m_deformation)
+        if (!IsBlending() && !m_posePostProcessor && !m_needsPoseRefresh && time == m_time && m_deformation)
         {
             return;
         }
@@ -229,6 +272,7 @@ namespace libe
         deformation->Revision = ++m_poseRevision;
         m_deformation = std::move(deformation);
         m_time = time;
+        m_needsPoseRefresh = false;
     }
 
     std::span<const Vector3f> SkeletalMeshComponent::GetPickingPositions() const

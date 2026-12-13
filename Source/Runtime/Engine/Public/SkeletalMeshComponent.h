@@ -6,7 +6,9 @@
 #include "Material.h"
 #include "MeshViewVisibility.h"
 #include "SkeletalMesh.h"
+#include "SkeletalPose.h"
 #include <array>
+#include <functional>
 #include "SkeletalMeshComponent.generated.h"
 
 namespace libe
@@ -53,6 +55,11 @@ namespace libe
         LIBEFUNCTION(Property)
         bool IsClipFinished() const noexcept;
 
+        // Called on the scene owner thread after blending and before skinning, even at playback rate zero.
+        // Edit only the borrowed pose inside the call. Pass an empty callback to clear the correction.
+        using PosePostProcessor = std::function<void(SkeletalPose&)>;
+        void SetPosePostProcessor(PosePostProcessor processor);
+
         LIBEFUNCTION()
         virtual void Tick(float deltaTime) override;
 
@@ -84,6 +91,7 @@ namespace libe
         }
 
     private:
+        void CheckPoseControls() const;
         void ResetPose() noexcept;
         std::span<const Matrix4x4f> SamplePose(const Skeleton& skeleton, const AnimationClip& clip,
             float time, float deltaTime);
@@ -95,9 +103,11 @@ namespace libe
         std::shared_ptr<const MeshDeformationSource> m_deformationSource;
         std::shared_ptr<const MeshDeformation> m_deformation;
         std::array<std::shared_ptr<MeshDeformation>, 3> m_poseBuffers;
+        PosePostProcessor m_posePostProcessor;
         std::vector<Transformf> m_blendFrom;
         std::vector<Transformf> m_blendedLocalPose;
-        std::vector<Matrix4x4f> m_blendedModelPose;
+        std::vector<Transformf> m_postProcessLocalPose;
+        std::vector<Matrix4x4f> m_modelPose;
         mutable std::vector<Vector3f> m_pickingPositions;
         mutable uint64_t m_pickingRevision = 0;
         uint64_t m_poseRevision = 0;
@@ -105,6 +115,8 @@ namespace libe
         float m_playbackRate = 1.0f;
         float m_blendDuration = 0.0f;
         float m_blendElapsed = 0.0f;
+        bool m_needsPoseRefresh = false;
+        bool m_isPostProcessing = false;
     };
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
 #pragma warning(pop)

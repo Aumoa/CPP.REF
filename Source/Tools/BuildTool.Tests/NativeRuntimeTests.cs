@@ -118,6 +118,7 @@ public sealed class NativeRuntimeFixture : IAsyncLifetime
         ("Engine", "ComponentTests"),
         ("Engine", "TickTests"),
         ("Engine", "MovementTests"),
+        ("Engine", "SkeletalPoseTests"),
         ("Engine", "InputTests"),
         ("Font", "FontFaceTests"),
         ("Slate", "WidgetTests"),
