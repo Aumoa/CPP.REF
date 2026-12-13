@@ -16,7 +16,9 @@ public static class EditorStartup
         if (CurrentProject is { } project)
         {
             ScriptApplication.WindowTitle = $"{project.Name} - Editor";
-            Console.WriteLine($"Opened game project '{project.Name}' ({project.ManifestPath}).");
+            var message = $"Opened game project '{project.Name}' ({project.ManifestPath}).";
+            Log.Info(message, "Editor");
+            Console.WriteLine(message);
         }
 
         using var outliner = new EditorTabGroup();

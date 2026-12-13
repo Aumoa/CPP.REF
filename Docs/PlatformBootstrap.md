@@ -71,17 +71,41 @@ void ReportLoad(int count)
 }
 ```
 
+C# scripts use the same process history, file and category default. Calls
+are available from managed startup through binding session disposal, including
+on worker threads. Supply non-null strings.
+
+```csharp
+libe.Log.Info($"Loaded {count} objects");
+libe.Log.Warning("Using default settings", "Config");
+libe.Log.Error("Save could not be opened", "Storage");
+```
+
+Rebuild the native host and managed assemblies together for [binding ABI 12](Bindings.md#managed-logging).
+
 Calls from worker threads and Windows reloadable game DLLs use the same
 process history. Launch starts a UTF-8 file before managed startup, including
 any retained early messages. Each run gets a new file under `Logs/` next to
 the executable. When that directory cannot be opened, Launch tries
 `libe/Logs/` in the system temporary directory. File names include the
-executable stem, UTC date and time, and a random suffix. Each line includes
+executable name (without the Windows .exe extension), UTC date and time,
+and a random suffix. Each line includes
 UTC time with milliseconds, level, category and message. Backslashes are
 doubled. C0 controls and lone surrogates use `\uXXXX` escapes. File failures
 report to stderr and leave in-memory logging available. Calls serialize
 and flush synchronously, so avoid high-frequency logging in frame loops.
-There is no automatic cleanup of old files.
+
+After opening a new file, the engine removes session logs last modified more
+than 30 days ago from the same directory. Only regular files matching the
+same product name and exact timestamp and suffix format are eligible.
+It skips symlinks, the current file, and files held open by other engine
+sessions. Unix writers use advisory locks. Older Unix builds did not hold
+these locks, and their shortened names for dotted products are left alone.
+Cleanup is best effort and runs once per launch.
+
+Set `LIBE_LOG_RETENTION_DAYS` in the process environment before startup.
+Values from 1 to 36500 set the age in days. Set it to 0 to disable deletion.
+Invalid values also disable cleanup. The variable affects file retention only.
 
 Open **Window > Console** in the editor. By default the tab shares the
 Project dock. It can be moved, detached and restored with the layout.
