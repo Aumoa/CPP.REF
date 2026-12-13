@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Launch.h"
+#include "MobileFrameState.h"
 #include "RhiDevice.h"
 #include "RhiSwapchain.h"
 #include <stdexcept>
@@ -11,7 +12,7 @@ namespace libe
     {
     public:
         // Returns true on the first frame of a drawable size.
-        bool Draw(const ApplicationDesc& application, const WindowSurface& surface)
+        bool Draw(const ApplicationDesc& application, const WindowSurface& surface, MobileFrameState& frames)
         {
             if (!m_render)
             {
@@ -29,7 +30,8 @@ namespace libe
                 }
             }
 
-            m_render(m_swapchain, surface);
+            m_render(m_swapchain, surface, frames.BeginFrame());
+            frames.EndFrame();
             const bool resized = m_width != surface.Width || m_height != surface.Height;
             m_width = surface.Width;
             m_height = surface.Height;

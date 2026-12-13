@@ -2,8 +2,10 @@
 
 #include "PlatformDefines.h"
 #if PLATFORM_ANDROID || PLATFORM_IOS
+#include "PlatformEvent.h"
 #include "WindowSurface.h"
 #include <functional>
+#include <span>
 #else
 #include "WindowDesc.h"
 #include <cstdint>
@@ -16,8 +18,16 @@ namespace libe
     class RhiDevice;
     class RhiSwapchain;
 
-    // Record and present synchronously. Both arguments are borrowed for one frame.
-    using RenderFrame = std::function<void(RhiSwapchain&, const WindowSurface&)>;
+    struct MobileFrame
+    {
+        // Zero on the first frame and after suspension.
+        double DeltaSeconds;
+        // Ordered changes since the previous frame, borrowed until RenderFrame returns.
+        std::span<const TouchEvent> Touches;
+    };
+
+    // Record and present synchronously. All arguments are borrowed for one frame.
+    using RenderFrame = std::function<void(RhiSwapchain&, const WindowSurface&, const MobileFrame&)>;
 
     struct ApplicationDesc
     {

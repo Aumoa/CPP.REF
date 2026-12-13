@@ -7,8 +7,8 @@
 #include "TriangleVertex.generated.h"
 #include "TrianglePixel.generated.h"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 #endif
 #if LIBE_SMOKE_APP && PLATFORM_ANDROID
@@ -44,10 +44,53 @@ namespace
 #if LIBE_SMOKE_APP
 namespace
 {
+    struct Triangle
+    {
+        double AngleRadians = 0;
+        float X = 0;
+        float Y = 0;
+        std::optional<uint32_t> Drag;
+
+        void Update(const libe::MobileFrame& frame, const libe::WindowSurface& surface)
+        {
+            using libe::TouchPhase;
+            for (const auto& touch : frame.Touches)
+            {
+                if (touch.Phase == TouchPhase::Began && !Drag)
+                {
+                    Drag = touch.Id;
+                }
+                if (Drag != touch.Id)
+                {
+                    continue;
+                }
+
+                if (touch.Phase == TouchPhase::Canceled)
+                {
+                    Drag.reset();
+                    X = 0;
+                    Y = 0;
+                    continue;
+                }
+
+                X = std::clamp(2 * touch.X / surface.Width - 1, -1.0f, 1.0f);
+                Y = std::clamp(1 - 2 * touch.Y / surface.Height, -1.0f, 1.0f);
+                if (touch.Phase == TouchPhase::Ended)
+                {
+                    Drag.reset();
+                }
+            }
+
+            if (!Drag)
+            {
+                AngleRadians += frame.DeltaSeconds * 0.8;
+            }
+        }
+    };
+
     libe::RenderFrame CreateRenderer(libe::RhiDevice& device)
     {
         using namespace libe;
-        using Clock = std::chrono::steady_clock;
         auto pipeline = std::make_shared<RhiPipeline>();
         pipeline->Initialize(device, RhiPipelineDesc
         {
@@ -55,7 +98,8 @@ namespace
             .PixelShader = std::as_bytes(std::span(shaders::kTrianglePixel)),
         });
 
-        return [pipeline, start = Clock::now()](RhiSwapchain& swapchain, const WindowSurface& surface)
+        return [pipeline, triangle = Triangle{}](RhiSwapchain& swapchain, const WindowSurface& surface,
+            const MobileFrame& frame) mutable
         {
             constexpr std::array<float, 4> kPortrait
             {
@@ -65,9 +109,12 @@ namespace
             {
                 0.60f, 0.12f, 0.035f, 1.0f,
             };
-            const auto seconds = std::chrono::duration<double>(Clock::now() - start).count();
-            const auto angleRadians = seconds * 0.8;
-            const auto side = static_cast<float>(std::min(surface.Width, surface.Height));
+            triangle.Update(frame, surface);
+            const float side = static_cast<float>(std::min(surface.Width, surface.Height));
+            // Fit the rotating triangle around the contact, down to half size near an edge.
+            const float available = std::min((1 - std::abs(triangle.X)) * surface.Width,
+                (1 - std::abs(triangle.Y)) * surface.Height);
+            const float size = std::clamp(available / 0.84f, side * 0.5f, side);
 
             swapchain.BeginFrame(surface.Width, surface.Height,
                 surface.Width > surface.Height ? kLandscape : kPortrait);
@@ -76,10 +123,12 @@ namespace
                 .Pipeline = pipeline,
                 .Constants =
                 {
-                    static_cast<float>(std::cos(angleRadians)), static_cast<float>(std::sin(angleRadians)),
-                    side / surface.Width, side / surface.Height,
+                    static_cast<float>(std::cos(triangle.AngleRadians)),
+                    static_cast<float>(std::sin(triangle.AngleRadians)),
+                    size / surface.Width, size / surface.Height,
+                    triangle.X, triangle.Y,
                 },
-                .ConstantCount = 4,
+                .ConstantCount = 8,
                 .VertexCount = 3,
                 .Viewport =
                 {

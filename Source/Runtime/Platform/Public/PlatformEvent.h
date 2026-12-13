@@ -75,6 +75,23 @@ namespace libe
         bool IsFocused = false;
     };
 
+    enum class TouchPhase
+    {
+        Began,
+        Moved,
+        Ended,
+        Canceled,
+    };
+
+    // Id is stable for one contact. Coordinates are drawable pixels from the top left.
+    struct TouchEvent
+    {
+        uint32_t Id;
+        TouchPhase Phase;
+        float X;
+        float Y;
+    };
+
     struct WindowResizeEvent
     {
         uint32_t Width = 0;

@@ -4,6 +4,7 @@ struct DrawConstants
 {
     float2 Rotation;
     float2 Scale;
+    float2 Center;
 };
 
 LIBE_PUSH_CONSTANT(DrawConstants, Draw, 0);
@@ -32,7 +33,7 @@ VertexOutput VertexMain(uint vertexId : SV_VertexID)
     float2 p = positions[vertexId];
     float2 rotated = Draw.Rotation.x * p + Draw.Rotation.y * float2(-p.y, p.x);
     VertexOutput output;
-    output.Position = float4(rotated * Draw.Scale, 0.5, 1.0);
+    output.Position = float4(rotated * Draw.Scale + Draw.Center, 0.5, 1.0);
     output.Color = colors[vertexId];
     return output;
 }

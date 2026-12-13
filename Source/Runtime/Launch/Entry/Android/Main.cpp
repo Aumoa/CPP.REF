@@ -31,6 +31,7 @@ namespace
         libe::ApplicationDesc Application = libe::GetApplicationDesc();
         libe::PlatformApplication Platform;
         libe::MobileGraphics Graphics;
+        libe::MobileFrameState Frames;
         AChoreographer* Choreographer = AChoreographer_getInstance();
         std::unique_ptr<FrameRequest> ReadyFrame;
         FrameRequest* PendingFrame = nullptr;
@@ -47,10 +48,11 @@ namespace
             const auto surface = Platform.GetWindowSurface();
             if (surface.Width == 0 || surface.Height == 0)
             {
+                Frames.Suspend();
                 return;
             }
 
-            if (Graphics.Draw(Application, surface))
+            if (Graphics.Draw(Application, surface, Frames))
             {
                 __android_log_print(ANDROID_LOG_INFO, kTag, "Vulkan adapter: %s, Redraw %ux%u",
                     Graphics.GetInfo().AdapterName.c_str(), surface.Width, surface.Height);
@@ -66,6 +68,7 @@ namespace
 
         void ReleaseGraphics() noexcept
         {
+            Frames.Reset();
             Graphics.Shutdown();
         }
 
@@ -100,29 +103,42 @@ namespace
         }
     };
 
-    // Finish every event so the system dispatcher can continue even without gameplay input.
-    int DrainInput(int, int, void* data)
+    bool HandleTouch(libe::MobileFrameState& frames, const AInputEvent* event)
     {
-        auto* activity = static_cast<ANativeActivity*>(data);
-        auto* queue = static_cast<Activity*>(activity->instance)->Input;
-        AInputEvent* event = nullptr;
-        while (AInputQueue_getEvent(queue, &event) >= 0)
+        using libe::TouchPhase;
+        const auto action = AMotionEvent_getAction(event);
+        const auto index = (action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
+        const auto send = [&](size_t pointer, TouchPhase phase)
         {
-            if (AInputQueue_preDispatchEvent(queue, event))
-            {
-                continue;
-            }
+            frames.Touch(AMotionEvent_getPointerId(event, pointer), phase,
+                AMotionEvent_getX(event, pointer), AMotionEvent_getY(event, pointer));
+        };
 
-            const bool back = AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY &&
-                AKeyEvent_getKeyCode(event) == AKEYCODE_BACK;
-            if (back && AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP &&
-                !(AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED))
+        switch (action & AMOTION_EVENT_ACTION_MASK)
+        {
+        case AMOTION_EVENT_ACTION_DOWN:
+            frames.CancelTouches();
+            send(0, TouchPhase::Began);
+            return true;
+        case AMOTION_EVENT_ACTION_POINTER_DOWN:
+            send(index, TouchPhase::Began);
+            return true;
+        case AMOTION_EVENT_ACTION_MOVE:
+            for (size_t i = 0; i < AMotionEvent_getPointerCount(event); ++i)
             {
-                ANativeActivity_finish(activity);
+                send(i, TouchPhase::Moved);
             }
-            AInputQueue_finishEvent(queue, event, back);
+            return true;
+        case AMOTION_EVENT_ACTION_POINTER_UP:
+        case AMOTION_EVENT_ACTION_UP:
+            send(index, TouchPhase::Ended);
+            return true;
+        case AMOTION_EVENT_ACTION_CANCEL:
+            frames.CancelTouches();
+            return true;
+        default:
+            return false;
         }
-        return 1;
     }
 
     void Destroy(ANativeActivity* activity) noexcept
@@ -165,6 +181,50 @@ namespace
         }
     }
 
+    int DrainInput(int, int, void* data) noexcept
+    {
+        auto* activity = static_cast<ANativeActivity*>(data);
+        Dispatch(activity, [&](Activity& state)
+        {
+            auto* queue = state.Input;
+            AInputEvent* event = nullptr;
+            while (AInputQueue_getEvent(queue, &event) >= 0)
+            {
+                if (AInputQueue_preDispatchEvent(queue, event))
+                {
+                    continue;
+                }
+
+                const auto type = AInputEvent_getType(event);
+                bool handled = false;
+                if (type == AINPUT_EVENT_TYPE_MOTION &&
+                    (AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN)
+                {
+                    try
+                    {
+                        handled = HandleTouch(state.Frames, event);
+                    }
+                    catch (...)
+                    {
+                        AInputQueue_finishEvent(queue, event, false);
+                        throw;
+                    }
+                }
+                else if (type == AINPUT_EVENT_TYPE_KEY && AKeyEvent_getKeyCode(event) == AKEYCODE_BACK)
+                {
+                    handled = true;
+                    if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP &&
+                        !(AKeyEvent_getFlags(event) & AKEY_EVENT_FLAG_CANCELED))
+                    {
+                        ANativeActivity_finish(activity);
+                    }
+                }
+                AInputQueue_finishEvent(queue, event, handled);
+            }
+        });
+        return 1;
+    }
+
     void OnFrame(long, void* data) noexcept
     {
         std::unique_ptr<FrameRequest> request(static_cast<FrameRequest*>(data));
@@ -198,6 +258,7 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
         Dispatch(activity, [](Activity& state)
         {
             state.IsResumed = false;
+            state.Frames.Suspend();
             __android_log_write(ANDROID_LOG_INFO, kTag, "Pause");
         });
     };
@@ -233,7 +294,11 @@ extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_
     };
     callbacks.onInputQueueDestroyed = [](ANativeActivity* activity, AInputQueue*)
     {
-        Dispatch(activity, &Activity::DetachInput);
+        Dispatch(activity, [](Activity& state)
+        {
+            state.DetachInput();
+            state.Frames.CancelTouches();
+        });
     };
 
     Guard(activity, [&]

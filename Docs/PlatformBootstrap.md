@@ -63,9 +63,18 @@ managed bindings, scene staging and simulation.
 
 Both mobile platforms call `ApplicationDesc.CreateRenderer(RhiDevice&)` once
 per device initialization. The returned `RenderFrame` can capture a pipeline
-for that device. It borrows the swapchain and window surface for each synchronous
-call, begins a frame, draws and presents. Launch releases the callback before
+for that device. Each synchronous call to `render(swapchain, surface, frame)`
+borrows all three arguments, begins a frame, draws and presents. Launch releases the callback before
 shutting down the swapchain and device. Resizing alone keeps the pipeline.
+
+`MobileFrame.DeltaSeconds` measures elapsed time between draws with a steady clock.
+The first draw after startup, suspension or loss of drawable extent reports zero.
+`MobileFrame.Touches` borrows the ordered changes since the preceding draw,
+including both ends of a tap between frames. Each contact gets an opaque ID
+from `Began` through `Moved` to `Ended` or `Canceled`. Positions are drawable
+pixels measured right and down from the top left. Suspension cancels active
+contacts for the next draw. Renderer teardown discards pending events and
+resets timing. The new renderer starts with no active contacts.
 
 Each activity holds its own state on the Android main thread. AndroidPlatform
 borrows the window and asset manager and reads the current drawable pixel size
@@ -79,7 +88,8 @@ which the next draw recreates. Window destruction releases graphics before
 detaching the handle, synchronously within the
 [NDK callback](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks).
 Activity destruction also detaches any remaining input queue. Back can finish
-the activity. Other input is drained without gameplay routing. Callback failures
+the activity. Launch translates touchscreen motion using pointer IDs and
+finishes input queue events on the activity thread. Callback failures
 are logged and finish the activity. No game state is persisted across recreation.
 See the [APK smoke check](NativeBuild.md#android-development-apk).
 
@@ -99,8 +109,9 @@ drives subsequent frames. Resigning active or losing drawable extent invalidates
 the link. Backgrounding releases the renderer, swapchain and device.
 Reactivation rebuilds them on demand. Scene disconnection also detaches the view. C++ render failures are
 logged and disconnect graphics without unwinding through UIKit.
-The [development app](NativeBuild.md#ios-development-app) has no simulation,
-gameplay input routing or state persistence.
+The controller scales view-local UIKit touch points by the view's display
+scale. The [development app](NativeBuild.md#ios-development-app) shares
+Android's frame and touch contract. It has no persistent game state.
 
 ## Dedicated server
 

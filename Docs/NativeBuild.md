@@ -90,6 +90,7 @@ The script also accepts the UDID of a booted simulator in place of `booted`. It
 reinstalls and relaunches `dev.libe.mobilesmoke` on that simulator. Check
 `Samples/MobileSmoke/Artifacts/Tests/MobileSmokeApp/iOSSimulator/{render.log,frame.png}`.
 Expect a rotating, multicolored triangle on blue in portrait and orange in landscape.
+Tap and drag in each orientation as in the [Android checks](#android-development-apk).
 Switch apps and return, then terminate and reopen. Each return should resume
 rotation at the current pixel dimensions.
 See the [UIKit lifecycle](PlatformBootstrap.md#ios-window-scenes).
@@ -171,11 +172,14 @@ then verify the displayed pixels. The [native activity](PlatformBootstrap.md#and
 draws a rotating triangle every display tick. The clear color is blue in portrait (approximately
 `#2199D3`) and orange in landscape (`#CB6135`). Rotation may recreate the activity.
 
-1. Rotate the device and verify the color and logged drawable dimensions change.
-   The triangle should stay equilateral as it turns.
-2. Press Home. Check for `Pause` and no more redraws. Bring the app back from
+1. Tap to reposition the triangle. Hold to pause rotation and drag to move it.
+   A second finger should not take over the drag. Release to resume rotation
+   at the final position. Near the edges the triangle shrinks to half size.
+2. Rotate the device and verify the color and logged drawable dimensions change.
+   Repeat the drag. The triangle should stay equilateral as it turns.
+3. Press Home. Check for `Pause` and no more redraws. Bring the app back from
    Recents and check for `Resume`, a fresh redraw and continued rotation.
-3. Press Back. Verify the launcher or previous app is visible and the window
+4. Press Back. Verify the launcher or previous app is visible and the window
    is released. Launch again to check that a new surface can present.
 
 Capture a frame with `adb exec-out screencap -p > frame.png` in a shell with
