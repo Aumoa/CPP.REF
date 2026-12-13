@@ -10,6 +10,59 @@ namespace BuildTool.Tests;
 
 public sealed class NativeBuildTests
 {
+    private sealed class AndroidNdkFactAttribute : FactAttribute
+    {
+        public AndroidNdkFactAttribute()
+        {
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NDK_HOME")))
+            {
+                Skip = "Set NDK_HOME to run the Android cross-build test.";
+            }
+        }
+    }
+
+    [AndroidNdkFact]
+    public async Task AndroidNdkLinksAnArm64ExecutableFromAnArchive()
+    {
+        // Keep the fixture's spaces and non-ASCII characters through response files and depfiles.
+        using var fixture = new GenerationFixture();
+        fixture.Targets["Targets/Test.Target.json"]["outputKind"] = "Executable";
+        var library = fixture.Module("Library");
+        var entry = fixture.Module("Entry", "PrivateDependencies = [\"test.Library\"],");
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(library)!, "Private", "Library.cpp"), """
+            #include <android/api-level.h>
+
+            static_assert(__ANDROID_API__ == 26);
+
+            int Probe()
+            {
+                return 0;
+            }
+            """);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(entry)!, "Private", "Entry.cpp"), """
+            int Probe();
+
+            int main()
+            {
+                return Probe();
+            }
+            """);
+
+        var project = await EvaluatedProject.LoadAsync(fixture.WriteDefinitions(), "Test", "Android", "arm64");
+        Task<BuildResult> Build() => NativeBuilder.ExecuteAsync(project, BuildConfiguration.Debug, "build",
+            "default", null, 2, default, TextWriter.Null);
+        await Build();
+        var path = Path.Combine(fixture.Root, "Artifacts", "Bin", "Test", "Android", "arm64", "Debug", "test.Entry", "test.Entry");
+        using (var reader = new BinaryReader(File.OpenRead(path)))
+        {
+            Assert.Equal(0x464c457fu, reader.ReadUInt32());
+            reader.BaseStream.Position = 18;
+            Assert.Equal(183, reader.ReadUInt16()); // ELF e_machine = EM_AARCH64
+        }
+
+        Assert.Equal(new BuildResult(0, 0, 0), await Build());
+    }
+
     [Fact]
     public async Task ReleaseServerArchivesMatchingSymbolsBeforeReplacingPackage()
     {

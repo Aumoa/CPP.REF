@@ -12,6 +12,8 @@
 
 ### Project, Module, and Target Definitions
 
+- For [Android arm64](../NativeBuild.md#android-arm64), use the native-only MobileSmoke project and the NDK cross-toolchain selected by `NDK_HOME`. Plan generation stays independent of the NDK. Keep unsupported desktop backends out of the selected graph with `UnsupportedPlatforms`. Verify the ELF target and incremental build on the host. Device execution is a separate check.
+
 - Use `<Name>.libeproj` for both engine and game manifests. The version 3 schema stores project name and Engine/Game ownership. A Game manifest can declare `playerTarget` to select its standalone executable for editor builds and for `package` without an explicit target. The manifest is not an IDE project file.
 - Use tracked `*.Module.cs` files to define modules. Give modules explicit qualified IDs such as `libe.Core` or `MyGame.Gameplay`, rather than deriving their identity from C# type names.
 - Modules own source membership, public and private dependencies, and compile settings. Managed-pair eligibility is inferred automatically from CoreObject dependencies; GenerateBindings has been removed. See Docs/BuildTool.md and Docs/Bindings.md. Use the standard module directory layout; each module explicitly declares its include and test paths, with no implicit defaults.

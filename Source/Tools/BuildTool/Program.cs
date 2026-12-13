@@ -55,7 +55,8 @@ internal static class Program
         if (args.Length == 0 || args is ["--help"] or ["-h"])
         {
             output.WriteLine("BuildTool init --project <new or empty game directory> [--name <game name>]");
-            output.WriteLine("BuildTool generate|build|rebuild|clean|package --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS] [--architecture x64|arm64]");
+            output.WriteLine("BuildTool generate|build|rebuild|clean|package --project <directory|*.libeproj> --target <name> [--platform Windows|Linux|MacOS|Android] [--architecture x64|arm64]");
+            output.WriteLine("Android arm64: native libraries and console executables only. Set NDK_HOME for builds. No APK packaging.");
             output.WriteLine("External game options: --engine <engine directory|*.libeproj>");
             output.WriteLine("Generate options: --ide visualstudio|vscode|plan; vscode also accepts --configuration and --compiler.");
             output.WriteLine("Build options: --configuration Debug|DebugGame|Development|Release (default Development) --compiler default|clang|gcc --jobs <count> --module <id>");
@@ -144,7 +145,7 @@ internal static class Program
                 ? ResolvePlayerTarget(path) : Required("--target");
             var project = await EvaluatedProject.LoadAsync(path, target,
                 platform,
-                options.GetValueOrDefault("--architecture", OperatingSystem.IsMacOS() ? "arm64" : "x64"),
+                options.GetValueOrDefault("--architecture", platform is "MacOS" or "Android" ? "arm64" : "x64"),
                 cancellationToken, options.TryGetValue("--engine", out var engine) ? Manifest.ResolvePath(engine) : null);
             var name = options.GetValueOrDefault("--configuration",
                 args[0] == "package" ? nameof(BuildConfiguration.Release) : nameof(BuildConfiguration.Development));

@@ -76,7 +76,7 @@ internal static class VisualStudioCodeGenerator
         }
 
         var launches = new List<object>();
-        if (project.Target.OutputKind != TargetOutputKind.StaticLibrary)
+        if (project.Platform != "Android" && project.Target.OutputKind != TargetOutputKind.StaticLibrary)
         {
             var executable = Path.Combine(project.Root, "Artifacts", "Bin", partition,
                 project.Target.EntryModule, installation.BinaryName(project.Target.EntryModule, true));
@@ -97,7 +97,10 @@ internal static class VisualStudioCodeGenerator
             "llvm-vs-code-extensions.vscode-clangd",
             "ms-dotnettools.csharp",
         };
-        extensions.Add(project.Platform == "Windows" ? "ms-vscode.cpptools" : "vadimcn.vscode-lldb");
+        if (project.Platform != "Android")
+        {
+            extensions.Add(project.Platform == "Windows" ? "ms-vscode.cpptools" : "vadimcn.vscode-lldb");
+        }
         var clangdArguments = new List<string>
         {
             "--compile-commands-dir=" + database,

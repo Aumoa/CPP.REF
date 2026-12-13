@@ -27,6 +27,10 @@ Launch owns the platform entry points and common engine loop. EditorEngine suppl
 
 See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [RHI, shader build and pixel validation](Docs/Graphics.md) for the current contracts and limits.
 
+## Android native build
+
+Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. The sample runs from an Android shell and does not require the desktop editor.
+
 ## Project Generation
 
 After cloning, install the .NET 11 SDK and run the following from PowerShell. No solution or previously built tools are required; the script restores NuGet packages and builds BuildTool from its tracked `.csproj` before generating the Windows editor solution. The first run needs access to the configured NuGet feeds (or cached packages). Visual Studio, the native compiler and DXC are not required for generation alone.

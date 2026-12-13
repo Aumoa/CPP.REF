@@ -27,6 +27,56 @@ Platform defaults to the host OS. Matching Windows/Linux x64 and macOS arm64 hos
 
 `--module` selects a module in the chosen target graph and its dependency closure. It does not change the target context passed to rules. A full build selects the target entry and additional module closures. Clean and rebuild normally clear the target/platform/architecture/configuration output partition. For an independently linked Windows game DLL, `--module` limits the operation to game module inputs and intermediate outputs. Clean can remove outputs without discovering a compiler, but currently requires valid project definitions. Each configuration has independent outputs and action state. Changing the compiler invalidates actions in the same partition.
 
+## Android arm64
+
+[MobileSmoke](../Samples/MobileSmoke/MobileSmoke.libeproj) is a small Game project
+that links `libe.Core` and its fmt dependency. Its console entry checks platform
+macros at compile time and exercises UTF-16 formatting and trimming at runtime.
+Run these commands from the engine root with the .NET 11 SDK.
+
+```powershell
+$tool = "Source/Tools/BuildTool/BuildTool.csproj"
+$game = @("--project", "Samples/MobileSmoke", "--engine", ".", "--target", "MobileSmoke")
+dotnet run --project $tool -- generate @game --platform Android
+
+# Example for a side-by-side installation of NDK r29
+if (-not $env:NDK_HOME)
+{
+    $env:NDK_HOME = Join-Path $env:ANDROID_HOME "ndk/29.0.14206865"
+}
+dotnet run --project $tool -- build @game --platform Android --configuration Debug
+```
+
+Plan generation needs no NDK and writes all four configurations under
+`Samples/MobileSmoke/Artifacts/Projects/MobileSmoke/Android/arm64/`.
+Builds and `generate --ide vscode` use the NDK selected by `NDK_HOME`.
+The VS Code workspace includes build tasks and a compilation database.
+It omits local debug launches for Android binaries.
+
+The first target uses API 26 and the arm64-v8a ABI. BuildTool invokes
+[NDK Clang](https://developer.android.com/ndk/guides/other_build_systems)
+with `--target=aarch64-linux-android26` for compilation and linking, uses
+`llvm-ar` for static libraries and links libc++ statically into the executable.
+Host tool discovery covers Windows/Linux x64 and macOS arm64. The reference
+build uses Windows x64 and NDK r29. Use `--compiler default` or `--compiler clang`.
+
+With adb on PATH, run the following on a connected arm64 Android device with API 26 or newer.
+
+```powershell
+$binary = "Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/Android/arm64/Debug/MobileSmoke.Game/MobileSmoke.Game"
+adb push $binary /data/local/tmp/MobileSmoke
+adb shell chmod 755 /data/local/tmp/MobileSmoke
+adb shell /data/local/tmp/MobileSmoke
+```
+
+Success prints `MobileSmoke passed` and exits with code 0. For a desktop check
+use the same build command with `--platform Windows` and run
+`Samples/MobileSmoke/Artifacts/Bin/MobileSmoke/Windows/x64/Debug/MobileSmoke.Game/MobileSmoke.Game.exe`.
+
+Android currently supports native static libraries and console executables.
+The desktop Engine, RenderCore, window lifecycle, shaders, managed modules and
+APK/AAB packaging are outside this build path. Use `build` for the ELF binary.
+
 ## Standalone game packages
 
 `package` incrementally builds the whole standalone game target and collects
@@ -128,7 +178,7 @@ Build complete: 7 compiled, 4 archived, 1 linked in 2.41s.
 
 Shaders, native compilation, direct Roslyn managed compilation, archive creation and product linking share one dependency scheduler and parallelism limit (`--jobs`, default host processor count). Native compilation waits for pending shader headers, while independent managed projects can start immediately and consumers start as soon as their managed references finish. Each archive becomes ready when its own pending object producers finish; it does not wait for unrelated compilation or dependency archives. Cached inputs need no scheduled producer. Newly unblocked outputs take priority over compilations that have not started yet. The product link waits for its own objects and all required pending archive producers. After an action fails, independent actions continue and actions that depend on the failed output are skipped. BuildTool reports every action failure and includes failed and skipped counts in the summary. The progress counter advances for executed actions only, so it can end below the planned total. Packaging requires a successful build. Header-only modules have no compiler/archive action. Dependency libraries are separate static archives; static-library targets do not merge their dependency archives into a single distributable library.
 
-Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/x64/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each full-target build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/x64/<Configuration>/ using the actual compile arguments and host paths. VS Code generation can emit the same database before compilation. A module-only build leaves it intact instead of replacing it with a partial graph. Database arguments also make SDK/include environment overrides explicit for editor processes. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
+Object names combine source basename and a project-relative path hash to avoid collisions. Objects, response files, dependency reports and state live under Artifacts/Obj/<Target>/<Platform>/<Architecture>/<Configuration>/. Binaries live under the corresponding Artifacts/Bin partition. Each full-target build writes compile_commands.json under Artifacts/Projects/<Target>/<Platform>/<Architecture>/<Configuration>/ using the actual compile arguments and host paths. VS Code generation can emit the same database before compilation. A module-only build leaves it intact instead of replacing it with a partial graph. Database arguments also make SDK/include environment overrides explicit for editor processes. C++ IntelliSense uses the same evaluated include/definition exports as compilation.
 
 Visual Studio owns logs and tracking files beneath Artifacts/Obj/VisualStudio/<Target>/<Platform>/x64/<Configuration>/<Module>/. Its generated IntDir must remain outside the native clean partition because Visual Studio may keep its project log open while invoking BuildTool clean/rebuild. Target cleanup removes the corresponding Obj/Bin partition, including managed products, and preserves this IDE state.
 

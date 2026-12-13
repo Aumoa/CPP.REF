@@ -54,9 +54,10 @@ internal sealed record EvaluatedProject(
         string path, string targetName, string platform, string architecture,
         CancellationToken cancellationToken = default, string? enginePath = null)
     {
-        if (!((platform is "Windows" or "Linux" && architecture == "x64") || (platform == "MacOS" && architecture == "arm64")))
+        if (!((platform is "Windows" or "Linux" && architecture == "x64") ||
+            (platform is "MacOS" or "Android" && architecture == "arm64")))
         {
-            throw new InvalidOperationException("BuildTool supports only Windows/Linux x64 and MacOS arm64.");
+            throw new InvalidOperationException("BuildTool supports only Windows/Linux x64 and MacOS/Android arm64.");
         }
 
         var root = Path.GetDirectoryName(path)!;
@@ -441,6 +442,12 @@ internal sealed record EvaluatedProject(
                 throw new InvalidOperationException($"Server target '{target.Name}' cannot include modules that compile shaders.");
             }
 
+            if (platform == "Android" && (target.OutputKind == TargetOutputKind.WindowedExecutable ||
+                target.ScriptEntryPoint is not null || selected.Values.Any(module => !module.Definition.Shaders.IsEmpty)))
+            {
+                throw new InvalidOperationException("Android supports native static libraries and console executables without shaders or managed startup.");
+            }
+
             var refreshed = await ReadReflectionAsync(root, selected.Values, cancellationToken);
             foreach (var module in refreshed)
             {
@@ -492,6 +499,11 @@ internal sealed record EvaluatedProject(
         }
 
         var managedIds = ManagedProjectModel.Create(project, project.Configurations[0]).Select(pair => pair.Module.Id).ToArray();
+        if (platform == "Android" && managedIds.Length != 0)
+        {
+            throw new InvalidOperationException("Android does not support managed module pairs yet.");
+        }
+
         if (project.Configurations.Skip(1).Any(configuration =>
             !managedIds.SequenceEqual(ManagedProjectModel.Create(project, configuration).Select(pair => pair.Module.Id))))
         {

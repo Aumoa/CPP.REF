@@ -44,9 +44,15 @@ internal abstract class Installation
         TargetOutputKind kind, BuildConfiguration configuration);
     public abstract Task<string[]> LinkInputsAsync(string[] systemLibraries, string[] frameworks, BuildConfiguration configuration, CancellationToken cancellationToken);
     public abstract Task<string[]> ReadDependenciesAsync(string path, CancellationToken cancellationToken);
+    public virtual string[] ResponseFileArguments(string path) => ["@" + path];
 
     public static Task<Installation> DiscoverAsync(string platform, string compiler, CancellationToken cancellationToken)
     {
+        if (platform == "Android")
+        {
+            return AndroidNdkInstallation.DiscoverAsync(compiler, cancellationToken);
+        }
+
         if (platform == "Windows" && OperatingSystem.IsWindows() && compiler == "default")
         {
             return VisualStudioInstallation.DiscoverAsync(cancellationToken);

@@ -32,6 +32,8 @@ internal abstract class UnixInstallation : Installation
     public override string[] SystemIncludes => includes;
     public override IReadOnlyDictionary<string, string> Environment => environment;
     public override string ObjectExtension => ".o";
+    protected virtual string[] TargetArguments => [];
+    protected virtual string[] LinkArguments => [];
     public override string BinaryName(string module, bool executable) => executable ? module : "lib" + module + ".a";
 
     public static async Task<Installation> DiscoverAsync(string selection, CancellationToken cancellationToken)
@@ -121,7 +123,7 @@ internal abstract class UnixInstallation : Installation
 
     public override NativeCommand Compile(string root, string source, string output, string dependencies,
         ModuleSettings settings, BuildConfiguration configuration) => new(compiler,
-            ["-x", Path.GetExtension(source).ToLowerInvariant() switch
+            [.. TargetArguments, "-x", Path.GetExtension(source).ToLowerInvariant() switch
                 {
                     ".c" => "c",
                     ".mm" => "objective-c++",
@@ -146,7 +148,7 @@ internal abstract class UnixInstallation : Installation
     public override NativeCommand Link(string root, string output, string[] objects,
         (string Path, bool WholeArchive)[] libraries, string[] systemLibraries, string[] frameworks,
         TargetOutputKind kind, BuildConfiguration configuration) => new(compiler,
-            ["-o", output, .. objects, "-Wl,--start-group",
+            [.. TargetArguments, .. LinkArguments, "-o", output, .. objects, "-Wl,--start-group",
                 .. libraries.SelectMany(library => library.WholeArchive
                     ? new[]
                     {

@@ -17,15 +17,25 @@ internal static class NativeBuilder
     {
         var elapsed = Stopwatch.StartNew();
         output ??= Console.Out;
-        if (!((project.Platform == "Windows" && OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
-            (project.Platform == "Linux" && OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64) ||
-            (project.Platform == "MacOS" && OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)))
+        var hostSupported = project.Platform switch
+        {
+            "Android" => true, // The NDK selects a cross-toolchain for the host.
+            "Windows" => OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64,
+            "Linux" => OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64,
+            "MacOS" => OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64,
+            _ => false,
+        };
+        if (!hostSupported)
         {
             throw new InvalidOperationException("Direct builds require a matching Windows/Linux x64 or MacOS arm64 host.");
         }
 
         var configuration = project.Configurations.Single(value => value.Name == configurationName);
         var package = operation == "package";
+        if (package && project.Platform == "Android")
+        {
+            throw new NotSupportedException("Android APK packaging is not supported. Use build for a native executable.");
+        }
         if (package && (moduleId is not null || project.Manifest.Owner != ProjectOwner.Game ||
             project.Target.OutputKind == TargetOutputKind.StaticLibrary ||
             configuration.Modules.Values.Any(module => module.Definition.Role == ModuleRole.Editor) ||
@@ -400,7 +410,7 @@ internal static class NativeBuilder
             await progress.RunAsync("Link", Path.GetFileName(action.Output),
                 async () =>
                 {
-                    var diagnostics = await RunWithResponseFileAsync(action.Command, action.StatePath + ".rsp", token);
+                    var diagnostics = await RunWithResponseFileAsync(installation, action.Command, action.StatePath + ".rsp", token);
                     if (publication is { } game)
                     {
                         if (hostContract != await HostContractAsync(configuration, identity, objectRoot, token))
@@ -487,7 +497,7 @@ internal static class NativeBuilder
                     File.Delete(action.Output);
                     await progress.RunAsync("Compile", Path.GetFileName(action.Source), async () =>
                     {
-                        var diagnostics = await RunWithResponseFileAsync(action.Command, action.Output + ".rsp", token);
+                        var diagnostics = await RunWithResponseFileAsync(installation, action.Command, action.Output + ".rsp", token);
                         // MSVC echoes the input basename even with /nologo. Keep actual diagnostics only.
                         return string.Join(Environment.NewLine, diagnostics.Split('\n')
                             .Where(line => line.TrimEnd('\r') != Path.GetFileName(action.Source)));
@@ -660,7 +670,8 @@ internal static class NativeBuilder
 
     private sealed record OutputAction(NativeCommand Command, string Output, string StatePath, string Signature, string[] Inputs, string[] Outputs);
 
-    private static async Task<string> RunWithResponseFileAsync(NativeCommand command, string path, CancellationToken cancellationToken)
+    private static async Task<string> RunWithResponseFileAsync(Installation installation, NativeCommand command,
+        string path, CancellationToken cancellationToken)
     {
         // MSVC and GCC/Clang accept quoted response tokens with backslashes escaped before quotes/end quotes.
         static string Quote(string argument) => "\"" + System.Text.RegularExpressions.Regex.Replace(argument,
@@ -673,7 +684,7 @@ internal static class NativeBuilder
         await File.WriteAllTextAsync(path, string.Join(' ', command.Arguments.Select(Encode)), encoding, cancellationToken);
         return await (command with
         {
-            Arguments = ["@" + path]
+            Arguments = installation.ResponseFileArguments(path)
         }).RunAsync(cancellationToken);
     }
 

@@ -190,13 +190,10 @@ internal sealed class GenerationFixture : IDisposable
     {
         var manifestPath = WriteDefinitions();
         var platformOption = Array.IndexOf(arguments, "--platform");
-        var platform = platformOption < 0 ? "Windows" : arguments.ElementAtOrDefault(platformOption + 1);
         string[] command =
         [
             "generate", "--project", manifestPath, "--target", target,
             .. platformOption < 0 ? ["--platform", "Windows"] : Array.Empty<string>(),
-            .. arguments.Contains("--architecture") ? Array.Empty<string>()
-                : ["--architecture", platform == "MacOS" ? "arm64" : "x64"],
             .. arguments,
         ];
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
