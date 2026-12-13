@@ -9,6 +9,30 @@ namespace BuildTool.Tests;
 
 public sealed class ShaderBuildTests
 {
+    [Theory]
+    [InlineData("Android", true)]
+    [InlineData("iOS", false)]
+    [InlineData("iOSSimulator", false)]
+    public async Task MobileVertexShadersSelectTheTargetBackendOnAnyHost(string platform, bool vulkan)
+    {
+        using var fixture = new GenerationFixture();
+        var rule = fixture.Module("Entry", """
+            Shaders = [new("Private/Triangle.hlsl", "VertexMain", "vs_6_0", "TestVertex")],
+            """);
+        var source = Path.Combine(Path.GetDirectoryName(rule)!, "Private", "Triangle.hlsl");
+        File.WriteAllText(source, "// fixture");
+        (await fixture.GenerateAsync("Test", "--platform", platform)).AssertSuccess();
+        var project = await EvaluatedProject.LoadAsync(fixture.ManifestPath, "Test", platform, "arm64");
+        var configuration = project.Configurations[0];
+        var shader = configuration.Modules["test.Entry"].Definition.Shaders.Single();
+        var command = ShaderCompiler.CreateDxcCommand(project, shader, configuration.Name, "dxc", source,
+            Path.Combine(fixture.Root, "TestVertex.spv"), [], configuration.ToonRenderingDefinition);
+
+        Assert.Contains("-fspv-target-env=vulkan1.1", command.Arguments);
+        Assert.Contains(vulkan ? "LIBE_SHADER_VULKAN=1" : "LIBE_SHADER_METAL=1", command.Arguments);
+        Assert.Equal(vulkan, command.Arguments.Contains("-fvk-invert-y"));
+    }
+
     [Fact]
     public void DxcDependenciesPreserveSpacesAndPathCharacters()
     {

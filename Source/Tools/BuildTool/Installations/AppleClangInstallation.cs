@@ -23,6 +23,14 @@ internal sealed class AppleClangInstallation : UnixInstallation
         SetEnvironment("SDKROOT", sdk);
     }
 
+    internal static (string Sdk, string? Triple) GetTarget(string platform, string architecture) => platform switch
+    {
+        "MacOS" => ("macosx", null),
+        "iOS" => ("iphoneos", $"{architecture}-apple-ios{IosMinimumVersion}"),
+        "iOSSimulator" => ("iphonesimulator", $"{architecture}-apple-ios{IosMinimumVersion}-simulator"),
+        _ => throw new ArgumentOutOfRangeException(nameof(platform)),
+    };
+
     public static async Task<Installation> DiscoverAsync(string platform, string selection, CancellationToken cancellationToken)
     {
         if (selection is not ("default" or "clang" or "clang++"))
@@ -30,13 +38,7 @@ internal sealed class AppleClangInstallation : UnixInstallation
             throw new InvalidOperationException($"{platform} --compiler must be default or clang.");
         }
 
-        var (sdkName, triple) = platform switch
-        {
-            "MacOS" => ("macosx", null),
-            "iOS" => ("iphoneos", $"arm64-apple-ios{IosMinimumVersion}"),
-            "iOSSimulator" => ("iphonesimulator", $"arm64-apple-ios{IosMinimumVersion}-simulator"),
-            _ => throw new ArgumentOutOfRangeException(nameof(platform)),
-        };
+        var (sdkName, triple) = GetTarget(platform, "arm64");
         var environment = new Dictionary<string, string>
         {
             ["LC_ALL"] = "C",

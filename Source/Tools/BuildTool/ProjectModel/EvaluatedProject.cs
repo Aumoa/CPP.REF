@@ -47,6 +47,7 @@ internal sealed record EvaluatedProject(
 {
     public string? EngineRoot => Path.GetDirectoryName(EngineManifestPath);
     public bool IsMobile => Platform is "Android" or "iOS" or "iOSSimulator";
+    public bool UsesMetal => Platform is "MacOS" or "iOS" or "iOSSimulator";
     public bool OpensGameProject => Manifest.Owner == ProjectOwner.Game &&
         Target.OutputKind != TargetOutputKind.StaticLibrary &&
         Configurations[0].Modules[Target.EntryModule].Definition.Role == ModuleRole.Editor;
@@ -176,14 +177,14 @@ internal sealed record EvaluatedProject(
                     shader is null || !Regex.IsMatch(shader.Name, @"^[A-Za-z][A-Za-z0-9]*$") ||
                     (shader.Profile switch
                     {
-                        "metal-library" => platform != "MacOS" || shader.EntryPoint != "",
+                        "metal-library" => platform is not ("MacOS" or "iOS" or "iOSSimulator") || shader.EntryPoint != "",
                         "lib_6_3" => platform is not ("Windows" or "Linux") || shader.EntryPoint != "",
                         "cs_6_5" => platform != "MacOS" ||
                             !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
                             !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase),
                         "vs_6_0" or "ps_6_0" or "ps_6_5" or "cs_6_0" =>
                             !Regex.IsMatch(shader.EntryPoint, @"^[A-Za-z][A-Za-z0-9_]*$") ||
-                            (platform == "MacOS" &&
+                            (platform is "MacOS" or "iOS" or "iOSSimulator" &&
                                 !string.Equals(Path.GetExtension(shader.Source), ".hlsl", StringComparison.OrdinalIgnoreCase)),
                         _ => true,
                     })) ||
@@ -467,10 +468,16 @@ internal sealed record EvaluatedProject(
         }
 
         var project = new EvaluatedProject(root, path, manifest, target, platform, architecture, configurations.ToImmutable(), tools, targets, enginePath);
-        if (project.IsMobile && (target.ScriptEntryPoint is not null ||
-            project.Configurations.Any(value => value.Modules.Values.Any(module => !module.Definition.Shaders.IsEmpty))))
+        if (project.IsMobile && target.ScriptEntryPoint is not null)
         {
-            throw new InvalidOperationException($"{platform} supports native targets without shaders or managed startup.");
+            throw new InvalidOperationException($"{platform} supports native targets without managed startup.");
+        }
+
+        if (project.IsMobile && project.Configurations.SelectMany(value => value.Modules.Values)
+            .SelectMany(module => module.Definition.Shaders)
+            .Any(shader => shader.Profile is not ("vs_6_0" or "ps_6_0" or "metal-library")))
+        {
+            throw new InvalidOperationException($"{platform} supports only raster shaders.");
         }
 
         if (target.StartupModule is { } startupModule &&
