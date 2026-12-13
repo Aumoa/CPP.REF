@@ -14,6 +14,48 @@ namespace libe
     template<>
     inline constexpr std::string_view kAssetRefType<Material> = kMaterialAssetType;
 
+    namespace detail
+    {
+        inline void DescribeAssetReference(ArchiveSchemaBuilder& builder, std::string_view schemaName,
+            std::string_view assetType)
+        {
+            ArchiveSchemaBuilder payload(assetType);
+            payload.Field<String>("type");
+            payload.Field<String>("guid");
+            builder.Name(schemaName);
+            builder.Field("$asset", payload.Build());
+        }
+
+        inline void SerializeAssetReference(Archive& archive, const ArchiveSchema& schema,
+            std::string_view assetType, std::string& guid)
+        {
+            archive.Schema(schema, [&]
+            {
+                archive.Record(0, [&]
+                {
+                    const String expected(std::u16string(assetType.begin(), assetType.end()));
+                    auto type = expected;
+                    String value(std::u16string(guid.begin(), guid.end()));
+                    archive.Field(0, type);
+                    archive.Field(1, value);
+                    if (archive.IsLoading())
+                    {
+                        if (type != expected)
+                        {
+                            throw std::runtime_error("Asset reference type does not match the field type.");
+                        }
+                        auto decoded = ScriptText{value}.ToAscii();
+                        if (!decoded.empty() && !IsAssetGuid(decoded))
+                        {
+                            throw std::runtime_error("Invalid asset reference GUID.");
+                        }
+                        guid = std::move(decoded);
+                    }
+                });
+            });
+        }
+    }
+
     // A saved identity. Creating, copying and deserializing it never opens an asset.
     template<class T>
     class AssetRef final
@@ -46,12 +88,8 @@ namespace libe
         {
             static const auto schema = []
             {
-                ArchiveSchemaBuilder payload;
-                payload.Name(kAssetRefType<T>);
-                payload.Field<String>("type");
-                payload.Field<String>("guid");
-                ArchiveSchemaBuilder reference("libe::AssetRef");
-                reference.Field("$asset", payload.Build());
+                ArchiveSchemaBuilder reference;
+                detail::DescribeAssetReference(reference, "libe::AssetRef", kAssetRefType<T>);
                 return reference.Build();
             }();
             return schema;
@@ -59,25 +97,7 @@ namespace libe
 
         void Serialize(Archive& archive)
         {
-            archive.Schema(StaticArchiveSchema(), [&]
-            {
-                archive.Record(0, [&]
-                {
-                    const String expected(std::u16string(kAssetRefType<T>.begin(), kAssetRefType<T>.end()));
-                    auto type = expected;
-                    String guid(std::u16string(m_guid.begin(), m_guid.end()));
-                    archive.Field(0, type);
-                    archive.Field(1, guid);
-                    if (archive.IsLoading())
-                    {
-                        if (type != expected)
-                        {
-                            throw std::runtime_error("Asset reference type does not match the field type.");
-                        }
-                        *this = AssetRef(ScriptText{guid}.ToAscii());
-                    }
-                });
-            });
+            detail::SerializeAssetReference(archive, StaticArchiveSchema(), kAssetRefType<T>, m_guid);
         }
 
     private:

@@ -719,6 +719,7 @@ namespace libe
                 engine.SetSimulationScene(nullptr);
                 m_mainApplication = &engine.GetApplication();
                 m_scene = engine.GetScene();
+                m_sceneEdits.SetAssets(m_assets);
                 for (const auto* assembly : reflection::GetTargetAssemblies())
                 {
                     m_drawers.RegisterAssembly(*assembly);
@@ -757,6 +758,7 @@ namespace libe
                 if (!RestoreLastScene())
                 {
                     const auto scene = engine.GetScene();
+                    scene->SetAssets(m_assets);
                     m_gameScene = scene;
                     PopulateDefaultScene(*scene);
                     m_savedScene = SerializeScene(*scene, m_scriptActorFactory.Get());
@@ -3161,6 +3163,8 @@ namespace libe
                     m_assetEditors.clear();
                     m_primitiveMeshes = {};
                     m_assets = std::move(assets);
+                    next->SetAssets(m_assets);
+                    m_sceneEdits.SetAssets(m_assets);
                     m_assetRevision = std::move(revision);
                 }
                 m_addActorTypes.clear();
@@ -3247,6 +3251,7 @@ namespace libe
                 SelectActor(nullptr);
                 m_sceneEdits.Discard();
                 m_sceneGuid = std::move(guid);
+                next->SetAssets(m_assets);
                 m_engine->ReplaceScene(next);
                 m_scene = next;
                 m_gameScene = next;

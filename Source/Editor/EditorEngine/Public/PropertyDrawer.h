@@ -74,6 +74,7 @@ namespace libe
         void RegisterAssembly(const Assembly& assembly);
         void SetAssetRegistry(const std::shared_ptr<AssetRegistry>& assets);
         void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<AssetRef<Material>>& property) const;
+        void BuildAssetReference(PropertiesEditor& view, const TypedPropertyHandle<SharedPtr<Material>>& property) const;
         bool TryBuild(PropertiesEditor& view, const PropertyHandle& property) const;
         void Build(PropertiesEditor& view, const PropertyHandle& property, DrawField custom = nullptr) const;
 
@@ -130,6 +131,8 @@ namespace libe
         }
 
     private:
+        void BuildMaterialPicker(PropertiesEditor& view, const String& label, std::function<std::string()> readGuid,
+            std::function<void(std::string_view)> assign) const;
         std::weak_ptr<AssetRegistry> m_assets;
         std::unordered_map<std::type_index, SharedRef<PropertyDrawer>> m_drawers;
     };

@@ -1,4 +1,5 @@
 #include "PlayScene.h"
+#include "AssetRegistry.h"
 #include "BinarySerializer.h"
 #include "CameraComponent.h"
 #include "DirectionalLightComponent.h"
@@ -16,7 +17,8 @@ namespace libe
 {
     namespace
     {
-        SharedPtr<Component> CopyComponent(Actor& target, const Component& source, const Assembly* gameAssembly)
+        SharedPtr<Component> CopyComponent(Actor& target, const Component& source, const Assembly* gameAssembly,
+            const AssetRegistry* assets)
         {
             // Exact types prevent silently slicing native subclasses or managed virtual proxies.
             const auto& type = typeid(source);
@@ -69,6 +71,7 @@ namespace libe
                 const_cast<Component&>(source).Serialize(saved);
                 const auto copy = target.AddComponent(current);
                 YamlReader input(saved.GetSerializer().GetDocument());
+                input.SetReadContext(assets);
                 copy->Serialize(input);
                 return copy;
             }
@@ -77,6 +80,7 @@ namespace libe
             const_cast<Component&>(source).Serialize(values);
             const auto copy = target.AddComponent(*reflectedType);
             BinaryReader input(values.GetSerializer().GetData());
+            input.SetReadContext(assets);
             copy->Serialize(input);
             return copy;
         }
@@ -96,6 +100,8 @@ namespace libe
         ScriptActorFactory* factory, const Assembly* gameAssembly)
     {
         const auto target = MakeShared<Scene>();
+        const auto assets = source.GetAssets();
+        target->SetAssets(assets);
         std::unordered_map<const Actor*, SharedRef<Actor>> copies;
         bool copied = true;
         source.ForEachActor([&](const Actor& actor)
@@ -120,7 +126,7 @@ namespace libe
             if (native)
             {
                 target->AddActor(copy);
-                RestoreSceneActor(*copy, actor);
+                RestoreSceneActor(*copy, actor, assets.get());
             }
             else
             {
@@ -136,7 +142,7 @@ namespace libe
                 {
                     return;
                 }
-                if (const auto duplicate = CopyComponent(*copy, component, gameAssembly))
+                if (const auto duplicate = CopyComponent(*copy, component, gameAssembly, assets.get()))
                 {
                     duplicate->SetTickEnabled(component.IsTickEnabled());
                 }

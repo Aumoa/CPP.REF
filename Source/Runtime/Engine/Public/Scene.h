@@ -98,6 +98,7 @@ namespace libe
         SharedPtr<Actor> TraceMeshes(const Vector3f& origin, const Vector3f& ray, float& nearest);
 
         void SetAssets(std::shared_ptr<AssetRegistry> assets) noexcept;
+        std::shared_ptr<AssetRegistry> GetAssets() const noexcept;
         LIBEFUNCTION()
         SharedRef<StaticMesh> LoadMesh(const ScriptText& guid) const;
         LIBEFUNCTION()

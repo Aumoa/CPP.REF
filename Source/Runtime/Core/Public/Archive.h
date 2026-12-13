@@ -13,6 +13,7 @@
 #include <string_view>
 #include <utility>
 #include <type_traits>
+#include <typeinfo>
 #include <stdexcept>
 
 namespace libe
@@ -60,6 +61,21 @@ namespace libe
         // Consume/fill the complete range synchronously; unsupported directions throw.
         virtual void ReadBytes(std::span<std::byte> bytes);
         virtual void WriteBytes(std::span<const std::byte> bytes);
+        // The caller owns the optional context for the duration of the read.
+        template<class T>
+        void SetReadContext(const T* context) noexcept
+        {
+            m_readContext = context;
+            m_readContextType = &typeid(T);
+        }
+
+        template<class T>
+        const T* FindReadContext() const noexcept
+        {
+            return m_readContextType && *m_readContextType == typeid(T)
+                ? static_cast<const T*>(m_readContext) : nullptr;
+        }
+
         // Transfer the current scalar slot between formats when the type is known by schema only.
         void CopyScalarTo(Archive& destination, const ArchiveSchema& schema);
 
@@ -259,5 +275,7 @@ namespace libe
         std::size_t m_typeDepth = 0;
         ArchiveMode m_mode;
         ArchiveOptions m_options;
+        const void* m_readContext = nullptr;
+        const std::type_info* m_readContextType = nullptr;
     };
 }

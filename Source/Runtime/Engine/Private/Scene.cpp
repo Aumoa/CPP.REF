@@ -285,6 +285,11 @@ namespace libe
         m_state->Assets = std::move(assets);
     }
 
+    std::shared_ptr<AssetRegistry> Scene::GetAssets() const noexcept
+    {
+        return m_state->Assets;
+    }
+
     SharedRef<StaticMesh> Scene::LoadMesh(const ScriptText& guid) const
     {
         if (!m_state->Assets)

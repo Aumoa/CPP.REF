@@ -88,6 +88,13 @@ namespace libe
                     m_drawers.BuildAssetReference(m_view, property);
                     return;
                 }
+                if (type == typeid(SharedPtr<Material>))
+                {
+                    auto property = Bind(*static_cast<SharedPtr<Material>*>(value));
+                    property.Label = label;
+                    m_drawers.BuildAssetReference(m_view, property);
+                    return;
+                }
                 const auto draw = [&]<class... T>(std::type_identity<T>...)
                 {
                     return ((type == typeid(T) && Draw(label, *static_cast<T*>(value))) || ...);

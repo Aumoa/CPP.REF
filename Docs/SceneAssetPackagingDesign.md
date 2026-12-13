@@ -2,7 +2,8 @@
 
 Design for ENG-0007. The first milestone provides the
 [deferred native Material field](Serialization.md#deferred-native-material-fields)
-through editor selection, scene serialization and player packaging. Data-asset
+through editor selection, scene serialization and player packaging. Native
+`SharedPtr<Material>` properties also support [resolution on scene load](Serialization.md#native-material-fields). Data-asset
 support, Additional Assets and the loose-file path change are planned. Gameplay
 decides when to load a reference and how long to retain the result.
 

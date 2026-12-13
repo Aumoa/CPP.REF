@@ -85,11 +85,12 @@ namespace libe
             return writer.GetSerializer().GetText();
         }
 
-        void ReadProperties(Object& object, const YamlNode& node)
+        void ReadProperties(Object& object, const YamlNode& node, const AssetRegistry& assets)
         {
             if (const auto* properties = OptionalField(node, "properties"))
             {
                 YamlReader reader(*properties);
+                reader.SetReadContext(&assets);
                 object.Serialize(reader);
             }
         }
@@ -511,6 +512,7 @@ namespace libe
                     ReadName(name), gameAssembly);
                 const auto component = actor.AddComponent(type);
                 YamlReader values(entry.Get("properties"));
+                values.SetReadContext(&context.Assets);
                 component->Serialize(values);
                 ValidateComponentValues(*component);
                 return;
@@ -528,7 +530,7 @@ namespace libe
                     }
                     const auto component = codec.Read(actor, tick ? Boolean(*tick) : false,
                         properties != nullptr, context, entry.Get("settings"));
-                    ReadProperties(*component, node);
+                    ReadProperties(*component, node, context.Assets);
                     ValidateComponentValues(*component);
                     return;
                 }
@@ -580,7 +582,7 @@ namespace libe
                     actor->SetTickEnabled(Boolean(entry.Get("tick")));
                     actor->SetTransform(transform);
                 }
-                ReadProperties(*actor, node);
+                ReadProperties(*actor, node, context.Assets);
                 const auto& loaded = actor->GetTransform();
                 (void)loaded.Rotation.Normalized();
                 (void)VectorText(loaded.Position);
@@ -713,7 +715,7 @@ namespace libe
                 {
                     loadedActors.push_back(actor);
                 }
-                input.ObjectValues(*actor);
+                input.ObjectValues(*actor, assets);
                 const auto& transform = actor->GetTransform();
                 (void)transform.Rotation.Normalized();
                 (void)VectorText(transform.Position);
@@ -728,7 +730,7 @@ namespace libe
                         const auto componentName = input.Text();
                         const auto component = actor->AddComponent(detail::FindSceneComponentType(
                             componentModule, componentName, gameAssembly));
-                        input.ObjectValues(*component);
+                        input.ObjectValues(*component, assets);
                         ValidateComponentValues(*component);
                         continue;
                     }
@@ -759,7 +761,7 @@ namespace libe
                     default:
                         throw std::runtime_error("Unknown cooked component tag.");
                     }
-                    input.ObjectValues(*component);
+                    input.ObjectValues(*component, assets);
                     const auto mesh = input.Reference();
                     const auto material = input.Reference();
                     if (auto* target = dynamic_cast<StaticMeshComponent*>(component.Get()))
@@ -868,10 +870,11 @@ namespace libe
         return static_pointer_cast<Actor>(type.CreateInstance());
     }
 
-    void RestoreSceneActor(Actor& actor, const Actor& source)
+    void RestoreSceneActor(Actor& actor, const Actor& source, const AssetRegistry* assets)
     {
         const auto values = ParseAssetDocument(WriteProperties(source));
         YamlReader reader(values);
+        reader.SetReadContext(assets);
         actor.Serialize(reader);
     }
 

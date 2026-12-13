@@ -107,7 +107,7 @@ internal static class BinaryAssetDocument
 
     private static void WriteValues(BinaryWriter writer, ArchiveLayout schema, YamlNode value)
     {
-        if (schema.Name == AssetReferenceDocument.SchemaName)
+        if (schema.Name is AssetReferenceDocument.SchemaName or AssetReferenceDocument.SharedSchemaName)
         {
             var (type, guid) = AssetReferenceDocument.Read(value, "a cooked property");
             if (type != schema.Fields[0].Value.Name)

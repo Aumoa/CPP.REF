@@ -7,6 +7,7 @@ internal static class AssetReferenceDocument
 {
     public const string Key = "$asset";
     public const string SchemaName = "libe::AssetRef";
+    public const string SharedSchemaName = "libe::SharedAsset";
 
     private static YamlNode? Find(YamlMappingNode map, string key) =>
         map.Children.TryGetValue(new YamlScalarNode(key), out var node) ? node : null;

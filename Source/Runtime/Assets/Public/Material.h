@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ArchiveSchema.h"
 #include "Image.h"
 #include "NativeGameApi.h"
 #include "Shader.h"
@@ -10,6 +11,8 @@
 
 namespace libe
 {
+    class Archive;
+
     struct SurfaceReflectance
     {
         float Roughness = 1.0f;
@@ -57,4 +60,7 @@ namespace libe
 #if PLATFORM_WINDOWS && defined(LIBE_NATIVE_GAME_HOST)
 #pragma warning(pop)
 #endif
+
+    LIBE_GAME_API void DescribeArchive(ArchiveSchemaBuilder& builder, std::type_identity<SharedPtr<Material>>);
+    LIBE_GAME_API void SerializeArchive(Archive& archive, SharedPtr<Material>& value);
 }

@@ -100,9 +100,17 @@ internal sealed class ArchiveSchemaCatalog(IEnumerable<ReflectedType> types,
             return primitive;
         }
         ArchiveSlot Slot(string key, string type) => new(key, Resolve(type));
-        if (shortName is "AssetRef<Material>" or "AssetRef<libe::Material>")
+        var assetSchema = shortName switch
         {
-            return ArchiveLayout.Record(AssetReferenceDocument.SchemaName, new ArchiveSlot(AssetReferenceDocument.Key,
+            "AssetRef<Material>" or "AssetRef<libe::Material>" or "AssetRef<::libe::Material>" =>
+                AssetReferenceDocument.SchemaName,
+            "SharedPtr<Material>" or "SharedPtr<libe::Material>" or "SharedPtr<::libe::Material>" =>
+                AssetReferenceDocument.SharedSchemaName,
+            _ => null,
+        };
+        if (assetSchema is not null)
+        {
+            return ArchiveLayout.Record(assetSchema, new ArchiveSlot(AssetReferenceDocument.Key,
                 ArchiveLayout.Record("Material", Slot("type", "String"), Slot("guid", "String"))));
         }
         if (shortName == "Object")

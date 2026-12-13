@@ -1,6 +1,8 @@
 #include "SurfaceAssets.h"
+#include "AssetRef.h"
 #include "AssetRegistry.h"
 #include "AssetYaml.h"
+#include "BuildConfig.h"
 #include "CookedAsset.h"
 
 #include <algorithm>
@@ -239,6 +241,39 @@ namespace libe
     bool Shader::HasExplicitVertexOffsetProperties() const noexcept
     {
         return m_hasExplicitVertexOffsetProperties;
+    }
+
+    void DescribeArchive(ArchiveSchemaBuilder& builder, std::type_identity<SharedPtr<Material>>)
+    {
+        detail::DescribeAssetReference(builder, "libe::SharedAsset", kMaterialAssetType);
+    }
+
+    void SerializeArchive(Archive& archive, SharedPtr<Material>& value)
+    {
+        std::string guid;
+        if (archive.IsSaving() && value)
+        {
+            guid = value->GetGuid();
+            if (!IsAssetGuid(guid))
+            {
+                throw std::runtime_error("A reflected Material pointer must reference an asset with a valid GUID.");
+            }
+        }
+        detail::SerializeAssetReference(archive, GetArchiveSchema<SharedPtr<Material>>(), kMaterialAssetType, guid);
+        if (archive.IsLoading())
+        {
+            if (guid.empty() || LIBE_SERVER)
+            {
+                value = nullptr;
+                return;
+            }
+            const auto* assets = archive.FindReadContext<AssetRegistry>();
+            if (!assets)
+            {
+                throw std::runtime_error("Restoring a Material pointer requires an asset registry.");
+            }
+            value = assets->LoadMaterial(guid);
+        }
     }
 
     Material::Material(std::string guid, String name, SharedRef<Shader> shader, SurfacePropertyValues values,

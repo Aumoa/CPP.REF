@@ -140,10 +140,16 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     }
 
                     libe::SharedPtr<libe::Material> Loaded = nullptr;
+                    const libe::SharedPtr<libe::Material>& GetEager() const noexcept
+                    {
+                        return m_eager;
+                    }
 
                 private:
                     LIBEPROPERTY()
                     libe::AssetRef<libe::Material> m_material;
+                    LIBEPROPERTY()
+                    libe::SharedPtr<libe::Material> m_eager = nullptr;
                 };
             }
             """);
@@ -554,6 +560,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
     {
         const string sceneId = "ab7b2fd2-b709-4017-a774-dd2251e3bac5";
         const string materialId = "1e48834d-1e64-400e-b42e-cdfbafe9bf48";
+        const string eagerId = "c0756797-af9d-4021-86cc-37dc1a9118ec";
         const string shaderId = "0d559df5-ff39-40e0-b746-c610b4c0a5e9";
         var assets = Path.Combine(game.Root, "Assets");
         Directory.CreateDirectory(assets);
@@ -561,6 +568,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             version: 1
             shader: {{shaderId}}
             roughness: 0.625
+            """);
+        await WriteAssetAsync(Path.Combine(assets, "Eager.libeasset"), eagerId, "Material", $$"""
+            version: 1
+            shader: {{shaderId}}
+            roughness: 0.375
             """);
         await WriteAssetAsync(Path.Combine(assets, "Unused.libeasset"), "1d1af06f-cc45-41d2-83f8-d13826f451d5", "Material", $$"""
             version: 1
@@ -587,9 +599,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var editorSettings = Path.Combine(game.Root, "Artifacts", "Editor");
         Directory.CreateDirectory(editorSettings);
         await File.WriteAllTextAsync(Path.Combine(editorSettings, $"TestEngine.{platform}.last-scene"), sceneId);
-        Assert.Contains("Editor saved a deferred Material reference.",
+        Assert.Contains("Editor saved both Material reference fields.",
             await runEditor(game.Root, [gameManifest, "asset-ref"]));
-        Assert.Contains(materialId, await File.ReadAllTextAsync(scene));
+        var savedScene = await File.ReadAllTextAsync(scene);
+        Assert.Contains(materialId, savedScene);
+        Assert.Contains(eagerId, savedScene);
 
         // The fixture uses the real player session and a console main without initializing a window.
         var launch = Path.Combine(engine.Root, "Source", "Runtime", "Launch");
@@ -627,6 +641,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                         throw std::runtime_error("The scene did not restore the component without loading its Material.");
                     }
 
+                    const auto& eager = component->GetEager();
+                    if (!eager || eager->GetGuid() != "{{eagerId}}" ||
+                        eager->GetShader()->GetGuid() != "{{shaderId}}" || eager->GetReflectance().Roughness != 0.375f)
+                    {
+                        throw std::runtime_error("The shared Material was not restored when opening the scene.");
+                    }
+
                     // Startup saw an invalid asset payload. Restore valid cooked bytes only after startup.
                     std::filesystem::copy_file(root / "Deferred.payload",
                         root / "GameContent/Assets/Game/Deferred.libeasset", std::filesystem::copy_options::overwrite_existing);
@@ -639,7 +660,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                     {
                         throw std::runtime_error("The first demand tick did not load the selected cooked Material.");
                     }
-                    std::cout << "Isolated player loaded the deferred cooked Material and Shader.\n";
+                    std::cout << "Isolated player restored the shared Material at startup and loaded the deferred Material on demand.\n";
                     return 0;
                 }
                 catch (const std::exception& error)
@@ -670,6 +691,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
         var content = Path.Combine(executableRoot, "GameContent", "Assets");
         var cooked = Assert.Single(Directory.GetFiles(content, "Deferred.libeasset", SearchOption.AllDirectories));
         Assert.True(File.Exists(cooked + ".meta"));
+        Assert.Single(Directory.GetFiles(content, "Eager.libeasset", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(content, "Unused.libeasset*", SearchOption.AllDirectories));
         Assert.True(File.Exists(Path.Combine(executableRoot, "Shaders", shaderId + ".bin")));
         Assert.Equal("LMT4"u8.ToArray(), (await File.ReadAllBytesAsync(cooked, timeout.Token))[..4]);
@@ -690,7 +712,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 var result = await new NativeCommand(Path.Combine(executableRoot, binaryName), [], deployment.Root,
                     new Dictionary<string, string>()).RunAsync(timeout.Token);
                 output.WriteLine(result);
-                Assert.Contains("Isolated player loaded the deferred cooked Material and Shader.", result);
+                Assert.Contains("Isolated player restored the shared Material at startup and loaded the deferred Material on demand.", result);
             }
             finally
             {

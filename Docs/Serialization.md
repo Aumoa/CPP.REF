@@ -294,6 +294,26 @@ native archive's positional LRA2 rules. Save after schema changes to
 materialize new defaults before cooking, then recook old packages. Use the
 same property layout in editor and player targets when sharing a scene.
 
+### Native Material fields
+
+A reflected native Actor or Component can restore a Material when the scene opens:
+
+```cpp
+#include "Material.h"
+
+LIBEPROPERTY()
+libe::SharedPtr<libe::Material> m_material = nullptr;
+```
+
+Properties selects the asset and the scene stores its GUID. Loading the scene
+resolves the Material through the scene loader's asset registry, including when
+reading a cooked package. Choose **None** to save an empty reference. Assign
+registered assets to persisted fields since a transient Material without a GUID
+cannot be saved. A missing Material fails scene loading with the registry's
+diagnostic. Dedicated server packages strip render materials and their scene
+fields restore as empty. Other SharedPtr fields retain their ordinary native
+semantics.
+
 ### Deferred native Material fields
 
 A reflected native Actor or Component can declare a Material reference:
@@ -316,8 +336,9 @@ missing-asset, type and ownership rules.
 The native archive writes a reserved `$asset` record with `type` and `guid`.
 An unset reference saves an empty GUID string. Packaging follows these records
 under saved native actor and component properties and follows each selected
-Material's Shader and optional ColorTexture. Cooked references participate in
-the scene schema fingerprint. Save existing scenes after adding the field
+Material's Shader and optional ColorTexture. Both pointer and deferred reference fields use the same authored record for
+dependency collection. Their cooked schema identities distinguish when the
+reference is resolved. Save existing scenes after adding the field
 to a reflected type before cooking them with the updated game binary.
 
 ## Lifetime and errors

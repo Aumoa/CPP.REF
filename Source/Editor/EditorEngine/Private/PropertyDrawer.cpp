@@ -16,24 +16,64 @@ namespace libe
     void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
         const TypedPropertyHandle<AssetRef<Material>>& property) const
     {
-        const auto read = [property, assets = m_assets]
+        BuildMaterialPicker(view, property.Label, [property]
         {
             const auto value = property.Read();
-            if (!value || !*value)
+            return value ? value->GetGuid() : std::string();
+        }, [property](std::string_view guid)
+        {
+            property.Write(AssetRef<Material>(guid));
+        });
+    }
+
+    void PropertyDrawerRegistry::BuildAssetReference(PropertiesEditor& view,
+        const TypedPropertyHandle<SharedPtr<Material>>& property) const
+    {
+        BuildMaterialPicker(view, property.Label, [property]
+        {
+            const auto value = property.Read();
+            return value && *value ? std::string((*value)->GetGuid()) : std::string();
+        }, [property, assets = m_assets](std::string_view guid)
+        {
+            if (guid.empty())
+            {
+                property.Write(nullptr);
+                return;
+            }
+            if (const auto registry = assets.lock())
+            {
+                try
+                {
+                    property.Write(registry->LoadMaterial(guid));
+                }
+                catch (const std::exception& error)
+                {
+                    PlatformProcess::WriteError(error.what());
+                }
+            }
+        });
+    }
+
+    void PropertyDrawerRegistry::BuildMaterialPicker(PropertiesEditor& view, const String& label,
+        std::function<std::string()> readGuid, std::function<void(std::string_view)> assign) const
+    {
+        const auto read = [readGuid = std::move(readGuid), assets = m_assets]
+        {
+            const auto guid = readGuid();
+            if (guid.empty())
             {
                 return String(u"None");
             }
             if (const auto registry = assets.lock())
             {
-                if (const auto path = registry->FindPath(value->GetGuid()))
+                if (const auto path = registry->FindPath(guid))
                 {
                     return String(path->stem().u16string());
                 }
             }
-            const auto& guid = value->GetGuid();
             return String(u"Missing: ") + String(std::u16string(guid.begin(), guid.end()));
         };
-        view.AddText(property.Label,
+        view.AddText(label,
         {
             .Read = read,
             .Write = {},
@@ -43,15 +83,15 @@ namespace libe
             const auto current = read();
             return std::exchange(previous, current) != current;
         });
-        view.AddMenu(String(u"Choose ") + property.Label, [property, assets = m_assets]
+        view.AddMenu(String(u"Choose ") + label, [assign = std::move(assign), assets = m_assets]
         {
             std::vector<PropertiesEditor::Choice> choices;
             choices.push_back(PropertiesEditor::Choice
             {
                 .Label = String(u"None"),
-                .Select = [property]
+                .Select = [assign]
                 {
-                    property.Write(AssetRef<Material>());
+                    assign({});
                 },
             });
             if (const auto registry = assets.lock())
@@ -64,9 +104,9 @@ namespace libe
                         choices.push_back(PropertiesEditor::Choice
                         {
                             .Label = String(path->stem().u16string()),
-                            .Select = [property, value = AssetRef<Material>(guid)]
+                            .Select = [assign, guid]
                             {
-                                property.Write(value);
+                                assign(guid);
                             },
                         });
                     }

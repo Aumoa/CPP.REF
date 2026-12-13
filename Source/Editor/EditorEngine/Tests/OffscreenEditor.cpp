@@ -2882,12 +2882,13 @@ namespace
         Capture(engine, "small", std::span<const PlatformEvent>(), 640, 480);
     }
 
-    void VerifyDeferredAssetPicker(Engine& engine, Scene& scene)
+    void VerifyMaterialReferencePickers(Engine& engine, Scene& scene)
     {
         const auto actor = scene.FindActorByName(ScriptText{String(u"Deferred Loader")});
         Require(static_cast<bool>(actor), "The deferred asset fixture did not open.");
         const auto before = SerializeScene(scene);
         constexpr std::string_view kMaterial = "1e48834d-1e64-400e-b42e-cdfbafe9bf48";
+        constexpr std::string_view kSharedMaterial = "c0756797-af9d-4021-86cc-37dc1a9118ec";
         Require(before.find(kMaterial) == std::string::npos, "The fixture must start with an empty reference.");
 
         constexpr int32_t kX = kRightHandle + kHandleWidth + 36;
@@ -2897,7 +2898,7 @@ namespace
         {
             "Assets",
             PlatformProcess::GetExecutablePath().parent_path() / "Assets",
-        });
+        }, PlatformProcess::GetExecutablePath().parent_path() / "Shaders");
         Require(projectAssets->Refresh().empty(), "Could not index the asset picker fixture.");
         PropertyDrawerRegistry drawers;
         drawers.RegisterAssembly(*EditorWorkspace::StaticType()->GetAssembly());
@@ -2910,34 +2911,46 @@ namespace
         actors.Build(schema, drawers, WeakPtr<Actor>(actor), false, edits);
         ComponentInspector components;
         components.Build(schema, drawers, *actor, nullptr, edits);
-        const auto row = schema.GetRowCount() - 1;
-        const auto choices = schema.GetChoices(row);
-        const auto choice = std::ranges::find(choices, String(u"Deferred"), &PropertiesEditor::Choice::Label);
-        Require(choice != choices.end(), "The Material picker did not list the deferred asset.");
         const SlateRect bounds
         {
             static_cast<float>(kRightHandle + kHandleWidth), 30.0f,
             static_cast<float>(kWidth - kRightHandle - kHandleWidth), static_cast<float>(kHeight - 30),
         };
-        const auto menuY = static_cast<int32_t>(schema.GetRowLayout(bounds, row).Label.Y + 10);
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX, menuY));
-        (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX + 12,
-            menuY + 14 + static_cast<int32_t>(choice - choices.begin()) * 22));
-        const auto assigned = SerializeScene(scene);
-        Require(assigned.find(kMaterial) != std::string::npos, "The editor did not assign the selected Material GUID.");
+        const auto selectMaterial = [&](std::size_t row, const String& label)
+        {
+            const auto choices = schema.GetChoices(row);
+            const auto choice = std::ranges::find(choices, label, &PropertiesEditor::Choice::Label);
+            Require(choice != choices.end(), "The Material picker did not list the requested choice.");
+            const auto menuY = static_cast<int32_t>(schema.GetRowLayout(bounds, row).Label.Y + 10);
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX, menuY));
+            (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kX + 12,
+                menuY + 14 + static_cast<int32_t>(choice - choices.begin()) * 22));
+        };
+        const auto sharedPicker = schema.GetRowCount() - 1;
+        selectMaterial(sharedPicker - 2, String(u"Deferred"));
+        const auto deferred = SerializeScene(scene);
+        Require(deferred.find(kMaterial) != std::string::npos, "The editor did not assign the deferred Material GUID.");
 
+        selectMaterial(sharedPicker, String(u"Eager"));
+        const auto assigned = SerializeScene(scene);
+        Require(assigned.find(kSharedMaterial) != std::string::npos, "The editor did not assign the shared Material.");
         ReplayEdit(engine, Key::Z);
-        Require(SerializeScene(scene) == before, "Undo did not clear the asset reference.");
+        Require(SerializeScene(scene) == deferred, "Undo did not clear the shared Material.");
         ReplayEdit(engine, Key::Y);
-        Require(SerializeScene(scene) == assigned, "Redo did not restore the asset reference.");
+        Require(SerializeScene(scene) == assigned, "Redo did not restore the shared Material.");
+        selectMaterial(sharedPicker, String(u"None"));
+        Require(SerializeScene(scene) == deferred, "Clearing the shared Material affected the deferred reference.");
+        ReplayEdit(engine, Key::Z);
+        Require(SerializeScene(scene) == assigned, "Undo did not restore the cleared Material.");
         (void)TickWorkspace(engine, kWidth, kHeight, kDeltaTime, MainMenuAction(0, 3));
 
         const auto loaded = LoadScene("Assets/DeferredScene.libeasset", *projectAssets);
+        loaded->SetAssets(projectAssets);
         Require(SerializeScene(*loaded) == assigned, "Editor Save did not preserve the asset reference.");
         String unsupported;
         const auto play = CreatePlayScene(*loaded, unsupported, nullptr);
         Require(play && SerializeScene(*play) == assigned, "Play cloning did not preserve the asset reference.");
-        std::cout << "Editor saved a deferred Material reference.\n";
+        std::cout << "Editor saved both Material reference fields.\n";
     }
 
     void VerifySceneFiles(Engine& engine)
@@ -5504,7 +5517,7 @@ namespace
             }
             if (probe.Mode == "asset-ref")
             {
-                VerifyDeferredAssetPicker(engine, *scene);
+                VerifyMaterialReferencePickers(engine, *scene);
                 return 0;
             }
             if (probe.Mode == "materials")
