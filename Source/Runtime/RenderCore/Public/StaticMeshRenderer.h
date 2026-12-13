@@ -53,6 +53,7 @@ namespace libe
         std::shared_ptr<const ColorTexture> BaseColorTexture = nullptr;
         bool IsTranslucent = false;
         bool SamplesOpaqueScene = false;
+        bool HasSecondaryRayEntry = false;
         bool IsOpaqueSceneOverlay = false;
         bool CastsFaceShadow = false;
         bool ReceivesFaceShadow = false;

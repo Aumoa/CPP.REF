@@ -12,7 +12,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
     BuildConfiguration Configuration, SurfaceShaderAsset.Property[] Properties, string ShadingModel, int RayId, string Entry, string? ReflectionEntry,
     bool SamplesBaseColorTexture, bool IsTranslucent, bool CastsFaceShadow, string? ToonShadowStrengthProperty, float ToonLightFeather,
     bool SamplesOpaqueScene, bool IsOpaqueSceneOverlay, string? VertexWrapperPath, string? DeformationWrapperPath,
-    int AnimationPreviewTimeSlot, bool HasExplicitVertexOffsetProperties)
+    int AnimationPreviewTimeSlot, bool HasExplicitVertexOffsetProperties, string? SecondaryRayEntry)
 {
     internal const int MaxProperties = 1024;
     internal const uint CompiledFormat = 0x3453464c; // LFS4, little endian.
@@ -24,7 +24,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         bool SamplesBaseColorTexture = false, bool CastsFaceShadow = false, string? ToonShadowStrengthProperty = null,
         float ToonLightFeather = 0.0f, bool SamplesOpaqueScene = false, string? VertexOffsetEntry = null,
         string? AnimationPreviewTimeProperty = null, string[]? VertexOffsetProperties = null,
-        SceneTimeBinding? SceneTime = null);
+        SceneTimeBinding? SceneTime = null, string? SecondaryRayEntry = null);
 
     private sealed record SceneTimeBinding(string Property, string? ScaleProperty = null);
 
@@ -144,6 +144,12 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                         throw new InvalidDataException("vertexOffsetEntry requires TranslucentSurface or OpaqueSceneOverlay and a valid function name.");
                     }
 
+                    if (descriptor.SecondaryRayEntry is { } secondary &&
+                        (descriptor.Domain != "TranslucentSurface" || !IsIdentifier(secondary)))
+                    {
+                        throw new InvalidDataException("secondaryRayEntry requires TranslucentSurface and a valid function name.");
+                    }
+
                     if (translucent && descriptor.CastsFaceShadow)
                     {
                         throw new InvalidDataException("A face shadow caster must be opaque.");
@@ -255,7 +261,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                             results.Count + 1, descriptor.Entry, descriptor.ReflectionEntry, descriptor.SamplesBaseColorTexture,
                             translucent, descriptor.CastsFaceShadow, descriptor.ToonShadowStrengthProperty,
                             descriptor.ToonLightFeather, descriptor.SamplesOpaqueScene, opaqueSceneOverlay, vertexWrapper, deformationWrapper,
-                            previewTimeSlot, explicitOffsets));
+                            previewTimeSlot, explicitOffsets, descriptor.SecondaryRayEntry));
                         continue;
                     }
 
@@ -322,6 +328,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
         // Keep scene-sampling functions out of that call graph even for compilers that retain every switch arm.
         const string evaluateTransparency = "float4 EvaluateRayTransparency(uint id, SurfaceInput input, uint materialRow)";
         const string evaluateOverlay = "float4 EvaluateRayOverlay(uint id, SurfaceInput input, uint materialRow)";
+        const string evaluateSecondary = "float4 EvaluateSecondaryRaySurface(uint id, SecondarySurfaceInput hit, uint materialRow)";
         foreach (var overlay in new[] { false, true })
         {
             text.AppendLine(overlay ? evaluateOverlay : evaluateTransparency)
@@ -335,6 +342,17 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
             }
             text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
         }
+        text.AppendLine(evaluateSecondary).AppendLine("{").AppendLine("    switch (id)").AppendLine("    {");
+        foreach (var asset in assets.Where(asset => asset.IsTranslucent && !asset.SamplesBaseColorTexture &&
+            (asset.SecondaryRayEntry is not null || !asset.SamplesOpaqueScene)))
+        {
+            var hit = asset.SecondaryRayEntry is null ? "MakeSurfaceInput(hit.WorldNormal, hit.Uv)" : "hit";
+            var entry = asset.SecondaryRayEntry ?? asset.Entry;
+            text.AppendLine($"    case {asset.RayId}:")
+                .AppendLine($"        return Surface{asset.RayId}::{entry}({hit}, Surface{asset.RayId}::ReadMaterialParameters(materialRow));");
+        }
+        text.AppendLine("    }").AppendLine("    return 0.0;").AppendLine("}");
+
         var catalog = Path.Combine(directory, "RaySurfaceFunctions.hlsli");
         var wrapperPath = Path.Combine(directory, "RayStaticMesh.hlsl");
         foreach (var (path, content) in new[]
@@ -344,6 +362,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                 evaluateRaySurface + ";\n" +
                 evaluateTransparency + ";\n" +
                 evaluateOverlay + ";\n" +
+                evaluateSecondary + ";\n" +
                 Include(Path.Combine(engine, "Assets/Shaders/StaticMesh.hlsl")) + "\n" + Include(catalog) + "\n"),
         })
         {
@@ -376,6 +395,7 @@ internal sealed record SurfaceShaderAsset(string DescriptorPath, string SourcePa
                     (IsTranslucent ? 4 : 0) | (CastsFaceShadow ? 8 : 0) | (ShadingModel == "ToonFace" ? 16 : 0) |
                     (SamplesOpaqueScene ? 32 : 0) | (vertex is null ? 0 : 64) | (deformation is null ? 0 : 128) |
                     (IsOpaqueSceneOverlay ? 256 : 0) | ((AnimationPreviewTimeSlot + 1) << 9) |
+                    (SecondaryRayEntry is not null ? 1 << 30 : 0) |
                     (HasExplicitVertexOffsetProperties ? int.MinValue : 0));
                 void WriteText(string text)
                 {

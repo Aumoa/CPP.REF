@@ -4218,7 +4218,7 @@ namespace
         const auto tilt = [&](float sign)
         {
             sheet->SetMaterial(MakeShared<Material>(std::string(), String(u"Reflection Probe"), mirror,
-                SurfacePropertyValues{std::array{sign, 0.0f, 0.0f, 0.0f}, std::array<float, 4>{}}));
+                SurfacePropertyValues{{sign}, {}, {0.75f}}));
         };
         RhiDevice probe;
         probe.Initialize();
@@ -4293,6 +4293,99 @@ namespace
             }
         }
 
+        const auto offsetShader = assets.LoadShader("42995028-3013-4981-9fab-b1dc61cc41ce");
+        if (renderer.SupportsRayTracing())
+        {
+            Require(offsetShader->HasSecondaryRayEntry() && mirror->HasSecondaryRayEntry(),
+                "The compiled shaders lost their secondary ray entries.");
+            const auto receiver = MakeShared<Material>(std::string(), String(u"Secondary ray receiver"), mirror,
+                SurfacePropertyValues{{-1.0f}, {}, {1.0f}});
+            sheet->SetMaterial(receiver);
+            const auto targetTransform = Transformf
+            {
+                .Position = Vector3f(-7.0f, 0.0f, -10.0f),
+                .Scale = Vector3f(0.4f, 0.6f, 1.0f),
+            };
+            const auto makeTarget = [&]
+            {
+                const auto actor = scene->CreateActor();
+                actor->GetTransform() = targetTransform;
+                const auto component = actor->AddComponent<StaticMeshComponent>();
+                component->SetMesh(mappedQuad);
+                component->SetMaterial(MakeShared<Material>(std::string(), String(u"Secondary ray target"), offsetShader,
+                    SurfacePropertyValues{}));
+                return actor;
+            };
+            const auto nearTarget = makeTarget();
+            const auto farTarget = makeTarget();
+            const auto setTarget = [&](Actor& actor, bool near, std::array<float, 4> color)
+            {
+                const std::array<float, 4> shift = near ? std::array{2.5f, 0.0f, 1.0f, 0.0f} : std::array<float, 4>{};
+                actor.GetComponent<StaticMeshComponent>()->GetMaterial()->SetSurface(offsetShader,
+                    SurfacePropertyValues{{}, {}, shift, {}, color}, {});
+            };
+            const auto deep = scene->CreateActor();
+            deep->GetTransform().Position = Vector3f(-8.0f, 0.0f, -11.0f);
+            const auto deepMesh = deep->AddComponent<StaticMeshComponent>();
+            deepMesh->SetMesh(quad);
+            const auto unlit = assets.LoadShader("0d559df5-ff39-40e0-b746-c610b4c0a5e9");
+            deepMesh->SetMaterial(MakeShared<Material>(std::string(), String(u"Secondary ray opaque backdrop"),
+                unlit, SurfacePropertyValues{{0.0f, 0.0f, 1.0f, 1.0f}}));
+            const auto stop = scene->CreateActor();
+            stop->GetTransform().Position = Vector3f(-5.0f, 0.0f, -8.0f);
+            const auto stopMesh = stop->AddComponent<StaticMeshComponent>();
+            stopMesh->SetMesh(quad);
+            stopMesh->SetMaterial(deepMesh->GetMaterial());
+            occluder->SetActive(false);
+            settings.ToneMapping.ExposureStops = 0.0f;
+
+            const std::array halfRed{1.0f, 0.0f, 0.0f, 0.5f};
+            const std::array halfGreen{0.0f, 1.0f, 0.0f, 0.5f};
+            for (const bool transmits : {false, true})
+            {
+                receiver->SetSurface(mirror, SurfacePropertyValues{{transmits ? 1.0f : -1.0f},
+                    {transmits ? 1.0f : 0.0f}, {1.0f}}, {});
+                settings.Reflections = transmits ? ReflectionMethod::None : ReflectionMethod::RayTraced;
+                settings.Transparency = TransparencyMethod::RayTraced;
+                stop->SetActive(false);
+                setTarget(*nearTarget, true, halfRed);
+                setTarget(*farTarget, false, halfGreen);
+                const auto redFirst = render();
+                setTarget(*nearTarget, false, halfRed);
+                setTarget(*farTarget, true, halfGreen);
+                const auto greenFirst = render();
+                stop->SetActive(true);
+                const auto occluded = render();
+                stop->SetActive(false);
+                settings.Transparency = TransparencyMethod::Rasterized;
+                const auto fallback = render();
+                for (const auto& view : views)
+                {
+                    const auto x = view.View.GetViewport().X + 48;
+                    const auto redPixel = sample(redFirst, x, 48);
+                    const auto greenPixel = sample(greenFirst, x, 48);
+                    const std::array<uint8_t, 3> opaqueBlue{0, 0, 255};
+                    std::cout << "Secondary " << (transmits ? "transmission" : "reflection") << " (R/G/B): "
+                        << int(redPixel[0]) << '/' << int(redPixel[1]) << '/' << int(redPixel[2]) << " vs "
+                        << int(greenPixel[0]) << '/' << int(greenPixel[1]) << '/' << int(greenPixel[2]) << '\n';
+                    Require(std::abs(redPixel[0] - 188) <= 2 && std::abs(redPixel[1] - 137) <= 2 &&
+                        std::abs(redPixel[2] - 137) <= 2 && greenPixel[0] == redPixel[1] &&
+                        greenPixel[1] == redPixel[0] && greenPixel[2] == redPixel[2],
+                        "Secondary rays lost the updated offscreen intersection order, hit color, or opaque backdrop.");
+                    Require(sample(occluded, x, 48) == opaqueBlue && sample(fallback, x, 48) == opaqueBlue,
+                        "Secondary hits were not bounded by opaque depth or leaked into the raster path.");
+                }
+            }
+            settings.Transparency = TransparencyMethod::RayTraced;
+            deep->SetActive(false);
+            receiver->SetSurface(mirror, SurfacePropertyValues{{1.0f}, {2.0f}, {1.0f}}, {});
+            Require(sample(render(), 48, 48) == std::array<uint8_t, 3>{0, 255, 0},
+                "A valid transmission ray with no opaque hit must report a missing distance.");
+            nearTarget->SetActive(false);
+            farTarget->SetActive(false);
+            occluder->SetActive(true);
+        }
+
         // Move an entirely offscreen mesh into view in local space. A UV-dependent
         // slope changes the silhouette and a Z shift crosses the opaque strip.
         settings.ToneMapping.ExposureStops = 0.0f;
@@ -4301,7 +4394,6 @@ namespace
         occluder->GetTransform().Scale = Vector3f(1.0f, 0.15f, 1.0f);
         red->GetTransform().Position[0] = 3.5f;
         red->GetTransform().Scale = Vector3f(0.5f, 0.55f, 1.0f);
-        const auto offsetShader = assets.LoadShader("42995028-3013-4981-9fab-b1dc61cc41ce");
         const auto material = MakeShared<Material>(std::string(), String(u"Offset Probe"), offsetShader, SurfacePropertyValues{});
         sheet->SetMaterial(material);
         const auto unshifted = render();

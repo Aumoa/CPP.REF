@@ -21,6 +21,7 @@ namespace libe
     inline constexpr uint8_t kRhiTranslucentRayMask = 0x02;
     inline constexpr uint8_t kRhiFaceShadowRayMask = 0x04;
     inline constexpr uint8_t kRhiSurfaceOverlayRayMask = 0x08;
+    inline constexpr uint8_t kRhiSecondaryTranslucentRayMask = 0x10;
 
     enum class RhiColorPass
     {

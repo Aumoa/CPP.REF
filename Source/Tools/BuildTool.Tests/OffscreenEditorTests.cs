@@ -619,8 +619,24 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
             float4 EvaluateTransparency(SurfaceInput input, MaterialParameters material)
             {
                 const float3 normal = normalize(float3(material.Tilt, 0.0, 0.41421356));
+                if (material.Transmission != 0.0)
+                {
+                    const SceneTransmission transmit = SampleSceneTransmission(input, normal, 0.41421356);
+                    if (!transmit.Valid)
+                        return float4(0, 0, 1, 1);
+                    if (material.Transmission == 2.0)
+                        return transmit.Distance < 0.0 ? float4(0, 1, 0, 1) : float4(1, 0, 1, 1);
+                    if (transmit.Distance <= 0.0)
+                        return float4(1, 0, 1, 1);
+                    return float4(transmit.Radiance, 1);
+                }
                 const SceneReflection hit = SampleSceneReflection(input, normal, 0.1);
-                return float4(lerp(float3(0, 0, 1), hit.Radiance, hit.Confidence), 0.75);
+                return float4(lerp(float3(0, 0, 1), hit.Radiance, hit.Confidence), material.Opacity);
+            }
+
+            float4 ShadeMirrorHit(SecondarySurfaceInput hit, MaterialParameters material)
+            {
+                return float4(1, 1, 0, 1);
             }
             """);
         await WriteAssetAsync(Path.Combine(builtInShaders, "MirrorProbe.shader.libeasset"),
@@ -633,8 +649,11 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "samplesOpaqueScene": true,
                 "source": "MirrorProbe.hlsl",
                 "entry": "EvaluateTransparency",
+                "secondaryRayEntry": "ShadeMirrorHit",
                 "properties": {
-                    "Tilt": { "type": "Float", "default": 1 }
+                    "Tilt": { "type": "Float", "default": 1 },
+                    "Transmission": { "type": "Float", "default": 0 },
+                    "Opacity": { "type": "Float", "default": 0.75 }
                 }
             }
             """, jsonMetadata: true);
@@ -668,6 +687,13 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 const float4 color = EvaluateTransparency(input, material);
                 return color.g > 0.5 ? material.ProbeColor : color;
             }
+
+            float4 ShadeOffsetHit(SecondarySurfaceInput hit, MaterialParameters material)
+            {
+                if (abs(hit.WorldPosition.y) > 0.08 || hit.Uv.x < 0.08 || hit.Uv.x > 0.92 || hit.RayDirection.x > -0.6)
+                    return float4(1, 0, 1, 1);
+                return material.ProbeColor;
+            }
             """);
         await WriteAssetAsync(Path.Combine(builtInShaders, "OffsetProbe.shader.libeasset"),
             "42995028-3013-4981-9fab-b1dc61cc41ce", "Shader", """
@@ -682,6 +708,7 @@ public sealed class OffscreenEditorTests(ITestOutputHelper output)
                 "vertexOffsetProperties": ["Shift", "Slope"],
                 "animationPreviewTimeProperty": "Slope",
                 "entry": "EvaluateExtendedTransparency",
+                "secondaryRayEntry": "ShadeOffsetHit",
                 "properties": {
                     "ProbeScalar": { "type": "Float", "default": 2 },
                     "ProbeVector": { "type": "Float2", "default": [0.2, 0.3] },

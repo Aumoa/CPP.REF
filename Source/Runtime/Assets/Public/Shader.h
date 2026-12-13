@@ -48,12 +48,13 @@ namespace libe
             uint32_t rayId = 0, bool samplesBaseColorTexture = false, bool isTranslucent = false,
             bool castsFaceShadow = false, bool receivesFaceShadow = false, bool samplesOpaqueScene = false,
             std::vector<std::byte> vertexShader = {}, std::vector<std::byte> deformationShader = {}, bool isOpaqueSceneOverlay = false,
-            bool hasExplicitVertexOffsetProperties = false);
+            bool hasExplicitVertexOffsetProperties = false, bool hasSecondaryRayEntry = false);
 
         uint32_t GetRayId() const noexcept;
         uint64_t GetParameterSchemaIdentity() const noexcept;
         bool IsUnlit() const noexcept;
         bool SamplesOpaqueScene() const noexcept;
+        bool HasSecondaryRayEntry() const noexcept;
         bool IsOpaqueSceneOverlay() const noexcept;
         bool IsTranslucent() const noexcept;
         bool SamplesBaseColorTexture() const noexcept;
@@ -79,6 +80,7 @@ namespace libe
         bool m_samplesBaseColorTexture;
         bool m_isTranslucent;
         bool m_samplesOpaqueScene;
+        bool m_hasSecondaryRayEntry;
         bool m_isOpaqueSceneOverlay;
         bool m_castsFaceShadow;
         bool m_receivesFaceShadow;

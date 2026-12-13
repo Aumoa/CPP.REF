@@ -997,17 +997,18 @@ namespace libe
             });
 
         const auto& reflection = m_effects[LightingEffectIndex(RhiLightingEffect::Reflection)];
-        const bool usesRayColors = useRayTracing && reflection && reflection->RequiresRayScene();
-        if (usesRayColors)
-        {
-            PrepareRayColors(device, instances);
-        }
+        const bool opaqueRayReflections = useRayTracing && reflection && reflection->RequiresRayScene();
 
         const auto& deviceInfo = device.GetInfo();
         const auto isWorldTranslucent = [](const StaticMeshInstance& instance)
         {
             return IsTranslucent(instance) && !IsSurfaceOverlay(instance) && !instance.Surface->IsOpaqueSceneOverlay &&
                 HasDirectView(instance);
+        };
+        const auto isSecondaryRayTarget = [&](const StaticMeshInstance& instance)
+        {
+            return isWorldTranslucent(instance) && !instance.IsCameraOnly &&
+                (!instance.Surface->SamplesOpaqueScene || instance.Surface->HasSecondaryRayEntry);
         };
         const bool hasTransparency = std::ranges::any_of(instances, isWorldTranslucent);
         bool rayTransparency = false;
@@ -1079,13 +1080,22 @@ namespace libe
         }
 
         const bool rasterQueries = deviceInfo.SupportsRayQuery && deviceInfo.SupportsRaySurfaceConstants;
-        const bool traceReflections = samplesScene && usesRayColors && (rayTransparency || rasterQueries);
+        const bool rayTransmission = rayTransparency && samplesScene;
+        const bool usesRayColors = opaqueRayReflections || rayTransmission;
+        if (usesRayColors)
+        {
+            PrepareRayColors(device, instances);
+        }
+        const bool hasSecondaryTargets = rayTransparency && std::ranges::any_of(instances, isSecondaryRayTarget);
+        const bool hasReflectionTargets = opaqueRayReflections || hasSecondaryTargets;
+        const bool traceReflections = samplesScene && settings.Reflections == ReflectionMethod::RayTraced &&
+            hasReflectionTargets && (rayTransparency || rasterQueries);
         if (samplesScene)
         {
             const char* path = settings.Reflections == ReflectionMethod::None ? "disabled" :
                 settings.Reflections == ReflectionMethod::Ssr ? "SSR (requested)" :
                 !deviceInfo.SupportsRayQuery && !deviceInfo.SupportsRayDispatch ? "SSR (no device ray tracing)" :
-                !usesRayColors ? "SSR (no traceable opaque geometry)" :
+                !hasReflectionTargets ? "SSR (no traceable geometry)" :
                 rayTransparency ? (deviceInfo.SupportsRayQuery ? "RT (camera query)" : "RT (camera dispatch)") :
                 !deviceInfo.SupportsRayQuery ? "SSR (raster receiver requires inline ray queries)" :
                 !rasterQueries ? "SSR (insufficient push constants for raster receiver)" : "RT (raster receiver)";
@@ -1160,12 +1170,13 @@ namespace libe
             const bool hasRayColor = colorRegion != m_rayColorRegions.end();
             const bool tracesOverlay = usesRayColors && (!colorTexture || hasRayColor);
             const bool tracesInstance = isWorldTranslucent(instance) ? rayTransparency :
-                (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && useRayTracing)));
+                (!instance.IsCameraOnly && (overlay ? tracesOverlay : (!translucent && (useRayTracing || rayTransmission))));
             if (tracesInstance && HasInvertibleScale(instance))
             {
                 const bool castsFaceShadow = faceShadows && !translucent && surface && surface->CastsFaceShadow &&
                     instance.FaceShadowGroup != 0;
-                const uint8_t mask = translucent ? kRhiTranslucentRayMask :
+                const uint8_t mask = translucent ? (kRhiTranslucentRayMask |
+                    (isSecondaryRayTarget(instance) ? kRhiSecondaryTranslucentRayMask : 0u)) :
                     (castsFaceShadow ? kRhiOpaqueRayMask | kRhiFaceShadowRayMask : kRhiOpaqueRayMask);
                 RhiRayInstance ray
                 {

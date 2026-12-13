@@ -47,15 +47,8 @@ struct SceneReflection
     float Confidence;
 };
 
-SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float roughness)
+ScreenReflectionView SceneSurfaceView(SurfaceInput input)
 {
-    SceneReflection result = (SceneReflection)0;
-    roughness = saturate(roughness);
-    if (input.ReflectionsEnabled == 0u || roughness >= 0.70)
-    {
-        return result;
-    }
-
     const bool perspective = input.DepthProjection.z != 0.0;
     const float2 projection = input.DepthProjection.xy;
     const float scale = rcp(perspective ? projection.y : projection.x);
@@ -65,8 +58,60 @@ SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float
         -normalize(cross(input.SceneRight, input.SceneUp)), uint(perspective),
         scale, -(perspective ? projection.x : projection.y) * scale,
     };
+    return view;
+}
+
+struct SceneTransmission
+{
+    float3 Radiance;
+    float Distance;
+    bool Valid;
+};
+
+SceneTransmission SampleSceneTransmission(SurfaceInput input, float3 normalWS, float iorRatio)
+{
+    SceneTransmission result = (SceneTransmission)0;
+    result.Distance = -1.0;
+#if (LIBE_SHADER_RAY_QUERY || LIBE_SHADER_RAY_DISPATCH) && !LIBE_SHADER_RAY_SURFACE
+    if (input.RaySource == 0u)
+    {
+        return result;
+    }
+    const ScreenReflectionView view = SceneSurfaceView(input);
     const float3 position = ReflectionPosition(view, input.ScreenUv, input.SurfaceDepth);
-    const float3 incident = perspective ? normalize(position) : view.Forward;
+    const float3 incident = view.Perspective != 0u ? normalize(position) : view.Forward;
+    const float3 normal = NormalizeSurfaceNormal(normalWS);
+    if (dot(incident, normal) >= 0.0 || iorRatio <= 0.0)
+    {
+        return result;
+    }
+    const float3 direction = refract(incident, normal, iorRatio);
+    if (dot(direction, direction) < 1e-8)
+    {
+        return result;
+    }
+    const RayDesc ray = {Pass.CameraPosition.xyz + position + direction * kSurfaceRayBias, 0.0,
+        direction, kReflectionDistance - kSurfaceRayBias};
+    const LayeredRayHit hit = TraceRayLayers(ray, kSecondaryTranslucentRayMask, input.RaySource, input.RayPrimitive);
+    result.Radiance = hit.Layers.rgb + (1.0 - hit.Layers.a) * ShadeRayReflection(hit.Opaque, ray.Origin, direction);
+    result.Distance = hit.Opaque.Distance >= 0.0 ? hit.Opaque.Distance + kSurfaceRayBias : -1.0;
+    result.Valid = true;
+#endif
+    return result;
+}
+
+SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float roughness)
+{
+    SceneReflection result = (SceneReflection)0;
+    roughness = saturate(roughness);
+    if (input.ReflectionsEnabled == 0u || roughness >= 0.70)
+    {
+        return result;
+    }
+
+    const ScreenReflectionView view = SceneSurfaceView(input);
+    const float3 position = ReflectionPosition(view, input.ScreenUv, input.SurfaceDepth);
+    const float3 incident = view.Perspective != 0u ? normalize(position) : view.Forward;
     const float3 normal = NormalizeSurfaceNormal(normalWS);
     if (dot(incident, normal) >= 0.0)
     {
@@ -92,20 +137,24 @@ SceneReflection SampleSceneReflection(SurfaceInput input, float3 normalWS, float
         {
 #if LIBE_SHADER_RAY_SURFACE
             const float3 origin = Pass.RayCameraAndShader.xyz + sample.Origin;
-#else
-            const float3 origin = Pass.CameraPosition.xyz + sample.Origin;
-#endif
             const RayDesc ray = {origin, 0.0, direction, kReflectionDistance};
-            const RayHit hit = FindClosestRayHit(ray, kOpaqueRayMask);
-            if (hit.Distance >= 0.0)
+#else
+            const float3 origin = Pass.CameraPosition.xyz + position + direction * kSurfaceRayBias;
+            const RayDesc ray = {origin, 0.0, direction, kReflectionDistance - kSurfaceRayBias};
+#endif
+            const LayeredRayHit hit = TraceRayLayers(ray, kSecondaryTranslucentRayMask, input.RaySource, input.RayPrimitive);
+            result.Radiance += hit.Layers.rgb;
+            result.Confidence += hit.Layers.a;
+            if (hit.Opaque.Distance >= 0.0)
             {
+                const float remaining = 1.0 - hit.Layers.a;
 #if LIBE_SHADER_RAY_SURFACE
-                result.Radiance += ShadeRayReflection(hit, origin, direction, Pass.RayLight.xyz,
+                result.Radiance += remaining * ShadeRayReflection(hit.Opaque, origin, direction, Pass.RayLight.xyz,
                     Pass.RayRadiance.xyz, (uint(Pass.RayRadiance.w) & 4096u) != 0u);
 #else
-                result.Radiance += ShadeRayReflection(hit, origin, direction);
+                result.Radiance += remaining * ShadeRayReflection(hit.Opaque, origin, direction);
 #endif
-                result.Confidence += 1.0;
+                result.Confidence += remaining;
             }
             continue;
         }
