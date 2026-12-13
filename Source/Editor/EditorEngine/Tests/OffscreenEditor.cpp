@@ -3987,6 +3987,61 @@ namespace
             }
         }
         std::cout << "Built-in water plays, previews, refracts and shades independent materials.\n";
+
+        if (!renderer.SupportsRayTracing())
+        {
+            return;
+        }
+
+        // A flat receiver refracts the center ray down to a red box outside the
+        // viewport. A second water instance moves through it, in front at the
+        // crest and hidden at the trough. The straight camera ray sees blue.
+        scene->Clear();
+        addMesh(waterMesh, Vector3f(0.0f))->SetMaterial(poolMaterial);
+        addMesh(waterMesh, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 1.0f, 0.5f))->SetMaterial(lakeMaterial);
+        addMesh(box, Vector3f(0.0f, -3.0f, -2.57f), Vector3f(1.0f, 0.2f, 0.5f))->SetMaterial(
+            MakeShared<Material>(std::string(), String(u"Refracted red"), unlit, SurfacePropertyValues{{1.0f, 0.0f, 0.0f, 1.0f}}));
+        addMesh(box, Vector3f(0.0f, -4.0f, -6.93f), Vector3f(2.0f, 0.2f, 2.0f))->SetMaterial(
+            MakeShared<Material>(std::string(), String(u"Direct blue"), unlit, SurfacePropertyValues{{0.0f, 0.0f, 1.0f, 1.0f}}));
+        set(pool, "RippleStrength", {});
+        set(pool, "AbsorptionRgb", {});
+        set(lake, "WaterUvScale", {4.0f, 2.0f});
+        set(lake, "Swell1", {0.6f, 4.0f, 0.0f, 1.0f});
+        set(lake, "Swell2", {});
+        set(lake, "ShallowTint", {0.0f, 1.0f, 0.0f, 1.0f});
+        set(lake, "DeepTint", {0.0f, 1.0f, 0.0f, 1.0f});
+        set(lake, "AbsorptionRgb", {0.8f, 0.8f, 0.8f});
+        for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Perspective})
+        {
+            const Camera optics{.Projection = projection, .VerticalFovRadians = 0.14f, .OrthographicHeight = 1.25f};
+            const OverlayView probe{.View = optics.CreateRenderView(Transformf
+            {
+                .Position = Vector3f(0.0f, 3.0f, 3.0f * std::sqrt(3.0f)),
+                .Rotation = Quaternionf::FromAxisAngle(Vector3f(1.0f, 0.0f, 0.0f), -std::numbers::pi_v<float> / 6.0f),
+            }, RhiViewport{0, 0, kExtent, kExtent})};
+            const auto sample = [&](float phase, float strength)
+            {
+                set(lake, "PhaseOffsetSeconds", {phase});
+                set(pool, "RefractionStrength", {strength});
+                lakeMaterial->SetSurface(shader, lake, prototype->GetReflectance());
+                poolMaterial->SetSurface(shader, pool, prototype->GetReflectance());
+                const auto pixels = renderer.RenderOffscreen(capture(probe));
+                constexpr auto kCenter = (kExtent / 2 * kExtent + kExtent / 2) * 4;
+                return std::array{pixels[kCenter], pixels[kCenter + 1], pixels[kCenter + 2]};
+            };
+            settings.Transparency = TransparencyMethod::Rasterized;
+            const auto raster = sample(3.0f, 1.0f);
+            settings.Transparency = TransparencyMethod::RayTraced;
+            const auto direct = sample(3.0f, 0.0f);
+            const auto crest = sample(3.0f, 1.0f);
+            const auto trough = sample(1.0f, 1.0f);
+            std::cout << "Water transmission R/G: " << int(crest[0]) << '/' << int(crest[1]) << " vs "
+                << int(trough[0]) << '/' << int(trough[1]) << '\n';
+            Require(raster[2] > 230 && raster[0] < 100 && direct[2] > 230 && direct[0] < 100,
+                "Raster and zero refraction must retain the direct snapshot.");
+            Require(trough[0] > 230 && trough[1] < 100 && crest[0] > 140 && crest[0] < 215 && crest[1] > 140 &&
+                crest == sample(3.0f, 1.0f), "Water lost the offscreen hit, partial coverage or current wave phase.");
+        }
     }
 
     void VerifyTransparency()
