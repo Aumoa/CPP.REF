@@ -317,7 +317,8 @@ internal static class NativeBuilder
             var isEditor = modules.Any(module => module.Definition.Role == ModuleRole.Editor);
             var inactiveDescriptors = inactiveSurfaceAssets.Select(shader => shader.DescriptorPath)
                 .ToHashSet(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            if (project.Manifest.Owner == ProjectOwner.Game && selected.ContainsKey("libe.Launch") && !isEditor)
+            if (project.Manifest.Owner == ProjectOwner.Game && !isEditor &&
+                selected.ContainsKey("libe.Launch") && selected.ContainsKey("libe.Engine"))
             {
                 gameContent = new GameContent(Path.Combine(executableDirectory, "GameContent"), project.Target.Type == TargetType.Server);
                 await gameContent.PrepareAsync(project, objectRoot, deployments, cancellationToken, inactiveDescriptors);

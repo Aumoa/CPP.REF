@@ -78,8 +78,10 @@ internal static class NativeBindingGenerator
         var reflectedModules = configuration.Modules.Values.Where(module => !configuration.IsNativeGameModule(module.Id) &&
             module.Definition.GenerateReflection &&
             (!module.ReflectedTypes.IsEmpty || module.Id == "libe.CoreObject")).Select(module => module.Id).ToArray();
+        var usesManagedLaunch = configuration.Modules.ContainsKey("libe.Launch") &&
+            configuration.Modules.ContainsKey("libe.ManagedHost");
         var needsTargetCatalog = functions.Count > 0 || reflectedModules.Length > 0 ||
-            project.Target.ScriptEntryPoint is not null || configuration.Modules.ContainsKey("libe.Launch");
+            project.Target.ScriptEntryPoint is not null || usesManagedLaunch;
         if (needsTargetCatalog && selectedIds.Contains(project.Target.EntryModule))
         {
             Write(targetPath, HeaderTool.ObjectBindingGenerator.GenerateTarget(functions, reflectedModules));
@@ -92,7 +94,7 @@ internal static class NativeBindingGenerator
                 File.Delete(targetPath);
             }
         }
-        if (configuration.Modules.ContainsKey("libe.Launch") && selectedIds.Contains(project.Target.EntryModule))
+        if (usesManagedLaunch && selectedIds.Contains(project.Target.EntryModule))
         {
             var path = Path.Combine(DirectoryFor(project.Target.EntryModule), "TargetManagedApplication.gen.cpp");
             var assembly = project.Target.ScriptEntryPoint is not null ? "\"" + entryPair!.AssemblyName + "\"" : "nullptr";

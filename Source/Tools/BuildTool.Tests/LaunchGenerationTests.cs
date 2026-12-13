@@ -11,13 +11,14 @@ public sealed class LaunchGenerationTests
     [InlineData("Windows", "Executable", "Console")]
     [InlineData("Linux", "WindowedExecutable", "Console")]
     [InlineData("MacOS", "WindowedExecutable", "Console")]
+    [InlineData("Android", "WindowedExecutable", "Android")]
     public async Task RuntimeProductReusesRealLaunchRulesWithoutEditorDependencies(string platform, string outputKind, string entryDirectory)
     {
         using var fixture = new GenerationFixture();
         fixture.CopyEngineRuntime();
         fixture.Module("Entry", "PrivateDependencies = [\"libe.Launch\"],");
         fixture.Targets["Targets/Test.Target.json"]["outputKind"] = outputKind;
-        var architecture = platform == "MacOS" ? "arm64" : "x64";
+        var architecture = platform is "MacOS" or "Android" ? "arm64" : "x64";
         (await fixture.GenerateAsync("Test", "--platform", platform, "--architecture", architecture)).AssertSuccess();
         if (platform == "Windows")
         {
@@ -40,11 +41,21 @@ public sealed class LaunchGenerationTests
                 platform, architecture, "Debug", "build-plan.json"));
             Assert.Contains("libe.Launch", plan);
             Assert.Contains("test.Entry", plan);
-            Assert.Contains("Launch/Entry/Console/Main.cpp", plan);
+            Assert.Contains($"Launch/Entry/{entryDirectory}/Main.cpp", plan);
             Assert.DoesNotContain("Launch/Entry/Windows/Main.cpp", plan);
             var modules = System.Text.Json.Nodes.JsonNode.Parse(plan)!["Modules"]!.AsArray();
             Assert.True(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Launch")!["LinkWholeArchive"]!.GetValue<bool>());
-            Assert.False(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Engine")!["LinkWholeArchive"]!.GetValue<bool>());
+            if (platform == "Android")
+            {
+                Assert.Contains("libe.AndroidPlatform", plan);
+                Assert.Contains("libe.VulkanRhi", plan);
+                Assert.DoesNotContain("libe.ManagedHost", plan);
+                Assert.DoesNotContain("libe.Engine", plan);
+            }
+            else
+            {
+                Assert.False(modules.Single(module => module!["Id"]!.GetValue<string>() == "libe.Engine")!["LinkWholeArchive"]!.GetValue<bool>());
+            }
             Assert.DoesNotContain("EditorEngine", plan);
         }
     }

@@ -29,7 +29,7 @@ See [platform architecture and manual commands](Docs/PlatformBootstrap.md) and [
 
 ## Android native build
 
-Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. Run it from an Android shell or [package MobileSmokeApp as a development APK](Docs/NativeBuild.md#android-development-apk) to test native startup and inspect the result in logcat.
+Build the [MobileSmoke sample](Docs/NativeBuild.md#android-arm64) with the Android NDK to check arm64 compilation, static libraries and executable linking. Run it from an Android shell or [package MobileSmokeApp as a development APK](Docs/NativeBuild.md#android-development-apk) to test Vulkan presentation, rotation and background transitions.
 
 ## Project Generation
 
@@ -88,7 +88,7 @@ Native outputs use `Artifacts/Bin/<Target>/<Platform>/x64/<Configuration>/<Modul
 
 ## Runtime Baseline
 
-Project-owned native code selects C++23 explicitly. Windows/Linux x64 currently have bootstrap implementations; Android, macOS, and iOS remain future work. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations; compiler mode alone does not guarantee standard-library feature availability across platforms.
+Project-owned native code selects C++23 explicitly. Desktop builds target Windows/Linux x64 and macOS arm64. Android arm64 supports the native smoke project. iOS remains future work. BuildTool selects `/std:c++23` on MSVC 14.52+ and the fixed C++23 preview mode on older MSVC installations. Compiler mode alone does not guarantee standard-library feature availability across platforms.
 
 Include the native managed-object root with `<Object.h>`. `libe::Object` has a protected constructor, virtual noexcept destructor, and deleted copy/move operations, with no generated header. HeaderTool currently generates offline type metadata from `LCLASS`/`LGBODY` markers; runtime type lookup, binding factories, native/C# reference tracking, and GC integration are not implemented. Platform RAII resources are independent of that managed-object model.
 

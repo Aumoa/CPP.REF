@@ -87,13 +87,25 @@ $apk = "Samples/MobileSmoke/Artifacts/Packages/MobileSmokeApp/Android/arm64/Deve
 $adb = Join-Path $env:ANDROID_HOME "platform-tools/adb"
 & $adb install -r $apk
 & $adb shell am start -W -n dev.libe.mobilesmoke/android.app.NativeActivity
-& $adb logcat -d -s MobileSmoke:I
+& $adb logcat -d -s MobileSmoke:I libe:I AndroidRuntime:E
 ```
 
-The activity runs the console test's Core checks, logs `MobileSmoke passed` or
-`MobileSmoke failed` and calls `ANativeActivity_finish` immediately. Look for a
-fresh log entry on each launch. No persistent window or rendering is expected.
-Use a device or emulator that lists `arm64-v8a` in `adb shell getprop ro.product.cpu.abilist`.
+Use a device or emulator listing `arm64-v8a` in `adb shell getprop ro.product.cpu.abilist`
+with Vulkan 1.1 or newer and an sRGB window format. `MobileSmoke passed` reports
+the Core check only. Look for `Vulkan adapter` and `Redraw` under the `libe` tag,
+then verify the displayed pixels. The [native activity](PlatformBootstrap.md#android-native-activity)
+stays open and draws on demand. The clear color is blue in portrait (approximately
+`#2199D3`) and orange in landscape (`#CB6135`). Rotation may recreate the activity.
+
+1. Rotate the device and verify the color and logged drawable dimensions change.
+2. Press Home. Check for `Pause` and no more redraws. Bring the app back from
+   Recents and check for `Resume`, a fresh redraw and the same color.
+3. Press Back. Verify the launcher or previous app is visible and the window
+   is released. Launch again to check that a new surface can present.
+
+Capture a frame with `adb exec-out screencap -p > frame.png` in a shell with
+binary-safe redirection. Sample inside the content area, away from system bars.
+Emulator SwiftShader results cover software Vulkan only.
 
 On Android, `build` for a `WindowedExecutable` produces `libmain.so` in the entry
 module's binary directory. The native entry must export `ANativeActivity_onCreate`.

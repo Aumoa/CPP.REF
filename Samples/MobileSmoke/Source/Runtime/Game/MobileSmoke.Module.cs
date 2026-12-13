@@ -19,13 +19,13 @@ public sealed class MobileSmoke : ModuleRules
             PublicIncludePaths = [],
             PrivateIncludePaths = ["Private"],
             TestPaths = [],
-            PrivateDependencies = ["libe.Core"],
+            PrivateDependencies = activity ? ["libe.Launch"] : ["libe.Core"],
             PrivateDefinitions =
             [
                 context.Platform == "Android" ? "LIBE_EXPECT_ANDROID=1" : "LIBE_EXPECT_ANDROID=0",
                 activity ? "LIBE_SMOKE_ACTIVITY=1" : "LIBE_SMOKE_ACTIVITY=0",
             ],
-            SystemLibraries = activity ? ["android", "log"] : [],
+            SystemLibraries = activity ? ["log"] : [],
         };
     }
 }

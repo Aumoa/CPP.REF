@@ -1,6 +1,6 @@
 # Platform and editor bootstrap
 
-## Module boundaries
+## Desktop module boundaries
 
 ```text
 EditorEngine (or a runtime product)
@@ -33,7 +33,7 @@ Platform resources use ordinary C++ RAII. They do not inherit Object or pretend 
 
 ## Application lifecycle
 
-The current application owns one resizable top-level window and is confined to the main thread. `OpenWindow()` creates it, `PollEvents()` drains pending OS events, `WaitForEvents()` waits without spinning, and `CloseWindow()` releases it. Calling Poll/Wait without an open window returns false. Opening a second window on the same application is rejected. Destruction and explicit close both release the native window and display connection. Initialization failures unwind through RAII.
+On desktop, a PlatformApplication owns one resizable top-level window and is confined to the main thread. `OpenWindow()` creates it, `PollEvents()` drains pending OS events, `WaitForEvents()` waits without spinning, and `CloseWindow()` releases it. Calling Poll/Wait without an open window returns false. Opening a second window on the same application is rejected. Destruction and explicit close both release the native window and display connection. Initialization failures unwind through RAII.
 
 Windows registers a window class and uses a Win32 message procedure. A close request ends the engine loop, after which shutdown destroys the window. Linux opens an X11 connection and uses WM_PROTOCOLS/WM_DELETE_WINDOW for a normal window-manager close. It publishes the UTF-8 title and process ID, and waits on the X connection when idle. No display produces an explanatory error and exit code 1.
 
@@ -51,7 +51,30 @@ failure is logged and the editor continues to open.
 
 `Launch.h` declares `GetApplicationDesc()`. Exactly one product module implements it. The descriptor provides the window definition and an optional Configure callback that runs after Engine initializes. EditorEngine uses that callback to mount the workspace submitted by its C# startup. Launch invokes the product through the shared contract and has no dependency on the editor module.
 
-The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency, not a separate editor target. Its `LinkWholeArchive` rule prevents the archive's native entry functions from being omitted; full inclusion is scoped to Launch, with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor now supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland and mobile lifecycle integration remain future work.
+The Target's `entryModule` remains the product module (`libe.EditorEngine`), preserving executable output ownership and Target-file IDE placement. Launch is a reusable Runtime dependency. Its `LinkWholeArchive` rule retains the archive's native entry functions with standard CRT initialization intact. The window opens at 1280x720. It uses `libeEngine Editor` by default and `<Project Name> - Editor` after managed startup opens a game manifest. Managed startup supplies the title through `ScriptApplication.WindowTitle` before native window creation. The editor supports scene rendering, widgets, input and multiple windows. Per-window DPI selection and coordinate handling are described in [SlateCore.md](SlateCore.md#window-dpi). Native Wayland remains future work.
+
+## Android native activity
+
+An Android `WindowedExecutable` can depend on `libe.Launch` and implement
+`GetApplicationDesc()` as in [MobileSmoke](../Samples/MobileSmoke/Source/Runtime/Game/Private/Main.cpp).
+Launch exports `ANativeActivity_onCreate` in `libmain.so`. Its Android descriptor
+provides a synchronous `Render(RhiSwapchain&, const WindowSurface&)` callback.
+The product begins and presents one frame per call. The native-only graph uses
+AndroidPlatform and VulkanRhi directly. It omits desktop Engine startup, managed
+bindings, scene staging and the continuous simulation and rendering loop.
+
+Each activity holds its own state on the Android main thread. AndroidPlatform
+borrows the window and asset manager and reads the current drawable pixel size
+and density. Resume and window creation can arrive in either order. Launch draws
+only while resumed with a nonzero surface, including on resize and explicit
+redraw requests. Pause suppresses draws. Stop releases the swapchain and device,
+which the next draw recreates. Window destruction releases graphics before
+detaching the handle, synchronously within the
+[NDK callback](https://developer.android.com/ndk/reference/struct/a-native-activity-callbacks).
+Activity destruction also detaches any remaining input queue. Back can finish
+the activity. Other input is drained without gameplay routing. Callback failures
+are logged and finish the activity. No game state is persisted across recreation.
+See the [APK smoke check](NativeBuild.md#android-development-apk).
 
 ## Dedicated server
 

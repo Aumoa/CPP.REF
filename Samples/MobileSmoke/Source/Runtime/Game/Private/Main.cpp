@@ -2,8 +2,10 @@
 #include "String_.h"
 
 #if LIBE_SMOKE_ACTIVITY
+#include "Launch.h"
+#include "RhiSwapchain.h"
 #include <android/log.h>
-#include <android/native_activity.h>
+#include <stdexcept>
 #else
 #include <cstdio>
 #endif
@@ -28,12 +30,31 @@ namespace
 }
 
 #if LIBE_SMOKE_ACTIVITY
-extern "C" void ANativeActivity_onCreate(ANativeActivity* activity, void*, size_t)
+libe::ApplicationDesc libe::GetApplicationDesc()
 {
-    const bool passed = RunSmokeTest();
-    __android_log_write(passed ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "MobileSmoke",
-        passed ? "MobileSmoke passed" : "MobileSmoke failed");
-    ANativeActivity_finish(activity);
+    if (!RunSmokeTest())
+    {
+        throw std::runtime_error("MobileSmoke failed");
+    }
+    __android_log_write(ANDROID_LOG_INFO, "MobileSmoke", "MobileSmoke passed");
+
+    return ApplicationDesc
+    {
+        .Render = [](RhiSwapchain& swapchain, const WindowSurface& surface)
+        {
+            constexpr std::array<float, 4> kPortrait
+            {
+                0.015f, 0.32f, 0.65f, 1.0f,
+            };
+            constexpr std::array<float, 4> kLandscape
+            {
+                0.60f, 0.12f, 0.035f, 1.0f,
+            };
+            swapchain.BeginFrame(surface.Width, surface.Height,
+                surface.Width > surface.Height ? kLandscape : kPortrait);
+            swapchain.Present();
+        },
+    };
 }
 #else
 int main()
