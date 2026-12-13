@@ -55,6 +55,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <iterator>
 #include <numbers>
@@ -93,6 +94,88 @@ namespace
     void VerifyGameUnload(const AssetRegistry& assets, const std::string& before, const std::string& after);
 #endif
 
+    void VerifyGameplayMouseButtons(Engine& engine, GameViewport& viewport, uint32_t width, uint32_t height,
+        int32_t x, int32_t y, float dpiScale = 1.0f)
+    {
+        constexpr auto left = MouseButton::Left;
+        constexpr auto right = MouseButton::Right;
+        const MouseButtonEvent leftDown{left, true, x, y};
+        const MouseButtonEvent leftUp{left, false, x, y};
+        const MouseButtonEvent rightDown{right, true, x, y};
+        const MouseButtonEvent rightUp{right, false, x, y};
+        const auto tick = [&](std::initializer_list<PlatformEvent> events)
+        {
+            engine.TickOffscreen(width, height, 0.0f, events, dpiScale);
+        };
+        const auto leftIsClear = [&]
+        {
+            return !viewport.IsMouseButtonDown(left) && !viewport.WasMouseButtonPressed(left) &&
+                !viewport.WasMouseButtonReleased(left);
+        };
+
+        tick({leftUp});
+        viewport.SetMouseLookMode(MouseLookMode::Disabled);
+        viewport.SetMouseLookMode(MouseLookMode::ClickToCapture);
+        tick({leftDown, leftUp});
+        Require(viewport.GetMouseLookCapturePoint() && leftIsClear(),
+            "The capture click leaked a gameplay mouse button edge.");
+        tick({leftDown});
+        Require(viewport.IsMouseButtonDown(left) && viewport.WasMouseButtonPressed(left) &&
+            !viewport.WasMouseButtonReleased(left), "The next press after capture did not reach gameplay.");
+        tick({leftDown});
+        Require(viewport.IsMouseButtonDown(left) && !viewport.WasMouseButtonPressed(left),
+            "A duplicate down repeated the gameplay press.");
+        tick({MouseButtonEvent{left, false, -1, -1}});
+        Require(!viewport.IsMouseButtonDown(left) && !viewport.WasMouseButtonPressed(left) &&
+            viewport.WasMouseButtonReleased(left), "Release outside the viewport did not end the held button.");
+        tick({leftDown, leftUp});
+        Require(!viewport.IsMouseButtonDown(left) && viewport.WasMouseButtonPressed(left) &&
+            viewport.WasMouseButtonReleased(left), "A short gameplay click did not deliver both edges.");
+        tick({});
+        Require(leftIsClear(), "Mouse button edges lasted longer than one simulation tick.");
+
+        tick({leftDown, KeyEvent{Key::Escape, true}, leftDown, rightDown, rightUp});
+        Require(leftIsClear() && viewport.WasMouseButtonPressed(right) &&
+            viewport.WasMouseButtonReleased(right) && !viewport.IsMouseButtonDown(right),
+            "Escape leaked a stale left press while a different button was used.");
+        tick({leftUp, leftDown});
+        Require(viewport.IsMouseButtonDown(left) && viewport.WasMouseButtonPressed(left),
+            "Release and re-press could not start new gameplay input after Escape.");
+        tick({FocusEvent{false}, FocusEvent{true}});
+        Require(!viewport.GetMouseLookAnchor() && leftIsClear(),
+            "Regaining focus restored an old held button or leaked a release edge.");
+        tick({leftUp, leftDown, leftUp});
+        Require(viewport.GetMouseLookCapturePoint() && leftIsClear(),
+            "The recapture click after focus loss reached gameplay.");
+        tick({leftDown, WindowResizeEvent{width, height}});
+        Require(!viewport.GetMouseLookAnchor() && leftIsClear(),
+            "Resize kept capture or pending mouse button edges.");
+        tick({leftUp});
+        viewport.SetMouseLookMode(MouseLookMode::RightButtonDrag);
+        tick({rightDown, leftDown});
+        Require(viewport.IsMouseButtonDown(left) && !viewport.IsMouseButtonDown(right),
+            "Right-button mouse look leaked its press or blocked a gameplay left press.");
+        tick({KeyEvent{Key::Escape, true}});
+        tick({rightUp, rightDown});
+        Require(viewport.GetMouseLookAnchor() && leftIsClear(),
+            "Recapturing with another button restored the old held left button.");
+        tick({leftUp, leftDown});
+        tick({rightUp});
+        Require(!viewport.GetMouseLookAnchor() && leftIsClear(),
+            "Ending right-button mouse look did not clear held gameplay buttons.");
+        tick({leftUp});
+        const MouseButtonEvent canceled
+        {
+            .Button = right,
+            .IsCanceled = true,
+        };
+        tick({rightDown, leftDown, canceled, leftDown});
+        Require(!viewport.GetMouseLookAnchor() && leftIsClear(),
+            "Platform capture cancellation leaked a repeated press.");
+        tick({rightUp, leftUp});
+        viewport.SetMouseLookMode(MouseLookMode::Disabled);
+    }
+
     void VerifyGameViewport(ScriptActorFactory& factory)
     {
         Engine player;
@@ -129,6 +212,8 @@ namespace
         };
         pixels = player.TickOffscreen(160, 90, kDeltaTime, press);
         Require(pixels[0] == 255 && pixels[1] == 0, "Managed HUD did not receive native pointer input.");
+        Require(!viewport->IsMouseButtonDown(MouseButton::Left) && !viewport->WasMouseButtonPressed(MouseButton::Left),
+            "A Slate-consumed press reached standalone gameplay.");
         const auto block = MakeShared<ColorBlock>(20, 20, std::array<float, 4>
         {
             1, 1, 0, 1,
@@ -320,7 +405,12 @@ namespace
             "Click-to-capture did not keep motion and wheel input after release.");
         Require(!viewport->RouteInput(MouseButtonEvent{MouseButton::Left, true, 160, 50}),
             "The focused viewport consumed an attack click.");
+        VerifyGameplayMouseButtons(player, *viewport, 320, 180, 160, 50, 2);
+        player.TickOffscreen(320, 180, kDeltaTime, press, 2);
+        Require(viewport->IsMouseButtonDown(MouseButton::Left), "The EndPlay fixture did not hold a gameplay button.");
         scene->EndPlay();
+        Require(!viewport->IsMouseButtonDown(MouseButton::Left) && !viewport->WasMouseButtonPressed(MouseButton::Left) &&
+            !viewport->WasMouseButtonReleased(MouseButton::Left), "Ending Play retained gameplay mouse state.");
         player.SetSimulationScene(nullptr);
         Require(!viewport && !actor->GetGameViewport(), "Stopping execution retained the game UI.");
     }
@@ -2555,6 +2645,7 @@ namespace
         gameplay->SetMouseLookMode(MouseLookMode::Disabled);
 
         SharedPtr<Actor> playBox;
+        SharedPtr<Actor> playCamera;
         SharedPtr<Actor> sessionActor;
         playScene->ForEachActor([&](Actor& actor)
         {
@@ -2566,8 +2657,19 @@ namespace
             {
                 sessionActor = actor.AsRef();
             }
+            if (actor.GetComponent<CameraComponent>())
+            {
+                playCamera = actor.AsRef();
+            }
         });
         Require(static_cast<bool>(sessionActor), "The registered session did not add its runtime actor.");
+        const auto inputControl = MakeShared<CheckBox>();
+        gameplay->AddWidget(inputControl);
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f, Click(MouseButton::Left, kViewX, kMiddleY));
+        Require(inputControl->IsChecked() && !gameplay->IsMouseButtonDown(MouseButton::Left) &&
+            !gameplay->WasMouseButtonPressed(MouseButton::Left) && !gameplay->WasMouseButtonReleased(MouseButton::Left),
+            "A Slate-consumed click reached PIE gameplay.");
+        gameplay->RemoveWidget(inputControl);
         Require(playBox && playBox != editorBox, "Play did not recreate the Box.");
         Require(playBox->GetComponent<StaticMeshComponent>()->GetMesh() == editorBox->GetComponent<StaticMeshComponent>()->GetMesh(),
             "Play did not retain the authored mesh asset.");
@@ -2636,6 +2738,13 @@ namespace
             !std::ranges::equal(std::span(started).subspan(kSceneOffset), running),
             "Play changed the authored pose or did not render its runtime changes.");
 
+        // Use the same camera-free button fixture as the standalone player.
+        Require(static_cast<bool>(playCamera), "The runtime camera fixture was missing.");
+        playCamera->SetActive(false);
+        engine.TickOffscreen(kWidth, kFrameHeight, 0.0f);
+        VerifyGameplayMouseButtons(engine, *gameplay, kWidth, kFrameHeight, kViewX, kMiddleY);
+        playCamera->SetActive(true);
+
         const auto stopped = engine.TickOffscreen(kWidth, kFrameHeight, kDeltaTime, toggle);
         const auto stoppedContent = std::span(stopped).subspan(kSceneOffset);
         Require(std::ranges::equal(stoppedContent.subspan(hudPixel, hudColor.size()),
@@ -2660,6 +2769,8 @@ namespace
         const auto inputScene = engine.GetScene();
         Require(inputScene.Get() != &editorScene, "Play did not start for the input failure probe.");
         const auto inputViewport = inputScene->GetGameViewport();
+        Require(!inputViewport->IsMouseButtonDown(MouseButton::Left) && !inputViewport->WasMouseButtonPressed(MouseButton::Left) &&
+            !inputViewport->WasMouseButtonReleased(MouseButton::Left), "A restarted PIE session inherited mouse input.");
         const auto control = MakeShared<ThrowingPlayControl>();
         inputViewport->AddWidget(control);
         TickWorkspace(engine, kWidth, kHeight, kDeltaTime, Click(MouseButton::Left, kViewX, kMiddleY));

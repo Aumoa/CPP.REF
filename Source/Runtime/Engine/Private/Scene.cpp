@@ -156,6 +156,10 @@ namespace libe
 
     void Scene::EndPlay() noexcept
     {
+        if (auto viewport = GetGameViewport())
+        {
+            viewport->ClearGameplayMouseButtons();
+        }
         m_state->Simulation.reset();
         auto actors = std::move(m_state->PlayingActors);
         for (auto it = actors.rbegin(); it != actors.rend(); ++it)

@@ -181,6 +181,24 @@ namespace libe
         return m_gameplayKeyboard.IsDown(key);
     }
 
+    bool GameViewport::IsMouseButtonDown(MouseButton button) const noexcept
+    {
+        const auto index = static_cast<std::size_t>(button);
+        return index < m_gameplayMouseButtons.size() && m_gameplayMouseButtons[index].IsDown;
+    }
+
+    bool GameViewport::WasMouseButtonPressed(MouseButton button) const noexcept
+    {
+        const auto index = static_cast<std::size_t>(button);
+        return index < m_gameplayMouseButtons.size() && m_gameplayMouseButtons[index].WasPressed;
+    }
+
+    bool GameViewport::WasMouseButtonReleased(MouseButton button) const noexcept
+    {
+        const auto index = static_cast<std::size_t>(button);
+        return index < m_gameplayMouseButtons.size() && m_gameplayMouseButtons[index].WasReleased;
+    }
+
     bool GameViewport::IsLetterKeyDown(int letter) const noexcept
     {
         static_assert(static_cast<int>(Key::Z) - static_cast<int>(Key::A) == 'Z' - 'A');
@@ -245,6 +263,39 @@ namespace libe
         m_gameplayKeyboard.Clear();
     }
 
+    void GameViewport::ReleaseGameplayMouseButton(MouseButton button) noexcept
+    {
+        const auto index = static_cast<std::size_t>(button);
+        if (index < m_gameplayMouseButtons.size())
+        {
+            auto& state = m_gameplayMouseButtons[index];
+            state.HasPendingRelease |= std::exchange(state.IsDown, false);
+            state.SawDownInBatch = false;
+        }
+    }
+
+    void GameViewport::AdvanceGameplayInputFrame() noexcept
+    {
+        for (auto& state : m_gameplayMouseButtons)
+        {
+            state.WasPressed = std::exchange(state.HasPendingPress, false);
+            state.WasReleased = std::exchange(state.HasPendingRelease, false);
+            // Desktop platforms report new button transitions after focus or capture changes.
+            state.SawDownInBatch = state.IsDown;
+        }
+    }
+
+    void GameViewport::ClearGameplayMouseButtons() noexcept
+    {
+        for (auto& state : m_gameplayMouseButtons)
+        {
+            state = GameplayMouseButton
+            {
+                .SawDownInBatch = state.SawDownInBatch,
+            };
+        }
+    }
+
     void GameViewport::CancelInput()
     {
         m_pointerPosition.reset();
@@ -257,6 +308,7 @@ namespace libe
         m_mouseLookAnchor.reset();
         m_mouseLookDelta = Vector2f();
         m_mouseLookWheelDelta = 0.0f;
+        ClearGameplayMouseButtons();
     }
 
     void GameViewport::CancelWidgetInput()
@@ -281,9 +333,52 @@ namespace libe
         }
     }
 
-    bool GameViewport::RouteInput(const PlatformEvent& event)
+    bool GameViewport::RouteInput(const PlatformEvent& event, bool isGameplayMouseBlocked)
     {
         const auto lifetime = BorrowLifetime();
+        if (const auto* focus = std::get_if<FocusEvent>(&event); (focus && !focus->IsFocused) ||
+            std::holds_alternative<WindowResizeEvent>(event))
+        {
+            CancelInput();
+            return false;
+        }
+
+        const auto* button = std::get_if<MouseButtonEvent>(&event);
+        if (!button)
+        {
+            return RouteUiInput(event);
+        }
+        if (button->IsCanceled)
+        {
+            CancelInput();
+            return true;
+        }
+        if (!button->IsDown)
+        {
+            ReleaseGameplayMouseButton(button->Button);
+            return RouteUiInput(event);
+        }
+
+        const auto index = static_cast<std::size_t>(button->Button);
+        if (index >= m_gameplayMouseButtons.size())
+        {
+            return RouteUiInput(event);
+        }
+        auto& state = m_gameplayMouseButtons[index];
+        // Suppress a repeated down even if input was canceled earlier in this batch.
+        const bool isNewPress = !std::exchange(state.SawDownInBatch, true) && !state.IsDown;
+        const bool handled = RouteUiInput(event);
+        if (isNewPress && !handled && !isGameplayMouseBlocked &&
+            (m_mouseLookAnchor || ContainsPoint(static_cast<float>(button->X), static_cast<float>(button->Y))))
+        {
+            state.IsDown = true;
+            state.HasPendingPress = true;
+        }
+        return handled;
+    }
+
+    bool GameViewport::RouteUiInput(const PlatformEvent& event)
+    {
         const auto capture = m_capture.Lock();
         const auto focusOwner = m_focus.Lock();
         if ((capture && !IsAttachedTo(*capture, *this)) ||
@@ -291,19 +386,9 @@ namespace libe
         {
             CancelInput();
         }
-        if (const auto* focus = std::get_if<FocusEvent>(&event); focus && !focus->IsFocused)
-        {
-            CancelInput();
-            return false;
-        }
         const auto* button = std::get_if<MouseButtonEvent>(&event);
         const auto* move = std::get_if<MouseMoveEvent>(&event);
         const auto* wheel = std::get_if<MouseWheelEvent>(&event);
-        if (button && button->IsCanceled)
-        {
-            CancelInput();
-            return true;
-        }
         if (m_mouseLookAnchor)
         {
             if (const auto* delta = std::get_if<MouseDeltaEvent>(&event))
@@ -313,13 +398,14 @@ namespace libe
             }
             if (button)
             {
-                if (button->Button != MouseButton::Right)
+                if (m_mouseLookMode != MouseLookMode::RightButtonDrag || button->Button != MouseButton::Right)
                 {
                     return false;
                 }
-                if (!button->IsDown && m_mouseLookMode == MouseLookMode::RightButtonDrag)
+                if (!button->IsDown)
                 {
                     m_mouseLookAnchor.reset();
+                    ClearGameplayMouseButtons();
                 }
                 return true;
             }

@@ -5,6 +5,7 @@
 #include "WeakPtr.h"
 #include "PlatformEvent.h"
 #include "Vector.h"
+#include <array>
 #include <optional>
 #include "GameViewport.generated.h"
 
@@ -40,6 +41,11 @@ namespace libe
         void RemoveWidget(const SharedRef<Widget>& widget);
         // Held logical keys delivered to gameplay after input routing.
         bool IsKeyDown(Key key) const noexcept;
+        // State for gameplay presses and their matching releases. Capture and UI presses are excluded.
+        bool IsMouseButtonDown(MouseButton button) const noexcept;
+        // Edges delivered to the current simulation tick. Reads do not consume them.
+        bool WasMouseButtonPressed(MouseButton button) const noexcept;
+        bool WasMouseButtonReleased(MouseButton button) const noexcept;
         // Uppercase ASCII letters refer to logical gameplay keys.
         LIBEFUNCTION()
         bool IsLetterKeyDown(int letter) const noexcept;
@@ -64,15 +70,29 @@ namespace libe
         // Ends active input when the output transform or clipping changes.
         void ArrangeViewport(const SlateGeometry& geometry, SlatePoint layoutOrigin = {});
         bool HasPendingViewportPaint() const noexcept;
-        bool RouteInput(const PlatformEvent& event);
+        bool RouteInput(const PlatformEvent& event, bool isGameplayMouseBlocked = false);
+        void ReleaseGameplayMouseButton(MouseButton button) noexcept;
+        void AdvanceGameplayInputFrame() noexcept;
+        void ClearGameplayMouseButtons() noexcept;
         void CancelInput();
 
     protected:
         virtual void ArrangeChildren(const SlateRect& bounds) noexcept override;
 
     private:
+        bool RouteUiInput(const PlatformEvent& event);
         void CancelMouseLook() noexcept;
         void CancelWidgetInput();
+
+        struct GameplayMouseButton
+        {
+            bool IsDown = false;
+            bool WasPressed = false;
+            bool WasReleased = false;
+            bool HasPendingPress = false;
+            bool HasPendingRelease = false;
+            bool SawDownInBatch = false;
+        };
 
         struct Layer
         {
@@ -86,6 +106,7 @@ namespace libe
         MouseButton m_captureButton = MouseButton::Left;
         WeakPtr<Widget> m_focus;
         KeyboardState m_gameplayKeyboard;
+        std::array<GameplayMouseButton, static_cast<std::size_t>(MouseButton::Count)> m_gameplayMouseButtons;
         std::optional<MouseMoveEvent> m_pointerPosition;
         std::optional<MouseMoveEvent> m_mouseLookAnchor;
         Vector2f m_mouseLookDelta;

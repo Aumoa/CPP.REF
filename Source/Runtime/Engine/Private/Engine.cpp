@@ -600,6 +600,10 @@ namespace libe
         if (!m_overlay && m_gameViewport)
         {
             const bool applicationCapturesMouse = capture.Mouse;
+            if (applicationCapturesMouse)
+            {
+                m_gameViewport->ClearGameplayMouseButtons();
+            }
             m_gameViewport->ArrangeViewport(SlateGeometry
             {
                 .LocalSize =
@@ -617,7 +621,7 @@ namespace libe
                 const auto* key = std::get_if<KeyEvent>(&event);
                 const bool releasesMouseLook = key && key->KeyCode == Key::Escape && key->IsDown &&
                     m_gameViewport->GetMouseLookAnchor().has_value();
-                if (m_gameViewport->RouteInput(event))
+                if (m_gameViewport->RouteInput(event, applicationCapturesMouse))
                 {
                     capture.Mouse |= std::holds_alternative<MouseButtonEvent>(event) ||
                         std::holds_alternative<MouseMoveEvent>(event) || std::holds_alternative<MouseDeltaEvent>(event) ||
@@ -792,6 +796,10 @@ namespace libe
 #if !LIBE_SERVER
     void Engine::TickSimulation(float deltaTime)
     {
+        if (m_gameViewport)
+        {
+            m_gameViewport->AdvanceGameplayInputFrame();
+        }
         if (const auto scene = m_simulationScene.Lock())
         {
             try

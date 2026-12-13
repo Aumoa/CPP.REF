@@ -209,6 +209,27 @@ the public String return and ScriptText input mappings. Native callers can still
 an explicit face, size and color. Slate owns the embedded default-font dependency so
 standalone games use the same text path as editor-hosted Game View.
 
+### Gameplay mouse buttons
+
+In native C++, query the game viewport from a simulation tick in the standalone player or Play in Editor.
+
+```cpp
+if (const auto viewport = GetGameViewport())
+{
+    const bool pressed = viewport->WasMouseButtonPressed(libe::MouseButton::Left);
+    const bool held = viewport->IsMouseButtonDown(libe::MouseButton::Left);
+    const bool released = viewport->WasMouseButtonReleased(libe::MouseButton::Left);
+    UpdateToolInput(pressed, held, released, deltaTime);
+}
+```
+
+The viewport publishes each edge for one simulation tick. Multiple reads in that tick return the
+same edge. A press and release between ticks make both edges visible with the held state false.
+UI-consumed presses and the press that enters mouse look are excluded. An ordinary release ends a
+held gameplay button even outside the viewport. Capture cancellation, lost focus, viewport geometry
+changes and EndPlay clear the held state and pending edges without publishing a release.
+A new press must reach gameplay before the button becomes held again.
+
 ### Game UI integration with cached widgets
 
 GameViewport arranges its layers using the host Geometry, including DPI, output origin and clipping. Each Z-ordered layer uses PaintTree; unchanged layers retain their drawing data. HasPendingViewportPaint exposes structural/layout/descendant changes without requiring a repaint merely because a viewport exists. Existing AppendDraws overrides are adapted by Widget.Paint from logical layout coordinates into the paint context. New native widgets should override Paint directly. Game UI remains owned and updated on the owner thread; render packets copy prepared draw records and retain immutable resources for the render worker.

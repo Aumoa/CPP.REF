@@ -974,11 +974,42 @@ namespace libe
                     {
                         m_pointer = wheel->Position;
                     }
-                    if (IsPackageModalOpen())
+                    const auto* button = std::get_if<MouseButtonEvent>(&event);
+                    const bool hasPackageModal = IsPackageModalOpen();
+                    if (m_playScene && m_gameViewApplication == &application)
+                    {
+                        const auto* focus = std::get_if<FocusEvent>(&event);
+                        const bool canFocusGameView = button && button->IsDown && !hasPackageModal;
+                        if (canFocusGameView)
+                        {
+                            m_gameViewKeyboardFocused = IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, *layout) &&
+                                (m_gameView->ContainsPoint(static_cast<float>(button->X), static_cast<float>(button->Y)) ||
+                                    WantsGameMouseLook(*layout, application));
+                        }
+                        if ((focus && !focus->IsFocused) || (canFocusGameView && !m_gameViewKeyboardFocused))
+                        {
+                            m_gameViewKeyboardFocused = false;
+                            m_gameView->CancelUiInput();
+                            HandleGameViewFailure();
+                        }
+                        else if ((button && button->IsCanceled) || std::holds_alternative<WindowResizeEvent>(event))
+                        {
+                            m_gameView->CancelUiInput(false);
+                            HandleGameViewFailure();
+                        }
+                        else if (button && !button->IsDown)
+                        {
+                            // Release a gameplay press even if editor UI owns the rest of this event.
+                            if (auto viewport = m_playScene->GetGameViewport())
+                            {
+                                viewport->ReleaseGameplayMouseButton(button->Button);
+                            }
+                        }
+                    }
+                    if (hasPackageModal)
                     {
                         m_editorClick = false;
                         const auto* key = std::get_if<KeyEvent>(&event);
-                        const auto* button = std::get_if<MouseButtonEvent>(&event);
                         if ((key && key->KeyCode == Key::Escape && key->IsDown && !key->IsRepeat) ||
                             (button && button->Button == MouseButton::Left && button->IsDown && IsPackageModalHost(*layout) &&
                                 HitsWindowControl(*layout, BuildSettingsWindow::GetCancelBounds(layout->GetBounds()),
@@ -987,23 +1018,6 @@ namespace libe
                             m_buildSettings->CancelBuild();
                         }
                         continue;
-                    }
-                    if (m_playScene && m_gameViewApplication == &application)
-                    {
-                        const auto* focus = std::get_if<FocusEvent>(&event);
-                        const auto* press = std::get_if<MouseButtonEvent>(&event);
-                        if (press && press->IsDown)
-                        {
-                            m_gameViewKeyboardFocused = IsActiveTab(*m_gameView) && IsInLayout(*m_gameView, *layout) &&
-                                (m_gameView->ContainsPoint(static_cast<float>(press->X), static_cast<float>(press->Y)) ||
-                                    WantsGameMouseLook(*layout, application));
-                        }
-                        if ((focus && !focus->IsFocused) || (press && press->IsDown && !m_gameViewKeyboardFocused))
-                        {
-                            m_gameViewKeyboardFocused = false;
-                            m_gameView->CancelUiInput();
-                            HandleGameViewFailure();
-                        }
                     }
                     if (const auto* menu = std::get_if<MenuCommandEvent>(&event); menu && &application == m_mainApplication)
                     {
@@ -1033,7 +1047,6 @@ namespace libe
                         continue;
                     }
 
-                    const auto* button = std::get_if<MouseButtonEvent>(&event);
                     if (HandleMenuInput(event, capture))
                     {
                         continue;
@@ -5481,13 +5494,16 @@ namespace libe
         ClearInputView();
     }
 
-    void GameViewWindow::CancelUiInput() noexcept
+    void GameViewWindow::CancelUiInput(bool clearKeyboard) noexcept
     {
         if (auto ui = m_gameUi.Lock(); ui && !m_uiInputFailure)
         {
             try
             {
-                ui->ClearGameplayKeyboard();
+                if (clearKeyboard)
+                {
+                    ui->ClearGameplayKeyboard();
+                }
                 ui->CancelInput();
             }
             catch (...)

@@ -69,7 +69,7 @@ namespace libe
         void SetCamera(const SharedRef<CameraComponent>& camera) noexcept;
         std::optional<OverlayView> UpdateView(const SharedPtr<Scene>& scene, bool& paintDirty);
         void ClearInputView() noexcept;
-        void CancelUiInput() noexcept;
+        void CancelUiInput(bool clearKeyboard = true) noexcept;
         std::exception_ptr TakeUiInputFailure() noexcept;
         bool RouteUiInput(Scene& scene, const PlatformEvent& event);
         bool RoutePointer(Scene& scene, PlaySession* session, const PlatformEvent& event, const MouseMoveEvent& pointer);
